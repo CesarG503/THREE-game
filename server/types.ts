@@ -1,3 +1,4 @@
+import type { VehicleSeatId } from "./shared/vehicleContract.js"
 import type { DayControl, DaySignal, DayState, MatchPulse, MatchSync } from "./shared/daySync.js"
 import type { WebSocket } from "ws"
 import type { PlayerKilledEvent } from "./game/deathSchema.js"
@@ -25,7 +26,7 @@ export interface GroundItemRecord {
 
 // ── Player State ──────────────────────────────────
 export interface PlayerState {
-  motorbike?: {uuid:string; seat?:"driver"|"passenger"; position:Vector3; rotation:number[]; fuel?:number; durability?:number} | null
+  motorbike?: {uuid:string; seat?:VehicleSeatId; position:Vector3; rotation:number[]; fuel?:number; durability?:number} | null
   modelType: "skin" | "glb" | "polygon"
   skinUrl?: string | null
   skinAssetId?: string | null

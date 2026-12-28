@@ -43,7 +43,7 @@ export class EditorToolStrip {
  }
  refresh() {
   const game = this.game, explorer = game.editorExplorer, gizmo = game.objectInspector?.transformGizmo;
-  const visible = game.gameMode === "editor" && !game.actorStudio?.active && !game.observerCamera?.active && !explorer?.prefabPlacement?.active;
+  const visible = game.gameMode === "editor" && !game.actorStudio?.active && !game.vehicleStudio?.active && !game.observerCamera?.active && !explorer?.prefabPlacement?.active;
   this.element.style.display = visible ? "flex" : "none";
   const left = explorer?.isVisible ? Math.max(0, explorer.container.getBoundingClientRect().right) + 8 : 8;
   this.element.style.left = `${left}px`;

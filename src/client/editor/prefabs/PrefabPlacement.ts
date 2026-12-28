@@ -107,7 +107,7 @@ export class PrefabPlacement {
 		this.group.matrixAutoUpdate = false; this.group.matrix.copy(this.matrix); this.group.matrixWorldNeedsUpdate = true;
 	}
 	private invalidContext() {
-		return !!(this.game.actorStudio?.active || this.game.observerCamera?.active || this.game.sceneManager.scene !== this.scene || this.game.gameMode && this.game.gameMode !== "editor" || this.game.editorExplorer && !this.game.editorExplorer.isVisible);
+		return !!(this.game.actorStudio?.active || this.game.vehicleStudio?.active || this.game.observerCamera?.active || this.game.sceneManager.scene !== this.scene || this.game.gameMode && this.game.gameMode !== "editor" || this.game.editorExplorer && !this.game.editorExplorer.isVisible);
 	}
 	update() {
 		if (!this.active || this.confirming) return;

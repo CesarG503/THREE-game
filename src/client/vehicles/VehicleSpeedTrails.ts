@@ -1,3 +1,4 @@
+import { isOccupied } from './vehicleDefinition';
 import * as THREE from 'three';
 import type { MotorbikeVisual } from './MotorbikeModel';
 import { normalizeMotorbikeSettings } from './MotorbikeSettings';
@@ -231,7 +232,7 @@ export class VehicleSpeedTrails {
         continue;
       }
 
-      const hasRider = Boolean(bike.userData.vehicleDriver || bike.userData.vehiclePassenger || (bike as any).userData?.isMounted);
+      const hasRider = Boolean(isOccupied(bike) || (bike as any).userData?.isMounted);
       const candidateSockets = this.getCandidateSockets(bike, props, hasRider);
 
       // Smooth mode transition when user toggles the dynamic checkbox in settings:

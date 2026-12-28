@@ -1,3 +1,5 @@
+import { isOccupied, seatField } from '../vehicles/vehicleDefinition';
+import { VEHICLE_SEATS } from '../../../server/shared/vehicleContract';
 import { byKind } from '../map/byKind';
 import { FuelZoneInteraction } from './FuelZoneInteraction';
 import * as THREE from 'three';
@@ -47,10 +49,10 @@ export class FuelZoneSystem {
       .filter(([, p]: any) => p.state?.motorbike?.uuid === bike.userData.uuid)
       .map(([id, p]: any) => ({ id, seat: p.state.motorbike.seat ?? 'driver' }));
     if (this.game.vehicleSystem?.mounted === bike) riders.push({id: this.localId, seat: this.game.vehicleSystem.seat});
-    for (const seat of ['driver', 'passenger']) {
+    for (const seat of VEHICLE_SEATS) {
       const rider = riders.filter(r => r.seat === seat).map(r => r.id).sort()[0];
       if (rider) return rider;
-      const id = bike.userData[seat === 'driver' ? 'vehicleDriver' : 'vehiclePassenger'];
+      const id = bike.userData[seatField(seat)];
       if (this.peers.includes(id)) return id;
     }
     return this.authority;
@@ -116,7 +118,7 @@ export class FuelZoneSystem {
         // Parked vehicles have no riding snapshots to carry their new fuel.
         if (grant.vehicleId && grant.playerId !== this.localId) {
           const bike = this.objects.find(o => o.userData.uuid === grant.vehicleId);
-          if (bike && !bike.userData.vehicleDriver && !bike.userData.vehiclePassenger && this.game.vehicleSystem?.mounted !== bike &&
+          if (bike && !isOccupied(bike) && this.game.vehicleSystem?.mounted !== bike &&
             ![...this.network.remotePlayers.values()].some((p: any) => p.state?.motorbike?.uuid === grant.vehicleId)) {
             const tank = bike.userData.logicProperties;
             tank.consumableUse = Math.min(tank.maxConsumableUse, Math.max(0, tank.consumableUse) + grant.amount);

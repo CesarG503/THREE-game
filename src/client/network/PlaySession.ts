@@ -1,3 +1,4 @@
+import { isOccupied } from '../vehicles/vehicleDefinition'
 import { equipInitialInventory } from "../items/InitialInventory"
 import { vehicleBindings, vehicleData } from "../platform/spawnVehicles"
 import type { RoomEvent, Stage, VehiclePlace } from "../../../server/shared/playRoom"
@@ -104,7 +105,7 @@ export class PlaySession {
     const place=this.ownPlace
     if(!place || !this.bindings.get(place.spawn)?.spawn.logicProperties?.vehicleSeated)return
     const existing=this.vehicles.get(place.spawn+":"+place.slot)
-    if(!existing || existing.userData.vehicleDriver || existing.userData.vehiclePassenger)return
+    if(!existing || isOccupied(existing))return
     this.changeVehicle(place,true)
     const bike=this.changeVehicle(place)
     if(bike)this.game.vehicleSystem.mountAtSpawn(bike)

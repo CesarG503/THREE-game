@@ -357,6 +357,8 @@ export function animate(this: any) {
 	// Death experiences can slow or freeze the LOCAL simulation. Network
 	// interpolation and the camera always use real time (rawDt).
 	const rawDt = this.clock.getDelta();
+	// The studio has its own scene and world: the map behind waits, but the others keep moving in it.
+	if (this.vehicleStudio?.frame(rawDt)) { this.networkManager?.update(rawDt); return; }
 	if (this.networkManager?.awaitingMatch || this.playSession?.blocked) return;
 	if (rawDt > 2 && this.networkManager?.isConnected && this.networkManager.supportsRoomDay) {
 		this.networkManager.syncMatch(false);
@@ -713,6 +715,7 @@ export function animate(this: any) {
 				this.sceneManager.scene,
 				this.inputManager
 			);
+			if (!isSpectator) this.vehicleSystem?.feedback?.afterCamera(rawDt);
 		}
 		if (!this.actorDirector?.active) this.actorShots?.update(rawDt);
 

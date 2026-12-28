@@ -70,7 +70,7 @@ export class VehicleHUDWidget {
         <path d="M ${point(-135, 115)} A 115 115 0 1 1 ${point(135, 115)}" fill="none" stroke="rgba(112, 216, 245, 0.12)" stroke-width="7" stroke-linecap="round"/>
         <path data-speed-glow d="M ${point(-135, 115)} A 115 115 0 1 1 ${point(135, 115)}" fill="none" stroke="url(#${uid}-rim)" stroke-width="11" stroke-linecap="round" opacity="0" filter="url(#${uid}-glow)" stroke-dasharray="541.925 541.925" stroke-dashoffset="541.925"/>
         <path data-speed-bar d="M ${point(-135, 115)} A 115 115 0 1 1 ${point(135, 115)}" fill="none" stroke="url(#${uid}-rim)" stroke-width="7" stroke-linecap="round" opacity="0" stroke-dasharray="541.925 541.925" stroke-dashoffset="541.925"/>
-        ${ticks}${labels}<text x="128" y="95" fill="#8997b4" font-size="7" letter-spacing="3" text-anchor="middle">MOTORBIKE</text>
+        ${ticks}${labels}<text x="128" y="95" fill="#8997b4" font-size="7" letter-spacing="3" text-anchor="middle">VIPER</text>
         <g data-needle transform="rotate(-135 128 128)"><path d="M124 143 L127 34 L132 143 Z" fill="#ffa840" filter="url(#${uid}-glow)"/><path d="M125 140 L128 35 L131 140 Z" fill="#ffb354"/></g>
         <circle cx="128" cy="128" r="6" fill="#ffb354"/>
         <text data-value x="127" y="202" fill="#f5f6ff" font-size="45" font-weight="900" font-style="italic" text-anchor="middle">0</text>

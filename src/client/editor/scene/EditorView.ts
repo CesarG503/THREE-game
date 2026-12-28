@@ -31,7 +31,7 @@ export class EditorView {
 
 	private get allowed() {
 		const { game } = this;
-		return game.gameMode === "editor" && !game.actorStudio?.active && !game.observerCamera?.active && !game.character?.isDead &&
+		return game.gameMode === "editor" && !game.actorStudio?.active && !game.vehicleStudio?.active && !game.observerCamera?.active && !game.character?.isDead &&
 			!game.constructionMenu?.logicSystem?.isEditingMap && !game.constructionMenu?.terrainPanel?.worldEditor?.active;
 	}
 	open(): boolean {
@@ -105,7 +105,7 @@ export class EditorView {
 	}
 	/** True when the key was for the camera. */
 	handleKey(event: KeyboardEvent): boolean {
-		if (this.game.gameMode !== "editor" || this.game.actorStudio?.active || this.game.observerCamera?.active) return false;
+		if (this.game.gameMode !== "editor" || this.game.actorStudio?.active || this.game.vehicleStudio?.active || this.game.observerCamera?.active) return false;
 		const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 		if (this.active) {
 			if (["menu", "overlay", "paused", "suspended"].includes(this.game.interaction?.state)) { this.camera.cancel(); return false; }

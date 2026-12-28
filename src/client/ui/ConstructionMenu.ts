@@ -35,6 +35,8 @@ import { RoadTrackObject } from "../roads/RoadTrackObject";
 import { AdvancedWeaponConfigPanel } from "./AdvancedWeaponConfigPanel";
 import { getActiveFarmingGroups } from "./GameHUD";
 import { MOTORBIKE_SIZE, normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
+import { freshVehicle, templateIcon, VEHICLE_TEMPLATES } from "../vehicles/vehicleTemplates";
+import { vehicleProperties } from "./vehicles/vehicleFiles";
 import { MotorbikeLogic } from "./logic_items/MotorbikeLogic";
 import { SectionedItemEditor, SECTION_ICONS } from "./components/SectionedItemEditor";
 import { JetpackItem } from "../items/JetpackItem";
@@ -250,6 +252,14 @@ export class ConstructionMenu {
         const motorbike = new MapObjectItem("motorbike", "Motocicleta", "motorbike", "", 0xffffff, { ...MOTORBIKE_SIZE });
         motorbike.logicProperties = normalizeMotorbikeSettings();
         this.libraryItems.push(motorbike);
+        for (const template of VEHICLE_TEMPLATES) {
+            if (template.id === "historica") continue;
+            const { name, size: [x, y, z] } = template.definition;
+            const item = new MapObjectItem(`vehicle_${template.id}`, name, "motorbike", templateIcon(template), 0xffffff, { x, y, z });
+            item.iconPath = templateIcon(template);
+            item.logicProperties = vehicleProperties(freshVehicle(template.id));
+            this.libraryItems.push(item);
+        }
 
         // Add Consumables to Library
         this.libraryItems.push(new JetpackItem());

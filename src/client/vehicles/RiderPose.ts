@@ -64,10 +64,12 @@ export class RiderPose {
     passenger = false,
     bikeYaw = avatar.currentRotation || 0,
     aimDiff = 0,
-    isAttacking = false
+    isAttacking = false,
+    pose: 'ride' | 'sit' = 'ride'
   ) {
     if (passenger) {
       this.applyPassenger(avatar, dt, bikeYaw, aimDiff, isAttacking);
+      if (pose === 'sit') this.sitLegs(avatar);
       return;
     }
     this.time += dt;
@@ -119,6 +121,25 @@ export class RiderPose {
       else if (name.endsWith('leftforearm') || name.endsWith('rightforearm')) this.rotateBone(node, -0.55);
       else if (name.endsWith('leftarm')) this.rotateBone(node, -0.9, 0, -0.65);
       else if (name.endsWith('rightarm')) this.rotateBone(node, -0.9, 0, 0.65);
+    });
+    if (pose === 'sit') this.sitLegs(avatar);
+  }
+
+  /** Chair legs: thighs forward and together instead of straddling a saddle. */
+  private sitLegs(avatar: any) {
+    const skin = avatar.polygonModelSkin, polygon = avatar.polygonModel;
+    if (skin?.model) for (const [leg, side] of [[skin.leftLegGroup, -1], [skin.rightLegGroup, 1]] as const) {
+      this.setRotation(leg, -1.5, 0, side * 0.04);
+      if (leg) leg.position.x = side * 0.13;
+      this.bend(leg, 1.1);
+    }
+    this.setRotation(polygon?.polyLeftLeg, -1.5);
+    this.setRotation(polygon?.polyRightLeg, -1.5);
+    avatar.glbModel?.model?.traverse((node: any) => {
+      if (!node.isBone) return;
+      const name = node.name.toLowerCase();
+      if (name.endsWith('leftupleg') || name.endsWith('rightupleg')) this.rotateBone(node, -1.5);
+      else if (name.endsWith('leftleg') || name.endsWith('rightleg')) this.rotateBone(node, 1.1);
     });
   }
 

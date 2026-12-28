@@ -95,6 +95,8 @@ export class VehicleDamageEffects {
       // GLB materials may arrive after the bike has already received damage.
       bike.traverse((node: any) => {
         if (!node.isMesh) return;
+        // Vehicles made of parts share their materials: one burnt vehicle must not blacken the rest.
+        if (node.userData.sharedMaterial) { node.material = node.material.clone(); delete node.userData.sharedMaterial; }
         for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
           if (!state.materials.has(material)) state.materials.set(material, {
             color: material.color?.clone(), emissive: material.emissive?.clone(),

@@ -34,7 +34,7 @@ export class LogicItemsManager {
             new EventSubscriptionLogic(),
             new DamageLogic(),
             new LightLogic(),
-            new MotorbikeLogic(),
+            new MotorbikeLogic(game),
             new FuelZoneLogic()
         ]
     }

@@ -1,0 +1,159 @@
+import * as THREE from "three";
+import type { VehicleCamera, VehicleFeel, VehicleSeatId } from "../../../server/shared/vehicleContract";
+import { normalizeCameraProfiles, type CameraProfile } from "../camera/cameraProfiles";
+import { VehicleAudio, type EngineSignal } from "./VehicleAudio";
+import { vehicleComfort } from "./vehicleComfort";
+import { vehicleDefinition } from "./vehicleDefinition";
+import { VehicleDust } from "./VehicleDust";
+import { vehicleUp } from "./VehicleGravity";
+import { VEHICLE_SURFACES, VehicleSurfaces } from "./vehicleSurface";
+import type { WheelState } from "./WheeledPhysics";
+
+const clamp = THREE.MathUtils.clamp, RAD = Math.PI / 180;
+export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean }
+
+/** What tells the driver that it is fast, heavy or sliding. Reads the real state of the vehicle and never changes it. */
+export class VehicleFeedback {
+	readonly audio = new VehicleAudio();
+	readonly dust: VehicleDust;
+	readonly surfaces: VehicleSurfaces;
+	private chosen = new WeakMap<THREE.Object3D, string>();
+	private vehicle: THREE.Object3D | null = null;
+	private seat: VehicleSeatId | null = null;
+	private push = 0;
+	private shake = 0;
+	private shakeAge = 0;
+	private lastSpeed = 0;
+	private lastFall = 0;
+	private wasGrounded = true;
+	private dustDebt = 0;
+	private signal: EngineSignal = { speed: 0, maxSpeed: 1, throttle: 0, slip: 0, airborne: false };
+	private view = new THREE.Quaternion();
+	private viewReady = false;
+	private tmp = new THREE.Vector3();
+	private turn = new THREE.Quaternion();
+	private euler = new THREE.Euler();
+
+	constructor(private game: any, scene: THREE.Scene) {
+		this.dust = new VehicleDust(scene);
+		this.surfaces = new VehicleSurfaces(() => scene.children);
+	}
+
+	// ---- cameras of the rig ----
+	private get cameras(): VehicleCamera[] {
+		return (this.vehicle && vehicleDefinition(this.vehicle)?.cameras.filter((camera) => !camera.seat || camera.seat === this.seat)) || [];
+	}
+	get camera(): VehicleCamera | null { const list = this.cameras; return list.find((c) => c.id === this.chosen.get(this.vehicle!)) ?? list[0] ?? null; }
+	/** The following camera in the terms the game's camera already understands. A map that sets its own vehicle camera goes first. */
+	get profile(): CameraProfile | null { const camera = this.camera; return camera && this.vehicle ? cameraProfile(camera, vehicleDefinition(this.vehicle)!.feel) : null; }
+	mount(vehicle: THREE.Object3D, seat: VehicleSeatId) {
+		this.vehicle = vehicle; this.seat = seat; this.push = this.shake = 0; this.viewReady = false; this.lastFall = 0; this.wasGrounded = true;
+		this.lastSpeed = vehicle.userData.vehicleMotion?.speed ?? 0;
+		const camera = this.camera, controller = this.game.cameraController;
+		if (camera?.kind !== "chase" || !controller) return;
+		controller.phi = clamp(-camera.pitch * RAD, controller.minPhi ?? -1, controller.maxPhi ?? 1.4);
+		// The view starts behind the vehicle, whatever side the rider got on from. On walls and ceilings the camera finds it by itself.
+		const front = new THREE.Vector3(0, 0, -1).applyQuaternion(vehicle.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.quaternion);
+		if (up.y > 0.8) controller.theta = Math.atan2(front.x, front.z);
+	}
+	dismount() { this.vehicle = this.seat = null; }
+	/** Tab. False when the vehicle has one camera or none, so that the game keeps doing what it did. */
+	cycleCamera(): boolean {
+		const list = this.cameras;
+		if (list.length < 2) return false;
+		this.pick(list[(list.indexOf(this.camera!) + 1) % list.length].id);
+		return true;
+	}
+	pick(id: string) {
+		if (!this.vehicle) return;
+		this.chosen.set(this.vehicle, id); this.viewReady = false;
+		if (this.game.playerConfigManager?.refreshRoleCamera) this.game.playerConfigManager.refreshRoleCamera();
+		else this.game.cameraController?.applyProfile(this.profile);
+	}
+
+	/** After every step of the driven vehicle. */
+	drive(dt: number, frame: DriveFrame) {
+		if (!this.vehicle || dt <= 0) return;
+		const definition = vehicleDefinition(this.vehicle), feel = definition?.feel, wheels = frame.wheels;
+		const slip = wheels ? wheels.reduce((most, w) => (w.contact ? Math.max(most, w.slip) : most), 0) : frame.skidding ? 0.8 : 0;
+		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded });
+		if (!feel) return;
+		const pull = clamp((frame.speed - this.lastSpeed) / dt, -30, 30);
+		this.push += (pull - this.push) * (1 - Math.exp(-5 * dt));
+		if (Math.abs(frame.speed - this.lastSpeed) > 5) this.knock(Math.abs(frame.speed - this.lastSpeed) / 14, feel.impacts);
+		if (frame.grounded && !this.wasGrounded && this.lastFall < -3) { this.knock((-this.lastFall - 3) / 11, feel.impacts); if (feel.dust) this.burst(wheels); }
+		this.lastSpeed = frame.speed; this.wasGrounded = frame.grounded; this.lastFall = frame.grounded ? 0 : frame.verticalSpeed;
+		this.shakeAge += dt; this.shake *= Math.exp(-7 * dt);
+		if (feel.dust && wheels) this.trail(dt, wheels, frame);
+	}
+	private knock(strength: number, wanted: number) {
+		strength = clamp(strength, 0, 1);
+		if (strength < 0.06) return;
+		this.shake = Math.max(this.shake, strength * wanted); this.shakeAge = 0;
+		this.audio.hit(strength);
+	}
+	private trail(dt: number, wheels: readonly WheelState[], frame: DriveFrame) {
+		this.dustDebt = Math.min(3, this.dustDebt + dt * 34);
+		if (this.dustDebt < 1) return;
+		const up = vehicleUp(this.vehicle!);
+		for (let i = 0; i < wheels.length && this.dustDebt >= 1; i++) {
+			const wheel = wheels[(i + Math.floor(this.shakeAge * 60)) % wheels.length];
+			if (!wheel.contact) continue;
+			const loose = VEHICLE_SURFACES[this.surfaces.at(wheel.ground)].dust, sliding = wheel.slip > 0.42 && Math.abs(frame.speed) > 3;
+			if (!sliding && !(loose && Math.abs(frame.speed) > 5 && Math.random() < 0.5)) continue;
+			this.tmp.set(0, 0, 0.6 * Math.sign(frame.speed || 1)).applyQuaternion(this.vehicle!.quaternion).multiplyScalar(1 + Math.abs(frame.speed) * 0.05);
+			this.dust.emit(wheel.point, up, this.tmp, loose ?? "#dfe4e8", 0.3 + Math.min(0.35, Math.abs(frame.speed) * 0.012));
+			this.dustDebt--;
+		}
+	}
+	private burst(wheels: readonly WheelState[] | null) {
+		const up = vehicleUp(this.vehicle!);
+		for (const wheel of wheels ?? []) if (wheel.contact) for (let i = 0; i < 2; i++) this.dust.emit(wheel.point, up, this.tmp.set(Math.random() - 0.5, 0, Math.random() - 0.5).multiplyScalar(3), VEHICLE_SURFACES[this.surfaces.at(wheel.ground)].dust ?? "#cfc8ba", 0.45, 0.6);
+	}
+
+	/** Once per frame. `others` are the vehicles that other players drive. */
+	update(dt: number, camera: THREE.Camera | undefined, others: readonly THREE.Object3D[]) {
+		this.dust.update(dt);
+		const driven: Parameters<VehicleAudio["update"]>[0] = [];
+		const add = (vehicle: THREE.Object3D, own: boolean, signal: EngineSignal) => { const feel = vehicleDefinition(vehicle)?.feel; if (feel && vehicle.visible) driven.push({ vehicle, feel, own, signal }); };
+		if (this.vehicle && this.seat === "driver") { this.surfaces.update(dt); add(this.vehicle, true, this.signal); }
+		for (const vehicle of others) {
+			const speed = vehicle.userData.vehicleMotion?.speed ?? 0;
+			add(vehicle, vehicle === this.vehicle, { speed, maxSpeed: vehicle.userData.logicProperties?.maxSpeed ?? 22, throttle: Math.min(1, Math.abs(speed) / 8), slip: 0, airborne: false });
+		}
+		this.audio.update(driven, camera, dt);
+	}
+
+	/** After the game's camera has decided where it goes: fixed cameras take over, and weight and knocks are added on top. */
+	afterCamera(dt: number) {
+		const vehicle = this.vehicle, camera: THREE.PerspectiveCamera | undefined = this.game.cameraController?.camera, view = this.camera;
+		if (!vehicle || !camera || !view || this.game.cameraController.mode === "free-fly") return;
+		const definition = vehicleDefinition(vehicle)!, comfort = vehicleComfort(), feel = definition.feel;
+		const mounted = view.kind === "mount" && (!this.game.playerConfigManager || this.game.cameraController.activeProfileId === `vehicle-${view.id}`);
+		if (mounted) {
+			const size = vehicle.userData.originalScale ?? { x: definition.size[0], y: definition.size[1], z: definition.size[2] };
+			camera.position.set(view.position[0] * size.x / definition.size[0], view.position[1] * size.y / definition.size[1], view.position[2] * size.z / definition.size[2]).applyQuaternion(vehicle.quaternion).add(vehicle.position);
+			this.turn.copy(vehicle.quaternion).multiply(Q.setFromEuler(this.euler.set(view.pitch * RAD, view.yaw * RAD, 0, "YXZ")));
+			// Bumps are felt, the chatter of every pebble is not.
+			if (!this.viewReady) { this.view.copy(this.turn); this.viewReady = true; } else this.view.slerp(this.turn, 1 - Math.exp(-dt / 0.045));
+			camera.quaternion.copy(this.view);
+			const fov = view.fov + 8 * feel.camera * comfort.fov * clamp(Math.abs(this.signal.speed) / 40, 0, 1);
+			if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+		}
+		const lag = clamp(this.push * 0.014 * feel.camera * comfort.shake, -0.32, 0.32) * (mounted ? 0.12 : 1);
+		const jolt = this.shake * comfort.shake * Math.sin(this.shakeAge * 34) * (mounted ? 0.05 : 0.16);
+		if (lag) camera.position.add(this.tmp.set(0, 0, lag).applyQuaternion(vehicle.quaternion));
+		if (Math.abs(jolt) > 0.0005) camera.position.addScaledVector(vehicleUp(vehicle), jolt);
+		camera.updateMatrixWorld();
+	}
+	dispose() { this.dismount(); this.audio.dispose(); this.dust.dispose(); }
+}
+const Q = new THREE.Quaternion();
+/** A camera of the rig in the terms the game's camera already understands. */
+export function cameraProfile(camera: VehicleCamera, feel: VehicleFeel): CameraProfile | null {
+	const chase = camera.kind === "chase", [x, y, z] = camera.position, comfort = vehicleComfort();
+	return normalizeCameraProfiles([{
+		id: `vehicle-${camera.id}`, name: camera.name, style: "third-person", behavior: "modern", distance: chase ? Math.abs(z) : 5, height: chase ? Math.max(0.5, y) : 1.2, shoulder: chase ? x : 0, fov: camera.fov, smoothing: 0.12, speedFov: chase ? 16 * feel.camera * comfort.fov : 0,
+		transition: "smooth", transitionSeconds: 0.35, orientationMode: "auto", orientationReference: "target-heading", recenterDelaySeconds: 0.9, recenterSpeed: 4, recenterDeadZoneDeg: 1, maxAngularLagDeg: 20, anticipationSeconds: 0.12 * feel.camera, collisionResponse: "pull-in", collisionMinDistance: 1.5, collisionRecoverSpeed: 5,
+	}])[0] ?? null;
+	}

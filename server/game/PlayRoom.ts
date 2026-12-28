@@ -83,7 +83,7 @@ export class PlayRoom {
   // Positions come from the reserved seat. Clients cannot activate another
   // spawn by sending a movement packet. Cache only the last pose for late joins.
   vehiclePose(state:PlayerState["motorbike"]) {
-    if(!this.vehicles.size || !state || state.seat==="passenger")return
+    if(!this.vehicles.size || !state || (state.seat && state.seat!=="driver"))return
     const place=this.vehicles.get(state.uuid)
     if(!place)return
     const p=state.position,q=state.rotation

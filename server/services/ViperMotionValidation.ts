@@ -1,3 +1,4 @@
+import { vehicleErrors } from "../shared/vehicleContract.js"
 import { validateMapActors } from "../shared/actorContract.js"
 import { AuthError } from "./AuthService.js"
 import { validateCameraTimeSequence } from "../shared/cameraTimeSequence.js"
@@ -29,6 +30,8 @@ export function assertValidMotionComposition(motion: unknown, context?: MotionRu
 export function validateMapMotion(data: Record<string, unknown>): void {
   const actorErrors = validateMapActors(data.objects)
   if (actorErrors.length) reject(actorErrors)
+  const wrongVehicles = vehicleErrors(data.objects)
+  if (wrongVehicles.length) reject(wrongVehicles)
   const raceErrors = validateRaceNodes(data.objects)
   if (raceErrors.length) reject(raceErrors)
   const cameraZoneErrors = validateCameraZones(data.objects)

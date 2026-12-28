@@ -1,3 +1,5 @@
+import { createVehicleModel } from '../vehicles/VehicleModel';
+import { readDefinition, vehicleCollider } from '../vehicles/vehicleDefinition';
 import { portalGeometry } from "../editor/PortalSize"
 import { RANDOM_AREA, areaDefaults, radiusGuide } from "../placement/RandomArea";
 import { syncDoorBody } from "../utils/Doors";
@@ -7,14 +9,13 @@ import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 import { FuelZoneVisual } from '../fuel/FuelZoneVisual';
-import { motorbikeBodies, motorbikeCollider } from "../vehicles/MotorbikePhysics";
+import { motorbikeBodies } from "../vehicles/MotorbikePhysics";
 import { createCurvedGeometry, curvatureCollider, resolveCurvature, type CurvatureSettings } from "../utils/CurvatureUtils";
 import { orientationFromRotation } from '../vehicles/VehicleGravity';
 import { targetBodies } from "../weapons/ProjectileStep";
 import * as THREE from "three";
 import { createDefaultActor } from "../../../server/shared/actorContract";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import { normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
 import { Item } from "./Item";
 import { StairsUtils } from "../utils/StairsUtils";
@@ -727,8 +728,8 @@ export class MapObjectItem extends Item {
       object3D = new GrassPatch(this.scale, this.logicProperties, this.opacity, scene);
     } else if (this.type === "motorbike") {
       this.logicProperties = normalizeMotorbikeSettings(this.logicProperties);
-      object3D = createMotorbikeModel(this.scale, scene);
-      collidersDesc.push(motorbikeCollider(this.scale));
+      object3D = createVehicleModel(this.scale, readDefinition(this.logicProperties), scene);
+      collidersDesc.push(vehicleCollider(this.scale, this.logicProperties));
     } else if (this.type === "stairs") {
       const steps = StairsUtils.calculateSteps(this.scale);
 

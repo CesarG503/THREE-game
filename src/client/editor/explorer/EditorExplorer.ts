@@ -2337,6 +2337,9 @@ export class EditorExplorer {
 		return this.preparePrefab(prefab, true);
 	}
 
+	/** Starts the usual placement, with its ghost, for a prefab that may not be in the library. */
+	public placePrefab(prefab: PlatformPrefabDto) { return this.preparePrefab(prefab, true); }
+
 	public async insertPrefabAt(prefab: PlatformPrefabDto, position?: { x: number; y: number; z: number }) {
 		return this.preparePrefab(prefab, false, position);
 	}

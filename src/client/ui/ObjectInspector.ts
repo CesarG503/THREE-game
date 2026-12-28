@@ -1,3 +1,4 @@
+import { VEHICLE_SURFACES } from "../vehicles/vehicleSurface"
 import { portalGeometry } from "../editor/PortalSize"
 import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
 import { randomAreaPanel, membership } from "./RandomAreaPanel";
@@ -119,6 +120,8 @@ export class ObjectInspector {
     chkDynamicSwitch: HTMLInputElement;
     chkEditBends: HTMLInputElement;
     chkInvisible: HTMLInputElement;
+    vehicleSurfaceRow: any
+    vehicleSurfaceSelect: any
     curvatureToggle: HTMLInputElement;
     inputBendAngleX: HTMLInputElement;
     inputBendAngleY: HTMLInputElement;
@@ -1069,6 +1072,16 @@ export class ObjectInspector {
             row.appendChild(this.chkInvisible)
             row.appendChild(label)
             section.appendChild(row)
+            const ground = document.createElement('label');
+            ground.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; color:#ccc; font-size:12px;';
+            ground.append('Suelo para vehículos');
+            this.vehicleSurfaceRow = ground;
+            const surface = this.vehicleSurfaceSelect = document.createElement('select');
+            surface.style.cssText = 'background:#222; color:#fff; border:1px solid #444; border-radius:4px; padding:4px;';
+            for (const [id, { name }] of Object.entries(VEHICLE_SURFACES)) surface.add(new Option(name, id));
+            surface.onchange = () => this.updateVehicleSurface(surface.value);
+            ground.appendChild(surface);
+            section.appendChild(ground);
             this.refreshRim = rimInspector(this.game,section,()=>this.selectedObject);
         })
 
@@ -1551,6 +1564,8 @@ export class ObjectInspector {
         // Invisible
         this.refreshRim?.();
         this.chkInvisible.checked = targets.every(t => t.userData.invisible)
+        this.vehicleSurfaceRow.style.display = ['motorbike', 'viper_actor'].includes(object.userData.mapObjectType) ? 'none' : 'flex';
+        this.vehicleSurfaceSelect.value = object.userData.logicProperties?.vehicleSurface ?? 'road';
         this.chkInvisible.indeterminate = !this.chkInvisible.checked && targets.some(t => t.userData.invisible)
 
         if (object.userData.mapObjectType !== "tube") {
@@ -3161,6 +3176,16 @@ export class ObjectInspector {
         
         if (this.game && this.game.broadcastObjectUpdate) {
             this.game.broadcastObjectUpdate(this.selectedObject);
+        }
+    }
+
+    updateVehicleSurface(surface) {
+        for (const target of this.editTargets) {
+            const { vehicleSurface: _old, ...rest } = target.userData.logicProperties ?? {};
+            // Asphalt is what everything already is: nothing to store.
+            const next = surface === 'road' ? rest : { ...rest, vehicleSurface: surface };
+            target.userData.logicProperties = Object.keys(next).length ? next : undefined;
+            this.game.broadcastObjectUpdate?.(target);
         }
     }
 

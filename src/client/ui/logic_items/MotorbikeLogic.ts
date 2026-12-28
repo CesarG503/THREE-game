@@ -15,6 +15,8 @@ export interface MotorbikeBuiltSections {
 
 /** Used by both the library draft and the placed-object inspector. */
 export class MotorbikeLogic {
+  constructor(private game: any = null) {}
+
   /**
    * Builds the individual DOM containers and control bindings for vehicle sections 2 to 8.
    * Can be combined with Appearance and Dimension controls in ConstructionMenu.
@@ -667,6 +669,15 @@ export class MotorbikeLogic {
     if (props?.vehicleKind !== 'motorbike' && props?.mapObjectType !== 'motorbike') return;
 
     container.innerHTML = '';
+    const target = this.game?.objectInspector?.selectedObject;
+    if (this.game?.vehicleStudio && target?.userData.mapObjectType === 'motorbike') {
+      const open = document.createElement('button');
+      open.type = 'button'; open.dataset.vehicleStudio = '';
+      open.textContent = 'Abrir en Vehicles Studio';
+      open.style.cssText = 'width:100%;min-height:38px;border:0;border-radius:8px;background:#ff9f3f;color:#1b1206;font-weight:700;cursor:pointer;';
+      open.onclick = () => this.game.vehicleStudio.open(target);
+      container.appendChild(open);
+    }
     const sections = this.buildSections(props, update);
     const editor = new SectionedItemEditor();
 

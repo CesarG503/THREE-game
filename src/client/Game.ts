@@ -8,6 +8,7 @@ import { EditorView } from "./editor/scene/EditorView";
 import { SceneFocus } from "./editor/scene/SceneFocus";
 import { contextualPick } from "./editor/selection/contextualPick";
 import { ActorStudio } from "./ui/actors/studio/ActorStudio";
+import { VehicleStudio } from "./ui/vehicles/VehicleStudio";
 import { mapActorRoutes, normalizeActor } from "../../server/shared/actorContract";
 import { moveMovementRoutes } from "./utils/MovementRoutes";
 import { PaintSystem } from "./paint/PaintSystem";
@@ -121,6 +122,7 @@ export class Game {
 	actorShots: ActorShots | null = null;
 	actorDirector: ActorDirectorView | null = null;
 	actorStudio: ActorStudio | null = null;
+	vehicleStudio: VehicleStudio | null = null;
 	get actorView() { return this.actorStudio?.active ? this.actorStudio : this.observerCamera?.active ? this.observerCamera : this.editorView?.active ? this.editorView : this.actorDirector; }
 	floatingTextManager: any;
 	emoteWheel: EmoteWheel | null = null;
@@ -787,6 +789,7 @@ export class Game {
 			this.actorDirector = new ActorDirectorView(this);
 			this.actorPanel = new ActorPanel(this);
 			this.actorStudio = new ActorStudio(this);
+			this.vehicleStudio = new VehicleStudio(this);
 			this.editorExplorer = new EditorExplorer(
 				this,
 				this.editorHierarchy,
@@ -1264,6 +1267,7 @@ export class Game {
 	dispose() {
 		this.editorToolStrip?.dispose();
 		this.raceRuntime.reset();
+		this.vehicleStudio?.dispose();
 		this.actorStudio?.dispose();
 		this.actorPanel?.dispose();
 		this.actorDialogue?.dispose();

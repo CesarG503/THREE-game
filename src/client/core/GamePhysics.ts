@@ -1,6 +1,7 @@
+import { vehicleCollider } from '../vehicles/vehicleDefinition';
 import { isShaderProp } from "../fx/ShaderProps";
 import type { MotorbikeVisual } from "../vehicles/MotorbikeModel";
-import { motorbikeBodies, motorbikeCollider } from "../vehicles/MotorbikePhysics";
+import { motorbikeBodies } from "../vehicles/MotorbikePhysics";
 import { curvatureCollider, supportsCurvature } from "../utils/CurvatureUtils";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -63,7 +64,7 @@ function buildPhysics(this: Game, objectMesh: THREE.Object3D) {
 		colDesc = curvatureCollider((objectMesh as THREE.Mesh).geometry, RAPIER);
 		this.world.createCollider(colDesc, rigidBody);
 	} else if (objectMesh.userData.mapObjectType === "motorbike") {
-		this.world.createCollider(motorbikeCollider(dims), rigidBody);
+		this.world.createCollider(vehicleCollider(dims, objectMesh.userData.logicProperties), rigidBody);
 		motorbikeBodies.set(rigidBody, objectMesh as MotorbikeVisual);
 	} else if (objectMesh.userData.mapObjectType === "interaction_button") {
 		this.world.createCollider(RAPIER.ColliderDesc.cylinder(0.05, 0.3).setTranslation(0, 0.05, 0), rigidBody);

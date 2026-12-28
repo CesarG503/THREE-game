@@ -66,3 +66,6 @@ videos-viper-motion-finales/
 !/tests/actorEditing.test.mjs
 !/tests/actorDialogue.test.mjs
 !/tests/actorNet.test.mjs
+!/tests/wheeledPhysics.test.mjs
+!/tests/vehicleModel.test.mjs
+!/tests/vehicleStudio.test.mjs

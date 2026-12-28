@@ -46,13 +46,15 @@ const solid = new THREE.MeshLambertMaterial(), glassy = new THREE.MeshLambertMat
 function geometryOf(shape: string) { let found = geometries.get(shape); if (!found) geometries.set(shape, found = SHAPES[shape]()); return found; }
 
 /** Draws the pieces into `target` with the game's renderer, leaving it as it was. */
-export function drawThumbnail(renderer: THREE.WebGLRenderer, objects: SerializedMapObjectData[], target: THREE.WebGLRenderTarget, textures = new Map<string, Average | null>()): void {
+export function drawThumbnail(renderer: THREE.WebGLRenderer, objects: SerializedMapObjectData[], target: THREE.WebGLRenderTarget, textures = new Map<string, Average | null>(), vehicles = new Map<SerializedMapObjectData, THREE.Object3D>()): void {
 	const scene = new THREE.Scene(), disposables: { dispose(): void }[] = [];
 	const previous = { target: renderer.getRenderTarget(), viewport: renderer.getViewport(new THREE.Vector4()).clone(), scissor: renderer.getScissor(new THREE.Vector4()).clone(), scissorTest: renderer.getScissorTest(), color: renderer.getClearColor(new THREE.Color()).clone(), alpha: renderer.getClearAlpha(), autoClear: renderer.autoClear, xr: renderer.xr.enabled, shadow: renderer.shadowMap.autoUpdate };
 	try {
 		const shown = objects.filter((o) => !o.invisible), groups = new Map<string, { o: SerializedMapObjectData; matrix: THREE.Matrix4 }[]>();
 		const euler = new THREE.Euler(), quaternion = new THREE.Quaternion();
 		for (const o of shown) {
+			const vehicle = vehicles.get(o);
+			if (vehicle) { vehicle.position.set(o.pos.x, o.pos.y, o.pos.z); vehicle.rotation.set(o.rot.x, o.rot.y, o.rot.z); scene.add(vehicle); continue; }
 			const type = o.type.toLowerCase(), shape = ["cylinder", "cone", "sphere"].find((name) => type.includes(name)) ?? "box";
 			const alpha = (o.opacity ?? 1) * (textures.get(o.texturePath ?? "")?.alpha ?? 1);
 			const matrix = new THREE.Matrix4().compose(new THREE.Vector3(o.pos.x, o.pos.y, o.pos.z), quaternion.setFromEuler(euler.set(o.rot.x, o.rot.y, o.rot.z)), new THREE.Vector3(o.originalScale?.x ?? 1, o.originalScale?.y ?? 1, o.originalScale?.z ?? 1));
@@ -133,9 +135,12 @@ export class PrefabThumbnails {
 		this.entries.delete(entry.element); this.observer?.unobserve(entry.element);
 		const ready = this.cache.get(entry.key); if (ready) { this.show(entry.element, ready); return; }
 		const paths = texturesOf(entry.objects!), textures = new Map(await Promise.all(paths.map(async (path) => [path, await averageOf(path)] as const)));
+		const vehicles = new Map<SerializedMapObjectData, THREE.Object3D>();
+		const shown = entry.objects!.filter((o) => o.type === "motorbike" && !o.invisible).slice(0, 8);
+		if (shown.length) { const { vehicleForPicture } = await import("../../vehicles/vehiclePreview"); for (const o of shown) { const visual = await vehicleForPicture(o); if (visual) vehicles.set(o, visual); } }
 		const target = new THREE.WebGLRenderTarget(WIDTH, HEIGHT, { samples: 4 }), pixels = new Uint8Array(WIDTH * HEIGHT * 4);
 		try {
-			performance.mark("viper-thumb"); drawThumbnail(renderer, entry.objects!, target, textures); performance.measure("viper-thumb", "viper-thumb");
+			performance.mark("viper-thumb"); drawThumbnail(renderer, entry.objects!, target, textures, vehicles); performance.measure("viper-thumb", "viper-thumb");
 			// Reading at once would stop the game until the graphics card catches up.
 			await renderer.readRenderTargetPixelsAsync(target, 0, 0, WIDTH, HEIGHT, pixels);
 		} finally { target.dispose(); }

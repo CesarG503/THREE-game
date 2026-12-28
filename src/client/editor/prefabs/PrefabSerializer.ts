@@ -117,6 +117,8 @@ export class PrefabSerializer {
 			}
 			const look = obj.logicProperties?.actor?.appearance?.assetId;
 			if (look && typeof look === "string") assets.add(look);
+			const model = obj.logicProperties?.vehicle?.look?.assetId;
+			if (model && typeof model === "string") assets.add(model);
 		});
 
 		return {

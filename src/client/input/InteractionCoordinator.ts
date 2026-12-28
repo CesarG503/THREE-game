@@ -50,11 +50,11 @@ export class InteractionCoordinator {
   }
 
   get weaponEquipped(): boolean {
-    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.()?.type === 'weapon';
+    return !this.game.actorStudio?.active && !this.game.vehicleStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.()?.type === 'weapon';
   }
 
   get activeTool(): EditorTool {
-    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.() ? 'build' : 'edit';
+    return !this.game.actorStudio?.active && !this.game.vehicleStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.() ? 'build' : 'edit';
   }
 
   isGizmoInteracting(event?: MouseEvent | PointerEvent): boolean {
@@ -112,7 +112,7 @@ export class InteractionCoordinator {
     if (this.overlay) return 'overlay';
     if (this.game.cameraController?.isPaused) return 'paused';
     if (this.menuOpen) return 'menu';
-    if (this.game.actorStudio?.active) return 'studio';
+    if (this.game.actorStudio?.active || this.game.vehicleStudio?.active) return 'studio';
     if (this.game.observerCamera?.active) return 'observer';
     if (this.game.editorView?.active) return 'view';
     if (this.game.isAnyEditorUIOpen()) return 'editor';
@@ -123,7 +123,7 @@ export class InteractionCoordinator {
   isHandled(event: Event) { return this.handledEvents.has(event); }
 
   get blocksMovement(): boolean {
-    return !!this.game.actorStudio?.active || !!this.game.observerCamera?.active || !!this.game.editorView?.active || ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state);
+    return !!this.game.actorStudio?.active || !!this.game.vehicleStudio?.active || !!this.game.observerCamera?.active || !!this.game.editorView?.active || ['text', 'menu', 'overlay', 'paused', 'suspended'].includes(this.state);
   }
 
   get blocksGameplayActions(): boolean {
@@ -145,7 +145,7 @@ export class InteractionCoordinator {
    * El Inspector y el Explorer pueden permanecer abiertos sin impedir la construcción.
    */
   get canBuild(): boolean {
-    if (this.screenBlocking || this.game.actorStudio?.active || this.game.observerCamera?.active) return false;
+    if (this.screenBlocking || this.game.actorStudio?.active || this.game.vehicleStudio?.active || this.game.observerCamera?.active) return false;
     if (this.game.gameMode !== 'editor') return false;
     if (this.gesture) return false;
     if (isTextInput(document.activeElement)) return false;
@@ -244,7 +244,7 @@ export class InteractionCoordinator {
     this.game.cameraController?.setUIOpen(this.state !== 'gameplay');
     // Menus suppress tools without detaching the selected object.
     const isEditingMap = !!this.game.constructionMenu?.logicSystem?.isEditingMap;
-    const canUseGizmo = !this.game.observerCamera?.active && !this.blocksScene && !this.game.actorDirector?.active && (!this.game.actorStudio?.active || (this.game.actorStudio.gizmoEnabled && this.game.actorSystem?.previewState?.status === 'stopped')) && !isEditingMap && !this.weaponEquipped;
+    const canUseGizmo = !this.game.vehicleStudio?.active && !this.game.observerCamera?.active && !this.blocksScene && !this.game.actorDirector?.active && (!this.game.actorStudio?.active || (this.game.actorStudio.gizmoEnabled && this.game.actorSystem?.previewState?.status === 'stopped')) && !isEditingMap && !this.weaponEquipped;
     const controls = this.game.objectInspector?.transformGizmo?.controls;
     if (controls && !this.gesture) controls.enabled = canUseGizmo;
     const helper = this.game.objectInspector?.transformGizmo?.helper;
@@ -308,6 +308,7 @@ export class InteractionCoordinator {
     }
     // An open menu owns its keys: Escape closes it, not the selection behind.
     if ((document.activeElement as HTMLElement | null)?.closest?.('[role="menu"]')) return;
+    if (this.game.vehicleStudio?.handleKey(event)) { consume(); return; }
     if (this.game.editorExplorer?.prefabPlacement?.handleKey(event)) { consume(); return; }
     if (this.game.observerCamera?.handleKey(event)) { consume(); return; }
     if (this.game.editorView?.handleKey(event)) { consume(); return; }

@@ -7,6 +7,7 @@ let template: Promise<THREE.Group> | null = null;
 export interface MotorbikeVisual extends THREE.Group {
   resizeMotorbike: (size: { x: number; y: number; z: number }) => void;
   animateMotorbike: (distance: number, steering: number, lean: number) => void;
+  poseWheels?: (wheels: readonly { length: number; spin: number; steer: number }[] | null, turn: number) => void;
 }
 
 export function createMotorbikeModel(size: { x: number; y: number; z: number }, scene?: THREE.Scene): MotorbikeVisual {

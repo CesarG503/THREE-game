@@ -663,7 +663,7 @@ export class PlayerConfigManager {
         const profiles = normalizeCameraProfiles(gameConfig.cameraProfiles);
         const timedCamera = profiles.find((candidate) => candidate.id === this.timedCameraProfileId);
         const sequenceCamera = profiles.find((candidate) => candidate.id === this.sequenceCameraProfileId);
-        const vehicleCamera = this.game.vehicleSystem?.mounted ? resolveVehicleCamera(profiles, profile) : null;
+        const vehicleCamera = this.game.vehicleSystem?.mounted ? resolveVehicleCamera(profiles, profile) ?? this.game.vehicleSystem.feedback?.profile ?? null : null;
         if (timedCamera) {
             if (timedCamera.style === "fixed") {
                 const anchor = findAnchorCamera(this.game.logicCameraSystem?.getLogicCameras?.() ?? [], timedCamera.anchorCameraId);
@@ -743,6 +743,7 @@ export class PlayerConfigManager {
     }
 
     cycleCamera() {
+        if (this.game.vehicleSystem?.feedback?.cycleCamera()) return true;
         const gameConfig = this.game.constructionMenu?.logicSystem?.gameConfig ?? this.game.logicSystem?.gameConfig ?? this.game.gameConfig ?? {};
         const profile = this.getCurrentProfile();
         const next = cycleAllowedCamera(gameConfig.cameraProfiles, profile, this.selectedCameraProfileId ?? profile?.cameraProfileId);

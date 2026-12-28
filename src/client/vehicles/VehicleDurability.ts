@@ -1,3 +1,5 @@
+import { seatField } from './vehicleDefinition';
+import { VEHICLE_SEATS } from '../../../server/shared/vehicleContract';
 import * as THREE from 'three';
 import { getControllerDamage } from '../utils/DamageController';
 import { normalizeMotorbikeSettings } from './MotorbikeSettings';
@@ -25,10 +27,10 @@ export class VehicleDurability {
       .filter(([, player]: any) => player.state?.motorbike?.uuid === bike.userData.uuid)
       .map(([id, player]: any) => ({ id, seat: player.state.motorbike.seat ?? 'driver' }));
     if (this.game.vehicleSystem?.mounted === bike) riders.push({ id: local, seat: this.game.vehicleSystem.seat });
-    for (const seat of ['driver', 'passenger']) {
+    for (const seat of VEHICLE_SEATS) {
       const rider = riders.filter((r: any) => r.seat === seat).map((r: any) => r.id).sort()[0];
       if (rider) return rider;
-      const id = bike.userData[seat === 'driver' ? 'vehicleDriver' : 'vehiclePassenger'];
+      const id = bike.userData[seatField(seat)];
       if (peers.includes(id)) return id;
     }
     // A parked bike also takes damage, with one client responsible for it.

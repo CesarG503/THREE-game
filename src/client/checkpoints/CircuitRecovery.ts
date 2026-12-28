@@ -1,3 +1,4 @@
+import { isOccupied } from '../vehicles/vehicleDefinition';
 import { byKind } from "../map/byKind";
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
@@ -163,7 +164,7 @@ export class CircuitRecovery {
             this.handledBreak = candidate;
             const race = game.checkpointSystem?.raceReturn?.();
             if (race && recoverySettings(race.point.userData.logicProperties.recovery).onBreak &&
-                (vehicles.isDriver || (!candidate.userData.vehicleDriver && !candidate.userData.vehiclePassenger))) {
+                (vehicles.isDriver || !isOccupied(candidate))) {
                 this.returnToRace(race.point, race.atStart, candidate);
                 return true;
             }
@@ -314,7 +315,7 @@ export class CircuitRecovery {
         ch.rigidBody.setTranslation(feet, true);
         ch.rigidBody.setNextKinematicTranslation(feet);
         if (bike && bike.parent === game.sceneManager.scene && cfg.raceVehicle !== "player" &&
-            (carry || (!bike.userData.vehicleDriver && !bike.userData.vehiclePassenger))) {
+            (carry || !isOccupied(bike))) {
             const pos = to.clone().addScaledVector(normal, bike.userData.originalScale.y / 2 + 0.18);
             if (cfg.raceVehicle === "beside") {
                 const offset = Math.min(Math.max(1.1, point.userData.originalScale.x / 2 - 0.9), cfg.offset);
@@ -433,7 +434,7 @@ export class CircuitRecovery {
         game.world?.propagateModifiedBodyPositionsToColliders?.();
         if (t >= 0.76 && f.beside) {
             const bike = f.beside;
-            if (bike.parent && !bike.userData.vehicleDriver && !bike.userData.vehiclePassenger) {
+            if (bike.parent && !isOccupied(bike)) {
                 const width = f.point.userData.originalScale.x;
                 const offset = Math.min(Math.max(1.1, width / 2 - 0.9), f.cfg.offset);
                 const side = new THREE.Vector3(offset, bike.userData.originalScale.y / 2 - 0.05, 0).applyQuaternion(f.rotation);

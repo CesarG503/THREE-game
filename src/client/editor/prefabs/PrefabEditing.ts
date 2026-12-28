@@ -55,7 +55,7 @@ export class PrefabEditing {
 			// Between the tool strip and the orientation box.
 			const left = (document.getElementById("viper-editor-tool-strip")?.getBoundingClientRect().right ?? 0) + 8, right = window.innerWidth - 140;
 			bar.style.left = `${(left + right) / 2}px`; bar.style.maxWidth = `${Math.max(260, right - left)}px`; bar.style.width = "max-content";
-			bar.style.display = game.actorStudio?.active || game.observerCamera?.active || game.editorExplorer?.prefabPlacement?.active ? "none" : "flex";
+			bar.style.display = game.actorStudio?.active || game.vehicleStudio?.active || game.observerCamera?.active || game.editorExplorer?.prefabPlacement?.active ? "none" : "flex";
 		}, 200);
 		return true;
 	}

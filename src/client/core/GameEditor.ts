@@ -1,3 +1,4 @@
+import { freeSeat } from '../vehicles/vehicleDefinition';
 import { tintSpawn } from "../platform/spawnAppearance";
 import { mapTransform, placedByArea, placeInEditor, RANDOM_AREA } from "../placement/RandomArea";
 import { releaseGeometry } from "../map/releaseGeometry";
@@ -48,6 +49,7 @@ export function setupEditorUI(this: any) {
 		return node;
 	};
 	action("Actors Studio", "", "Abrir Actors Studio", () => this.actorStudio?.toggle());
+	action("Vehicles Studio", "", "Crear, ajustar y probar vehículos", () => this.vehicleStudio?.toggle());
 	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
 	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
 	action("Prefabs", "", "Abrir biblioteca de prefabs", () => this.editorExplorer?.togglePrefabLibrary());
@@ -887,7 +889,7 @@ export function updateButtonInteraction(this: any, dt: number) {
 		if (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere" || obj.userData.mapObjectType === "camera_panel" || obj.userData.mapObjectType === "motorbike" || doorOf(obj)) {
 			const props = obj.userData.logicProperties;
 			if (!props) return;
-			if (obj.userData.mapObjectType === "motorbike" && (this.vehicleSystem?.mounted || (obj.userData.vehicleDriver && obj.userData.vehiclePassenger))) return;
+			if (obj.userData.mapObjectType === "motorbike" && (this.vehicleSystem?.mounted || !freeSeat(obj))) return;
 			if (props && props.oneShot && props.triggered) return;
 
 			const dSq = obj.position.distanceToSquared(charPos);

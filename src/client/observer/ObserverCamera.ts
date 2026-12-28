@@ -95,7 +95,7 @@ export class ObserverCamera {
 	private isAllowedToOpen() { return canOpenObserver({ gameMode: this.game?.gameMode, canEdit: !!this.game?.interaction?.canEdit, spectatorAllowed: this.spectatorAllowed() }); }
 	private allowedWhileOpen() { return this.game?.gameMode === "editor" && (!this.grantSpectator || this.spectatorAllowed()); }
 	openView(): boolean {
-		if (this.game.actorStudio?.active || this.game.constructionMenu?.logicSystem?.isEditingMap || this.game.constructionMenu?.terrainPanel?.worldEditor?.active) return false;
+		if (this.game.actorStudio?.active || this.game.vehicleStudio?.active || this.game.constructionMenu?.logicSystem?.isEditingMap || this.game.constructionMenu?.terrainPanel?.worldEditor?.active) return false;
 		if (this.game.constructionMenu?.isVisible) this.game.constructionMenu.toggle();
 		if (!this.isAllowedToOpen()) return false;
 		this.game.editorView?.close();

@@ -1,0 +1,281 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { nodeRef, type VehicleDefinition, type VehicleLook, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
+import { zoneResource } from "../map/MapVisualZones";
+import { getAssetFileBlob } from "../platform/api";
+import { createMotorbikeModel, type MotorbikeVisual } from "./MotorbikeModel";
+import { buildParts, shareVehicleGeometry, wheelGeometry, type PartsMesh } from "./vehicleParts";
+
+export interface WheelPose { length: number; spin: number; steer: number }
+export interface VehicleVisual extends MotorbikeVisual {
+	setDefinition: (definition: VehicleDefinition | null) => void;
+	/** Real state of the wheels. `turn` is the steering of the driver, -1 to 1. */
+	poseWheels: (wheels: readonly WheelPose[] | null, turn: number) => void;
+	wheelObjects: THREE.Object3D[];
+	/** What the look is made of, without wheels: what picking and exporting read. */
+	bodyGroup: THREE.Group;
+	/** The model of the file, once loaded, in the vehicle's space. */
+	model: THREE.Object3D | null;
+	/** Called every time a file finishes loading, or fails. */
+	onLoad?: (error?: string) => void;
+}
+
+type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
+const sources = new Map<string, Promise<THREE.Group>>(), dead = new Set<string>();
+/** One read of each file. The copies share its geometry and textures. */
+export function loadVehicleFile(look: Pick<GlbLook, "assetId" | "path">): Promise<THREE.Group> {
+	const key = look.assetId ? `asset:${look.assetId}` : look.path!;
+	let source = sources.get(key);
+	if (!source) {
+		source = (async () => {
+			const data = look.assetId ? await (await getAssetFileBlob(look.assetId)).arrayBuffer() : await fetch(look.path!).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); });
+			return readVehicleFile(data);
+		})();
+		source.catch(() => sources.delete(key));
+		sources.set(key, source);
+		if (sources.size > 12) sources.delete(sources.keys().next().value!);
+	}
+	return source;
+}
+/** The file must carry everything inside: an address to somewhere else is never followed. */
+export async function readVehicleFile(data: ArrayBuffer): Promise<THREE.Group> {
+	const manager = new THREE.LoadingManager();
+	manager.setURLModifier((url) => { if (/^(blob:|data:)/.test(url)) return url; throw new Error("El modelo pide un archivo de fuera."); });
+	const gltf = await new GLTFLoader(manager).parseAsync(data, "");
+	return gltf.scene;
+}
+
+/** Places a copy of the file as the look says: front to -Z, metres, moved to its place. */
+export function placeModel(source: THREE.Object3D, look: GlbLook): THREE.Object3D {
+	const model = clone(source);
+	model.position.set(...look.offset);
+	model.rotation.set(...(look.rotation.map(THREE.MathUtils.degToRad) as Vec3));
+	model.scale.setScalar(look.scale);
+	model.updateMatrixWorld(true);
+	return model;
+}
+export function findNode(model: THREE.Object3D, ref: string): THREE.Object3D | null {
+	const at = ref.indexOf(":"), path = ref.slice(0, at);
+	let node: THREE.Object3D | undefined = model;
+	if (path) for (const i of path.split("/")) node = node?.children[Number(i)];
+	return node && node.name.slice(0, 60) === ref.slice(at + 1) ? node : null;
+}
+/** Materials in the order the file uses them: the index is what `tints` names. */
+export function modelMaterials(model: THREE.Object3D): THREE.Material[] {
+	const found = new Set<THREE.Material>();
+	model.traverse((node: any) => { if (node.isMesh) for (const m of Array.isArray(node.material) ? node.material : [node.material]) found.add(m); });
+	return [...found];
+}
+
+const wheelMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true });
+const shadows = (object: THREE.Object3D) => object.traverse((node: any) => { if (node.isMesh) node.castShadow = node.receiveShadow = true; });
+const armMaterial = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.4, flatShading: true }), ARM = new THREE.Color("#2b3138"), SPRING = new THREE.Color("#e6552f");
+const from = new THREE.Vector3(), to = new THREE.Vector3(), way = new THREE.Vector3(), turnTo = new THREE.Quaternion(), linkMatrix = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
+function link(mesh: THREE.InstancedMesh, index: number, a: THREE.Vector3, b: THREE.Vector3, thick: number) {
+	const length = way.copy(b).sub(a).length();
+	turnTo.setFromUnitVectors(UP, way.divideScalar(length || 1));
+	mesh.setMatrixAt(index, linkMatrix.compose(a.add(b).multiplyScalar(0.5), turnTo, way.set(thick, length, thick)));
+}
+const MOTO_STEER = 0.35, WHEEL_TURNS = 2.6;
+
+/** The map object of a vehicle. Without a definition it is exactly the motorcycle that always was. */
+export function createVehicleModel(size: { x: number; y: number; z: number }, initial: VehicleDefinition | null, scene?: THREE.Scene): VehicleVisual {
+	if (!initial) return createMotorbikeModel(size, scene) as VehicleVisual;
+	const root = new THREE.Group() as VehicleVisual, fitted = new THREE.Group(), body = new THREE.Group(), wheels = new THREE.Group();
+	root.add(fitted); fitted.add(body, wheels);
+	root.bodyGroup = body; root.wheelObjects = []; root.model = null;
+	let definition = initial, dimensions = { ...size }, angle = 0, bike: MotorbikeVisual | null = null, steering: { pivot: THREE.Group; column: boolean } | null = null, generation = 0;
+	let spins: THREE.Group[] = [], arms: THREE.InstancedMesh | null = null, armOf: number[] = [];
+	const marker = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x4d91aa, wireframe: true }));
+	const bikeSize = () => ({ x: definition.size[0], y: definition.size[1], z: definition.size[2] });
+
+	const buildWheels = () => {
+		wheels.clear(); spins = []; root.wheelObjects = []; arms = null;
+		if (definition.look.kind === "motorbike") return;
+		for (const wheel of definition.wheels) {
+			const pivot = new THREE.Group(), spin = new THREE.Group();
+			pivot.position.set(...wheel.position); pivot.add(spin); wheels.add(pivot);
+			root.wheelObjects.push(pivot); spins.push(spin);
+			const node = wheel.node && root.model ? findNode(root.model, wheel.node) : null;
+			if (node) { pivot.updateWorldMatrix(true, true); borrow(node, spin); continue; }
+			if (wheel.style === "none" || wheel.node) continue;
+			const { style, radius, width, color } = wheel;
+			const mesh = new THREE.Mesh(shareVehicleGeometry(`wheel ${style} ${radius} ${width} ${color}`, () => wheelGeometry(style, radius, width, color)), wheelMaterial);
+			mesh.castShadow = mesh.receiveShadow = true; mesh.userData.sharedMaterial = true; spin.add(mesh);
+		}
+		armOf = definition.wheels.flatMap((w, i) => (w.arm ? [i] : []));
+		if (!armOf.length) return;
+		// Two bars per wheel, all in one draw: the arm that swings and the spring that closes.
+		arms = new THREE.InstancedMesh(shareVehicleGeometry("arm", () => new THREE.CylinderGeometry(0.5, 0.5, 1, 8)), armMaterial, armOf.length * 2);
+		arms.castShadow = true; arms.frustumCulled = false; arms.userData.sharedMaterial = true;
+		armOf.forEach((_, i) => { arms!.setColorAt(i * 2, ARM); arms!.setColorAt(i * 2 + 1, SPRING); });
+		wheels.add(arms);
+		poseArms();
+	};
+	const poseArms = () => {
+		if (!arms) return;
+		armOf.forEach((index, i) => {
+			const wheel = definition.wheels[index], hub = root.wheelObjects[index].position, side = Math.sign(wheel.position[0]) || 1;
+			const inner = side * Math.max(0.05, Math.abs(wheel.position[0]) - wheel.width / 2 - 0.42), outer = hub.x - side * wheel.width * 0.4;
+			link(arms!, i * 2, from.set(inner, wheel.position[1] + wheel.radius * 0.1, hub.z), to.set(outer, hub.y, hub.z), 0.07);
+			link(arms!, i * 2 + 1, from.set(inner + side * 0.04, wheel.position[1] + wheel.radius * 0.85, hub.z), to.set(hub.x - side * (wheel.width * 0.5 + 0.08), hub.y + 0.03, hub.z), 0.1);
+		});
+		arms.instanceMatrix.needsUpdate = true;
+	};
+	/** Moves a part of the file under the wheel without moving it on screen. Both live in the vehicle's space. */
+	const borrow = (node: THREE.Object3D, spin: THREE.Group) => {
+		const pivot = spin.parent!.position, matrix = new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z).multiply(matrixIn(node, body));
+		const copy = clone(node);
+		copy.matrixAutoUpdate = false; copy.matrix.copy(matrix); copy.visible = true;
+		node.visible = false;
+		spin.add(copy);
+	};
+	const buildBody = () => {
+		const current = ++generation, look = definition.look;
+		body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null;
+		delete root.userData.vehicleError;
+		if (look.kind === "motorbike") { bike = createMotorbikeModel(bikeSize(), scene); body.add(bike); return; }
+		if (look.kind === "parts") {
+			let meshes: PartsMesh[] | null = null;
+			const key = JSON.stringify(look.parts), groups = [...new Set(look.parts.map((p) => `${p.follows === "steering" ? "steering" : "body"}:${p.finish}`))];
+			const moving: PartsMesh[] = [];
+			groups.forEach((group, i) => {
+				const geometry = shareVehicleGeometry(`${group} ${key}`, () => { meshes ??= buildParts(look.parts); const g = meshes[i].geometry; g.userData = { ...meshes[i].userData, material: meshes[i].material }; return g; });
+				const mesh = new THREE.Mesh(geometry, geometry.userData.material) as unknown as PartsMesh;
+				mesh.userData = { ranges: geometry.userData.ranges, follows: geometry.userData.follows, sharedMaterial: true } as PartsMesh["userData"];
+				mesh.castShadow = group.endsWith(":glass") ? false : true; mesh.receiveShadow = true;
+				if (mesh.userData.follows === "steering") moving.push(mesh); else body.add(mesh);
+			});
+			if (!moving.length) return;
+			// A motorcycle turns its whole front around the front wheel; anything else turns a steering wheel on its own axis.
+			const column = definition.controller === "wheeled", pivot = new THREE.Group(), front = definition.wheels.find((w) => w.steer);
+			if (column) { const box = new THREE.Box3(); for (const m of moving) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox!); } box.getCenter(pivot.position); }
+			else pivot.position.set(0, 0, front?.position[2] ?? -definition.size[2] * 0.35);
+			for (const mesh of moving) { mesh.position.copy(pivot.position).negate(); pivot.add(mesh); }
+			body.add(pivot); steering = { pivot, column };
+			return;
+		}
+		root.add(marker); marker.material.color.setHex(0x4d91aa);
+		zoneResource(scene, root, "model", (signal) => {
+			void loadVehicleFile(look).then((source) => {
+				if (signal.aborted || generation !== current) return;
+				const now = definition.look as GlbLook, model = placeModel(source, now);
+				dress(model, now); shadows(model); model.traverse((node: any) => { if (node.isMesh && !Array.isArray(node.material)) node.userData.sharedMaterial = true; });
+				body.add(model); root.model = model; marker.removeFromParent();
+				buildWheels();
+				root.onLoad?.();
+				signal.addEventListener("abort", () => { if (generation !== current) return; model.removeFromParent(); root.model = null; wheels.clear(); root.add(marker); }, { once: true });
+			}).catch(() => {
+				if (signal.aborted || generation !== current) return;
+				marker.material.color.setHex(0xef4444);
+				root.userData.vehicleError = "No se pudo cargar el modelo del vehículo.";
+				root.onLoad?.(root.userData.vehicleError);
+			});
+		});
+	};
+	const dress = (model: THREE.Object3D, look: GlbLook) => {
+		for (const ref of look.hidden) { const node = findNode(model, ref); if (node) node.visible = false; }
+		if (!Object.keys(look.tints).length) return;
+		const own = new Map<THREE.Material, THREE.Material>();
+		modelMaterials(model).forEach((material: any, i) => { if (look.tints[i] && material.color) { const copy = material.clone(); copy.color.set(look.tints[i]); own.set(material, copy); } });
+		model.traverse((node: any) => { if (node.isMesh) node.material = Array.isArray(node.material) ? node.material.map((m: THREE.Material) => own.get(m) ?? m) : own.get(node.material) ?? node.material; });
+	};
+
+	root.resizeMotorbike = (next) => {
+		dimensions = { ...next };
+		fitted.scale.set(next.x / definition.size[0], next.y / definition.size[1], next.z / definition.size[2]);
+		marker.scale.set(next.x, next.y, next.z);
+	};
+	root.setDefinition = (next) => {
+		if (!next) return;
+		const before = definition;
+		definition = next;
+		const body = before.controller !== next.controller || JSON.stringify(before.look) !== JSON.stringify(next.look);
+		if (body) buildBody();
+		if (body || before.wheels !== next.wheels) {
+			// Parts borrowed by the wheels go back to the body first.
+			if (!body && root.model) { root.model.traverse((node) => { node.visible = true; }); dress(root.model, next.look as GlbLook); }
+			buildWheels();
+		}
+		bike?.resizeMotorbike(bikeSize());
+		root.resizeMotorbike(dimensions);
+	};
+	root.poseWheels = (states, turn) => {
+		if (steering) {
+			if (steering.column) steering.pivot.quaternion.setFromAxisAngle(COLUMN, turn * WHEEL_TURNS);
+			else steering.pivot.rotation.y = turn * MOTO_STEER;
+		}
+		for (let i = 0; i < spins.length; i++) {
+			const wheel = definition.wheels[i], state = states?.[i], pivot = root.wheelObjects[i];
+			pivot.position.y = wheel.position[1] + (state ? state.length * definition.size[1] / dimensions.y : 0);
+			pivot.rotation.y = state ? state.steer : wheel.steer ? turn * MOTO_STEER : 0;
+			spins[i].rotation.x = state ? -state.spin : angle;
+		}
+		if (states) poseArms();
+	};
+	root.animateMotorbike = (distance, turn, lean) => {
+		if (bike) return bike.animateMotorbike(distance, turn, lean);
+		fitted.rotation.z = lean;
+		angle = (angle - distance / Math.max(0.1, definition.wheels[0]?.radius ?? 0.3)) % (Math.PI * 2);
+		root.poseWheels(null, turn);
+	};
+	buildBody(); buildWheels(); root.resizeMotorbike(size);
+	return root;
+}
+const COLUMN = new THREE.Vector3(0, 0.45, 1).normalize();
+function matrixIn(node: THREE.Object3D, ancestor: THREE.Object3D): THREE.Matrix4 {
+	const matrix = new THREE.Matrix4();
+	for (let n: THREE.Object3D | null = node; n && n !== ancestor; n = n.parent) { n.updateMatrix(); matrix.premultiply(n.matrix); }
+	return matrix;
+}
+
+export interface ModelTreeNode { ref: string; name: string; depth: number; triangles: number; box: { min: Vec3; max: Vec3 }; isMesh: boolean; scale: Vec3; parent?: string }
+/** The pieces of a placed model, measured in the vehicle's space. */
+export function readModelTree(root: THREE.Object3D): ModelTreeNode[] {
+	root.updateWorldMatrix(true, true);
+	const toLocal = root.parent ? root.parent.matrixWorld.clone().invert() : new THREE.Matrix4(), result: ModelTreeNode[] = [];
+	const visit = (node: THREE.Object3D, path: number[], parent?: string): THREE.Box3 => {
+		const ref = nodeRef(path, node.name), mesh = node as THREE.Mesh, box = new THREE.Box3(), at = result.length;
+		const entry = { ref, name: node.name, depth: path.length, triangles: 0, isMesh: !!mesh.isMesh, scale: node.scale.toArray() as Vec3, ...(parent ? { parent } : {}) } as ModelTreeNode;
+		result.push(entry);
+		if (mesh.isMesh) {
+			if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+			box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).applyMatrix4(toLocal);
+			entry.triangles = (mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position")?.count ?? 0) / 3;
+		}
+		node.children.forEach((child, i) => box.union(visit(child, [...path, i], ref)));
+		result[at].box = box.isEmpty() ? { min: [0, 0, 0], max: [0, 0, 0] } : { min: box.min.toArray() as Vec3, max: box.max.toArray() as Vec3 };
+		return box;
+	};
+	visit(root, []);
+	return result;
+}
+
+const WHEEL_NAME = /wheel|rueda|tire|tyre|llanta|neum[aá]tico/i;
+/** First guess for a model from names, shape and place. Always to be checked by the person. */
+export function suggestRig(tree: ModelTreeNode[], size: Vec3): { wheels: VehicleWheel[]; warnings: string[] } {
+	const warnings: string[] = [], names = tree.map((n) => n.name).filter(Boolean), triangles = tree.reduce((sum, n) => sum + n.triangles, 0);
+	if (!triangles) warnings.push("El modelo no tiene nada que dibujar.");
+	if (tree.some((n) => n.scale.some((v) => v < 0))) warnings.push("Alguna pieza está en espejo (escala negativa): si se ve del revés, aplica las transformaciones en tu programa 3D.");
+	if (tree.some((n) => { const s = n.scale.map(Math.abs); return Math.max(...s) > Math.min(...s) * 1.01; })) warnings.push("Alguna pieza está estirada (escala distinta por eje): si es una rueda, girará deformada.");
+	if (new Set(names).size < names.length) warnings.push("Hay piezas con el mismo nombre. No pasa nada: aquí cada una se reconoce por su sitio.");
+	if (triangles > 150000) warnings.push(`El modelo tiene ${Math.round(triangles / 1000)} mil triángulos: pesa mucho para un vehículo. Lo ideal son menos de 20 mil.`);
+	const measured = tree.map((n) => ({ n, d: n.box.max.map((v, i) => v - n.box.min[i]) as Vec3, c: n.box.max.map((v, i) => (v + n.box.min[i]) / 2) as Vec3 }));
+	const round = measured.filter(({ n, d, c }) => {
+		const tall = Math.max(d[1], d[2]), circular = Math.min(d[1], d[2]) > tall * 0.8 && d[0] < tall * 0.85, low = c[1] < 0, small = tall < size[2] * 0.45 && tall > size[2] * 0.06;
+		return circular && small && (WHEEL_NAME.test(n.name) || (low && n.isMesh));
+	}).sort((a, b) => a.n.depth - b.n.depth);
+	// Names win when there are enough: discs, headlights and mudguards are round too.
+	const named = round.filter(({ n }) => WHEEL_NAME.test(n.name)), candidates = named.length > 1 ? named : round;
+	// A tyre, its rim and its bolts share a centre: the outermost piece is the wheel.
+	const kept: typeof candidates = [];
+	for (const one of candidates) {
+		const same = kept.findIndex((k) => Math.hypot(k.c[0] - one.c[0], k.c[1] - one.c[1], k.c[2] - one.c[2]) < Math.max(k.d[1], one.d[1]) * 0.35);
+		if (same < 0) kept.push(one);
+	}
+	const middle = kept.reduce((sum, k) => sum + k.c[2], 0) / (kept.length || 1);
+	const wheels = kept.slice(0, 8).map(({ n, d, c }, i): VehicleWheel => ({ id: `rueda-${i + 1}`, position: c, radius: Math.max(d[1], d[2]) / 2, width: Math.max(0.03, d[0]), steer: c[2] < middle, drive: c[2] >= middle, handbrake: c[2] >= middle, style: "none", color: "#c9d1d9", node: n.ref }));
+	if (triangles && wheels.length < 2) warnings.push("No encontré ruedas separadas. Si van pegadas a la carrocería no se pueden girar solas: elige tú la pieza, tapa las originales con ruedas de VIPER o déjalas quietas.");
+	return { wheels, warnings };
+}

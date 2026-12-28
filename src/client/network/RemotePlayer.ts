@@ -469,7 +469,7 @@ export class RemotePlayer {
     }
 
     /** Anchor both avatars to the same rendered bike after network interpolation. */
-    syncVehicleSeat(position: THREE.Vector3, yaw: number, seat: VehicleSeat, lean: number, dt = 0.016, vehicleRotation?: THREE.Quaternion) {
+    syncVehicleSeat(position: THREE.Vector3, yaw: number, seat: VehicleSeat, lean: number, dt = 0.016, vehicleRotation?: THREE.Quaternion, pose: 'ride' | 'sit' = 'ride') {
         const ride = this.state.motorbike;
         if (!ride) return;
         if (this.ridingSeat !== seat) {
@@ -489,13 +489,13 @@ export class RemotePlayer {
             const tilt = vehicleRotation.clone().multiply(upright.invert());
             for (const model of [this.glbModel.model, this.polygonModel.model, this.polygonModelSkin.model]) model?.quaternion.premultiply(tilt);
         }
-        const effectiveLean = (seat === 'passenger') ? (-lean * 0.4) : lean;
+        const effectiveLean = (seat !== 'driver') ? (-lean * 0.4) : lean;
         this.glbModel.model?.rotateZ(effectiveLean);
         this.polygonModel.model?.rotateZ(-effectiveLean);
         this.polygonModelSkin.model?.rotateZ(-effectiveLean);
 
         let aimDiff = 0;
-        if (seat === 'passenger') {
+        if (seat !== 'driver') {
             if (this.state.headYaw !== undefined && Number.isFinite(this.state.headYaw)) {
                 aimDiff = this.state.headYaw;
             } else if (Number.isFinite(this.targetRotation)) {
@@ -515,11 +515,11 @@ export class RemotePlayer {
         }
         // RiderPose completes short punches itself; the walking attack latch would add extra swings.
         const isAttacking = Boolean(this.state?.isAttacking);
-        if (seat === 'passenger') {
+        if (seat !== 'driver') {
             this.riderPose.updatePassengerAnimations(this, dt, this.state.headPitch || 0, aimDiff);
             this.currentWeaponInstance?.updateAnim?.(dt, 0);
         }
-        this.riderPose.apply(this, dt, ride.speed, ride.steering, ride.riderLean, seat === 'passenger', yaw, aimDiff, isAttacking);
+        this.riderPose.apply(this, dt, ride.speed, ride.steering, ride.riderLean, seat !== 'driver', yaw, aimDiff, isAttacking, pose);
         if (this.label) this.label.position.copy(position).addScaledVector(this.getGravityUpVector(), 2.2);
     }
 

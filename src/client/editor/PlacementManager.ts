@@ -1,7 +1,8 @@
 import { RANDOM_AREA } from "../placement/RandomArea";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
-import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
+import { createVehicleModel } from "../vehicles/VehicleModel";
+import { readDefinition } from "../vehicles/vehicleDefinition";
 import * as THREE from "three";
 import { RampUtils } from "../utils/RampUtils";
 
@@ -25,7 +26,7 @@ export const getTubeSegments = (scale: any) => {
 
 export class PlacementManager {
     cameraGhostFrustum: THREE.LineSegments | null = null;
-    ghostMotorbike: ReturnType<typeof createMotorbikeModel> | null = null;
+    ghostMotorbike: ReturnType<typeof createVehicleModel> | null = null;
     scene: THREE.Scene;
     camera: THREE.Camera;
     placementGhost: THREE.Group | null;
@@ -1925,8 +1926,12 @@ export class PlacementManager {
             }
 
             if (item.type === "motorbike") {
+                // Each vehicle shows its own look while it is being placed.
+                const look = item.logicProperties?.vehicle ?? null;
+                if (this.ghostMotorbike && this.ghostMotorbike.userData.look !== look) { this.ghostMotorbike.removeFromParent(); this.ghostMotorbike = null; }
                 if (!this.ghostMotorbike) {
-                    this.ghostMotorbike = createMotorbikeModel(item.scale);
+                    this.ghostMotorbike = createVehicleModel(item.scale, readDefinition(item.logicProperties));
+                    this.ghostMotorbike.userData.look = look;
                     this.placementGhost.add(this.ghostMotorbike);
                 }
                 this.ghostMotorbike.visible = true;

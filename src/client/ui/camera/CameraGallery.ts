@@ -30,6 +30,7 @@ function button(label: string, action: () => void): HTMLButtonElement {
 // Static drawings (no WebGL per card): camera (triangle) relative to the character (circle) for each preset.
 const FIGURE = "<circle cx='50' cy='52' r='6' fill='#f59e0b' stroke='none'/>";
 const THUMBS: Record<string, string> = {
+  "standard": `${FIGURE}<path d='M58 72 50 86h16zM58 72 52 57'/><path d='M16 62h68' stroke='#475569'/>`,
   "classic-third": `${FIGURE}<path d='M50 76 42 90h16zM50 76V58'/><path d='M14 62h72' stroke='#475569'/>`,
   "over-shoulder": `${FIGURE}<path d='M62 70 54 84h16zM62 70 53 57'/><path d='M50 20v18' stroke='#38bdf8'/>`,
   "first-person": `<path d='M20 70 50 46 80 70' stroke='#475569'/><circle cx='50' cy='46' r='3'/><path d='M42 30h16M50 22v16'/>`,

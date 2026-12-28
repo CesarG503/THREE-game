@@ -10,7 +10,7 @@ test('camera presets use the profile contract and pass client and server validat
     const { CAMERA_PRESETS, createProfileFromPreset, matchCameraPreset } = await server.ssrLoadModule('/src/client/camera/cameraPresets.ts');
     const { normalizeCameraProfiles } = await server.ssrLoadModule('/src/client/camera/cameraProfiles.ts');
     const { validateMapMotion } = await server.ssrLoadModule('/server/services/ViperMotionValidation.ts');
-    assert.equal(CAMERA_PRESETS.length, 13, 'the catalog includes the two open-world profiles and map-anchored cinematic preset');
+    assert.equal(CAMERA_PRESETS.length, 14, 'the catalog includes standard, the two open-world profiles and map-anchored cinematic preset');
     assert.equal(new Set(CAMERA_PRESETS.map((p) => p.id)).size, CAMERA_PRESETS.length);
     assert.equal(new Set(CAMERA_PRESETS.map((p) => p.profile.style)).size >= 4, true, 'at least four distinct behaviours');
     const profiles = [];
@@ -34,6 +34,8 @@ test('camera presets use the profile contract and pass client and server validat
     assert.throws(() => validateMapMotion({ gameConfig: { cameraProfiles: [{ ...bad, yawLock: '45' }] } }));
     assert.throws(() => validateMapMotion({ gameConfig: { cameraProfiles: [{ ...bad, pitchMin: 1, pitchMax: 0 }] } }));
     const get = (id) => CAMERA_PRESETS.find((preset) => preset.id === id).profile;
+    assert.equal(get('standard').behavior, 'standard');
+    assert.deepEqual([get('standard').distance, get('standard').height, get('standard').shoulder, get('standard').fov], [1.5, 2, 0.4, 75]);
     assert.deepEqual([get('classic-third').distance, get('classic-third').height, get('classic-third').collisionResponse], [4.5, 1.8, 'pull-in']);
     assert.deepEqual([get('over-shoulder').distance, get('over-shoulder').shoulder], [2.8, 0.65]);
     assert.equal(get('first-person').fov, 90);

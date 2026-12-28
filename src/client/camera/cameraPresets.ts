@@ -1,4 +1,7 @@
 import { normalizeCameraProfiles, type CameraProfile } from "./cameraProfiles";
+import { STANDARD_CAMERA_PRESET_PROFILE, STANDARD_CAMERA_PROFILE_ID, createStandardCameraProfile } from "../../../server/shared/standardCameraProfile";
+
+export { STANDARD_CAMERA_PROFILE_ID, createStandardCameraProfile };
 
 /** How the sample scene moves its reference character to show a preset working. */
 export type CameraDemoMotion = "walk" | "strafe" | "drive" | "jump-run" | "duel" | "turn" | "fixed-cross" | "first-look" | "roam" | "cinematic";
@@ -23,6 +26,9 @@ const TPS: (keyof CameraProfile)[] = ["distance", "height", "shoulder", "smoothi
  * Only styles the engine really supports are listed here.
  */
 export const CAMERA_PRESETS: readonly CameraPreset[] = [
+  { id: STANDARD_CAMERA_PROFILE_ID, name: "Cámara estándar", experience: "Acción y aventura", demo: "walk",
+    description: "Cámara original de VIPER: tercera persona al hombro, colisión directa sin retardo y cambio a primera persona con Tab.", essentials: TPS,
+    profile: { ...STANDARD_CAMERA_PRESET_PROFILE } },
   { id: "open-world-explore", name: "Mundo abierto cinematográfico", experience: "Aventura urbana", demo: "roam",
     description: "Seguimiento amplio al hombro: conserva al personaje legible, deja respirar la ciudad y anticipa el espacio hacia el que avanzas.", essentials: [...TPS, "anticipationSeconds", "recenterDelaySeconds", "recenterSpeed"],
     profile: { style: "third-person", distance: 5.2, height: 2.05, shoulder: 0.38, fov: 68, smoothing: 0.22, anticipationSeconds: 0.16, pitchMin: 0.28, pitchMax: 0.58, orientationMode: "auto", orientationReference: "movement", recenterDelaySeconds: 1.15, recenterSpeed: 3.2, recenterDeadZoneDeg: 7, collisionResponse: "pull-in", collisionMinDistance: 0.9, collisionRecoverSpeed: 7 } },
@@ -83,6 +89,7 @@ export function createProfileFromPreset(presetId: string, existing: unknown, ove
 export function matchCameraPreset(profile: Partial<CameraProfile> | null | undefined): CameraPreset | null {
   if (!profile) return null;
   return CAMERA_PRESETS.find((preset) => preset.profile.style === profile.style
+    && (preset.profile.behavior ?? "modern") === (profile.behavior ?? "modern")
     && (preset.profile.yawLock ?? null) === (profile.yawLock ?? null)
     && (preset.profile.pitchMin ?? null) === (profile.pitchMin ?? null)
     && (preset.profile.framing ?? "single") === (profile.framing ?? "single")) ?? null;

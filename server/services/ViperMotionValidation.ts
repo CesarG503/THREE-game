@@ -72,6 +72,7 @@ export function validateCameraProfiles(raw: unknown): void {
     else ids.add(profile.id)
     if (typeof profile.name !== "string") errors.push(`${path}.name: usa un texto.`)
     if (!styles.has(profile.style)) errors.push(`${path}.style: estilo desconocido.`)
+    if (profile.behavior !== undefined && profile.behavior !== "modern" && profile.behavior !== "standard") errors.push(`${path}.behavior: valor desconocido.`)
     if (profile.transition !== undefined && profile.transition !== "cut" && profile.transition !== "smooth") errors.push(`${path}.transition: valor desconocido.`)
     if (profile.framing !== undefined && profile.framing !== "single" && profile.framing !== "pair") errors.push(`${path}.framing: valor desconocido.`)
     if (profile.orientationMode !== undefined && !["free", "auto", "locked"].includes(profile.orientationMode)) errors.push(`${path}.orientationMode: valor desconocido.`)

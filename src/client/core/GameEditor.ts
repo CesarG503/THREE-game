@@ -18,6 +18,7 @@ import { recordCreated } from "../editor/history/objectHistory";
 import { normalizeSolarVisualTimeline } from "../platform/solarVisualTimeline";
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types";
 import { normalizeMapScreensConfig } from "../types/screenExperience.types";
+import { createStandardCameraProfile } from "../camera/cameraPresets";
 import {
 	applyAnimatedObjectScale,
 	getWaypointPosition,
@@ -164,7 +165,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	}
 
 	if (jsonData.hasOwnProperty("gameConfig")) {
-		const rawConfig = jsonData.gameConfig || { sequences: [] };
+		const rawConfig = jsonData.gameConfig || { sequences: [], cameraProfiles: [createStandardCameraProfile()] };
 		const normalized = normalizeExperienceModesConfig(rawConfig);
 		rawConfig.experienceModes = normalized.modes;
 		rawConfig.activeExperienceModeId = normalized.activeModeId;

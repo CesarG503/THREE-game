@@ -4,7 +4,7 @@ import { UIPositionSelector } from "./UIPositionSelector"
 import { ExperienceModeEditor } from "./ExperienceModeEditor"
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types"
 import { roleCameraCleanup, createCameraProfile, deleteCameraProfile, duplicateCameraProfile, findAnchorCamera, normalizeCameraProfiles, renameCameraProfile } from "../camera/cameraProfiles"
-import { CAMERA_PRESETS, createProfileFromPreset, matchCameraPreset } from "../camera/cameraPresets"
+import { CAMERA_PRESETS, createProfileFromPreset, createStandardCameraProfile, matchCameraPreset } from "../camera/cameraPresets"
 import "./camera/cameraStudio.css"
 import { renderCameraRoles } from "./camera/CameraRoles"
 import { resolveRoleCamera } from "../camera/cameraProfiles"
@@ -34,6 +34,7 @@ export class GameConfigPanel {
         if (!this.logicSystem.gameConfig) {
             this.logicSystem.gameConfig = {
                 sequences: [], // [{ type: 'emit_signal', signal: 'start' }, { type: 'time', duration: 10 }]
+                cameraProfiles: [createStandardCameraProfile()],
                 serverSettings: {
                     matchName: "Mi Partida",
                     maxPlayers: 10,

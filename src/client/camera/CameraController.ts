@@ -108,6 +108,7 @@ export class CameraController {
   private pairMidpoint = new THREE.Vector3();
   /** Profile in control of the view (null = engine defaults). Read by the panel to say what is active. */
   activeProfileId: string | null = null;
+  private profileBehavior: "modern" | "standard" = "modern";
   /** Smoothed follow point: `smoothing` is a lag time (0 = rigid), frame-rate independent and bounded. */
   private followPoint: THREE.Vector3 | null = null;
   /** Pitch/yaw eased together with distance/FOV during a smooth profile transition. */
@@ -265,6 +266,15 @@ export class CameraController {
 
   applyProfile(profile: CameraProfile | null, options: { immediate?: boolean } = {}) {
     this.zoomTarget = null;
+    const prevBehavior = this.profileBehavior;
+    this.profileBehavior = profile?.behavior === "standard" ? "standard" : "modern";
+    if (this.profileBehavior !== prevBehavior) {
+      this.currentCollisionRise = 0;
+      this.shoulderRoom = 1;
+      this.peek = 0;
+      this.armCut = 0;
+      this.stairRoom = 1;
+    }
     const settings = profile ?? this.defaultProfile;
     const target: CameraSettings = { distance: settings.distance, height: settings.height, shoulder: profile ? profile.shoulder : this.defaultProfile.horizontalOffset,
       fov: settings.fov ?? this.getThirdPersonSettings().fov, smoothing: settings.smoothing };
@@ -549,6 +559,14 @@ export class CameraController {
 
         if (e.deltaMode === 1) {
           delta *= 40;
+        }
+
+        if (this.profileBehavior === "standard") {
+          const normalizedDelta = Math.sign(delta) * Math.max(Math.abs(delta), 32);
+          this.thirdPersonDistance += normalizedDelta * 0.0125;
+          this.thirdPersonDistance = Math.max(this.minDistance, Math.min(this.maxDistance, this.thirdPersonDistance));
+          this.zoomTarget = null;
+          return;
         }
 
         // In proportion to the gesture: a wheel notch is about an eighth of the distance, a touchpad moves it bit by bit.
@@ -1092,6 +1110,9 @@ export class CameraController {
       this.updateFreeFly(dt, input);
     } else if (this.isFirstPerson) {
       this.updateFirstPerson(characterPosition);
+    } else if (this.profileBehavior === "standard") {
+      const subject = this.smoothing > 0 ? this.follow(this.framePair(characterPosition, dt), dt) : this.framePair(characterPosition, dt);
+      this.updateThirdPersonStandard(subject, dt, scene);
     } else {
       this.updateThirdPerson(this.follow(this.framePair(characterPosition, dt), dt), dt, scene);
     }
@@ -1305,6 +1326,7 @@ export class CameraController {
    * and when looking straight down through their eyes, where the chest would cover the floor.
    */
   fadeSubject(dt: number): number {
+    if (this.profileBehavior === "standard") return (this.subjectOpacity = 1);
     if (this.mode === 'free-fly') return (this.subjectOpacity = 1);
     if (this.isFirstPerson) return (this.subjectOpacity = this.character?.isHoldingAimWeapon?.() ? 1 : 1 - THREE.MathUtils.smoothstep(-this.fpPitch, 0.8, 1.2));
     const head = this.target.clone().addScaledVector(this.gravityUp, 1.45);
@@ -1375,6 +1397,115 @@ export class CameraController {
       return origins.every((origin) => this.freeTowards(origin, arm, length) >= length - 0.01);
     };
     return [0, 0.25, 0.5, 0.75, 1].find(clear) ?? 0;
+  }
+
+  /** Original main-branch third-person camera: direct framing, single-ray pull-in collision, and immediate lookAt. */
+  private updateThirdPersonStandard(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {
+    if (!this.lastCharacterPos) {
+      this.lastCharacterPos = characterPosition.clone();
+      this.dynamicOffset = 0;
+      this.smoothedStrafe = 0;
+    }
+
+    const deltaPos = characterPosition.clone().sub(this.lastCharacterPos);
+    this.lastCharacterPos.copy(characterPosition);
+
+    const { up, forward, right } = this.getGravityBasis(this.theta);
+    const safeDt = Math.max(0.001, Math.min(0.1, Number.isFinite(dt) && dt > 0 ? dt : 0.016));
+    const rawStrafeVelocity = deltaPos.dot(right) / safeDt;
+
+    this.smoothedStrafe += (rawStrafeVelocity - this.smoothedStrafe) * 15.0 * safeDt;
+
+    let offsetTarget = 0;
+    if (this.enableDynamicOffset) {
+      if (this.smoothedStrafe > 0.3) {
+        offsetTarget = Math.min(0.5, (this.smoothedStrafe - 0.3) * 0.1);
+      } else if (this.smoothedStrafe < -0.3) {
+        offsetTarget = Math.max(-0.2, (this.smoothedStrafe + 0.3) * 0.1);
+      }
+    }
+
+    this.dynamicOffset += (offsetTarget - this.dynamicOffset) * 6.0 * safeDt;
+
+    const targetCameraPos = new THREE.Vector3();
+
+    const rescue = this.recoveryFraming || 0;
+    const distance = Math.max(this.thirdPersonDistance + this.pairExtraDistance, rescue * 6.5);
+    const zoomFactor = Math.max(0, Math.min(1, (distance - 1.5) / (8.0 - 1.5)));
+
+    const closeHeight = 1.6;
+    const closeOffset = 0.7;
+    const closeLookAtHeight = 1.6;
+
+    const farHeight = this.thirdPersonHeight;
+    const farOffset = this.horizontalOffset;
+    const farLookAtHeight = 1.2;
+
+    const currentHeight = closeHeight + (farHeight - closeHeight) * zoomFactor;
+    const aspect = this.camera instanceof THREE.PerspectiveCamera ? this.camera.aspect : 1;
+    const lateralFraming = THREE.MathUtils.smoothstep(aspect || 1, 0.55, 0.9);
+    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
+    const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
+
+    const horizontalDist = distance * Math.cos(this.phi);
+    const verticalDist = distance * Math.sin(this.phi) + rescue * 1.35;
+    const lateralOffset = right.clone().multiplyScalar(currentOffset);
+
+    targetCameraPos
+      .copy(characterPosition)
+      .addScaledVector(forward, -horizontalDist)
+      .addScaledVector(up, currentHeight + verticalDist)
+      .add(lateralOffset);
+
+    if (this.mode !== 'third-person-free') {
+      if (up.y > 0.99) {
+        targetCameraPos.y = Math.max(targetCameraPos.y, this.minCameraHeight);
+      }
+    }
+
+    const targetLookAt = characterPosition.clone().addScaledVector(up, currentLookAtY).add(lateralOffset);
+
+    const arm = new THREE.Vector3().subVectors(targetCameraPos, targetLookAt);
+    const idealDist = arm.length();
+    const armDir = idealDist > 1e-6 ? arm.clone().divideScalar(idealDist) : forward.clone().negate();
+
+    let desiredDistance = idealDist;
+
+    if (this.mode === 'third-person-collision' && scene) {
+      this.refreshCollidables(scene, idealDist + CAMERA_TRAIL);
+      if (this.collidableCache.length > 0 && idealDist > 0.05) {
+        const intersects = this.raycastCameraObstacles(targetLookAt, armDir, idealDist, 0.05);
+        const hit = intersects.find(h => !this.isCollisionExcluded(h.object));
+        if (hit) {
+          desiredDistance = Math.max(0.1, hit.distance - 0.25);
+        }
+      }
+      this.cameraBoundsReady = false;
+    }
+
+    if (this.currentCollisionDistance === undefined || isNaN(this.currentCollisionDistance)) {
+      this.currentCollisionDistance = desiredDistance;
+    }
+
+    if (desiredDistance < this.currentCollisionDistance) {
+      this.currentCollisionDistance += (desiredDistance - this.currentCollisionDistance) * (1 - Math.exp(-50 * safeDt));
+    } else {
+      this.currentCollisionDistance += (desiredDistance - this.currentCollisionDistance) * (1 - Math.exp(-8 * safeDt));
+    }
+
+    this.currentPosition.copy(targetLookAt).addScaledVector(armDir, this.currentCollisionDistance);
+
+    if (this.mode !== 'third-person-free') {
+      if (up.y > 0.99) {
+        this.currentPosition.y = Math.max(this.currentPosition.y, this.minCameraHeight);
+      }
+    }
+
+    this.camera.position.copy(this.currentPosition);
+
+    const lookAtAlpha = this.smoothing <= 0 ? 1 : (1 - Math.exp(-safeDt / (Math.min(1, this.smoothing) * 0.4)));
+    this.currentLookAt.lerp(targetLookAt, THREE.MathUtils.lerp(lookAtAlpha, 1, Math.min(1, rescue)));
+    this.camera.lookAt(this.currentLookAt);
   }
 
   updateThirdPerson(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {

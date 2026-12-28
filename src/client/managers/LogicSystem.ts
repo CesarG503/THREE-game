@@ -12,6 +12,7 @@ import { DianaLogic } from "../ui/logic_items/DianaLogic";
 import { DamageLogic } from "../ui/logic_items/DamageLogic";
 import { LightLogic } from "../ui/logic_items/LightLogic";
 import { PlayerConfigManager } from "./PlayerConfigManager";
+import { createStandardCameraProfile } from "../camera/cameraPresets";
 import { getActiveFarmingGroups } from "../ui/GameHUD";
 import { WaypointTransformGizmo } from "../editor/WaypointTransformGizmo";
 import { GRAVITY_ORIENTATION_OPTIONS, normalizeGravityOrientation } from "../utils/GravityOrientation";
@@ -110,7 +111,7 @@ export class LogicSystem {
 		}
 
 		// Game Config Runtime State
-		this.gameConfig = { sequences: [] }; // Config Data
+		this.gameConfig = game?.gameConfig ?? { sequences: [], cameraProfiles: [createStandardCameraProfile()] }; // Config Data
 		this.configRuntime = {
 			isPlaying: false,
 			isPaused: false,

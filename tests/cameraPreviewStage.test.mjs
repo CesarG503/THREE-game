@@ -33,6 +33,7 @@ test('camera preview controls, bounded animation, shared scene and cleanup', asy
     };
     const stage = new CameraPreviewStage(renderer);
     const expectedDemos = {
+      standard: 'walk',
       'open-world-explore': 'roam', 'open-world-drive': 'drive',
       'classic-third': 'turn', 'over-shoulder': 'strafe', 'first-person': 'first-look', chase: 'drive', 'fixed-chase': 'drive',
       isometric: 'roam', strategy: 'roam', 'side-platformer': 'jump-run', 'fight-side': 'duel', fixed: 'fixed-cross', cinematic: 'cinematic',

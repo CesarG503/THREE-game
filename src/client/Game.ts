@@ -48,6 +48,7 @@ import { LogicCameraSystem } from "./managers/LogicCameraSystem";
 import { FloatingTextManager } from "./ui/FloatingTextManager";
 import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
+import { createStandardCameraProfile } from "./camera/cameraPresets";
 import { cameraConfigSnapshot } from "./camera/cameraState";
 import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
 import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
@@ -313,7 +314,12 @@ export class Game {
 		this.sceneManager.cameraShaders.drawGameplay = () => this.rimSystem.render(this.sceneManager.renderer, this.sceneManager.camera);
 		this.sceneManager.cameraShaders.getCharacter = () => this.character?.getActiveModelGroup() ?? null;
 		const defaultModes = createDefaultExperienceModes();
-		this.gameConfig = { sequences: [], experienceModes: defaultModes.modes, activeExperienceModeId: defaultModes.activeModeId };
+		this.gameConfig = {
+			sequences: [],
+			cameraProfiles: [createStandardCameraProfile()],
+			experienceModes: defaultModes.modes,
+			activeExperienceModeId: defaultModes.activeModeId,
+		};
 		this.deathManager = new DeathManager(this);
 		if (this.gameMode === "editor") {
 			this.character.canFly = true;
@@ -347,6 +353,7 @@ export class Game {
 		this.setupOrientationGizmo();
 
 		this.character.cameraController = this.cameraController;
+		this.playerConfigManager.refreshRoleCamera();
 		this.vehicleSystem = new VehicleSystem(this);
 		this.fuelZoneSystem = new FuelZoneSystem(this);
 		this.checkpointSystem = new CheckpointSystem(this);

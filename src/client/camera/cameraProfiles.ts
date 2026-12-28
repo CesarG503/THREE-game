@@ -2,6 +2,8 @@ export type CameraProfile = {
   id: string;
   name: string;
   style: "third-person" | "first-person" | "fixed" | "top-down";
+  /** "standard" preserves the original main-branch third/first-person feel and direct raycast collision. */
+  behavior?: "modern" | "standard";
   anchorCameraId?: string;
   distance: number;
   height: number;
@@ -109,6 +111,8 @@ export function normalizeCameraProfiles(raw: unknown): CameraProfile[] {
     if (profile.style === "fixed" && (typeof profile.anchorCameraId !== "string" || profile.anchorCameraId.length > 64)) continue;
     let valid = true;
     const normalized: Record<string, unknown> = { ...profile };
+    if (profile.behavior !== undefined && profile.behavior !== "modern" && profile.behavior !== "standard") continue;
+    if (profile.behavior !== undefined) normalized.behavior = profile.behavior;
     if (profile.transition !== undefined && profile.transition !== "cut" && profile.transition !== "smooth") continue;
     normalized.transition = profile.transition ?? "smooth";
     if (profile.framing !== undefined && profile.framing !== "single" && profile.framing !== "pair") continue;

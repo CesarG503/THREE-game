@@ -5,6 +5,7 @@ import { AuthError } from "./AuthService.js"
 import { parseIdentity, readIdentity } from "../platform/GameIdentity.js"
 import { forgetCatalog } from "../platform/catalogSnapshot.js"
 import { validateMapMotion } from "./ViperMotionValidation.js"
+import { createStandardCameraProfile } from "../shared/standardCameraProfile.js"
 
 /** A furnished building is about 1.2 MB: room for a small town. */
 export const MAX_MAP_BYTES = 16 * 1024 * 1024
@@ -459,7 +460,7 @@ function normalizeMapData(value: unknown, onSize?: (bytes: number) => void): Pri
     gameVersion: "1.0",
     timestamp: Date.now(),
     objects: [],
-    gameConfig: { sequences: [] },
+    gameConfig: { sequences: [], cameraProfiles: [createStandardCameraProfile()] },
     environmentConfig: {
       mapSizeX: 100,
       mapSizeZ: 100,

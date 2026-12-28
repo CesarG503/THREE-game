@@ -5,6 +5,7 @@ import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin } from "../platform/skinPrefe
 import { getStoredAuth } from "../platform/auth";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { cycleAllowedCamera, findAnchorCamera, normalizeCameraProfiles, resolveRoleCamera, resolveVehicleCamera } from "../camera/cameraProfiles";
+import { STANDARD_CAMERA_PROFILE_ID } from "../camera/cameraPresets";
 import type { CameraResolution } from "../camera/cameraState";
 
 const DEFAULT_VISUAL_RULE = {
@@ -114,6 +115,7 @@ export class PlayerConfigManager {
                 skinUrl: DEFAULT_POLYGON_SKIN_URL,
                 skinAssetId: null,
                 cameraMode: "third-person-collision",
+                cameraProfileId: STANDARD_CAMERA_PROFILE_ID,
                 roleVisual: createRoleVisual(),
                 statModes: {},
                 hudSettings: {
@@ -225,6 +227,7 @@ export class PlayerConfigManager {
                 skinUrl: DEFAULT_POLYGON_SKIN_URL,
                 skinAssetId: null,
                 cameraMode: "third-person-collision",
+                cameraProfileId: STANDARD_CAMERA_PROFILE_ID,
                 roleVisual: createRoleVisual(),
                 statModes: {},
                 hudSettings: {
@@ -360,6 +363,7 @@ export class PlayerConfigManager {
             skinUrl: DEFAULT_POLYGON_SKIN_URL,
             skinAssetId: null,
             cameraMode: "third-person-collision",
+            cameraProfileId: this.hasStandardCameraProfile() ? STANDARD_CAMERA_PROFILE_ID : undefined,
             roleVisual: createRoleVisual(undefined, {
                 ...DEFAULT_VISUAL_RULE,
                 color: "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6, "0")
@@ -690,7 +694,10 @@ export class PlayerConfigManager {
             done("map-camera", zone.camera.userData?.uuid ?? zone.zone.cameraId, `zona: ${zoneName}`, zoneName);
             return;
         }
-        const camera = resolveRoleCamera({ profiles, roleProfile: profile, selectedId: this.selectedCameraProfileId });
+        const effectiveProfile = profiles.length === 0 && profile?.cameraProfileId === STANDARD_CAMERA_PROFILE_ID
+            ? { ...profile, cameraProfileId: "" }
+            : profile;
+        const camera = resolveRoleCamera({ profiles, roleProfile: effectiveProfile, selectedId: this.selectedCameraProfileId });
         const source = camera.profile && camera.profile.id !== profile?.cameraProfileId ? "selected" : "role";
         if (camera.profile?.style === "fixed") {
             const objects = this.game.logicCameraSystem?.getLogicCameras?.() ?? [];
@@ -731,6 +738,11 @@ export class PlayerConfigManager {
         this.selectedCameraProfileId = next;
         this.refreshRoleCamera(profile);
         return true;
+    }
+
+    private hasStandardCameraProfile(): boolean {
+        const gameConfig = this.game?.constructionMenu?.logicSystem?.gameConfig ?? this.game?.logicSystem?.gameConfig ?? this.game?.gameConfig ?? {};
+        return normalizeCameraProfiles(gameConfig.cameraProfiles).some((profile) => profile.id === STANDARD_CAMERA_PROFILE_ID);
     }
 
     saveData() {

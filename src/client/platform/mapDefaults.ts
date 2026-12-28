@@ -1,6 +1,7 @@
 import { normalizeSolarVisualTimeline } from "./solarVisualTimeline";
 import { createDefaultExperienceModes } from "../types/experienceMode.types";
 import type { MapScreensConfig } from "../types/screenExperience.types";
+import { createStandardCameraProfile } from "../../../server/shared/standardCameraProfile";
 
 export interface SavedMapData {
 	gameVersion: string;
@@ -106,6 +107,7 @@ export function createEmptyMapData(): SavedMapData {
 		}],
 		gameConfig: {
 			sequences: [],
+			cameraProfiles: [createStandardCameraProfile()],
 			experienceModes: defaultModes.modes,
 			activeExperienceModeId: defaultModes.activeModeId,
 		},

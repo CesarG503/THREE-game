@@ -188,6 +188,8 @@ export class ActorDialogue {
 			const at = this.above(body, 0.22, PLATE_DISTANCE);
 			plates.push({ id: uuid, name: definition.name, title: definition.title ?? "", mode: definition.nameplate, ...at, visible: at.visible && !!this.sight.get(uuid), muted: this.bubbles.has(uuid) || (talking && this.talk?.uuid === uuid) });
 		}
+		// Measuring the canvas makes the browser lay the page out: every frame, in maps with nobody to name.
+		if (!plates.length) { this.plates.clear(); return; }
 		this.plates.update(plates, game.sceneManager.renderer.domElement.getBoundingClientRect());
 	}
 	private updateBubbles(dt: number) {

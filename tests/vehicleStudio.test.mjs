@@ -62,3 +62,15 @@ test('only a declared surface changes the grip', () => {
   const list = new surface.VehicleSurfaces(() => [body(1, { vehicleSurface: 'ice' }), body(2, undefined), body(3, { vehicleSurface: 'lava' })]); list.update(1);
   assert.equal(list.grip(ground(1)), 0.2); assert.equal(list.grip(ground(2)), 1); assert.equal(list.grip(ground(3)), 1);
 });
+
+test('a two-wheeler on suspension keeps its wheels and its look, and goes back clean', () => {
+  const draft = draftOf('cafe'), before = structuredClone(draft.definition);
+  draft.setController('wheeled');
+  const { wheels, look } = draft.definition, added = wheels.filter(w => w.id.startsWith('apoyo-'));
+  assert.deepEqual(look, before.look); assert.deepEqual(wheels.slice(0, 2), before.wheels);
+  assert.equal(added.length, 4); assert.ok(added.every(w => w.style === 'none' && !w.node && !w.arm));
+  assert.equal(added.reduce((sum, w) => sum + w.position[0], 0), 0);
+  assert.equal(draft.definition.wheels.filter(w => w.steer).length, 3);
+  draft.setController('motorbike');
+  assert.deepEqual(draft.definition.wheels, before.wheels);
+});

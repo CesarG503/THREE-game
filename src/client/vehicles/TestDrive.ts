@@ -15,6 +15,15 @@ export interface DriveReadout { kmh: number; fuel: number; camera: string; compr
 const PLAIN_CAMERA: VehicleCamera = { id: "seguimiento", name: "Seguimiento", kind: "chase", position: [0, 1.1, 4.6], pitch: -10, yaw: 0, fov: 70 };
 const KEYS: Record<string, string> = { KeyW: "forward", ArrowUp: "forward", KeyS: "backward", ArrowDown: "backward", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", ShiftLeft: "crouch", ShiftRight: "crouch", Space: "jump" };
 
+/** Off the graphics card. What vehicles share stays, and anything else still in use would simply upload again. */
+function free(root: THREE.Object3D) {
+	root.traverse((node: any) => {
+		if (node.userData.sharedMaterial) return;
+		node.geometry?.dispose?.();
+		for (const material of Array.isArray(node.material) ? node.material : node.material ? [node.material] : []) { for (const value of Object.values(material) as any[]) if (value?.isTexture) value.dispose(); material.dispose(); }
+	});
+}
+
 /**
  * Drives the vehicle being designed with the same system, physics, rider and camera as a map, in a world of its own.
  * No network, no saving and no rewards: when it closes nothing of what happened here exists.
@@ -98,7 +107,7 @@ export class TestDrive {
 		if (!this.vehicle) return;
 		this.system.forgetSpawnBike(this.vehicle);
 		const body = this.vehicle.userData.rigidBody;
-		this.vehicle.removeFromParent();
+		this.vehicle.removeFromParent(); free(this.vehicle);
 		if (body?.isValid?.()) this.world.removeRigidBody(body);
 		this.vehicle = null;
 	}
@@ -140,8 +149,9 @@ export class TestDrive {
 		this.release();
 		this.system.dispose(); this.remove(); this.track.dispose();
 		const character = this.game.character;
-		for (const part of [character.glbModel, character.polygonModel, character.polygonModelSkin]) part?.model?.removeFromParent();
+		for (const part of [character.glbModel, character.polygonModel, character.polygonModelSkin]) if (part?.model) { part.model.removeFromParent(); free(part.model); }
 		character.particleSystem?.dispose?.();
+		free(this.scene);
 		this.world.free(); this.events.free();
 		ScopeSettings.defaultFov = this.savedFov;
 	}

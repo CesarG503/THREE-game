@@ -2,12 +2,43 @@ import { zoneResource } from "../map/MapVisualZones";
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 let template: Promise<THREE.Group> | null = null;
 export interface MotorbikeVisual extends THREE.Group {
   resizeMotorbike: (size: { x: number; y: number; z: number }) => void;
   animateMotorbike: (distance: number, steering: number, lean: number) => void;
   poseWheels?: (wheels: readonly { length: number; spin: number; steer: number }[] | null, turn: number) => void;
+}
+
+const WHEEL = /^(Front|Rear)Wheel/i;
+/** The file has 40 pieces of one material and only its wheels move: three meshes draw the same motorcycle. */
+export function joinMotorbike(source: THREE.Group): THREE.Group {
+  source.updateMatrixWorld(true);
+  const groups = new Map<THREE.Object3D, THREE.Mesh[]>();
+  let plain = true;
+  source.traverse((node: any) => {
+    if (!node.isMesh) return;
+    let holder: THREE.Object3D = node;
+    while (holder.parent && holder !== source && !WHEEL.test(holder.name)) holder = holder.parent;
+    if (node.isSkinnedMesh || Array.isArray(node.material) || node.children.length || node.matrixWorld.determinant() <= 0) plain = false;
+    groups.set(holder, [...(groups.get(holder) ?? []), node]);
+  });
+  const joined: [THREE.Object3D, THREE.Mesh[], THREE.Mesh][] = [];
+  for (const [holder, meshes] of groups) {
+    const inverse = holder.matrixWorld.clone().invert();
+    const pieces = plain && meshes.every(m => m.material === meshes[0].material) ? meshes.map(m => m.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, m.matrixWorld))) : null;
+    const geometry = pieces && mergeGeometries(pieces);
+    pieces?.forEach(g => g.dispose());
+    // Another file could mix materials or attributes: that one is drawn piece by piece, as before.
+    if (!geometry) { joined.forEach(([, , mesh]) => mesh.geometry.dispose()); return source; }
+    joined.push([holder, meshes, new THREE.Mesh(geometry, meshes[0].material)]);
+  }
+  for (const [holder, meshes, mesh] of joined) {
+    for (const old of meshes) { old.removeFromParent(); old.geometry.dispose(); }
+    holder.add(mesh);
+  }
+  return source;
 }
 
 export function createMotorbikeModel(size: { x: number; y: number; z: number }, scene?: THREE.Scene): MotorbikeVisual {
@@ -43,7 +74,7 @@ export function createMotorbikeModel(size: { x: number; y: number; z: number }, 
   };
   zoneResource(scene, root, "model", signal => {
     if (!template) {
-      template = new GLTFLoader().loadAsync('/assets/vehiculos/Motorbike.glb').then(gltf => gltf.scene).catch(error => {
+      template = new GLTFLoader().loadAsync('/assets/vehiculos/Motorbike.glb').then(gltf => joinMotorbike(gltf.scene)).catch(error => {
         template = null;
         throw error;
       });

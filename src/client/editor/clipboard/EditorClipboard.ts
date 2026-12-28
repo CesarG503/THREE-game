@@ -180,7 +180,8 @@ export class EditorClipboard {
 			minZ = Math.min(minZ, pos.z - reach); maxZ = Math.max(maxZ, pos.z + reach);
 		}
 		const width = maxX - minX;
-		if (objectsData.length < 2 || !(Math.max(width, maxZ - minZ) > 5)) return null;
+		// A vehicle has to land on its wheels, not half buried where the player looks.
+		if (objectsData[0]?.type !== "motorbike" && (objectsData.length < 2 || !(Math.max(width, maxZ - minZ) > 5))) return null;
 		for (let i = 1; i <= 12; i++) {
 			const dx = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (width + 2);
 			if (!occupied.some(({ x, z }) => x > minX + dx && x < maxX + dx && z > minZ && z < maxZ)) return { ...pivot, x: pivot.x + dx };

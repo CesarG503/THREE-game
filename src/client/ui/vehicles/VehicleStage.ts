@@ -19,11 +19,14 @@ export class VehicleStage {
 	private proxy = new THREE.Object3D();
 	private floor: THREE.Mesh;
 	private grid: THREE.GridHelper;
+	private front: THREE.Mesh;
 	private aids = new THREE.Group();
 	private outline = new THREE.Group();
 	private sun: THREE.DirectionalLight;
 	private lines = Object.fromEntries(Object.entries(AID_COLORS).map(([k, c]) => [k, material(c, 0.95)])) as Record<RigAid, THREE.LineBasicMaterial>;
 	private faint = material(AID_COLORS.wheels, 0.5);
+	private ring = new THREE.LineBasicMaterial({ color: AID_COLORS.wheels });
+	private behind = material(AID_COLORS.wheels, 0.16);
 	private solids = Object.fromEntries(Object.entries(AID_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c, transparent: true, opacity: 0.55, depthWrite: false })])) as Record<RigAid, THREE.MeshLambertMaterial>;
 	private chosen = material("#ffffff", 1);
 	private shared: THREE.BufferGeometry[] = [];
@@ -41,7 +44,9 @@ export class VehicleStage {
 		const fill = new THREE.DirectionalLight("#9fc4ff", 0.9); fill.position.set(6, 4, 7);
 		this.floor = new THREE.Mesh(new THREE.CircleGeometry(40, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#26333f", roughness: 0.95 })); this.floor.receiveShadow = true;
 		this.grid = new THREE.GridHelper(20, 40, "#5d7891", "#374857"); (this.grid.material as THREE.Material).transparent = true; (this.grid.material as THREE.Material).opacity = 0.55;
-		this.scene.add(new THREE.HemisphereLight("#dcebff", "#4a4238", 1.5), this.sun, fill, this.floor, this.grid, this.aids, this.outline, this.proxy);
+		const arrow = new THREE.Shape([[-0.07, 0], [0.07, 0], [0.07, 0.42], [0.2, 0.42], [0, 0.75], [-0.2, 0.42], [-0.07, 0.42]].map(([x, y]) => new THREE.Vector2(x, y)));
+		this.front = new THREE.Mesh(new THREE.ShapeGeometry(arrow).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#4b8dff" }));
+		this.scene.add(this.front, new THREE.HemisphereLight("#dcebff", "#4a4238", 1.5), this.sun, fill, this.floor, this.grid, this.aids, this.outline, this.proxy);
 		this.gizmo = new TransformControls(camera, canvas); this.gizmo.setSize(0.8); this.scene.add(this.gizmo.getHelper());
 		// Every TransformControls shares one raycaster and the map's gizmo moves it to its own layer: these handles have to live there too.
 		const layer = this.gizmo.getRaycaster().layers.mask;
@@ -66,7 +71,7 @@ export class VehicleStage {
 		} else { this.visual.setDefinition(definition); this.visual.resizeMotorbike(size); }
 		if (definition.look.kind !== "glb") this.tree = [];
 		const low = definition.look.kind !== "motorbike" && definition.wheels.length ? Math.min(...definition.wheels.map((w) => w.position[1] - w.radius)) : -definition.size[1] / 2;
-		this.floor.position.y = low - 0.004; this.grid.position.y = low;
+		this.floor.position.y = low - 0.004; this.grid.position.y = low; this.front.position.set(0, low + 0.004, -definition.size[2] / 2 - 0.3);
 	}
 
 	/** Guides of what is being worked on. They are drawn again only when the vehicle or the selection change. */
@@ -81,17 +86,18 @@ export class VehicleStage {
 			const points: number[] = [], [x, y, z] = wheel.position, r = wheel.radius * 1.03, face = x + Math.sign(x) * wheel.width * 0.52;
 			for (let i = 0; i < 32; i++) for (const a of [i / 16 * Math.PI, (i + 1) / 16 * Math.PI]) points.push(face, y + Math.cos(a) * r, z + Math.sin(a) * r);
 			points.push(x - wheel.width * 0.8, y, z, x + wheel.width * 0.8, y, z);
-			this.aids.add(lines(points, picked("wheel", wheel.id) ? this.chosen : this.lines.wheels));
+			// Seen through the body at full strength, the far wheels look like they float inside it.
+			if (picked("wheel", wheel.id)) this.aids.add(lines(points, this.chosen)); else this.aids.add(lines(points, this.behind), new THREE.LineSegments(this.shared.at(-1), this.ring));
 			if (definition.controller === "wheeled") { const { bump, droop } = definition.handling, s = x + Math.sign(x || 1) * wheel.width; this.aids.add(lines([s, y - droop, z, s, y + bump, z, s - 0.06, y + bump, z, s + 0.06, y + bump, z, s - 0.06, y - droop, z, s + 0.06, y - droop, z, s - 0.03, y, z, s + 0.03, y, z], this.faint)); }
 			const pick = new THREE.Mesh(this.unit("wheel"), HIDDEN); pick.position.set(x, y, z); pick.scale.set(Math.max(0.08, wheel.width), r * 2, r * 2); this.aids.add(handle(pick, "wheel", wheel.id));
 		}
-		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); (ball.material as any).depthTest = false; ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); }
+		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); Object.assign(ball.material, { depthTest: false, opacity: 0.95 }); ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); }
 		if (aids.has("seats")) for (const seat of definition.seats) { const rider = this.rider(seat, picked("seat", seat.id)); this.aids.add(handle(rider, "seat", seat.id)); }
 		if (aids.has("cameras")) for (const camera of definition.cameras) {
 			const mount = camera.kind === "mount", at: Vec3 = mount ? camera.position : [camera.position[0], camera.position[1] + Math.abs(camera.position[2]) * Math.sin(-camera.pitch * Math.PI / 180) * 0.6, Math.abs(camera.position[2])], node = new THREE.Group();
-			const h = Math.tan(camera.fov * Math.PI / 360) * 0.4, w = h * 1.6, d = -0.4, on = picked("camera", camera.id);
+			const on = picked("camera", camera.id), reach = on ? 0.4 : 0.14, h = Math.tan(camera.fov * Math.PI / 360) * reach, w = h * 1.6, d = -reach;
 			node.add(lines([0, 0, 0, -w, h, d, 0, 0, 0, w, h, d, 0, 0, 0, -w, -h, d, 0, 0, 0, w, -h, d, -w, h, d, w, h, d, w, h, d, w, -h, d, w, -h, d, -w, -h, d, -w, -h, d, -w, h, d], on ? this.chosen : this.lines.cameras));
-			const body = new THREE.Mesh(this.unit("box"), this.solids.cameras); body.scale.set(0.12, 0.1, 0.16); body.position.z = 0.08; node.add(body);
+			const body = new THREE.Mesh(this.unit("box"), this.solids.cameras); body.scale.set(0.09, 0.08, 0.12); body.position.z = 0.06; node.add(body);
 			node.position.set(...at); node.rotation.set(camera.pitch * Math.PI / 180, camera.yaw * Math.PI / 180, 0, "YXZ"); this.aids.add(handle(node, "camera", camera.id));
 		}
 		if (selection?.kind === "part" && definition.look.kind === "parts") for (const part of definition.look.parts) if (selection.ids.includes(part.id)) {
@@ -149,8 +155,8 @@ export class VehicleStage {
 	clearVehicle() { if (!this.visual) return; this.visual.onLoad = undefined; this.visual.removeFromParent(); this.visual = null; this.tree = []; }
 	dispose() {
 		this.gizmo.detach(); this.gizmo.getHelper().removeFromParent(); this.gizmo.dispose(); this.clearVehicle(); this.clear(this.aids); this.clear(this.outline);
-		this.sun.shadow.map?.dispose(); this.sun.dispose(); this.floor.geometry.dispose(); (this.floor.material as THREE.Material).dispose(); this.grid.dispose();
-		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), this.faint, this.chosen]) m.dispose();
+		this.sun.shadow.map?.dispose(); this.sun.dispose(); this.front.geometry.dispose(); (this.front.material as THREE.Material).dispose(); this.floor.geometry.dispose(); (this.floor.material as THREE.Material).dispose(); this.grid.dispose();
+		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), this.faint, this.ring, this.behind, this.chosen]) m.dispose();
 	}
 }
 const HIDDEN = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });

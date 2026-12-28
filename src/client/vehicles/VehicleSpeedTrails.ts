@@ -177,6 +177,8 @@ export class VehicleSpeedTrails {
    */
   update(bikes: MotorbikeVisual[], delta: number, camera?: THREE.Camera) {
     const dt = Math.min(0.1, Math.max(0, delta));
+    // Deleted from the map: its mesh would stay in the scene, drawn for ever.
+    for (const bike of this.allTrackedBikes) if (!bike.parent) this.removeBike(bike);
     const camPos = camera ? camera.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 5, 10);
 
     for (const bike of bikes) {
@@ -185,6 +187,8 @@ export class VehicleSpeedTrails {
         continue;
       }
 
+      // Parked and with nothing fading: no trail can start.
+      if (!bike.userData.vehicleMotion?.speed && !isOccupied(bike) && !this.trailsByBike.get(bike)?.intensity) continue;
       const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
       const enabled = props.speedTrailsEnabled !== false && props.speedEffectEnabled !== false;
       const isDynamic = props.speedTrailsDynamic !== false;

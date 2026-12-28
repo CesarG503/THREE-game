@@ -68,3 +68,18 @@ test('wheels of a file: names win over other round pieces, and shape is enough w
     return model.suggestRig(model.readModelTree(root), [0.4, 1, 2]); };
   for (const names of [true, false]) { const { wheels } = file(names); assert.equal(wheels.length, 2); assert.deepEqual(wheels.map(w => w.steer).sort(), [false, true]); assert.ok(wheels.every(w => Math.abs(w.radius - 0.3) < 0.01)); }
 });
+test('the historical motorcycle is drawn with three meshes that fill the same space', async () => {
+  const { joinMotorbike } = await server.ssrLoadModule('/src/client/vehicles/MotorbikeModel.ts');
+  const build = (materials) => {
+    const root = new THREE.Group(), holders = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+    ['MotorBike_22', 'RearWheel_32', 'FrontWheel_42'].forEach((name, i) => { holders[i].name = name; holders[i].position.set(0, i * 0.2, i - 1); root.add(holders[i]); });
+    holders.forEach((holder, h) => { for (let i = 0; i < 4; i++) { const between = new THREE.Group(); between.rotation.set(0.3 * i, 0.2, 0); between.position.x = i * 0.1; between.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.4 + h), materials[i % materials.length])); holder.add(between); } });
+    return root;
+  };
+  const meshes = (root) => { const list = []; root.traverse((n) => { if (n.isMesh) list.push(n); }); return list; };
+  const paint = new THREE.MeshStandardMaterial(), before = build([paint]), box = new THREE.Box3().setFromObject(before, true), joined = joinMotorbike(before), after = new THREE.Box3().setFromObject(joined, true);
+  assert.equal(meshes(joined).length, 3);
+  assert.ok(box.min.distanceTo(after.min) < 1e-5 && box.max.distanceTo(after.max) < 1e-5);
+  assert.ok(joined.children.some((n) => /^FrontWheel/.test(n.name) && n.children.some((c) => c.isMesh)));
+  assert.equal(meshes(joinMotorbike(build([paint, new THREE.MeshStandardMaterial()]))).length, 12, 'mixed materials stay as they are');
+});

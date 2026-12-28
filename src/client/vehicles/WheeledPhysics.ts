@@ -187,7 +187,9 @@ export class WheeledPhysics {
     if (!(dt > 0)) return result;
     const leaving = this.departing.get(vehicle);
     if (leaving && (leaving.remaining -= dt) <= 0) this.departing.delete(vehicle);
-    const filter = (other: RAPIER.Collider) => other !== excluded && !(leaving && leaving.remaining > 0 && other === leaving.collider);
+    // Rapier leaves one collider out by itself; a function is a call from WASM for every candidate of thirty queries a frame.
+    const departed = leaving && leaving.remaining > 0 ? leaving.collider : undefined;
+    const skip = excluded ?? departed, filter = departed && departed !== skip ? (other: RAPIER.Collider) => other !== departed : undefined;
     const up = vehicleUp(vehicle), before = v2.copy(state.velocity).clone();
     if (controls.jump && controls.jump > 0 && state.grounded) {
       bodyUp.set(0, 1, 0).applyQuaternion(state.rotation);
@@ -202,7 +204,7 @@ export class WheeledPhysics {
       state.lastPosition.copy(state.position); state.lastRotation.copy(state.rotation);
       // Asleep: wheels down, no speed and nobody touching the controls. Waking up is any input, push or move.
       if (state.stillTime > 0.4 && !gravity.start) continue;
-      if (this.substep(vehicle, state, up, controls, props, filter, Boolean(gravity.start))) result.crashed = true;
+      if (this.substep(vehicle, state, up, controls, props, skip, filter, Boolean(gravity.start))) result.crashed = true;
       result.travel += v3.copy(state.position).sub(state.lastPosition).length();
     }
     if (![state.position, state.velocity, state.angular].every(v => Number.isFinite(v.x + v.y + v.z)) || !Number.isFinite(state.rotation.x + state.rotation.w)) {
@@ -227,7 +229,7 @@ export class WheeledPhysics {
   }
 
   /** One 1/120 s step. Returns whether it crashed. */
-  private substep(vehicle: THREE.Object3D, state: State, up: THREE.Vector3, controls: WheeledControls, props: any, filter: (c: RAPIER.Collider) => boolean, turning: boolean): boolean {
+  private substep(vehicle: THREE.Object3D, state: State, up: THREE.Vector3, controls: WheeledControls, props: any, skip: RAPIER.Collider | undefined, filter: ((c: RAPIER.Collider) => boolean) | undefined, turning: boolean): boolean {
     const { rig, body } = state, h = rig.definition.handling, dt = STEP, world = this.world;
     const maxSpeed = Number(props.maxSpeed) || 25, reverseSpeed = Number(props.reverseSpeed) || 6, power = Number(props.acceleration) || 10, braking = Math.max(3, Number(props.braking) || 16);
     bodyUp.set(0, 1, 0).applyQuaternion(state.rotation); bodyForward.set(0, 0, -1).applyQuaternion(state.rotation);
@@ -261,7 +263,7 @@ export class WheeledPhysics {
       if (!turning) for (const side of [0, -0.6, 0.6]) {
         const offset = side * wheel.radius, chord = Math.sqrt(wheel.radius * wheel.radius - offset * offset);
         origin.set(wheel.at.x, wheel.at.y + bump + lift, wheel.at.z + offset).applyQuaternion(state.rotation).add(state.position);
-        const hit = world.castRayAndGetNormal(new RAPIER.Ray(origin, v2.copy(bodyUp).negate()), reach, true, SOLID, undefined, undefined, body, filter);
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(origin, v2.copy(bodyUp).negate()), reach, true, SOLID, undefined, skip, body, filter);
         if (!hit) continue;
         set(v3, hit.normal);
         if (v3.dot(bodyUp) < 0.4 || hit.timeOfImpact < 1e-4) continue;
@@ -369,7 +371,7 @@ export class WheeledPhysics {
     let crash = 0;
     if (v2.lengthSq() > 0.0064) {
       origin.copy(rig.chassis).applyQuaternion(state.rotation).add(state.position);
-      const hit = world.castShape(origin, state.rotation, v2, shape, 0, 1, false, SOLID, undefined, undefined, body, filter);
+      const hit = world.castShape(origin, state.rotation, v2, shape, 0, 1, false, SOLID, undefined, skip, body, filter);
       // Leave it slightly inside: the contact below answers with the real point and normal.
       if (hit && set(v3, hit.normal1).dot(state.velocity) < -0.5) v2.multiplyScalar(Math.min(1, hit.time_of_impact + 0.02 / v2.length()));
     }
@@ -404,7 +406,7 @@ export class WheeledPhysics {
         const out = Math.min(0.25, -contact.distance + 0.001) * (dynamic ? 0.3 : 1);
         state.position.addScaledVector(n, out); com.addScaledVector(n, out); origin.addScaledVector(n, out);
         return true;
-      }, SOLID, undefined, undefined, body, filter);
+      }, SOLID, undefined, skip, body, filter);
       if (!touched) break;
     }
 
@@ -413,7 +415,7 @@ export class WheeledPhysics {
     if (resting && !standing && bodyUp.dot(up) < 0.6 && state.velocity.lengthSq() < 9) state.downTime += dt;
     else if (standing) { state.downTime = 0; vehicle.userData.vehicleToppled = false; }
     if (state.downTime > 0.8) {
-      if (props.autoStabilize !== false) this.righten(vehicle, state, up, 2.6 * dt, filter);
+      if (props.autoStabilize !== false) this.righten(vehicle, state, up, 2.6 * dt, skip, filter);
       else vehicle.userData.vehicleToppled = true;
     }
     const still = touching === rig.wheels.length && state.velocity.lengthSq() < 0.0016 && state.angular.lengthSq() < 0.0016 && !state.wheels.some(o => o.ground?.parent() && !o.ground.parent()!.isFixed());
@@ -424,17 +426,17 @@ export class WheeledPhysics {
   }
 
   /** Turns it upright a little, rising so its wheels clear the floor. False if something is in the way. */
-  private righten(vehicle: THREE.Object3D, state: State, up: THREE.Vector3, angle: number, filter: (c: RAPIER.Collider) => boolean) {
+  private righten(vehicle: THREE.Object3D, state: State, up: THREE.Vector3, angle: number, skip?: RAPIER.Collider, filter?: (c: RAPIER.Collider) => boolean) {
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(state.rotation).projectOnPlane(up);
     if (forward.lengthSq() < 0.01) forward.set(1, 0, 0).applyQuaternion(state.rotation).cross(up);
     forward.normalize();
     const target = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(forward.clone().cross(up).normalize(), up, forward.clone().negate()));
     const rotation = state.rotation.clone().rotateTowards(target, angle), size = vehicle.userData.originalScale, position = state.position.clone();
     const needed = ['x', 'y', 'z'].reduce((sum, axis, i) => sum + Math.abs(new THREE.Vector3().setComponent(i, 1).applyQuaternion(rotation).dot(up)) * size[axis] / 2, 0);
-    const floor = this.world.castRay(new RAPIER.Ray(position, up.clone().negate()), needed + 0.3, true, SOLID, undefined, undefined, state.body, filter);
+    const floor = this.world.castRay(new RAPIER.Ray(position, up.clone().negate()), needed + 0.3, true, SOLID, undefined, skip, state.body, filter);
     if (floor) position.addScaledVector(up, clamp(needed + 0.02 - floor.timeOfImpact, 0, 0.12));
     const at = state.rig.chassis.clone().applyQuaternion(rotation).add(position);
-    if (this.world.intersectionWithShape(at, rotation, state.body.collider(0).shape, SOLID, undefined, undefined, state.body, filter)) {
+    if (this.world.intersectionWithShape(at, rotation, state.body.collider(0).shape, SOLID, undefined, skip, state.body, filter)) {
       // Lift on its own first; the next step tries the turn again.
       state.velocity.addScaledVector(up, 0.4);
       return false;
@@ -447,7 +449,7 @@ export class WheeledPhysics {
   rightBike(vehicle: THREE.Object3D, excluded?: RAPIER.Collider) {
     const state = this.state(vehicle, 0, 0), up = vehicleUp(vehicle), position = vehicle.position.clone(), rotation = vehicle.quaternion.clone();
     state.position.copy(position); state.rotation.copy(rotation);
-    for (let i = 0; i < 40; i++) if (!this.righten(vehicle, state, up, Math.PI / 24, other => other !== excluded)) {
+    for (let i = 0; i < 40; i++) if (!this.righten(vehicle, state, up, Math.PI / 24, excluded)) {
       state.position.addScaledVector(up, 0.08);
       if (state.position.distanceTo(position) > 2.5) { this.reset(vehicle, [0, 0, 0]); return false; }
     }

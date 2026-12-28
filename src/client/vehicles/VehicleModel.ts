@@ -257,7 +257,7 @@ const WHEEL_NAME = /wheel|rueda|tire|tyre|llanta|neum[aá]tico/i;
 export function suggestRig(tree: ModelTreeNode[], size: Vec3): { wheels: VehicleWheel[]; warnings: string[] } {
 	const warnings: string[] = [], names = tree.map((n) => n.name).filter(Boolean), triangles = tree.reduce((sum, n) => sum + n.triangles, 0);
 	if (!triangles) warnings.push("El modelo no tiene nada que dibujar.");
-	if (tree.some((n) => n.scale.some((v) => v < 0))) warnings.push("Alguna pieza está en espejo (escala negativa): si se ve del revés, aplica las transformaciones en tu programa 3D.");
+	if (tree.some((n) => n.scale.some((v) => v < 0))) warnings.push("Alguna pieza está en espejo (escala negativa): si se ve del revés, aplicá las transformaciones en tu programa 3D.");
 	if (tree.some((n) => { const s = n.scale.map(Math.abs); return Math.max(...s) > Math.min(...s) * 1.01; })) warnings.push("Alguna pieza está estirada (escala distinta por eje): si es una rueda, girará deformada.");
 	if (new Set(names).size < names.length) warnings.push("Hay piezas con el mismo nombre. No pasa nada: aquí cada una se reconoce por su sitio.");
 	if (triangles > 150000) warnings.push(`El modelo tiene ${Math.round(triangles / 1000)} mil triángulos: pesa mucho para un vehículo. Lo ideal son menos de 20 mil.`);
@@ -276,6 +276,6 @@ export function suggestRig(tree: ModelTreeNode[], size: Vec3): { wheels: Vehicle
 	}
 	const middle = kept.reduce((sum, k) => sum + k.c[2], 0) / (kept.length || 1);
 	const wheels = kept.slice(0, 8).map(({ n, d, c }, i): VehicleWheel => ({ id: `rueda-${i + 1}`, position: c, radius: Math.max(d[1], d[2]) / 2, width: Math.max(0.03, d[0]), steer: c[2] < middle, drive: c[2] >= middle, handbrake: c[2] >= middle, style: "none", color: "#c9d1d9", node: n.ref }));
-	if (triangles && wheels.length < 2) warnings.push("No encontré ruedas separadas. Si van pegadas a la carrocería no se pueden girar solas: elige tú la pieza, tapa las originales con ruedas de VIPER o déjalas quietas.");
+	if (triangles && wheels.length < 2) warnings.push("No encontré ruedas separadas. Si van pegadas a la carrocería no se pueden girar solas: elegí vos la pieza, tapá las originales con ruedas de VIPER o dejalas quietas.");
 	return { wheels, warnings };
 }

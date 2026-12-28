@@ -252,6 +252,8 @@ export class VehicleTronWall {
    */
   update(bikes: MotorbikeVisual[], delta: number, fallDeathY?: number) {
     const dt = Math.min(0.08, Math.max(0, delta));
+    // Deleted from the map: its mesh would stay in the scene, drawn for ever.
+    for (const bike of this.allTrackedBikes) if (!bike.parent) this.removeBike(bike);
 
     for (const bike of bikes) {
       if (!bike || !bike.parent || !bike.visible || bike.userData.invisible) {
@@ -268,6 +270,8 @@ export class VehicleTronWall {
         (bike.userData.logicProperties?.durability !== undefined && bike.userData.logicProperties.durability <= 0);
       const isToppledOrBroken = bike.userData.vehicleToppled === true || isBroken;
 
+      // No wall wanted and none left to sink: a parked vehicle would cast a ray every frame for nothing.
+      if (bike.userData.logicProperties?.tronWallEnabled !== true && !this.tronByBike.get(bike)?.strips.length) continue;
       const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
       const enabled = props.tronWallEnabled === true;
       const colorHex = props.tronWallColor || '#00f0ff';

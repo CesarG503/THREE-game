@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DEFAULT_HANDLING, normalizeVehicle, VEHICLE_LIMITS, VEHICLE_PROFILES, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { DEFAULT_HANDLING, fourWheels, normalizeVehicle, VEHICLE_LIMITS, VEHICLE_PROFILES, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
 export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com";
@@ -74,8 +74,9 @@ export class VehicleDraft {
 				const [x, y, z] = d.definition.size;
 				d.definition.handling = { ...DEFAULT_HANDLING, ...drive.handling, mass: round(Math.max(120, x * y * z * 65), 0), centerOfMass: [0, round(-y * 0.25), 0] };
 				d.definition.chassis = { center: [0, round(y * 0.08), 0], size: roundVec([x * 0.75, y * 0.6, z * 0.9]) };
+				if (d.definition.wheels.length < 3) d.definition.wheels = withSupports(d.definition.wheels, d.definition.size);
 				d.definition.seats = d.definition.seats.map((s) => ({ ...s, pose: "sit" })); d.logic.jumpForce = 0; d.definition.feel.sound = "buggy";
-			} else { d.definition.seats = d.definition.seats.map((s) => ({ ...s, pose: "ride" })); d.logic.jumpForce = 8; d.definition.feel.sound = "motorbike"; }
+			} else { d.definition.wheels = d.definition.wheels.filter((w) => !isSupport(w)); d.definition.seats = d.definition.seats.map((s) => ({ ...s, pose: "ride" })); d.logic.jumpForce = 8; d.definition.feel.sound = "motorbike"; }
 		});
 	}
 
@@ -146,9 +147,20 @@ export function across(wheels: VehicleWheel[], wheel: VehicleWheel) { return Mat
 function freeId(list: { id: string }[], prefix: string) { let n = 1; while (list.some((item) => item.id === `${prefix}-${n}`)) n++; return `${prefix}-${n}`; }
 
 /** Places a file that has just been read: on the ground, centred, along its longest side and at a believable length. */
+const SUPPORT = "apoyo-";
+/** Unseen wheel that keeps a two-wheeler standing on its suspension. */
+export const isSupport = (wheel: { id: string }) => wheel.id.startsWith(SUPPORT);
+/** Changing the physics must not change the look: the wheels already there stay, and what is missing to stand is added unseen. */
+export function withSupports(wheels: VehicleWheel[], size: Vec3): VehicleWheel[] {
+	if (!wheels.length) return fourWheels(size).map((w) => ({ ...w, id: SUPPORT + w.id, style: "none" }));
+	const x = Math.max(0.3, size[0] * 0.45), sides = wheels.filter((w) => Math.abs(w.position[0]) < x * 0.5);
+	return [...wheels, ...sides.flatMap(({ node: _node, arm: _arm, ...w }, i) => [-x, x].map((at): VehicleWheel => ({ ...w, id: `${SUPPORT}${i + 1}-${at < 0 ? "izq" : "der"}`, position: [round(at), w.position[1], w.position[2]], style: "none" })))];
+}
+
 export function fitModel(size: THREE.Vector3, center: THREE.Vector3): { rotation: Vec3; scale: number; offset: Vec3; size: Vec3; note?: string } {
 	const sideways = size.x > size.z * 1.15, length = Math.max(size.x, size.z), scale = length > 12 || length < 0.8 ? 3 / length : 1;
 	const c = center.clone().multiplyScalar(-scale), offset: Vec3 = sideways ? [c.z, c.y, -c.x] : [c.x, c.y, c.z];
 	return { rotation: [0, sideways ? 90 : 0, 0], scale: round(scale, 6), offset: roundVec(offset), size: roundVec([sideways ? size.z : size.x, size.y, sideways ? size.x : size.z].map((n) => Math.min(20, Math.max(0.2, n * scale)))),
+		...(scale === 1 && length < 1.6 ? { note: `El modelo mide ${length.toFixed(2).replace(".", ",")} m de largo: es chico para un personaje de VIPER. Subí Largo en Medidas si lo va a manejar alguien.` } : {}),
 		...(scale !== 1 ? { note: `El modelo medía ${length < 0.8 ? `${(length * 100).toFixed(1)} cm` : `${length.toFixed(0)} m`} de largo. Lo dejé en 3 m; podés cambiarlo en Medidas.` } : {}) };
 }

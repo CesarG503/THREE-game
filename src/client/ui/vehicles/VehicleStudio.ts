@@ -9,13 +9,13 @@ import { TestDrive } from "../../vehicles/TestDrive";
 import { placeModel, readModelTree, readVehicleFile, suggestRig } from "../../vehicles/VehicleModel";
 import { freshVehicle, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
 import { PrefabThumbnails } from "../../editor/prefabs/PrefabThumbnails";
-import { fitModel, roundVec, VehicleDraft, type VehicleDocument, type VehicleSelection } from "./vehicleDraft";
+import { fitModel, roundVec, withSupports, VehicleDraft, type VehicleDocument, type VehicleSelection } from "./vehicleDraft";
 import { documentFrom, download, fileName, readVehiclePackage, VEHICLE_CATEGORY, vehicleGlb, vehiclePayload, vehicleProperties } from "./vehicleFiles";
 import { VehicleStage, type GizmoMode, type GizmoMove, type RigAid } from "./VehicleStage";
 import { VehicleStudioView } from "./VehicleStudioView";
 
 export type StudioArea = "design" | "rig" | "drive" | "seats" | "cameras";
-const AREA_AIDS: Record<StudioArea, RigAid[]> = { design: [], rig: ["chassis", "wheels", "com"], drive: ["wheels", "com"], seats: ["seats"], cameras: ["cameras"] };
+const AREA_AIDS: Record<StudioArea, RigAid[]> = { design: [], rig: ["chassis", "wheels", "com"], drive: [], seats: ["seats"], cameras: ["cameras"] };
 const AREAS: StudioArea[] = ["design", "rig", "drive", "seats", "cameras"];
 const MAX_FILE = 25 * 1024 * 1024;
 type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
@@ -32,6 +32,7 @@ export class VehicleStudio {
 	busy = "";
 	warnings: string[] = [];
 	library: PlatformPrefabDto[] = [];
+	private saved = new Map<string, Promise<PlatformPrefabDto["data"] | null>>();
 	/** Placed vehicle being edited, if it was opened from the map. */
 	targetId: string | null = null;
 	/** Camera of the rig being looked through. */
@@ -67,11 +68,21 @@ export class VehicleStudio {
 	get needsRestart() { return !!this.drive?.needsRestart(this.draft.document); }
 	private get canvas(): HTMLCanvasElement { return this.game.sceneManager.renderer.domElement; }
 
+	private sizeNote = "";
 	private pictures: PrefabThumbnails | null = null;
 	/** Puts a real picture of the template over its drawing as soon as it is ready. */
 	picture(element: HTMLElement, template: VehicleTemplate) {
 		this.pictures ??= new PrefabThumbnails(() => this.game.sceneManager.renderer, () => false);
 		this.pictures.observe(element, `template:${template.id}`, vehiclePayload(template).objects as any); return element;
+	}
+	/** The list comes without what each vehicle is made of: the first ones are asked for once, when they are shown. */
+	savedPicture(element: HTMLElement, prefab: PlatformPrefabDto, at: number) {
+		this.pictures ??= new PrefabThumbnails(() => this.game.sceneManager.renderer, () => false);
+		const key = `vehicle:${prefab.id}:${prefab.version}`;
+		if (at >= 12) return element;
+		if (!this.saved.has(key)) this.saved.set(key, prefab.data ? Promise.resolve(prefab.data) : PrefabService.getPrefab(prefab.id, prefab.version).then((full) => full.data ?? full.currentVersion?.data ?? null).catch(() => null));
+		void this.saved.get(key)!.then((data) => { if (data && this.home && this.active) this.pictures?.observe(element, key, data.objects); });
+		return element;
 	}
 	toggle() { if (this.active) void this.leave(); else this.open(); }
 	/** Opens on the last draft, on a placed vehicle or on the start page. */
@@ -197,6 +208,8 @@ export class VehicleStudio {
 		if (!id && this.lens) { this.lens.fov = 60; if (this.pose) this.view3d!.setPose(this.pose); this.pose = null; }
 	}
 	frameAll() { const [x, y, z] = this.definition.size; this.lookThrough(null); this.view3d?.focus(new THREE.Box3(new THREE.Vector3(-x / 2, -y / 2, -z / 2), new THREE.Vector3(x / 2, y / 2, z / 2)), { margin: 1.35 }); }
+	/** Growing the vehicle keeps it whole in view, and drops the note about its size. */
+	resize(length: number) { this.draft.resize(length); if (this.sizeNote) { this.warnings = this.warnings.filter((w) => w !== this.sizeNote); this.sizeNote = ""; } this.frameAll(); }
 	frameSelection() {
 		const at = this.selectionPlace(); if (!at || !this.selection) { this.frameAll(); return; }
 		const size = this.selection.kind === "part" && this.selection.ids.length === 1 ? Math.max(...this.draft.parts.find((p) => p.id === this.selection!.ids[0])!.size) : 0.9;
@@ -300,11 +313,11 @@ export class VehicleStudio {
 			seats: [{ id: "driver", position: [0, y * (wheeled ? -0.1 : 0.22), wheeled ? 0 : 0.1], pose: wheeled ? "sit" : "ride" }] } });
 		this.draft.setProfile("arcade");
 		if (wheeled && !wheels.length) for (const w of this.definition.wheels) this.draft.editWheel(w.id, (x) => { x.style = "road"; }, false);
-		this.warnings = [...(fit.note ? [fit.note] : []), ...warnings]; this.setBusy(""); this.setArea("rig");
+		this.sizeNote = fit.note ?? ""; this.warnings = [...(fit.note ? [fit.note] : []), ...warnings]; this.setBusy(""); this.setArea("rig");
 	}
 	redetectWheels() {
 		const { wheels, warnings } = suggestRig(this.modelTree, this.definition.size); this.warnings = warnings;
-		if (wheels.length >= (this.definition.controller === "wheeled" ? 3 : 1)) this.draft.edit((d) => { d.definition.wheels = wheels.map((w) => ({ ...w, style: "none" })); }); else this.ui?.toast("No encontré ruedas separadas en el modelo.");
+		if (wheels.length) this.draft.edit((d) => { const found = wheels.map((w) => ({ ...w, style: "none" as const })); d.definition.wheels = d.definition.controller === "wheeled" && found.length < 3 ? withSupports(found, d.definition.size) : found; }); else this.ui?.toast("No encontré ruedas separadas en el modelo.");
 		this.uiDirty = true;
 	}
 	private modelLoaded(error?: string) { if (error) this.ui?.toast(error); this.guidesDirty = this.uiDirty = true; }

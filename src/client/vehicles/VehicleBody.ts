@@ -109,6 +109,16 @@ export class VehicleBody {
     if (Math.abs(speed) > 0.5 && steering * -this.turn > 0.25) this.turned = true;
     if (this.turned && Math.abs(steering) < 0.08) { this.turn = 0; this.turned = false; }
   }
+  /** A door left open by hand, until somebody closes it or gets on. */
+  setDoor(vehicle: THREE.Object3D, id: string, open: boolean) {
+    let state = this.doors.get(vehicle); if (!state) this.doors.set(vehicle, state = { seats: this.seats(vehicle), until: new Map(), amount: new Map() });
+    if (open) state.until.set(id, Infinity); else if (state.until.get(id) === Infinity) state.until.set(id, 0);
+  }
+  heldDoors(vehicle: THREE.Object3D): string[] { const out: string[] = []; for (const [id, until] of this.doors.get(vehicle)?.until ?? []) if (until === Infinity) out.push(id); return out; }
+  receiveDoors(vehicle: THREE.Object3D, ids: readonly string[] = []) {
+    for (const id of this.heldDoors(vehicle)) if (!ids.includes(id)) this.setDoor(vehicle, id, false);
+    for (const door of vehicleDefinition(vehicle)?.doors ?? []) if (ids.includes(door.id)) this.setDoor(vehicle, door.id, true);
+  }
   resetControls() { this.high = false; this.turn = 0; this.turned = false; }
   isDoorOpen(vehicle: THREE.Object3D) { for (const amount of this.doors.get(vehicle)?.amount.values() ?? []) if (amount > 0) return true; return false; }
 

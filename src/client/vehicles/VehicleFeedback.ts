@@ -39,6 +39,9 @@ export class VehicleFeedback {
 	private turn = new THREE.Quaternion();
 	private euler = new THREE.Euler();
 
+	/** Engine and horn of any vehicle, told by whoever knows. */
+	heard: (vehicle: THREE.Object3D) => { on: boolean; horn: boolean } = () => ({ on: true, horn: false });
+
 	constructor(private game: any, scene: THREE.Scene) {
 		this.dust = new VehicleDust(scene); this.foam = new VehicleDust(scene, true);
 		this.surfaces = new VehicleSurfaces(() => scene.children);
@@ -77,12 +80,14 @@ export class VehicleFeedback {
 		else this.game.cameraController?.applyProfile(this.profile);
 	}
 
+	/** Looking from a seat with doors or a cabin around it. */
+	private get indoors() { const d = vehicleDefinition(this.vehicle!); return this.camera?.kind === "mount" && (!!d?.doors?.length || d?.controller === "helicopter" || d?.controller === "plane"); }
 	/** After every step of the driven vehicle. */
 	drive(dt: number, frame: DriveFrame) {
 		if (!this.vehicle || dt <= 0) return;
 		const definition = vehicleDefinition(this.vehicle), feel = definition?.feel, wheels = frame.wheels;
 		const slip = wheels ? wheels.reduce((most, w) => (w.contact ? Math.max(most, w.slip) : most), 0) : frame.skidding ? 0.8 : 0;
-		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power, turbo: frame.turbo ?? 0 });
+		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power, turbo: frame.turbo ?? 0, loose: !!wheels?.some((w) => w.contact && w.slip > 0.25 && this.surfaces.at(w.ground) !== "road") });
 		this.turbo = frame.turbo ?? 0;
 		if (!feel) return;
 		if (this.turbo > 0.3 && feel.dust && definition) this.flames(dt, definition);
@@ -152,7 +157,7 @@ export class VehicleFeedback {
 	update(dt: number, camera: THREE.Camera | undefined, others: readonly THREE.Object3D[]) {
 		this.dust.update(dt); this.foam.update(dt);
 		const driven: Parameters<VehicleAudio["update"]>[0] = [];
-		const add = (vehicle: THREE.Object3D, own: boolean, signal: EngineSignal) => { const feel = vehicleDefinition(vehicle)?.feel; if (feel && vehicle.visible) driven.push({ vehicle, feel, own, signal }); };
+		const add = (vehicle: THREE.Object3D, own: boolean, signal: EngineSignal) => { const feel = vehicleDefinition(vehicle)?.feel; if (feel && vehicle.visible) driven.push({ vehicle, feel, own, signal: Object.assign(signal, this.heard(vehicle)), inside: vehicle === this.vehicle && this.indoors }); };
 		if (this.vehicle && this.seat === "driver") { this.surfaces.update(dt); add(this.vehicle, true, this.signal); }
 		for (const vehicle of others) {
 			const speed = vehicle.userData.vehicleMotion?.speed ?? 0;

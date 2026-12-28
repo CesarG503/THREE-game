@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { VehicleFeel } from "../../../server/shared/vehicleContract";
 import { vehicleComfort } from "./vehicleComfort";
 
-export interface EngineSignal { speed: number; maxSpeed: number; throttle: number; slip: number; airborne: boolean; /** 0–1: what turns the rotor or the propeller. Without it the sound follows the speed. */ power?: number; /** 0–1: how much the boost pushes. */ turbo?: number }
+export interface EngineSignal { speed: number; maxSpeed: number; throttle: number; slip: number; airborne: boolean; /** 0–1: what turns the rotor or the propeller. Without it the sound follows the speed. */ power?: number; /** 0–1: how much the boost pushes. */ turbo?: number; /** False while the engine waits to be started. */ on?: boolean; horn?: boolean; /** Sliding over something that is not tarmac. */ loose?: boolean }
 const GEARS = 4, MAX_VOICES = 3, REACH = 45;
 const VOICES = {
 	motorbike: { low: 58, high: 235, wave: "sawtooth", rough: 0.5, cut: 620 },
@@ -15,6 +15,11 @@ const VOICES = {
 	plane: { low: 52, high: 128, wave: "sawtooth", rough: 0.6, cut: 640, beat: 27, air: 0.14 },
 } as const;
 
+/** The two notes of each family. */
+const HORNS: Partial<Record<keyof typeof VOICES, readonly [number, number]>> = { motorbike: [494, 622], buggy: [349, 440], electric: [523, 659], car: [370, 466], boat: [147, 185] };
+export const hasHorn = (feel: VehicleFeel) => feel.horn !== "none" && Object.hasOwn(HORNS, feel.sound);
+const CRANK = 0.45;
+
 /** Where a make-believe gearbox would be, 0–1. There is no engine simulation behind: it only gives the ear something to follow. */
 export function virtualRevs(speed: number, maxSpeed: number, throttle: number) {
 	const share = Math.min(1, Math.abs(speed) / Math.max(1, maxSpeed)), at = share * GEARS, gear = Math.min(GEARS - 1, Math.floor(at));
@@ -25,11 +30,13 @@ class Voice {
 	private main: OscillatorNode; private under: OscillatorNode; private filter: BiquadFilterNode; private engine: GainNode; private skid: GainNode; private wind: GainNode; private out: GainNode; private pan: StereoPannerNode; private beat: OscillatorNode | null = null; private spec: { beat?: number; air?: number };
 	private loops: AudioBufferSourceNode[] = [];
 	private revs = 0.1;
-	constructor(private context: AudioContext, noise: AudioBuffer, private kind: keyof typeof VOICES) {
+	private on = false; private cranked = 0; private boosted = 0; private crank: GainNode; private horn: GainNode | null = null; private wall: BiquadFilterNode; private skidTone!: BiquadFilterNode; private notes: OscillatorNode[] = [];
+	constructor(private context: AudioContext, private noise: AudioBuffer, private kind: keyof typeof VOICES) {
 		const c = context, v = VOICES[kind], gain = (value: number) => { const g = c.createGain(); g.gain.value = value; return g; };
-		this.out = gain(0); this.pan = c.createStereoPanner(); this.out.connect(this.pan).connect(c.destination);
+		this.out = gain(0); this.pan = c.createStereoPanner(); this.wall = c.createBiquadFilter(); this.wall.type = "lowpass"; this.wall.frequency.value = 20000;
+		this.out.connect(this.wall).connect(this.pan).connect(c.destination);
 		this.filter = c.createBiquadFilter(); this.filter.type = "lowpass"; this.filter.frequency.value = v.cut;
-		this.engine = gain(0.16); this.spec = v as { beat?: number; air?: number };
+		this.engine = gain(0); this.spec = v as { beat?: number; air?: number };
 		if (this.spec.beat) {
 			// The blades open and close the sound as they pass.
 			const chop = gain(0.62), depth = gain(0.38); this.beat = c.createOscillator(); this.beat.frequency.value = 1; this.beat.connect(depth).connect(chop.gain); this.beat.start();
@@ -43,27 +50,46 @@ class Voice {
 			const source = c.createBufferSource(), filter = c.createBiquadFilter(), level = gain(0);
 			source.buffer = noise; source.loop = true; filter.type = type; filter.frequency.value = frequency; filter.Q.value = q;
 			source.connect(filter).connect(level).connect(this.out); source.start(0, Math.random()); this.loops.push(source);
-			return level;
+			return { level, filter };
 		};
-		this.skid = loop("bandpass", 950, 2.5); this.wind = loop("lowpass", 520, 0.3);
+		const skid = loop("bandpass", 950, 2.5); this.skid = skid.level; this.skidTone = skid.filter; this.wind = loop("lowpass", 520, 0.3).level;
+		const note = (type: OscillatorType, hz: number, to: AudioNode) => { const o = c.createOscillator(); o.type = type; o.frequency.value = hz; o.connect(to); o.start(); this.notes.push(o); return o; };
+		// The starter: a coarse note chopped a few times before the engine catches.
+		this.crank = gain(0); this.crank.connect(this.out); const teeth = gain(0.5); teeth.connect(this.crank); note("square", v.low * 1.7, teeth); const chug = gain(0.5); chug.connect(teeth.gain); note("sine", 11, chug);
+		const horn = HORNS[kind];
+		if (horn) { const tone = c.createBiquadFilter(); tone.type = "lowpass"; tone.frequency.value = horn[0] * 5; this.horn = gain(0); tone.connect(this.horn).connect(this.out); for (const hz of horn) note("sawtooth", hz, tone); }
 	}
-	update(s: EngineSignal, pitch: number, volume: number, pan: number, dt: number) {
+	update(s: EngineSignal, pitch: number, volume: number, pan: number, dt: number, inside = false) {
 		const now = this.context.currentTime, v = VOICES[this.kind], share = Math.min(1, Math.abs(s.speed) / Math.max(1, s.maxSpeed));
 		this.revs += ((s.power === undefined ? virtualRevs(s.speed, s.maxSpeed, s.throttle) : 0.1 + 0.8 * s.power + 0.1 * share) - this.revs) * (1 - Math.exp(-9 * dt));
+		const on = s.on !== false; if (on && !this.on) this.cranked = CRANK; this.on = on; this.cranked = Math.max(0, this.cranked - dt);
+		const lit = on && !this.cranked; if (!lit) this.revs *= Math.exp(-6 * dt);
 		const boost = s.turbo ?? 0, hz = (v.low + (v.high - v.low) * this.revs) * pitch * (1 + 0.12 * boost), load = Math.abs(s.throttle), to = (param: AudioParam, value: number, lag = 0.05) => param.setTargetAtTime(value, now, lag);
 		to(this.main.frequency, hz); to(this.under.frequency, hz / 2);
 		to(this.filter.frequency, v.cut * (0.8 + this.revs * 1.8 + load * 0.9));
-		to(this.engine.gain, 0.09 + 0.07 * this.revs + 0.05 * load, 0.08);
+		to(this.engine.gain, lit ? 0.09 + 0.07 * this.revs + 0.05 * load : 0, lit ? 0.08 : 0.14);
+		to(this.crank.gain, on && this.cranked ? 0.09 : 0, 0.02);
+		if (this.horn) to(this.horn.gain, s.horn ? 0.12 : 0, 0.012);
+		// Behind the glass the high end is lost.
+		to(this.wall.frequency, inside ? 1500 : 20000, 0.12);
+		to(this.skidTone.frequency, s.loose ? 380 : 950, 0.08); to(this.skidTone.Q, s.loose ? 0.6 : 2.5, 0.08);
+		if (this.boosted > 0.5 && boost < 0.3) { this.release(volume); this.boosted = 0; } else this.boosted = Math.max(boost, boost < 0.05 ? 0 : this.boosted);
 		to(this.skid.gain, s.airborne ? 0 : Math.min(0.32, Math.max(0, s.slip - 0.25) * 0.6), 0.04);
 		to(this.wind.gain, share * share * 0.3 + boost * 0.22 + (this.spec.air ?? 0) * Math.max(share, this.spec.beat ? this.revs : 0), 0.15);
 		if (this.beat) to(this.beat.frequency, Math.max(0.6, this.spec.beat! * this.revs), 0.1);
 		to(this.out.gain, volume, 0.06); to(this.pan.pan, pan, 0.06);
 	}
+	/** The valve that empties the turbo when it lets go. */
+	private release(volume: number) {
+		const c = this.context, now = c.currentTime, source = c.createBufferSource(), filter = c.createBiquadFilter(), level = c.createGain();
+		source.buffer = this.noise; filter.type = "highpass"; filter.frequency.value = 2600; level.gain.setValueAtTime(0.22 * volume, now); level.gain.exponentialRampToValueAtTime(0.0005, now + 0.38);
+		source.connect(filter).connect(level).connect(this.pan); source.start(now, Math.random(), 0.4);
+	}
 	stop() {
 		this.out.gain.setTargetAtTime(0, this.context.currentTime, 0.08);
 		const end = this.context.currentTime + 0.5;
-		for (const node of [this.main, this.under, ...this.loops, ...(this.beat ? [this.beat] : [])]) node.stop(end);
-		this.main.onended = () => { this.out.disconnect(); this.pan.disconnect(); };
+		for (const node of [this.main, this.under, ...this.loops, ...this.notes, ...(this.beat ? [this.beat] : [])]) node.stop(end);
+		this.main.onended = () => { this.out.disconnect(); this.wall.disconnect(); this.pan.disconnect(); };
 	}
 }
 
@@ -86,7 +112,7 @@ export class VehicleAudio {
 		return VehicleAudio.context;
 	}
 	/** Everyone being driven right now. Whoever is not in the list falls silent. */
-	update(driven: { vehicle: THREE.Object3D; feel: VehicleFeel; signal: EngineSignal; own: boolean }[], camera: THREE.Camera | undefined, dt: number) {
+	update(driven: { vehicle: THREE.Object3D; feel: VehicleFeel; signal: EngineSignal; own: boolean; inside?: boolean }[], camera: THREE.Camera | undefined, dt: number) {
 		const { sound } = vehicleComfort();
 		const heard = !sound || !camera || (typeof document !== "undefined" && document.hidden) ? [] : driven.filter((d) => d.feel.sound !== "none")
 			.map((d) => ({ ...d, away: d.vehicle.position.distanceTo(camera.position) })).filter((d) => d.own || d.away < REACH).sort((a, b) => Number(b.own) - Number(a.own) || a.away - b.away).slice(0, MAX_VOICES);
@@ -96,11 +122,11 @@ export class VehicleAudio {
 		if (!context) return;
 		VehicleAudio.users.add(this);
 		if (context.state === "suspended") void context.resume().catch(() => {});
-		for (const { vehicle, feel, signal, away, own } of heard) {
+		for (const { vehicle, feel, signal, away, own, inside } of heard) {
 			let voice = this.voices.get(vehicle);
 			if (!voice) this.voices.set(vehicle, voice = new Voice(context, VehicleAudio.noise!, feel.sound as keyof typeof VOICES));
 			this.local.copy(vehicle.position).applyMatrix4(camera!.matrixWorldInverse);
-			voice.update(signal, feel.soundPitch, sound * (own ? 1 : 0.8) / (1 + Math.max(0, away - 5) / 7), own ? 0 : THREE.MathUtils.clamp(this.local.x / 20, -0.8, 0.8), dt);
+			voice.update(signal, feel.soundPitch, sound * (own ? 1 : 0.8) / (1 + Math.max(0, away - 5) / 7), own ? 0 : THREE.MathUtils.clamp(this.local.x / 20, -0.8, 0.8), dt, inside);
 		}
 	}
 	/** A knock or a landing. `strength` 0–1. */

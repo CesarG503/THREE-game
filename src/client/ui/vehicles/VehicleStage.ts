@@ -28,9 +28,10 @@ export class VehicleStage {
 	private faint = material(AID_COLORS.wheels, 0.5);
 	private ring = new THREE.LineBasicMaterial({ color: AID_COLORS.wheels });
 	private behind = material(AID_COLORS.wheels, 0.16);
-	private dimCamera = material(AID_COLORS.cameras, 0.6);
+	private dimCamera = material(AID_COLORS.cameras, 0.9);
 	private plumb = material(AID_COLORS.com, 0.7);
 	private swept = new THREE.MeshBasicMaterial({ color: AID_COLORS.rotors, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false });
+	private through = new THREE.MeshBasicMaterial({ color: AID_COLORS.seats, transparent: true, opacity: 0.2, depthTest: false, depthWrite: false });
 	private solids = Object.fromEntries(Object.entries(AID_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c, transparent: true, opacity: 0.55, depthWrite: false })])) as Record<RigAid, THREE.MeshLambertMaterial>;
 	private chosen = material("#ffffff", 1);
 	private people = Object.fromEntries((["driver", "passenger", "dim"] as const).map((k) => [k, new THREE.MeshLambertMaterial({ color: k === "driver" ? "#5fe08a" : k === "passenger" ? "#7db8ff" : "#93a4b5", flatShading: true, ...(k === "dim" ? { transparent: true, opacity: 0.28, depthWrite: false } : {}) })])) as Record<"driver" | "passenger" | "dim", THREE.MeshLambertMaterial>;
@@ -100,12 +101,14 @@ export class VehicleStage {
 		}
 		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); Object.assign(ball.material, { depthTest: false, opacity: 0.95 }); ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); const [x, y, z] = definition.handling.centerOfMass, low = this.floor.position.y + 0.01; this.aids.add(lines([x, y, z, x, low, z, x - 0.18, low, z, x + 0.18, low, z, x, low, z - 0.18, x, low, z + 0.18], this.plumb)); }
 		if (aids.has("seats")) for (const seat of definition.seats) {
-			const any = selection?.kind === "seat", on = picked("seat", seat.id); this.aids.add(handle(this.rider(seat, any ? on : true), "seat", seat.id));
+			const any = selection?.kind === "seat", on = picked("seat", seat.id); const rider = this.rider(seat, any ? on : true); this.aids.add(handle(rider, "seat", seat.id));
+			// Inside a body one cannot see through, the one being placed still shows.
+			if (on) for (const part of [...rider.children] as THREE.Mesh[]) { const ghost = new THREE.Mesh(part.geometry, this.through); ghost.position.copy(part.position); ghost.quaternion.copy(part.quaternion); ghost.scale.copy(part.scale); ghost.renderOrder = 5; ghost.raycast = () => {}; rider.add(ghost); }
 			if (on && seat.exit) { const [x, y, z] = seat.exit; this.aids.add(lines([x - 0.2, y, z, x + 0.2, y, z, x, y, z - 0.2, x, y, z + 0.2, x, y, z, x, y + 0.5, z, ...seat.position, x, y, z], this.lines.seats)); }
 		}
 		if (aids.has("rotors")) for (const rotor of definition.rotors ?? []) {
 			const points: number[] = [], [x, y, z] = rotor.position, r = rotor.radius, on = picked("rotor", rotor.id), at = (a: number): Vec3 => rotor.axis === "y" ? [x + Math.cos(a) * r, y, z + Math.sin(a) * r] : rotor.axis === "z" ? [x + Math.cos(a) * r, y + Math.sin(a) * r, z] : [x, y + Math.cos(a) * r, z + Math.sin(a) * r];
-			for (let i = 0; i < 48; i++) points.push(...at(i / 24 * Math.PI), ...at((i + 1) / 24 * Math.PI)); points.push(...at(0), ...at(Math.PI), ...at(Math.PI / 2), ...at(Math.PI * 1.5));
+			for (let i = 0; i < 48; i++) points.push(...at(i / 24 * Math.PI), ...at((i + 1) / 24 * Math.PI)); for (const a of [0.25, 1.25, 0.75, 1.75]) points.push(...at(Math.PI * a));
 			this.aids.add(lines(points, on ? this.chosen : this.lines.rotors)); const sweep = new THREE.Mesh(this.unit("disc"), this.swept); sweep.position.set(x, y, z); sweep.scale.setScalar(r); if (rotor.axis === "y") sweep.rotation.x = Math.PI / 2; else if (rotor.axis === "x") sweep.rotation.y = Math.PI / 2; this.aids.add(sweep); const pick = new THREE.Mesh(this.unit("ball"), on ? HIDDEN : this.solids.rotors); pick.position.set(x, y, z); pick.scale.setScalar(0.22); this.aids.add(handle(pick, "rotor", rotor.id));
 		}
 		if (aids.has("water") && definition.craft?.kind === "hull") {
@@ -117,9 +120,9 @@ export class VehicleStage {
 		}
 		if (aids.has("cameras")) for (const camera of definition.cameras) {
 			const mount = camera.kind === "mount", at: Vec3 = mount ? camera.position : [camera.position[0], camera.position[1] + Math.abs(camera.position[2]) * Math.sin(-camera.pitch * Math.PI / 180) * 0.6, Math.abs(camera.position[2])], node = new THREE.Group();
-			const on = picked("camera", camera.id), reach = on ? 0.4 : 0.12, h = Math.tan(camera.fov * Math.PI / 360) * reach, w = h * 1.6, d = -reach;
+			const on = picked("camera", camera.id), reach = on ? 0.45 : 0.26, h = Math.tan(camera.fov * Math.PI / 360) * reach, w = h * 1.6, d = -reach;
 			node.add(lines([0, 0, 0, -w, h, d, 0, 0, 0, w, h, d, 0, 0, 0, -w, -h, d, 0, 0, 0, w, -h, d, -w, h, d, w, h, d, w, h, d, w, -h, d, w, -h, d, -w, -h, d, -w, -h, d, -w, h, d], on ? this.chosen : this.dimCamera));
-			const body = new THREE.Mesh(this.unit("box"), on ? this.solids.cameras : this.people.dim); body.scale.set(0.09, 0.08, 0.12); body.position.z = 0.06; node.add(body);
+			const body = new THREE.Mesh(this.unit("box"), this.solids.cameras); body.scale.set(0.12, 0.1, 0.15); body.position.z = 0.06; node.add(body);
 			node.position.set(...at); node.rotation.set(camera.pitch * Math.PI / 180, camera.yaw * Math.PI / 180, 0, "YXZ"); this.aids.add(handle(node, "camera", camera.id));
 		}
 		if (selection?.kind === "part" && definition.look.kind === "parts") for (const part of definition.look.parts) if (selection.ids.includes(part.id)) {
@@ -193,7 +196,7 @@ export class VehicleStage {
 	dispose() {
 		this.gizmo.detach(); this.gizmo.getHelper().removeFromParent(); this.gizmo.dispose(); this.clearVehicle(); this.clear(this.aids); this.clear(this.outline);
 		this.sun.shadow.map?.dispose(); this.sun.dispose(); this.front.geometry.dispose(); (this.front.material as THREE.Material).dispose(); this.floor.geometry.dispose(); (this.floor.material as THREE.Material).dispose(); this.grid.dispose();
-		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
+		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.through, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
 	}
 }
 const HIDDEN = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });

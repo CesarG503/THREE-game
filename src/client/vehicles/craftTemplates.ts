@@ -137,6 +137,7 @@ const boat: VehiclePart[] = [
  p("indicador","Indicador","cylinder",[-0.36,0.23,-0.74],[0.02,0.12,0.12],light,"light",{rotation:[0,90,0]}),
 ];
 boat.push(
+ p("franja-proa","Franja crema de proa","profile",[0.5,-0.4,-1.745],[0.025,0.16,1.6],cream,"paint",{mirror:true,rotation:[0,31,0],points:[[0.156,-0.5],[0.5,-0.5],[0.5,0.5],[-0.5,0.5]]}),
  p("franja-casco","Franja crema del casco","box",[0.866,-0.4,0.52],[0.025,0.16,3.17],cream,"paint",{mirror:true}),
  p("pedestal-consola","Pedestal de consola","box",[-0.36,-0.12,-0.91],[0.62,0.26,0.28],cream,"paint",{bevel:0.03}),
 

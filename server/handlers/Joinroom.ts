@@ -86,8 +86,8 @@ export async function handleJoinRoom(
 
   session?.join(playerId,resume?.position)
   if (resume?.state?.motorbike && !room.getPlayer?.(roomId, playerId)?.state?.motorbike) room.claimSeat?.(roomId, playerId, null)
-  room.sendSeats?.(roomId, playerId)
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
+  room.sendSeats?.(roomId, playerId)
 
   // 2. Send them the current game state
   if (existingPlayers.length > 0) {

@@ -315,6 +315,7 @@ export class VehicleStudio {
 	duplicate() { if (this.selection?.kind !== "part") return; const ids = this.draft.duplicateParts(this.selection.ids); if (ids.length) this.selection = { kind: "part", ids }; else this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.parts} piezas.`); this.refresh(); }
 	remove() {
 		const s = this.selection; if (!s) return;
+		this.ui?.quiet();
 		if (s.kind === "part") this.draft.removeParts(s.ids);
 		else if (s.kind === "node") this.hideNodes(s.ids, true);
 		else if (s.kind === "rotor") this.draft.edit((d) => { d.definition.rotors = d.definition.rotors?.filter((r) => r.id !== s.ids[0]); });

@@ -17,6 +17,7 @@ export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: nu
 export class VehicleFeedback {
 	readonly audio = new VehicleAudio();
 	readonly dust: VehicleDust;
+	private foam: VehicleDust;
 	readonly surfaces: VehicleSurfaces;
 	private chosen = new WeakMap<THREE.Object3D, string>();
 	private vehicle: THREE.Object3D | null = null;
@@ -36,7 +37,7 @@ export class VehicleFeedback {
 	private euler = new THREE.Euler();
 
 	constructor(private game: any, scene: THREE.Scene) {
-		this.dust = new VehicleDust(scene);
+		this.dust = new VehicleDust(scene); this.foam = new VehicleDust(scene, true);
 		this.surfaces = new VehicleSurfaces(() => scene.children);
 	}
 
@@ -117,7 +118,7 @@ export class VehicleFeedback {
 			const stern = Math.random() < 0.6, side = Math.random() < 0.5 ? -1 : 1;
 			const at = new THREE.Vector3(center[0] + side * size[0] * (stern ? 0.3 : 0.5), surface, center[2] + size[2] * (stern ? 0.52 : -0.12)).applyQuaternion(turn).add(this.vehicle!.position);
 			this.tmp.set(side * (stern ? 0.5 : 1.6), 0, 1).applyQuaternion(turn).multiplyScalar(0.4 + Math.abs(speed) * 0.05);
-			this.dust.emit(at, up, this.tmp, "#eef8fb", 0.28 + Math.min(0.32, Math.abs(speed) * 0.02), 1.2, true);
+			this.foam.emit(at, up, this.tmp, "#f4fbfd", 0.4 + Math.min(0.4, Math.abs(speed) * 0.025), 1.4);
 		}
 	}
 	private burst(wheels: readonly WheelState[] | null) {
@@ -127,7 +128,7 @@ export class VehicleFeedback {
 
 	/** Once per frame. `others` are the vehicles that other players drive. */
 	update(dt: number, camera: THREE.Camera | undefined, others: readonly THREE.Object3D[]) {
-		this.dust.update(dt);
+		this.dust.update(dt); this.foam.update(dt);
 		const driven: Parameters<VehicleAudio["update"]>[0] = [];
 		const add = (vehicle: THREE.Object3D, own: boolean, signal: EngineSignal) => { const feel = vehicleDefinition(vehicle)?.feel; if (feel && vehicle.visible) driven.push({ vehicle, feel, own, signal }); };
 		if (this.vehicle && this.seat === "driver") { this.surfaces.update(dt); add(this.vehicle, true, this.signal); }
@@ -160,7 +161,7 @@ export class VehicleFeedback {
 		if (Math.abs(jolt) > 0.0005) camera.position.addScaledVector(vehicleUp(vehicle), jolt);
 		camera.updateMatrixWorld();
 	}
-	dispose() { this.dismount(); this.audio.dispose(); this.dust.dispose(); }
+	dispose() { this.dismount(); this.audio.dispose(); this.dust.dispose(); this.foam.dispose(); }
 }
 const Q = new THREE.Quaternion();
 /** A camera of the rig in the terms the game's camera already understands. */

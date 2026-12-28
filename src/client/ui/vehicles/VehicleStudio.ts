@@ -9,6 +9,7 @@ import { TestDrive } from "../../vehicles/TestDrive";
 import { analyzeModel, facesBack, rebody, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
 import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
 import { placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
+import { prepareWheelImport, readImportModel, separatedWheelRefs, type ImportVariant } from "../../vehicles/modelPieces";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { freshVehicle, VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
 import { PrefabThumbnails } from "../../editor/prefabs/PrefabThumbnails";
@@ -475,9 +476,9 @@ export class VehicleStudio {
 	}
 	private async importModel(name: string, data: ArrayBuffer, save: () => Promise<{ assetId: string } | { path: string }>) {
 		this.setBusy("Leyendo el modelo…");
-		const timeout = new Promise<never>((_, no) => setTimeout(() => no(new Error("El modelo tarda demasiado en abrirse. Probá con uno más simple.")), 30000));
-		const source = await Promise.race([readVehicleFile(data).catch(() => { throw new Error("El archivo está dañado, usa una compresión que el juego no lee o pide otros archivos."); }), timeout]);
-		const store = async () => { const place = await save(); rememberModel(place, source); return place; };
+		let timer: ReturnType<typeof setTimeout>; const timeout = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("El modelo tarda demasiado en abrirse. Probá con uno más simple.")), 30000); });
+		const input = await Promise.race([readImportModel(data).catch(() => { throw new Error("El archivo está dañado, usa una compresión que el juego no lee o pide otros archivos."); }), timeout]).finally(() => clearTimeout(timer)), source = input.scene;
+		const store = async (variant: ImportVariant = { source, bytes: data }) => { const filename = `${fileName(name)}.glb`, place = variant.bytes === data ? await save() : { assetId: (await uploadAsset(new File([variant.bytes], filename, { type: "model/gltf-binary" }), { kind: "MODEL", name: filename } as any) as any).id as string }; rememberModel(place, variant.source); return place; };
 		source.updateMatrixWorld(true);
 		const box = new THREE.Box3().setFromObject(source);
 		if (box.isEmpty() || ![...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite)) throw new Error("El modelo no tiene nada que dibujar.");
@@ -494,20 +495,27 @@ export class VehicleStudio {
 			this.pending = [...(moved ? [`Moví el rig a ${moved === 1 ? "una rueda que cambió" : `${moved} ruedas que cambiaron`} de lugar.`] : []), ...back.lost].map((text) => ({ text }));
 			this.ui?.toast(back.lost.length ? `Recuperé su rig. Revisá esto: ${back.lost.join(" ")}` : "Recuperé su rig sobre el modelo cambiado. Podés probarlo ya."); return;
 		}
+		const prepared = await prepareWheelImport(input, data, !!own), variants = [prepared.original, ...(prepared.separated ? [prepared.separated] : [])], variant = (original = false) => original ? prepared.original : prepared.separated ?? prepared.original;
 		const title = name.slice(0, 60), sizes = new Map<string, { size: Vec3; look: GlbLook; analysis: ModelAnalysis }>();
 		/** The model as it is, or brought to `length` metres. Each length is read once. */
-		const at = (length = fit.size[2], turned = false) => { const key = `${length}:${turned}`; let made = sizes.get(key); if (!made) { const k = length / fit.size[2], l: GlbLook = { ...look, scale: look.scale * k, rotation: turned ? [0, look.rotation[1] - 180, 0] : look.rotation, offset: roundVec(look.offset.map((v, i) => (turned && i !== 1 ? -v : v) * k)) }, size = roundVec(fit.size.map((v) => v * k)); const placed = placeModel(source, l), analysis = analyzeModel(readModelTree(placed), size, title); analysis.fused = wheelsInBody(placed, size, new Set(analysis.wheels.map((w) => w.node!))); sizes.set(key, made = { size, look: l, analysis }); } return made; };
+		const at = (length = fit.size[2], turned = false, original = false) => { const key = `${length}:${turned}:${original}`; let made = sizes.get(key); if (!made) { const k = length / fit.size[2], l: GlbLook = { ...look, scale: look.scale * k, rotation: turned ? [0, look.rotation[1] - 180, 0] : look.rotation, offset: roundVec(look.offset.map((v, i) => (turned && i !== 1 ? -v : v) * k)) }, size = roundVec(fit.size.map((v) => v * k)); const placed = placeModel(variant(original).source, l), tree = readModelTree(placed), analysis = analyzeModel(tree, size, title, separatedWheelRefs(tree, !original && prepared.separated ? prepared.wheels : [], placed)); analysis.fused = wheelsInBody(placed, size, new Set(analysis.wheels.map((w) => w.node!))); sizes.set(key, made = { size, look: l, analysis }); } return made; };
 		this.setBusy("");
 		const current = !this.home && this.definition.look.kind !== "motorbike" ? this.draft.document : null, reference = (id: string) => (id === BODY ? current! : freshVehicle(id));
-		const rig = ({ reference: id, resize, turned }: { reference: string; resize: boolean; turned: boolean }, place: Partial<GlbLook> = { assetId: "por-guardar" }) => {
-			const ref = reference(id), m = at(resize || id === BODY ? ref.definition.size[2] : undefined, turned), l = { ...m.look, ...place } as GlbLook;
-			return id === BODY ? rebody(ref, m.analysis, { size: m.size, look: l }) : rigFrom(m.analysis, { name: title, size: m.size, look: l }, ref);
+		const rig = ({ reference: id, resize, turned, original }: { reference: string; resize: boolean; turned: boolean; original: boolean }, place: Partial<GlbLook> = { assetId: "por-guardar" }) => {
+			const ref = reference(id), m = at(id === BODY ? ref.definition.size[2] : resize ? at(undefined, turned, original).analysis.length ?? ref.definition.size[2] : undefined, turned, original), l = { ...m.look, ...place } as GlbLook;
+			const made = id === BODY ? rebody(ref, m.analysis, { size: m.size, look: l }) : rigFrom(m.analysis, { name: title, size: m.size, look: l }, ref);
+			if (!original && prepared.separated) made.report.found.unshift(`Separé ${prepared.wheels.length} ${prepared.wheels.length === 1 ? "rueda que venía pegada" : "ruedas que venían pegadas"}.`);
+			if (prepared.warning) made.report.check.unshift({ text: prepared.warning });
+			return made;
 		};
-		const picture = (turned: boolean) => { const { look: l, size: [x, y, z] } = at(undefined, turned); return this.shots.portrait(placeModel(source, l), { x, y, z }).catch(() => ""); };
-		const answer = await this.ui!.quickRig(title, fit.size, at().analysis, { back: facesBack(readModelTree(placeModel(source, look)), fit.size), picture }, current?.definition.name ?? "", (id) => reference(id).definition.size[2], rig);
-		if (!answer || !this.active) { freeModel(source); return; }
+		const picture = (turned: boolean, original: boolean) => { const { look: l, size: [x, y, z] } = at(undefined, turned, original); return this.shots.portrait(placeModel(variant(original).source, l), { x, y, z }).catch(() => ""); };
+		const backOf = (original: boolean) => facesBack(readModelTree(placeModel(variant(original).source, look)), fit.size);
+		const answer = await this.ui!.quickRig(title, fit.size, at().analysis, { back: backOf(false), picture, rescaled: !!fit.note }, current?.definition.name ?? "", (id) => reference(id).definition.size[2], rig, prepared.separated ? { count: prepared.wheels.length, analysis: at(undefined, false, true).analysis, back: backOf(true) } : undefined);
+		if (!answer || !this.active) { variants.forEach((v) => freeModel(v.source)); return; }
 		this.setBusy("Guardando el modelo…");
-		const place = await store(); this.setBusy("");
+		const chosen = variant(answer.original); let place: Awaited<ReturnType<typeof store>>;
+		try { place = await store(chosen); } catch (error) { variants.forEach((v) => freeModel(v.source)); throw error; }
+		variants.filter((v) => v !== chosen).forEach((v) => freeModel(v.source)); this.setBusy("");
 		if (!this.active) return;
 		const made: RigSource & { report: RigReport; notes?: string[] } = rig(answer, { path: undefined, ...place });
 		if (answer.reference === BODY) { this.draft.edit((d) => { d.definition = made.definition; }); this.ui?.toast(made.notes!.join(" ")); }

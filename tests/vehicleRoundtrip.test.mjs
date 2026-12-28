@@ -158,3 +158,16 @@ test('una rueda movida en otro programa mueve su rig, y las demás no', async ()
   assert.equal(F.followPieces(rig.definition, tree), 1); assert.equal(rig.definition.wheels.filter((w, i) => Math.abs(w.position[2] - before[i].position[2]) > 0.2).length, 1);
 });
 test('un modelo que ya no se parece no se acepta como el mismo', async () => { const v = T.freshVehicle('buggy'), scene = await out(v.definition, v.logic), { document } = F.readGlbRig(scene), other = new THREE.Group(); other.add(new THREE.Mesh(new THREE.BoxGeometry(1, 6, 1), new THREE.MeshBasicMaterial())); assert.equal(F.placeOnRig(other, document), null); });
+
+test('luces repetidas, agujas y luces dentro de una puerta vuelven del archivo', async () => {
+  const v = T.freshVehicle('buggy'), d = v.definition, piece = (id, extra) => ({ id, shape: 'box', position: [0, 0, 0], rotation: [0, 0, 0], size: [0.2, 0.1, 0.05], color: '#ffaa00', finish: 'paint', ...extra });
+  d.doors = [{ id: 'puerta', hinge: [0.8, 0, -0.4], axis: 'y', angle: 60 }]; d.lights = [{ id: 'faro', signal: 'head', position: [0.5, 0, -1.4], yaw: 0, pitch: -5, color: '#ffffff', intensity: 80, range: 40, angle: 30 }];
+  d.links = [{ id: 'aguja', source: 'speed', motion: 'turn', axis: 'z', pivot: [0.2, 0.4, -0.3], from: 120, to: -120 }];
+  d.look = { kind: 'parts', parts: [...d.look.parts.filter((p) => !p.signal), piece('i1', { position: [-0.6, 0, -1.4], signal: 'left' }), piece('i2', { position: [-0.6, 0, 1.4], signal: 'left' }), piece('d1', { position: [0.6, 0, -1.4], signal: 'right' }), piece('hoja', { position: [0.8, 0, 0], follows: 'puerta' }), piece('cortesia', { position: [0.8, 0.2, 0], follows: 'puerta', signal: 'cabin' }), piece('puntero', { position: [0.2, 0.45, -0.3], follows: 'aguja' })] };
+  const scene = await out(d, v.logic), { definition: back, lost } = treeRig(scene); assert.deepEqual(lost, []);
+  const got = Object.values(back.look.signals).sort(); assert.deepEqual([...new Set(got)], ['cabin', 'left', 'right']); assert.deepEqual(back.lights, d.lights);
+  assert.ok(back.links[0].node.includes('viper_link')); assert.ok(back.doors[0].node.includes('viper_door'));
+  const [x, y, z] = back.size, again = M.createVehicleModel({ x, y, z }, back, () => scene), second = M.readVehicleFile && scene; assert.ok(again && second);
+  const door = M.readModelTree(M.placeModel(scene, LOOK)).find((n) => n.name.startsWith('viper_door')), lamp = Object.entries(back.look.signals).find(([, s]) => s === 'cabin')[0];
+  assert.ok(lamp.startsWith(door.ref.split(':')[0] + '/'), 'la luz sigue dentro de su puerta');
+});

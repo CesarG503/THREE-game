@@ -2,6 +2,13 @@
 export interface VehicleComfort { shake: number; fov: number; lines: boolean; sound: number; /** Instruments in a map: one line, or the dials of always. */ hud: "compact" | "classic"; /** `KeyboardEvent.code` of each action. */ turboKey: string; lightsKey: string }
 export const VEHICLE_KEYS: Record<"turboKey" | "lightsKey", readonly string[]> = { turboKey: ["KeyB", "KeyV", "KeyN", "KeyX", "KeyC", "ControlLeft", "AltLeft"], lightsKey: ["KeyL", "KeyK", "KeyH", "KeyJ"] };
 export const keyName = (code: string) => code.replace(/^Key/, "").replace("ControlLeft", "Ctrl").replace("AltLeft", "Alt");
+/** The same physical keys in a map and in the driving preview. */
+export function vehicleSignalKey(code: string, shift: boolean): "lights" | "high" | "left" | "right" | "hazard" | null {
+	if (code === vehicleComfort().lightsKey) return shift ? "high" : "lights";
+	if (code === "Comma") return shift ? "hazard" : "left";
+	if (code === "Period" && !shift) return "right";
+	return null;
+}
 const KEY = "viper.vehicleComfort";
 let current: VehicleComfort | null = null;
 

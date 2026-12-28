@@ -1,4 +1,4 @@
-import { VEHICLE_CONTROLLERS, VEHICLE_SEATS, handlingRange, normalizeVehicle, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleDoor, type VehicleRotor, type VehicleSeatPlace, type VehicleSignal, type VehicleWheel } from "../../../server/shared/vehicleContract";
+import { VEHICLE_CONTROLLERS, VEHICLE_LIMITS, VEHICLE_SEATS, handlingRange, normalizeVehicle, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleDoor, type VehicleRotor, type VehicleSeatPlace, type VehicleSignal, type VehicleWheel } from "../../../server/shared/vehicleContract";
 import { suggestRig, type ModelTreeNode } from "./VehicleModel";
 import { usualMass, type VehicleLook } from "../../../server/shared/vehicleContract";
 
@@ -11,6 +11,9 @@ export interface ModelAnalysis {
  seats: (VehicleSeatPlace & { certainty: Certainty })[];
  lamps: Record<string, VehicleSignal>;
  doors: VehicleDoor[];
+ steering?: string;
+ /** How long a real one is, when what it is could be told. */
+ length?: number;
  /** Wheels drawn in one piece with the body: where the front and the rear ones rest. */
  fused?: { front: number; rear: number } | null;
 }
@@ -19,33 +22,54 @@ const measure = (n: ModelTreeNode) => ({ n, d: n.box.max.map((v, i) => v - n.box
 const wheelName = /wheel|rueda|tire|tyre|llanta|neum[aá]tico|(?:^|[ _.-])(fl|fr|rl|rr)(?:$|[ _.-])/i;
 const notWheel = /steer|volante|spare|repuesto|auxilio|head.?light|faro/i;
 const rotorName = /rotor|blade|pala|aspa|propeller|h[eé]lice|\bprop\b/i;
-const FRONT = /head.?light|faro|\bhood\b|cap[oó]\b|bonnet|wind.?(?:shield|screen)|parabrisas|\bfront|delanter|steering|volante|grill/i, BACK = /tail|trunk|\brear|traser|exhaust|escape|spoiler|bumper.?(?:back|rear)|maletero/i;
+const words = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+const FRONT = /head.?light|faro|\bhood\b|cap[oó]\b|bonnet|wind.?(?:shield|screen)|parabrisas|\bfront|delanter|steering|volante|grill/i, BACK = /tail|trunk|\brear|\bback|traser|exhaust|escape|spoiler|bumper.?(?:back|rear)|maletero/i;
 /** Whether the names of the pieces say that it came looking backwards. Without names there is no way to know. */
 export function facesBack(tree: readonly ModelTreeNode[], size: Vec3): boolean {
- const middle = (match: RegExp) => { const at = tree.filter((n) => match.test(n.name)).map((n) => (n.box.min[2] + n.box.max[2]) / 2); return at.length ? at.reduce((a, b) => a + b, 0) / at.length : null; };
+ const middle = (match: RegExp) => { const at = tree.filter((n) => match.test(words(n.name))).map((n) => (n.box.min[2] + n.box.max[2]) / 2); return at.length ? at.reduce((a, b) => a + b, 0) / at.length : null; };
  const front = middle(FRONT), back = middle(BACK); return front !== null || back !== null ? (front ?? 0) - (back ?? 0) > size[2] * 0.08 : false;
 }
+function spread({ min, max }: { min: Vec3; max: Vec3 }, size: Vec3): ModelAnalysis["seats"] {
+ const wide = max[0] - min[0], long = max[2] - min[2], y = min[1] + (max[1] - min[1]) * 0.42, x = wide * 0.27, mid = (min[0] + max[0]) / 2, rows = long > size[2] * 0.38 ? [min[2] + long * 0.28, min[2] + long * 0.74] : [min[2] + long * 0.45];
+ return rows.flatMap((z) => [-x, x].map((dx) => [mid + dx, y, z] as Vec3)).map((position, i) => ({ id: VEHICLE_SEATS[i], position, pose: "sit", certainty: "check" }));
+}
 /** `title` is the name of the file: often the only thing that says what it is. */
-export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = ""): ModelAnalysis {
+export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = "", separated: ReadonlySet<string> = new Set()): ModelAnalysis {
  const measured = tree.map(measure), byRef = new Map(measured.map((m) => [m.n.ref, m]));
+ const names = words([title, ...tree.map((n) => n.name)].join(" "));
+ const flies = /heli|plane|avi[oó]n|aircraft|airplane/.test(names);
  const proposed = suggestRig(tree, size).wheels;
  const named = measured.filter(({ n, d }) => wheelName.test(n.name) && !notWheel.test(n.name) && Math.max(d[1], d[2]) > size[2] * 0.06 && Math.max(d[1], d[2]) < size[2] * 0.5);
- const candidates = [...proposed.map((w) => byRef.get(w.node!)!).filter(Boolean), ...named];
+ const exact = measured.filter((m) => separated.has(m.n.ref)), path = (ref: string) => ref.slice(0, ref.indexOf(":")), contains = (a: string, b: string) => a === "" ? b !== "" : b.startsWith(`${a}/`);
+ const candidates = [...exact, ...[...proposed.map((w) => byRef.get(w.node!)!).filter(Boolean), ...named].filter((m) => !exact.some((w) => { const a = path(m.n.ref), b = path(w.n.ref); return a === b || contains(a, b) || contains(b, a); }))];
  const unique: typeof measured = [];
  for (const m of candidates) {
   if (notWheel.test(m.n.name) || unique.some((k) => k.n.ref === m.n.ref || Math.hypot(...m.c.map((v, i) => v - k.c[i])) < Math.max(m.d[1], k.d[1]) * 0.3)) continue;
   unique.push(m);
  }
  const low = unique.length ? Math.min(...unique.map((m) => m.c[1])) : 0;
- const usable = unique.filter((m) => !(unique.length > 2 && ((Math.abs(m.c[0]) < size[0] * 0.12 && (m.c[2] > size[2] * 0.28 || m.c[1] > low + size[1] * 0.2)) || m.c[1] > low + Math.max(size[1] * 0.25, m.d[1] * 0.65)))).slice(0, 8);
+ const usable = unique.filter((m) => separated.has(m.n.ref) || !(unique.length > 2 && ((Math.abs(m.c[0]) < size[0] * 0.12 && (m.c[2] > size[2] * 0.28 || m.c[1] > low + size[1] * 0.2)) || m.c[1] > low + Math.max(size[1] * 0.25, m.d[1] * 0.65)))).filter((m, _, all) => {
+  if (separated.has(m.n.ref) || all.length < 4) return true;
+  // The bar between two front wheels, or a round thing on one side only, is not one more wheel.
+  const pair = all.some((a) => a !== m && a.c[0] < -size[0] * 0.15 && Math.abs(a.c[2] - m.c[2]) < a.d[2] * 0.4 && all.some((b) => b !== m && b.c[0] > size[0] * 0.15 && Math.abs(b.c[2] - a.c[2]) < a.d[2] * 0.4)), biggest = Math.max(...all.map((x) => x.d[1]));
+  if (Math.abs(m.c[0]) < size[0] * 0.12) return !pair;
+  return m.d[1] > biggest * 0.6 || all.some((x) => x !== m && x.c[0] * m.c[0] < 0 && Math.abs(x.c[2] - m.c[2]) < size[2] * 0.05 && Math.abs(x.d[1] - m.d[1]) < m.d[1] * 0.3);
+ }).slice(0, VEHICLE_LIMITS.wheels);
  const middle = usable.reduce((s, m) => s + m.c[2], 0) / (usable.length || 1);
  const wheels: ModelAnalysis["wheels"] = usable.map(({ n, c, d }, i) => ({ id: `rueda-${i + 1}`, position: c, radius: clamp(Math.max(d[1], d[2]) / 2, 0.08, 3), width: clamp(d[0], 0.03, 3), steer: c[2] < middle, drive: c[2] >= middle, handbrake: c[2] >= middle, style: "none", color: "#c9d1d9", node: n.ref, certainty: wheelName.test(n.name) ? "sure" : "check" }));
+ // Discs and callipers inside the group make it look bigger than the tyre: the two of an axle are the same wheel.
+ for (const w of wheels) {
+  const path = w.node!.slice(0, w.node!.indexOf(":")), tyre = measured.find((m) => m.n.ref.startsWith(`${path}/`) && /tire|tyre|neum[aá]tico|rubber/i.test(m.n.name));
+  if (tyre) { w.position = tyre.c; w.radius = clamp(Math.max(tyre.d[1], tyre.d[2]) / 2, 0.08, 3); w.width = clamp(tyre.d[0], 0.03, 3); }
+ }
+ for (const w of wheels) { const mate = wheels.find((x) => x !== w && Math.abs(x.position[2] - w.position[2]) < size[2] * 0.03 && x.position[0] * w.position[0] < 0); if (mate && Math.abs(mate.radius - w.radius) < Math.max(mate.radius, w.radius) * 0.15) { w.radius = mate.radius = Math.min(w.radius, mate.radius); w.width = mate.width = Math.min(w.width, mate.width); } }
  const used = new Set(wheels.map((w) => w.node));
  const rotors: ModelAnalysis["rotors"] = [];
+ const widest = measured.reduce((max, m) => m.n.isMesh ? Math.max(max, m.d[0]) : max, 0);
  for (const { n, c, d } of measured) {
   if (used.has(n.ref) || (!n.isMesh && !rotorName.test(n.name))) continue;
   const named = rotorName.test(n.name), shape = d[1] < Math.max(d[0], d[2]) * 0.2 && c[1] > size[1] * 0.2 ? "y" : d[2] < Math.max(d[0], d[1]) * 0.2 && c[2] < -size[2] * 0.25 ? "z" : d[0] < Math.max(d[1], d[2]) * 0.2 && c[2] > size[2] * 0.25 ? "x" : null;
-  if ((!named && !shape) || /wing|\bala\b|door|puerta/i.test(n.name)) continue;
+  if ((!named && (!flies || !shape || (shape === "y" && d[0] < widest))) || /wing|\bala\b|door|puerta/i.test(n.name)) continue;
   const axis = shape ?? (/tail|cola/i.test(n.name) ? "x" : /prop|h[eé]lice/i.test(n.name) ? "z" : "y");
   if (rotors.some((r) => Math.hypot(...r.position.map((v, i) => v - c[i])) < 0.05)) continue;
   rotors.push({ id: `rotor-${rotors.length + 1}`, axis, position: c, radius: clamp(Math.max(...d.filter((_, i) => i !== ({ x: 0, y: 1, z: 2 }[axis]))) / 2, 0.05, 15), speed: axis === "y" ? 6 : 10, node: n.ref, certainty: named && shape === axis ? "sure" : "check" }); used.add(n.ref);
@@ -60,13 +84,14 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = ""): Mod
  const seatNodes = measured.filter(({ n }) => /seat|asiento|butaca|sill[ií]n|saddle/i.test(n.name) && !/back|respaldo/i.test(n.name)).sort((a, b) => a.c[2] - b.c[2] || a.c[0] - b.c[0]).slice(0, 4);
  // Two pieces in line are a motorcycle, unless each one is as wide as the vehicle: then they are the axles of a car.
  const centred = wheels.length === 2 && wheels.every((w) => Math.abs(w.position[0]) < size[0] * 0.2), pairs = centred && wheels.every((w) => w.width > size[0] * 0.5) && size[0] > size[2] * 0.3, bike = centred && !pairs;
- const seats: ModelAnalysis["seats"] = seatNodes.length ? seatNodes.map(({ c, n }, i) => ({ id: VEHICLE_SEATS[i], position: [c[0], clamp(n.box.max[1], -size[1] / 2, size[1] / 2), c[2]], pose: bike ? "ride" : "sit", certainty: "sure" })) : [{ id: "driver", position: [0, size[1] * 0.1, 0], pose: bike ? "ride" : "sit", certainty: "check" }];
+ /* Several places drawn as one piece: they are told apart by its measures. */
+ const bench = seatNodes.length && !bike && seatNodes.every((m) => Math.abs(m.c[0]) < size[0] * 0.06) ? seatNodes.reduce((a, b) => (b.d[0] > a.d[0] ? b : a)) : null;
+ const seats: ModelAnalysis["seats"] = bench && bench.d[0] > size[0] * 0.4 ? spread(bench.n.box, size) : seatNodes.length ? seatNodes.map(({ c, n }, i) => ({ id: VEHICLE_SEATS[i], position: [c[0], clamp(n.box.max[1], -size[1] / 2, size[1] / 2), c[2]], pose: bike ? "ride" : "sit", certainty: "sure" })) : [{ id: "driver", position: [0, size[1] * 0.1, 0], pose: bike ? "ride" : "sit", certainty: "check" }];
  const lamps: Record<string, VehicleSignal> = {}, doors: VehicleDoor[] = [];
  for (const { n, c } of measured) {
-  if (/head.?light|faro/i.test(n.name)) lamps[n.ref] = "head"; else if (/brake|freno|stop/i.test(n.name)) lamps[n.ref] = "brake"; else if (/tail.?light|piloto/i.test(n.name)) lamps[n.ref] = "tail";
-  if (/door|puerta/i.test(n.name) && doors.length < 4) { const seat = seats.filter((s) => Math.sign(s.position[0]) === Math.sign(c[0])).sort((a, b) => Math.abs(a.position[2] - c[2]) - Math.abs(b.position[2] - c[2]))[0]; doors.push({ id: `puerta-${doors.length + 1}`, hinge: [c[0], c[1], n.box.min[2]], axis: "y", angle: c[0] < 0 ? -65 : 65, node: n.ref, ...(seat ? { seat: seat.id } : {}) }); }
+  if (/head.?light|faro/i.test(n.name)) lamps[n.ref] = "head"; else if (/(?:brake|freno|stop).*(?:light|lamp|luz)|(?:light|lamp|luz).*(?:brake|freno|stop)/i.test(n.name)) lamps[n.ref] = "brake"; else if (/tail.?light|piloto/i.test(n.name)) lamps[n.ref] = "tail";
+  if (/door|puerta/i.test(n.name) && !doors.some((door) => n.ref.startsWith(door.node!.split(":")[0] + "/")) && doors.length < 4) { const seat = seats.filter((s) => Math.sign(s.position[0]) === Math.sign(c[0])).sort((a, b) => Math.abs(a.position[2] - c[2]) - Math.abs(b.position[2] - c[2]))[0]; doors.push({ id: `puerta-${doors.length + 1}`, hinge: [c[0], c[1], n.box.min[2]], axis: "y", angle: c[0] < 0 ? -65 : 65, node: n.ref, ...(seat ? { seat: seat.id } : {}) }); }
  }
- const names = [title, ...tree.map((n) => n.name)].join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
  const scores: Record<VehicleController, number> = { wheeled: 0.1, motorbike: 0, helicopter: 0, boat: 0, plane: 0 };
  if (bike) scores.motorbike += 5; else if (wheels.length >= 3 || pairs) scores.wheeled += 5;
  // A roof, a cloth or a grille is as thin as a blade: without the name it only hints.
@@ -75,11 +100,17 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = ""): Mod
  // A propeller pushes a boat from behind and below; pulling from the front, or with wings, it is a plane. Anything else only hints.
  const blade = rotors.find((r) => r.axis === "z"), wings = size[0] > size[2] * 0.8;
  if (blade && !wheels.length && !wings && blade.position[2] > 0 && blade.position[1] < 0) scores.boat += spins("z", 3); else scores.plane += spins("z", wings || wheels.length ? 3 : 1);
- for (const [key, pattern] of [["boat", /boat|hull|casco|lancha/], ["plane", /wing|\bala\b|plane|avi[oó]n/], ["helicopter", /heli/], ["motorbike", /moto|bike/], ["wheeled", /\bcar\b|\bauto\b|buggy|truck|cami[oó]n|\bvan\b|jeep|\bsuv\b|sedan|coche|taxi|\bbus\b|pickup/]] as const) if (pattern.test(names)) scores[key] += 5;
+ for (const [key, pattern] of [["boat", /boat|hull|casco|lancha/], ["plane", /wing|\bala\b|plane|avi[oó]n/], ["helicopter", /heli/], ["motorbike", /moto|bike/], ["wheeled", /\bcar\b|\bauto\b|buggy|truck|cami[oó]n|\bvan\b|jeep|\bsuv\b|sedan|coche|taxi|\bbus\b|pickup|tank|oruga|crawler|bulldozer|excavator|tractor|tricycle|trike|quad|\batv\b/]] as const) if (pattern.test(names)) scores[key] += 5;
  const reasons: Record<VehicleController, string> = { wheeled: pairs ? "Trae las ruedas de a pares, en ejes." : wheels.length >= 3 ? "Tiene ruedas separadas." : "Es una opción para revisar.", motorbike: "Parece tener ruedas en línea.", helicopter: "Parece tener rotor superior.", plane: "Parece tener alas o hélice.", boat: "Parece un casco." };
  const families = VEHICLE_CONTROLLERS.map((controller) => ({ controller, score: scores[controller], reason: reasons[controller] })).sort((a, b) => b.score - a.score);
- return { families, wheels, rotors, chassis, seats, lamps, doors };
+ const steering = measured.find(({ n }) => /steering\s*wheel|volante/i.test(words(n.name)))?.n.ref;
+ const length = families[0].score >= 3 ? usualLength(names, families[0].controller) : undefined;
+ return { families, wheels, rotors, chassis, seats, lamps, doors, ...(length ? { length } : {}), ...(steering ? { steering } : {}) };
 }
+/** Metres from end to end of what the names say, the most particular first. */
+const LENGTHS: readonly [RegExp, number][] = [[/\bbus\b|autob[uú]s|colectivo/, 10], [/pick ?up|camioneta/, 5], [/tricycle|triciclo|trike|\bquad\b|\batv\b/, 2.4], [/\btank(?!er)|tanque/, 6.5], [/bulldozer|topadora|excavator|excavadora|tractor/, 5], [/truck|cami[oó]n/, 7]];
+const FAMILY_LENGTH: Partial<Record<VehicleController, number>> = { motorbike: 2.2, wheeled: 4.2, helicopter: 9, plane: 8, boat: 5.5 };
+export const usualLength = (names: string, controller: VehicleController) => (land(controller) ? LENGTHS.find(([match]) => match.test(names))?.[1] : undefined) ?? FAMILY_LENGTH[controller];
 export type RigPart = "driving" | "wheels" | "seats" | "cameras" | "gameplay";
 export interface RigSource { definition: VehicleDefinition; logic: Record<string, any> }
 const land = (c: VehicleController) => c === "motorbike" || c === "wheeled";
@@ -153,7 +184,7 @@ export function rigFrom(analysis: ModelAnalysis, model: { name: string; size: Ve
   if (analysis.fused && !wheels.length) report.clash.push({ text: "Las ruedas van pegadas a la carrocería, en una sola pieza: se conduce, pero nunca se verán girar ni doblar. Para eso hay que separarlas en un programa 3D." });
   if (wheels.length < least) {
    if (controller === "motorbike") { if (wheels.length || !analysis.fused) report.missing.push({ text: wheels.length ? "Falta una rueda que gire. Se conduce igual." : "No encontré ruedas separadas: se conduce igual, pero no giran." }); else report.missing.push({ text: "Usa el apoyo de la moto en lugar de ruedas propias." }); }
-   else { const zs = pairs.map((w) => w.position[2]).sort((a, b) => a - b), known = zs.length === 2 ? { front: zs[0], rear: zs[1], radius: pairs[0].radius } : analysis.fused; wheels = [...(wheels.length ? wheels.filter((w) => Math.abs(w.position[0]) < 0.05) : []), ...unseenWheels(size, controller === "plane", known)].slice(0, 8); report.missing.push({ text: known ? "Se apoya en ruedas que no se ven, puestas donde el modelo toca el suelo." : "Se apoya en unas ruedas que no se ven, puestas a ojo.", go: { kind: "wheel", id: wheels.find((w) => w.id.startsWith(SUPPORT))!.id } }); }
+   else { const zs = pairs.map((w) => w.position[2]).sort((a, b) => a - b), known = zs.length === 2 ? { front: zs[0], rear: zs[1], radius: pairs[0].radius } : analysis.fused; wheels = [...(wheels.length ? wheels.filter((w) => Math.abs(w.position[0]) < 0.05) : []), ...unseenWheels(size, controller === "plane", known)].slice(0, VEHICLE_LIMITS.wheels); report.missing.push({ text: known ? "Se apoya en ruedas que no se ven, puestas donde el modelo toca el suelo." : "Se apoya en unas ruedas que no se ven, puestas a ojo.", go: { kind: "wheel", id: wheels.find((w) => w.id.startsWith(SUPPORT))!.id } }); }
   }
  }
  const spins = controller === "helicopter" ? "yx" : controller === "plane" ? "z" : "";
@@ -173,7 +204,7 @@ export function rigFrom(analysis: ModelAnalysis, model: { name: string; size: Ve
  if (lamps) report.found.push(count(lamps, "luz", "luces")); if (doors.length) report.found.push(count(doors.length, "puerta", "puertas"));
  const without = [!lamps && "luces", controller !== "motorbike" && !doors.length && "puertas"].filter(Boolean); if (without.length) report.optional.push(`No reconocí ${without.join(" ni ")}. Si están, marcá la pieza en Diseño.`);
  if (!same && analysis.families[0]?.score > 3) report.clash.push({ text: `Por sus piezas parece otra clase de vehículo. ${analysis.families[0].reason}` }); else report.check.push(...proportions(size, r.size));
- const look = model.look.kind === "glb" && lamps ? { ...model.look, signals: analysis.lamps } : model.look;
+ const look = model.look.kind === "glb" ? { ...model.look, ...(lamps ? { signals: analysis.lamps } : {}), ...(analysis.steering ? { steering: analysis.steering } : {}) } : model.look;
  const target: RigSource = { logic: structuredClone(reference.logic), definition: normalizeVehicle({ name: model.name, controller, profile: r.profile, size, look, wheels, seats, doors, rotors: made, chassis, craft: r.craft, feel: r.feel, handling: { ...r.handling, mass: usualMass(size) } }) };
  const parts: RigPart[] = analysis.wheels.length && land(controller) && land(r.controller) && wheels.some((w) => w.node) ? ["driving", "wheels", "cameras", "gameplay"] : ["driving", "cameras", "gameplay"], out = transferRig(target, reference, parts);
  return { definition: out.definition, logic: out.logic, report };
@@ -198,6 +229,8 @@ export function rebody(target: RigSource, analysis: ModelAnalysis, model: { size
  }
  report.check.push(...proportions(model.size, old));
  if (analysis.families[0]?.controller !== d.controller && analysis.families[0]?.score > 3) report.clash.push({ text: `Por sus piezas parece otra clase de vehículo. ${analysis.families[0].reason}` });
+ if (d.links?.length) { delete d.links; notes.push("Los instrumentos y las palancas eran piezas del modelo anterior: volvé a asignarlos."); }
+ for (const l of d.lights ?? []) l.position = l.position.map((v, i) => v * model.size[i] / old[i]) as Vec3;
  if (d.look.kind === "glb" ? false : d.doors?.length) notes.push("Las puertas eran piezas del vehículo anterior y se quitaron.");
  notes.push("Manejo, asientos, cámaras y ajustes de juego quedan iguales.");
  return { logic, notes, report, definition: normalizeVehicle({ ...d, size: model.size.map((v, i) => Math.max(v, i === 1 ? old[1] * 0.5 : v)), look: Object.keys(analysis.lamps).length && model.look.kind === "glb" ? { ...model.look, signals: analysis.lamps } : model.look, wheels, ...(rotors ? { rotors } : {}), doors: analysis.doors }) };

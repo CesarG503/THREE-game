@@ -41,6 +41,7 @@ export class TestDrive {
 	/** Parked where the crashes are tried. */
 	private rival: VehicleVisual | null = null;
 	private keys: Record<string, boolean> = { forward: false, backward: false, left: false, right: false, crouch: false, jump: false, turbo: false };
+	private shifts = new Set<string>();
 	private spot = TRACK_SPOTS[0];
 	private step = 0;
 	private savedFov = ScopeSettings.defaultFov;
@@ -130,12 +131,13 @@ export class TestDrive {
 
 	/** True when the key drives. */
 	key(code: string, down: boolean): boolean {
+		if (code === "ShiftLeft" || code === "ShiftRight") { if (down) this.shifts.add(code); else this.shifts.delete(code); this.keys.crouch = this.shifts.size > 0; return true; }
+		if (this.system.signalKey(code, down, this.shifts.size > 0)) return true;
 		const comfort = vehicleComfort(), name = code === comfort.turboKey ? "turbo" : KEYS[code];
-		if (code === comfort.lightsKey && this.system.body.has(this.vehicle)) { if (down) this.system.toggleLights(); return true; }
 		if (name) { this.keys[name] = down; return true; }
 		return false;
 	}
-	release() { for (const key of Object.keys(this.keys)) this.keys[key] = false; }
+	release() { for (const key of Object.keys(this.keys)) this.keys[key] = false; this.shifts.clear(); this.system.releaseSignalKeys(); }
 	look(dx: number, dy: number) { this.game.cameraController.handleTouchLook(dx, dy); }
 	nextCamera() { return this.system.feedback.cycleCamera(); }
 	pickCamera(id: string) { this.system.feedback.pick(id); }

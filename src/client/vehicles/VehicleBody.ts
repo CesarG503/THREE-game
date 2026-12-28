@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { VehicleSeatId } from '../../../server/shared/vehicleContract';
+import type { VehicleLight, VehicleSeatId, VehicleSignal } from '../../../server/shared/vehicleContract';
 import { VEHICLE_SEATS } from '../../../server/shared/vehicleContract';
-import type { VehicleLamps } from './vehicleParts';
+import { lampLevel, type VehicleLamps } from './vehicleParts';
 import { vehicleDefinition } from './vehicleDefinition';
 import type { VehicleVisual } from './VehicleModel';
 
@@ -9,34 +9,126 @@ const OFF: VehicleLamps = { on: false, braking: false, turbo: false };
 /** How long a door stays open for whoever gets on or off. */
 const OPEN = 0.75;
 
-/** What lights up and opens on every vehicle. The lamps are paint; the only real light is the one of the vehicle being driven. */
+/** Optional fields keep packets from older clients valid. */
+export function validLampState(state: any): boolean {
+  return [state.lights, state.braking, state.high, state.reverse, state.cabin, state.engine].every(v => v === undefined || typeof v === 'boolean') &&
+    (state.turn === undefined || state.turn === -1 || state.turn === 0 || state.turn === 1 || state.turn === 2) &&
+    (state.flashPhase === undefined || typeof state.flashPhase === 'number' && Number.isFinite(state.flashPhase) && state.flashPhase >= 0 && state.flashPhase < 2 / 3);
+}
+export function lampsFromState(state: any): VehicleLamps {
+  return { on: state.lights === true, braking: state.braking === true, turbo: state.turbo?.active === true,
+    high: state.high === true, reverse: state.reverse === true, turn: state.turn ?? 0, cabin: state.cabin === true, engine: state.engine === true };
+}
+
+export interface LightCandidate<T> { vehicle: T; driven: boolean; occupied: boolean; distance: number; lamps: VehicleLamps; lights?: readonly VehicleLight[]; head: boolean }
+export interface LightAssignment<T> { vehicle: T; light: VehicleLight | null; level: number }
+
+/** Close matching headlights on another vehicle are represented by one beam. */
+function paired(a: VehicleLight, b: VehicleLight) {
+  return (a.signal === 'head' || a.signal === 'high') && a.signal === b.signal && a.position[0] * b.position[0] < 0 &&
+    Math.abs(a.position[0] + b.position[0]) < 0.1 && Math.abs(a.position[0] - b.position[0]) <= 3 &&
+    Math.abs(a.position[1] - b.position[1]) < 0.1 && Math.abs(a.position[2] - b.position[2]) < 0.1 &&
+    Math.abs(a.yaw - b.yaw) <= 5 && Math.abs(a.pitch - b.pitch) <= 5 && a.color === b.color &&
+    Math.abs(a.range - b.range) <= 2 && Math.abs(a.angle - b.angle) <= 2;
+}
+
+/** Pure selection: the local driver wins, then occupied vehicles nearest the camera. */
+export function distributeVehicleLights<T>(candidates: readonly LightCandidate<T>[], capacity: number): LightAssignment<T>[] {
+  const selected: LightAssignment<T>[] = [];
+  const ordered = candidates.map((candidate, index) => ({ candidate, index })).filter(({ candidate }) => candidate.occupied)
+    .sort((a, b) => Number(b.candidate.driven) - Number(a.candidate.driven) || a.candidate.distance - b.candidate.distance || a.index - b.index);
+  for (const { candidate } of ordered) {
+    if (selected.length >= capacity) break;
+    if (candidate.lights === undefined) {
+      if (candidate.head && candidate.lamps.on) selected.push({ vehicle: candidate.vehicle, light: null, level: 1 });
+      continue;
+    }
+    const lit = candidate.lights.filter(light => light.intensity > 0 && lampLevel(light.signal, candidate.lamps) > 0), used = new Set<number>();
+    for (let i = 0; i < lit.length && selected.length < capacity; i++) {
+      if (used.has(i)) continue;
+      let light = lit[i]; const level = lampLevel(light.signal, candidate.lamps) / 2;
+      if (!candidate.driven) {
+        const j = lit.findIndex((other, index) => index > i && !used.has(index) && paired(light, other));
+        if (j >= 0) {
+          const other = lit[j]; used.add(j);
+          light = { ...light, position: light.position.map((v, axis) => (v + other.position[axis]) / 2) as VehicleLight['position'],
+            yaw: (light.yaw + other.yaw) / 2, pitch: (light.pitch + other.pitch) / 2, intensity: Math.min(200, light.intensity + other.intensity), range: (light.range + other.range) / 2, angle: (light.angle + other.angle) / 2 };
+        }
+      }
+      selected.push({ vehicle: candidate.vehicle, light, level });
+    }
+  }
+  return selected;
+}
+
+/** What lights up and opens on every vehicle. */
 export class VehicleBody {
   /** The lights key of whoever drives here. */
   wanted = false;
-  private beam: THREE.SpotLight | null = null;
+  high = false;
+  turn: -1 | 0 | 1 | 2 = 0;
+  private turned = false;
+  private beams: THREE.SpotLight[] = [];
   private remote = new WeakMap<THREE.Object3D, VehicleLamps>();
+  private remoteClock = new WeakMap<THREE.Object3D, { packet: object; phase: number; received: number }>();
   private doors = new Map<THREE.Object3D, { seats: string[]; until: Map<string, number>; amount: Map<string, number> }>();
   private time = 0;
   constructor(private scene: THREE.Scene, private seats: (vehicle: THREE.Object3D) => string[]) {}
 
   /** Whether it has any lamp at all. */
   has(vehicle: THREE.Object3D | null): boolean {
-    const look = vehicle && vehicleDefinition(vehicle)?.look;
-    return !!look && (look.kind === 'parts' ? look.parts.some(p => p.signal) : look.kind === 'glb' && !!look.signals);
+    const definition = vehicle && vehicleDefinition(vehicle), look = definition?.look;
+    return !!definition?.lights?.length || !!look && (look.kind === 'parts' ? look.parts.some(p => p.signal) : look.kind === 'glb' && !!Object.keys(look.signals ?? {}).length);
+  }
+  hasSignal(vehicle: THREE.Object3D | null, ...signals: VehicleSignal[]): boolean {
+    const definition = vehicle && vehicleDefinition(vehicle), look = definition?.look;
+    const found = look?.kind === 'parts' ? look.parts.some(p => p.signal && signals.includes(p.signal)) : look?.kind === 'glb' && Object.values(look.signals ?? {}).some(s => signals.includes(s));
+    return !!found || !!definition?.lights?.some(light => signals.includes(light.signal));
   }
   private heads(vehicle: THREE.Object3D) { const look = vehicleDefinition(vehicle)?.look; return look?.kind === 'parts' ? look.parts.some(p => p.signal === 'head') : look?.kind === 'glb' && Object.values(look.signals ?? {}).includes('head'); }
-  receive(vehicle: THREE.Object3D, lamps: VehicleLamps) { this.remote.set(vehicle, lamps); }
-  toggle(vehicle: THREE.Object3D | null) { if (!this.has(vehicle)) return false; this.wanted = !this.wanted; return true; }
+  receive(vehicle: THREE.Object3D, lamps: VehicleLamps, packet?: { flashPhase?: number }) {
+    this.remote.set(vehicle, lamps);
+    const clock = this.remoteClock.get(vehicle);
+    if (!packet) this.remoteClock.delete(vehicle);
+    else if (clock?.packet !== packet) {
+      if (packet.flashPhase === undefined) this.remoteClock.delete(vehicle);
+      else this.remoteClock.set(vehicle, { packet, phase: packet.flashPhase, received: Date.now() / 1000 });
+    }
+  }
+  toggle(vehicle: THREE.Object3D | null) { if (!this.hasSignal(vehicle, 'head', 'tail', 'nav')) return false; this.wanted = !this.wanted; return true; }
+  control(vehicle: THREE.Object3D | null, action: 'lights' | 'high' | 'left' | 'right' | 'hazard') {
+    if (action === 'lights') return this.toggle(vehicle);
+    if (action === 'high') { if (!this.hasSignal(vehicle, 'high')) return false; this.high = !this.high; return true; }
+    const left = this.hasSignal(vehicle, 'left'), right = this.hasSignal(vehicle, 'right');
+    if (action === 'hazard' ? !left || !right : action === 'left' ? !left : !right) return false;
+    const turn = action === 'hazard' ? 2 : action === 'left' ? -1 : 1;
+    this.turn = this.turn === turn ? 0 : turn; this.turned = false; return true;
+  }
+  steer(steering: number, speed: number) {
+    if (this.turn !== -1 && this.turn !== 1) return;
+    if (Math.abs(speed) > 0.5 && steering * -this.turn > 0.25) this.turned = true;
+    if (this.turned && Math.abs(steering) < 0.08) { this.turn = 0; this.turned = false; }
+  }
+  resetControls() { this.high = false; this.turn = 0; this.turned = false; }
+  isDoorOpen(vehicle: THREE.Object3D) { for (const amount of this.doors.get(vehicle)?.amount.values() ?? []) if (amount > 0) return true; return false; }
 
-  update(vehicles: readonly THREE.Object3D[], dt: number, mounted: THREE.Object3D | null, own: VehicleLamps | null) {
+  update(vehicles: readonly THREE.Object3D[], dt: number, mounted: THREE.Object3D | null, own: VehicleLamps | null, camera?: THREE.Camera | null) {
     this.time += dt;
+    const flashTime = Date.now() / 1000;
+    const candidates: LightCandidate<THREE.Object3D>[] = [], eye = camera?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3(), point = new THREE.Vector3();
+    let configured = false;
     for (const vehicle of vehicles) {
       const definition = vehicleDefinition(vehicle), visual = vehicle as VehicleVisual; if (!definition) continue;
-      if (visual.setLamps) visual.setLamps(vehicle === mounted && own ? own : vehicle.userData.vehicleDriver ? this.remote.get(vehicle) ?? OFF : OFF);
+      if (definition.lights !== undefined) configured = true;
       if (definition.doors?.length && visual.openDoor) this.swing(vehicle, visual, dt);
+      const remote = vehicle !== mounted || !own, clock = remote && vehicle.userData.vehicleDriver ? this.remoteClock.get(vehicle) : undefined;
+      const lamps = { ...(remote ? vehicle.userData.vehicleDriver ? this.remote.get(vehicle) ?? OFF : OFF : own), time: clock ? clock.phase + Math.max(0, flashTime - clock.received) : flashTime, doorOpen: this.isDoorOpen(vehicle) };
+      if (visual.setLamps) visual.setLamps(lamps);
+      const occupied = !remote || !!vehicle.userData.vehicleDriver;
+      if (occupied) candidates.push({ vehicle, driven: !remote, occupied, distance: vehicle.getWorldPosition(point).distanceToSquared(eye), lamps, lights: definition.lights, head: this.heads(vehicle) });
     }
     if (this.doors.size > vehicles.length) for (const vehicle of this.doors.keys()) if (!vehicle.parent) this.doors.delete(vehicle);
-    this.shine(own?.on && mounted && this.heads(mounted) ? mounted : null);
+    this.shine(candidates, configured);
   }
   private swing(vehicle: THREE.Object3D, visual: VehicleVisual, dt: number) {
     const seats = this.seats(vehicle); let state = this.doors.get(vehicle);
@@ -50,16 +142,32 @@ export class VehicleBody {
     }
   }
   /** Made the first time somebody turns the lights on, and then only dimmed: adding a light makes every material be built again. */
-  private shine(vehicle: THREE.Object3D | null) {
-    if (!vehicle) { if (this.beam) this.beam.intensity = 0; return; }
-    if (!this.beam) {
-      this.beam = new THREE.SpotLight('#fff2d6', 0, 46, 0.55, 0.6, 1.1); this.beam.name = 'vehicle-beam'; this.beam.castShadow = false;
-      for (const o of [this.beam, this.beam.target]) { o.userData.ignoreRaycast = o.userData.ignorePlacementRaycast = true; this.scene.add(o); }
+  private shine(candidates: readonly LightCandidate<THREE.Object3D>[], configured: boolean) {
+    // The renderer's light count is fixed at the first use, unused slots included. It only grows once, when somebody turns on a vehicle with lights of its own.
+    const wanted = configured && candidates.some(c => c.lights?.length && c.occupied) ? 3 : 1, selected = distributeVehicleLights(candidates, Math.max(this.beams.length, wanted));
+    if (!selected.length && !this.beams.length) return;
+    const capacity = selected.some(s => s.light) ? 3 : Math.max(1, this.beams.length);
+    for (let i = this.beams.length; i < capacity; i++) {
+      const beam = new THREE.SpotLight('#fff2d6', 0, 46, 0.55, 0.6, 1.1); beam.name = 'vehicle-beam'; beam.castShadow = false;
+      for (const o of [beam, beam.target]) { o.userData.ignoreRaycast = o.userData.ignorePlacementRaycast = true; this.scene.add(o); }
+      this.beams.push(beam);
     }
-    const size = vehicle.userData.originalScale;
-    this.beam.position.set(0, 0.05, -size.z / 2).applyQuaternion(vehicle.quaternion).add(vehicle.position);
-    this.beam.target.position.set(0, -1.6, -size.z / 2 - 14).applyQuaternion(vehicle.quaternion).add(vehicle.position); this.beam.target.updateMatrixWorld();
-    this.beam.intensity = 60;
+    this.beams.forEach((beam, i) => {
+      const assignment = selected[i]; if (!assignment) { beam.intensity = 0; return; }
+      const { vehicle, light, level } = assignment, size = vehicle.userData.originalScale;
+      if (!light) {
+        beam.position.set(0, 0.05, -size.z / 2).applyQuaternion(vehicle.quaternion).add(vehicle.position);
+        beam.target.position.set(0, -1.6, -size.z / 2 - 14).applyQuaternion(vehicle.quaternion).add(vehicle.position);
+        beam.color.set('#fff2d6'); beam.distance = 46; beam.angle = 0.55; beam.intensity = 60;
+      } else {
+        const definition = vehicleDefinition(vehicle)!;
+        const local = new THREE.Vector3(...light.position).multiply(new THREE.Vector3(size.x / definition.size[0], size.y / definition.size[1], size.z / definition.size[2]));
+        const direction = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(light.pitch), THREE.MathUtils.degToRad(light.yaw), 0, 'YXZ')).applyQuaternion(vehicle.getWorldQuaternion(new THREE.Quaternion()));
+        beam.position.copy(vehicle.localToWorld(local)); beam.target.position.copy(beam.position).add(direction);
+        beam.color.set(light.color); beam.distance = light.range; beam.angle = THREE.MathUtils.degToRad(light.angle); beam.intensity = light.intensity * level;
+      }
+      beam.target.updateMatrixWorld();
+    });
   }
-  dispose() { this.beam?.target.removeFromParent(); this.beam?.removeFromParent(); this.beam?.dispose(); this.beam = null; this.doors.clear(); }
+  dispose() { for (const beam of this.beams) { beam.target.removeFromParent(); beam.removeFromParent(); beam.dispose(); } this.beams = []; this.doors.clear(); }
 }

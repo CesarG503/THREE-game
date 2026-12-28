@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { placeModel, readModelTree } from "../../vehicles/VehicleModel";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { isSupportedVehicle, normalizeVehicle, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
+import { isSupportedVehicle, normalizeVehicle, VEHICLE_SIGNALS, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PrefabDataPayload } from "../../editor/prefabs/PrefabTypes";
 import { normalizeMotorbikeSettings } from "../../vehicles/MotorbikeSettings";
@@ -110,11 +110,13 @@ export function rigOnFile({ definition: d, logic }: VehicleDocument, look: Extra
 		}
 		return undefined;
 	}, lost: string[] = [], signals: Record<string, any> = {};
-	for (const s of ["head", "tail", "brake", "turbo"]) { const ref = find("lamp", s); if (ref) signals[ref] = s; }
+	// A signal can be on several pieces, some of them inside a door or a lever.
+	for (const s of VEHICLE_SIGNALS) { const name = nodeName("lamp", s), own = new RegExp(`^${name}(?:\\.?\\d{3}|_\\d+)?$`), all = tree.filter((n) => own.test(n.name)); if (all.length) for (const n of all) signals[n.ref] = s; else { const ref = find("lamp", s); if (ref) signals[ref] = s; } }
 	const next: any = structuredClone(d), steering = find("steering", "steering");
 	next.look = { ...look, ...(Object.keys(signals).length ? { signals } : {}), ...(steering ? { steering } : {}) };
-	for (const w of next.wheels) { const node = find("wheel", w.id); if (node) { w.node = node; w.style = "none"; } else { delete w.node; w.style = "none"; lost.push("Una rueda ya no está en el archivo."); } delete w.arm; }
-	for (const r of next.rotors ?? []) { const node = find("rotor", r.id); if (node) r.node = node; else { delete r.node; lost.push("Un rotor ya no está en el archivo."); } }
+	for (const w of next.wheels) { const node = find("wheel", w.id); if (node) { w.node = node; w.style = "none"; } else { const unseen = d.look.kind === "glb" && !w.node && w.style === "none"; delete w.node; w.style = "none"; if (!unseen) lost.push("Una rueda ya no está en el archivo."); } delete w.arm; }
+	for (const r of next.rotors ?? []) { const node = find("rotor", r.id); if (node) r.node = node; else { const own = d.look.kind !== "glb" || !!r.node; delete r.node; if (own) lost.push("Un rotor ya no está en el archivo."); } }
+	for (const link of next.links ?? []) { const node = find("link", link.id); if (node) link.node = node; else { delete link.node; lost.push("Un instrumento o una palanca ya no está en el archivo."); } }
 	for (const door of next.doors ?? []) { const node = find("door", door.id); if (node) door.node = node; else { delete door.node; lost.push("Una puerta ya no está en el archivo."); } }
 	return { definition: normalizeVehicle(next), logic, lost: [...new Set(lost)] };
 }
@@ -125,9 +127,20 @@ export async function vehicleGlb(visual: VehicleVisual, name: string, document?:
 	/** Moving things keep their own piece, turned around where they turn. */
 	const home = (node: THREE.Object3D): THREE.Group => {
 		const d = document?.definition; if (!d) return root;
-		let key = "", at: readonly number[] = [0, 0, 0];
-		for (let n: THREE.Object3D | null = node; n && n !== visual; n = n.parent) { const i = visual.wheelObjects.indexOf(n); if (i >= 0 && d.wheels[i]) { key = nodeName("wheel", d.wheels[i].id); at = d.wheels[i].position; break; } const tag = n.userData.rig as [string, string, number[]] | undefined; if (tag) { key = nodeName(tag[0], tag[1]); at = tag[2]; break; } if (n.userData.signal) { key = nodeName("lamp", n.userData.signal); } }
-		if (!key) return root;
+		let key = "", at: readonly number[] = [0, 0, 0]; const chain: { key: string; at?: readonly number[] }[] = [];
+		for (let n: THREE.Object3D | null = node; n && n !== visual; n = n.parent) { const i = visual.wheelObjects.indexOf(n); if (i >= 0 && d.wheels[i]) { key = nodeName("wheel", d.wheels[i].id); at = d.wheels[i].position; chain.push({ key, at }); break; } const tag = n.userData.rig as [string, string, number[]] | undefined; if (tag) { chain.push({ key: nodeName(tag[0], tag[1]), at: tag[2] }); if (!key) { key = chain.at(-1)!.key; at = tag[2]; } } if (n.userData.signal && !chain.length) chain.push({ key: nodeName("lamp", n.userData.signal) }); }
+		if (!chain.length) return root;
+		// A lamp in a door or a needle in a steering wheel goes with it: those keep the place they hang from.
+		if (chain.length > 1 && (!chain[0].at || document!.definition.links?.some((l) => nodeName("link", l.id) === chain[0].key))) {
+			let into: THREE.Group = root, path = "", from: readonly number[] = [0, 0, 0];
+			for (const step of chain.reverse()) {
+				path += `/${step.key}`; let group = groups.get(path) ?? (into === root ? groups.get(step.key) : undefined); const place = step.at ?? from;
+				if (!group) { group = new THREE.Group(); group.name = step.key; group.position.fromArray(place.map((v, i) => v - from[i])); into.add(group); group.updateWorldMatrix(true, false); groups.set(path, group); if (into === root) groups.set(step.key, group); }
+				into = group; from = place;
+			}
+			return into;
+		}
+		if (!key) key = chain[0].key;
 		let group = groups.get(key); if (!group) { group = new THREE.Group(); group.name = key; group.position.fromArray(at as number[]); group.updateMatrixWorld(true); groups.set(key, group); root.add(group); } return group;
 	};
 	visual.updateMatrixWorld(true);
@@ -140,7 +153,7 @@ export async function vehicleGlb(visual: VehicleVisual, name: string, document?:
 			const base = (node.parent?.name || node.name || "pieza").slice(0, 60), n = (used.get(base) ?? 0) + 1; used.set(base, n);
 			const material = color ? Object.assign((piece.material as THREE.Material).clone(), { color: color.clone() }) : piece.material, mesh = new THREE.Mesh(piece.geometry, material); if (color) owned.push(material as THREE.Material);
 			mesh.geometry.userData = {}; owned.push(mesh.geometry);
-			mesh.name = n > 1 ? `${base}-${n}` : base; const into = home(node); mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, matrix).premultiply(into.matrix.clone().invert())); into.add(mesh);
+			mesh.name = n > 1 ? `${base}-${n}` : base; const into = home(node); mesh.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, matrix).premultiply(into.matrixWorld.clone().invert())); into.add(mesh);
 		} };
 		if (node.isInstancedMesh) for (let i = 0; i < node.count; i++) { const m = new THREE.Matrix4(), c = new THREE.Color(1, 1, 1); node.getMatrixAt(i, m); if (node.instanceColor) node.getColorAt(i, c); add(m.premultiply(node.matrixWorld), c); }
 		else add(node.matrixWorld);

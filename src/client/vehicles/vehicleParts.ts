@@ -32,8 +32,22 @@ export type LampLevel = 0 | 1 | 2;
 export const lampMaterials: readonly THREE.Material[] = [
   new THREE.MeshStandardMaterial({ vertexColors: true, color: "#8f8f8f", roughness: 0.3, flatShading: true }), new THREE.MeshBasicMaterial({ vertexColors: true, color: "#9c9c9c" }), new THREE.MeshBasicMaterial({ vertexColors: true }),
 ];
-export interface VehicleLamps { on: boolean; braking: boolean; turbo: boolean }
-export const lampLevel = (signal: VehicleSignal, l: VehicleLamps): LampLevel => signal === "head" ? l.on ? 2 : 0 : signal === "turbo" ? l.turbo ? 2 : 0 : l.braking ? 2 : signal === "tail" && l.on ? 1 : 0;
+export interface VehicleLamps { on: boolean; braking: boolean; turbo: boolean; high?: boolean; reverse?: boolean; turn?: -1 | 0 | 1 | 2; cabin?: boolean; engine?: boolean; doorOpen?: boolean; time?: number }
+export const lampLevel = (signal: VehicleSignal, l: VehicleLamps): LampLevel => {
+  const flash = Math.floor((l.time ?? 0) * 3) % 2 === 0;
+  switch (signal) {
+    case "head": case "nav": return l.on ? 2 : 0;
+    case "high": return l.high ? 2 : 0;
+    case "reverse": return l.reverse ? 2 : 0;
+    case "left": return flash && (l.turn === -1 || l.turn === 2) ? 2 : 0;
+    case "right": return flash && (l.turn === 1 || l.turn === 2) ? 2 : 0;
+    case "cabin": return l.cabin || l.doorOpen ? 2 : 0;
+    case "beacon": return l.engine && flash ? 2 : 0;
+    case "turbo": return l.turbo ? 2 : 0;
+    case "brake": return l.braking ? 2 : 0;
+    case "tail": return l.braking ? 2 : l.on ? 1 : 0;
+  }
+};
 const groupOf = (part: VehiclePart) => `${part.follows ?? "body"}:${part.signal ?? (part.finish === "glass" ? "glass" : "solid")}`;
 /** What is drawn apart: each thing that moves, and glass. */
 export const partGroups = (parts: readonly VehiclePart[]) => [...new Set(parts.map(groupOf))];

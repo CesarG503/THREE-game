@@ -25,7 +25,7 @@ export class PrefabService {
 			const qs = params.toString() ? `?${params.toString()}` : "";
 
 			const response = await apiFetch<{ prefabs: PlatformPrefabDto[] }>(`/prefabs${qs}`);
-			const serverPrefabs = response.prefabs.map((p) => {
+			const serverPrefabs = this.withLocalStore(() => { const list = response.prefabs.map((p) => {
 				const local = this.getLocalPrefab(p.id) || this.getLocalPrefab(p.slug);
 				return {
 					...p,
@@ -35,7 +35,7 @@ export class PrefabService {
 			});
 
 			// Actualizar caché local de los prefabs remotos preservando data si existía
-			serverPrefabs.forEach((sp) => {
+			list.forEach((sp) => {
 				if (sp.data) {
 					this.saveLocalPrefab(sp);
 				} else {
@@ -45,6 +45,7 @@ export class PrefabService {
 					}
 				}
 			});
+			return list; });
 
 			// Combinar con los prefabs locales que no están en el servidor
 			const serverIds = new Set(serverPrefabs.map((p) => p.id));
@@ -219,7 +220,27 @@ export class PrefabService {
 
 	private static inMemoryStore: Record<string, PlatformPrefabDto> = {};
 
+	/** The local copy while many prefabs are looked up and saved: read once and written once, instead of whole for each. */
+	private static held: Record<string, PlatformPrefabDto> | null = null;
+	private static withLocalStore(work: () => PlatformPrefabDto[]): PlatformPrefabDto[] {
+		const store = this.getRawLocalStore(), before = JSON.stringify(store);
+		this.held = store;
+		let list: PlatformPrefabDto[];
+		try { list = work(); } finally { this.held = null; }
+		const after = JSON.stringify(store);
+		if (after === before) return list;
+		try {
+			if (typeof localStorage !== "undefined") localStorage.setItem(LOCAL_STORAGE_KEY, after);
+			else this.inMemoryStore = store;
+		} catch {
+			// No room for all of them: one at a time, as many as fit.
+			for (const prefab of list) if (prefab.data) this.saveLocalPrefab(prefab);
+		}
+		return list;
+	}
+
 	private static getRawLocalStore(): Record<string, PlatformPrefabDto> {
+		if (this.held) return this.held;
 		try {
 			if (typeof localStorage !== "undefined") {
 				const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -232,6 +253,7 @@ export class PrefabService {
 	}
 
 	private static setRawLocalStore(store: Record<string, PlatformPrefabDto>) {
+		if (this.held) return;
 		try {
 			if (typeof localStorage !== "undefined") {
 				localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(store));

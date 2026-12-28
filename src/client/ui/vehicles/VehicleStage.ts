@@ -88,7 +88,7 @@ export class VehicleStage {
 		const handle = (object: THREE.Object3D, kind: VehicleSelection["kind"], id: string) => { this.handles.push({ object, selection: { kind, ids: [id] } }); return object; };
 		if (aids.has("chassis")) this.aids.add(box(definition.chassis.center, definition.chassis.size, picked("chassis", "chassis") ? this.chosen : this.lines.chassis));
 		if (aids.has("wheels")) for (const wheel of definition.wheels) {
-			const points: number[] = [], [x, y, z] = wheel.position, r = wheel.radius * 1.03, face = x + Math.sign(x) * wheel.width * 0.52;
+			const points: number[] = [], [x, y, z] = wheel.position, r = wheel.radius * 1.05, face = x + Math.sign(x || 1) * wheel.width * 0.52;
 			for (let i = 0; i < 32; i++) for (const a of [i / 16 * Math.PI, (i + 1) / 16 * Math.PI]) points.push(face, y + Math.cos(a) * r, z + Math.sin(a) * r);
 			points.push(x - wheel.width * 0.8, y, z, x + wheel.width * 0.8, y, z);
 			// Seen through the body at full strength, the far wheels look like they float inside it.

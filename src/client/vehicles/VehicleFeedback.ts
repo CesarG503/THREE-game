@@ -3,7 +3,7 @@ import type { VehicleCamera, VehicleDefinition, VehicleFeel, VehicleSeatId } fro
 import { normalizeCameraProfiles, type CameraProfile } from "../camera/cameraProfiles";
 import { VehicleAudio, type EngineSignal } from "./VehicleAudio";
 import { vehicleComfort } from "./vehicleComfort";
-import { vehicleDefinition } from "./vehicleDefinition";
+import { vehicleDefinition, vehicleFloor } from "./vehicleDefinition";
 import type { CraftState } from "./craftForces";
 import { VehicleDust } from "./VehicleDust";
 import { vehicleUp } from "./VehicleGravity";
@@ -109,14 +109,15 @@ export class VehicleFeedback {
 		}
 	}
 	/** Foam at the stern and at both sides of the bow. */
-	private wake(dt: number, speed: number, { chassis: { center, size } }: VehicleDefinition) {
-		this.dustDebt = Math.min(4, this.dustDebt + dt * Math.min(40, Math.abs(speed) * 3));
+	private wake(dt: number, speed: number, definition: VehicleDefinition) {
+		const { chassis: { center, size } } = definition, surface = vehicleFloor(definition) + 0.05;
+		this.dustDebt = Math.min(4, this.dustDebt + dt * Math.min(44, Math.abs(speed) * 3));
 		const up = vehicleUp(this.vehicle!), turn = this.vehicle!.quaternion;
 		for (; this.dustDebt >= 1; this.dustDebt--) {
 			const stern = Math.random() < 0.6, side = Math.random() < 0.5 ? -1 : 1;
-			const at = new THREE.Vector3(center[0] + side * size[0] * (stern ? 0.3 : 0.5), center[1] - size[1] * 0.3, center[2] + size[2] * (stern ? 0.52 : -0.12)).applyQuaternion(turn).add(this.vehicle!.position);
-			this.tmp.set(side * (stern ? 0.5 : 1.6), 0, 1).applyQuaternion(turn).multiplyScalar(0.5 + Math.abs(speed) * 0.07);
-			this.dust.emit(at, up, this.tmp, "#eef8fb", 0.3 + Math.min(0.5, Math.abs(speed) * 0.02), 0.9);
+			const at = new THREE.Vector3(center[0] + side * size[0] * (stern ? 0.3 : 0.5), surface, center[2] + size[2] * (stern ? 0.52 : -0.12)).applyQuaternion(turn).add(this.vehicle!.position);
+			this.tmp.set(side * (stern ? 0.5 : 1.6), 0, 1).applyQuaternion(turn).multiplyScalar(0.4 + Math.abs(speed) * 0.05);
+			this.dust.emit(at, up, this.tmp, "#eef8fb", 0.28 + Math.min(0.32, Math.abs(speed) * 0.02), 1.2, true);
 		}
 	}
 	private burst(wheels: readonly WheelState[] | null) {

@@ -49,6 +49,27 @@ export function readVehiclePackage(raw: unknown): VehicleDocument {
 	if (!object) throw new Error("El archivo es un prefab, pero no tiene ningún vehículo.");
 	return documentFrom(object);
 }
+const MAX_MODEL = 25 * 1024 * 1024;
+const sha256 = async (data: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", data as BufferSource))].map((n) => n.toString(16).padStart(2, "0")).join("");
+/**
+ * The same package with the imported model inside, so that it opens from another account or another installation.
+ * Older versions read the vehicle and ignore the model.
+ */
+export async function withModel(packageJson: string, data: ArrayBuffer): Promise<string> {
+	const bytes = new Uint8Array(data); if (bytes.length > MAX_MODEL) throw new Error("El modelo supera los 25 MB y no entra en el paquete.");
+	let text = ""; for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	return JSON.stringify({ ...JSON.parse(packageJson), vehicleModel: { type: "model/gltf-binary", bytes: bytes.length, sha256: await sha256(bytes), data: btoa(text) } });
+}
+/** The model a package brings, checked against what the package says about it. Null when it brings none. */
+export async function packedModel(raw: string): Promise<ArrayBuffer | null> {
+	let model: any; try { model = JSON.parse(raw)?.vehicleModel; } catch { return null; }
+	if (model === undefined || model === null) return null;
+	const damaged = () => new Error("El modelo que trae el paquete está dañado. No lo abrí.");
+	if (typeof model !== "object" || model.type !== "model/gltf-binary" || typeof model.data !== "string" || !Number.isInteger(model.bytes) || model.bytes > MAX_MODEL || model.data.length > Math.ceil(MAX_MODEL / 3) * 4) throw damaged();
+	let bytes: Uint8Array; try { const text = atob(model.data); bytes = Uint8Array.from(text, (c) => c.charCodeAt(0)); } catch { throw damaged(); }
+	if (bytes.length !== model.bytes || String.fromCharCode(...bytes.subarray(0, 4)) !== "glTF" || await sha256(bytes) !== model.sha256) throw damaged();
+	return bytes.buffer as ArrayBuffer;
+}
 /** Only what is seen: no guides, no rider, no colliders, no names of accounts or files. */
 export async function vehicleGlb(visual: VehicleVisual, name: string): Promise<ArrayBuffer> {
 	const root = new THREE.Group(), owned: THREE.BufferGeometry[] = [];

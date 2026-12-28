@@ -4,14 +4,14 @@ import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../e
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
-import { uploadAsset } from "../../platform/api";
+import { getAssetFileBlob, uploadAsset } from "../../platform/api";
 import { TestDrive } from "../../vehicles/TestDrive";
 import { placeModel, readModelTree, readVehicleFile, suggestRig } from "../../vehicles/VehicleModel";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { freshVehicle, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
 import { PrefabThumbnails } from "../../editor/prefabs/PrefabThumbnails";
 import { fitModel, roundVec, withSupports, VehicleDraft, type RigPlan, type VehicleDocument, type VehicleSelection } from "./vehicleDraft";
-import { documentFrom, download, fileName, readVehiclePackage, VEHICLE_CATEGORY, vehicleGlb, vehiclePayload, vehicleProperties } from "./vehicleFiles";
+import { documentFrom, download, fileName, packedModel, readVehiclePackage, VEHICLE_CATEGORY, vehicleGlb, vehiclePayload, vehicleProperties, withModel } from "./vehicleFiles";
 import { VehicleStage, type GizmoMode, type GizmoMove, type RigAid } from "./VehicleStage";
 import { modelNotes, vehicleIssues, type VehicleIssue } from "./vehicleChecks";
 import { VehicleStudioView } from "./VehicleStudioView";
@@ -41,7 +41,7 @@ export class VehicleStudio {
 	/** Camera of the rig being looked through. */
 	through: string | null = null;
 	/** Quick settings over the test track. */
-	tuning = true;
+	tuning = false;
 	/** Left list of parts, folded to give its place to the scene. */
 	listOpen = true;
 	private aidChoice = new Map<RigAid, boolean>();
@@ -208,7 +208,7 @@ export class VehicleStudio {
 
 	// ---- view state ----
 	setArea(area: StudioArea) {
-		this.home = false; this.area = area; if (area !== "cameras") this.lookThrough(null);
+		this.home = false; if (this.area !== area) this.ui?.quiet(); this.area = area; if (area !== "cameras") this.lookThrough(null);
 		const fits: Record<StudioArea, string[]> = { design: ["part", "node"], rig: ["wheel", "chassis", "com", "rotor", "propeller"], drive: [], seats: ["seat"], cameras: ["camera"] };
 		if (this.selection && !fits[area].includes(this.selection.kind)) this.selection = null;
 		if (area === "seats" && !this.selection && this.definition.seats[0]) this.selection = { kind: "seat", ids: [this.definition.seats[0].id] };
@@ -241,7 +241,9 @@ export class VehicleStudio {
 	get modes(): GizmoMode[] { const kind = this.selection?.kind; return this.area === "drive" ? [] : kind === "part" ? ["translate", "rotate", "scale"] : kind === "chassis" ? ["translate", "scale"] : kind === "camera" ? ["translate", "rotate"] : ["translate"]; }
 	setSnap(on: boolean) { this.snap = on; this.guidesDirty = this.uiDirty = true; }
 	setSymmetry(on: boolean) { this.symmetry = on; this.uiDirty = true; }
-	showHome(on: boolean) { this.home = on; this.uiDirty = true; if (on) void this.refreshLibrary(); }
+	/** What was said about a change stops being true once the change is undone. */
+	travel(back: boolean) { this.ui?.quiet(); if (back) this.draft.undo(); else this.draft.redo(); }
+	showHome(on: boolean) { this.ui?.quiet(); this.home = on; this.uiDirty = true; if (on) void this.refreshLibrary(); }
 	lookFrom(view: SceneViewName) { this.lookThrough(null); this.view3d?.lookFrom(view); }
 	lookThrough(id: string | null) {
 		if (this.through === id) return;
@@ -364,10 +366,20 @@ export class VehicleStudio {
 		try {
 			if (!/\.(json|viper|glb)$/i.test(file.name)) { this.ui?.toast("Elegí un modelo .glb o un vehículo .viper.json."); return; }
 			if (!await this.letGo()) return;
-			if (/\.(json|viper)$/i.test(file.name)) { this.home = false; this.targetId = null; this.load(readVehiclePackage(await file.text())); return; }
+			if (/\.(json|viper)$/i.test(file.name)) { await this.openPackage(await file.text()); return; }
 			if (file.size > MAX_FILE) { this.ui?.toast(`El modelo pesa ${(file.size / 1048576).toFixed(0)} MB. El límite es 25 MB.`); return; }
 			await this.importModel(file.name.replace(/\.glb$/i, ""), await file.arrayBuffer(), async () => ({ assetId: (await uploadAsset(file, { kind: "MODEL", name: file.name } as any) as any).id as string }));
 		} catch (error: any) { this.setBusy(""); this.ui?.toast(error?.message || "No se pudo abrir el archivo."); }
+	}
+	private async openPackage(raw: string) {
+		const document = readVehiclePackage(raw), { look } = document.definition, model = look.kind === "glb" && look.assetId ? await packedModel(raw) : null;
+		if (model && look.kind === "glb") {
+			this.setBusy("Guardando el modelo…");
+			await readVehicleFile(model).catch(() => { throw new Error("El modelo que trae el paquete no se puede leer."); });
+			const name = `${fileName(document.definition.name)}.glb`; look.assetId = (await uploadAsset(new File([model], name, { type: "model/gltf-binary" }), { kind: "MODEL", name } as any) as any).id;
+			this.setBusy(""); if (!this.active) return;
+		}
+		this.home = false; this.targetId = null; this.load(document);
 	}
 	/** One of the game's own models, without uploading anything. */
 	async openGameModel(path: string, name: string) {
@@ -449,9 +461,13 @@ export class VehicleStudio {
 		this.draft.markSaved(); if (close) this.close(); else this.uiDirty = true;
 	}
 	async exportPackage() {
-		const { name, look } = this.definition;
-		if (look.kind === "glb" && look.assetId && !await this.ui!.ask("El modelo no viaja dentro del paquete", "Lleva el rig, el manejo y los colores, y apunta al modelo guardado en tu cuenta. Quien lo abra desde otra cuenta necesita que el modelo sea público; si no, verá una moto de reemplazo.", "Exportar igual", "Cancelar")) return;
- download(PrefabSerializer.exportToPackageJson(vehiclePayload(this.draft.document), "VIPER Vehicles Studio"), `${fileName(name)}.viper.json`, "application/json");
+		const { name, look } = this.definition, save = (text: string) => download(text, `${fileName(name)}.viper.json`, "application/json"), text = PrefabSerializer.exportToPackageJson(vehiclePayload(this.draft.document), "VIPER Vehicles Studio");
+		if (look.kind !== "glb" || !look.assetId) { save(text); return; }
+		const answer = await this.ui!.plan("Exportar el vehículo", "Se ve gracias a un modelo guardado en tu cuenta. Elegí si viaja con él.", [
+			{ id: "whole", label: "Con el modelo", notes: ["Se abre en cualquier cuenta y en cualquier instalación de VIPER", "Quien lo reciba se queda con el archivo del modelo: compartilo solo si es tuyo o su licencia lo permite"] },
+			{ id: "link", label: "Sin el modelo", notes: ["Pesa muy poco: usa el modelo guardado en tu cuenta", "Se ve en este mismo VIPER mientras no lo borres; en otra instalación, no"] }], "", ["Cancelar", "Exportar"]);
+		if (!answer) return;
+		try { this.setBusy("Exportando…"); save(answer.id === "whole" ? await withModel(text, await (await getAssetFileBlob(look.assetId)).arrayBuffer()) : text); } catch (error: any) { this.ui?.toast(error?.message || "No se pudo leer el modelo de tu cuenta."); } finally { this.setBusy(""); }
 	}
 	async exportModel() { try { this.setBusy("Exportando…"); download(await vehicleGlb(this.stage!.visual!, this.definition.name), `${fileName(this.definition.name)}.glb`, "model/gltf-binary"); } catch { this.ui?.toast("No se pudo exportar el modelo."); } finally { this.setBusy(""); } }
 
@@ -517,8 +533,8 @@ export class VehicleStudio {
 		if (!this.active) return false;
 		const { code } = event, command = event.ctrlKey || event.metaKey;
 		if (this.ui!.handleKey(event)) return true;
-		if (command && code === "KeyZ") { if (event.shiftKey) this.draft.redo(); else this.draft.undo(); return true; }
-		if (command && code === "KeyY") { this.draft.redo(); return true; }
+		if (command && code === "KeyZ") { this.travel(!event.shiftKey); return true; }
+		if (command && code === "KeyY") { this.travel(false); return true; }
 		if (command && code === "KeyS") { if (!event.repeat) void this.save(); return true; }
 		if (this.driving) {
 			if (code === "Escape") { this.stopDrive(); return true; }

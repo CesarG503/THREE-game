@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 const COUNT = 56, HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
-interface Puff { at: THREE.Vector3; speed: THREE.Vector3; life: number; total: number; size: number; turn: number }
+interface Puff { at: THREE.Vector3; speed: THREE.Vector3; life: number; total: number; size: number; turn: number; /** Foam: it lies on the water instead of rising. */ flat: boolean }
 
 /** Dust and tyre smoke: a fixed handful of puffs drawn in one call, recycled oldest first. Costs nothing while none is alive. */
 export class VehicleDust {
@@ -16,12 +16,12 @@ export class VehicleDust {
 	constructor(private scene: THREE.Scene) {}
 	get count() { return this.alive; }
 
-	emit(point: THREE.Vector3, up: THREE.Vector3, push: THREE.Vector3, color: string, size: number, life = 0.7) {
+	emit(point: THREE.Vector3, up: THREE.Vector3, push: THREE.Vector3, color: string, size: number, life = 0.7, flat = false) {
 		const mesh = this.mesh ??= this.create(), i = this.next;
 		this.next = (i + 1) % COUNT;
-		const puff = this.puffs[i] ??= { at: new THREE.Vector3(), speed: new THREE.Vector3(), life: 0, total: 1, size: 0, turn: 0 };
-		puff.at.copy(point).addScaledVector(up, size * 0.4);
-		puff.speed.copy(push).addScaledVector(up, 0.7 + Math.random() * 0.8); puff.speed.x += Math.random() - 0.5; puff.speed.z += Math.random() - 0.5;
+		const puff = this.puffs[i] ??= { at: new THREE.Vector3(), speed: new THREE.Vector3(), life: 0, total: 1, size: 0, turn: 0, flat };
+		puff.at.copy(point); if (!flat) puff.at.addScaledVector(up, size * 0.4);
+		puff.flat = flat; puff.speed.copy(push); if (!flat) puff.speed.addScaledVector(up, 0.7 + Math.random() * 0.8); puff.speed.x += Math.random() - 0.5; puff.speed.z += Math.random() - 0.5;
 		puff.life = puff.total = life * (0.7 + Math.random() * 0.6); puff.size = size * (0.7 + Math.random() * 0.6); puff.turn = Math.random() * 6;
 		mesh.setColorAt(i, this.tint.set(color)); mesh.instanceColor!.needsUpdate = true;
 		if (!this.alive) this.scene.add(mesh);
@@ -36,7 +36,7 @@ export class VehicleDust {
 			puff.life -= dt; this.alive++;
 			puff.speed.multiplyScalar(Math.exp(-2.2 * dt)); puff.at.addScaledVector(puff.speed, dt);
 			const age = 1 - Math.max(0, puff.life) / puff.total;
-			this.mesh.setMatrixAt(i, this.matrix.compose(puff.at, this.turn.setFromAxisAngle(AXIS, puff.turn + age), this.scale.setScalar(Math.max(0, puff.size * (0.4 + age * 1.5) * Math.min(1, (1 - age) * 2.4)))));
+			this.mesh.setMatrixAt(i, this.matrix.compose(puff.at, this.turn.setFromAxisAngle(puff.flat ? UP : AXIS, puff.turn + (puff.flat ? 0 : age)), this.scale.setScalar(Math.max(0, puff.size * (0.4 + age * 1.5) * Math.min(1, (1 - age) * 2.4))).multiply(puff.flat ? FLAT : ROUND)));
 		}
 		this.mesh.instanceMatrix.needsUpdate = true;
 		if (!this.alive) this.mesh.removeFromParent();
@@ -50,4 +50,5 @@ export class VehicleDust {
 	}
 	dispose() { this.mesh?.removeFromParent(); this.mesh?.geometry.dispose(); (this.mesh?.material as THREE.Material | undefined)?.dispose(); this.mesh?.dispose(); this.mesh = null; this.puffs = []; this.alive = 0; }
 }
+const UP = new THREE.Vector3(0, 1, 0), FLAT = new THREE.Vector3(1.5, 0.09, 1.5), ROUND = new THREE.Vector3(1, 1, 1);
 const AXIS = new THREE.Vector3(0.4, 1, 0.2).normalize();

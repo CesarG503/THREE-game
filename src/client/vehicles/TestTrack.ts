@@ -84,6 +84,15 @@ export class TestTrack {
 		const paint = (x: number, z: number, w: number, d: number, color: string, y = 0.005, yaw = 0) => this.box([x, y, z], [w, 0.01, d], color, { solid: false, yaw });
 		for (const { position: [x] } of spotsFor("wheeled")) paint(x, -90, 13, 240, ROAD);
 		for (let z = 10; z > -205; z -= 10) paint(0, z, 0.22, 4, LINE, 0.012);
+		// Edges, and patches in the grass: without something passing by, no speed is felt.
+		for (const { position: [x] } of spotsFor("wheeled")) for (const side of [-6.1, 6.1]) paint(x + side, -90, 0.18, 240, LINE, 0.011);
+		const some = (i: number, n: number) => { const s = Math.sin(i * 57.3 + n * 211.9) * 43758.5; return s - Math.floor(s); };
+		const lanes = [...spotsFor("wheeled").map(({ position }) => position[0]), -120];
+		for (let i = 0; i < 700; i++) {
+			const x = -300 + some(i, 1) * 440, z = 60 - some(i, 2) * 460, size = 1.5 + some(i, 3) * 6, near = z < 45 && z > -245;
+			if (near && (lanes.some((lane) => Math.abs(x - lane) < 8 + size * 0.75) || (x > -46 && x < 16 && (z > 5 || z < -190)) || (x < -155 && x > -190))) continue;
+			paint(x, z, size, size * (0.5 + some(i, 4) * 0.5), i % 3 ? "#5c7a50" : "#76935f", 0.004 + (i % 4) * 0.001, some(i, 5) * 90);
+		}
 
 		// Straight: a mark every 20 m, then the place to brake.
 		for (let i = 1; i <= 9; i++) for (const side of [-6.9, 6.9]) this.box([side, 0.4, 20 - i * 20], [0.25, 0.8, 0.25], i % 5 ? LINE : ORANGE, { solid: false });

@@ -70,7 +70,7 @@ export function modelMaterials(model: THREE.Object3D): THREE.Material[] {
 	return [...found];
 }
 
-const discMaterial = new THREE.MeshBasicMaterial({ color: "#dfe9f0", transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false });
+const discMaterial = new THREE.MeshBasicMaterial({ color: "#dfe9f0", transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false });
 const wheelMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true });
 const shadows = (object: THREE.Object3D) => object.traverse((node: any) => { if (node.isMesh) node.castShadow = node.receiveShadow = true; });
 const armMaterial = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.4, flatShading: true }), ARM = new THREE.Color("#2b3138"), SPRING = new THREE.Color("#e6552f");

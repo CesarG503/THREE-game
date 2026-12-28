@@ -28,7 +28,9 @@ export class VehicleStage {
 	private faint = material(AID_COLORS.wheels, 0.5);
 	private ring = new THREE.LineBasicMaterial({ color: AID_COLORS.wheels });
 	private behind = material(AID_COLORS.wheels, 0.16);
-	private dimCamera = material(AID_COLORS.cameras, 0.35);
+	private dimCamera = material(AID_COLORS.cameras, 0.6);
+	private plumb = material(AID_COLORS.com, 0.7);
+	private swept = new THREE.MeshBasicMaterial({ color: AID_COLORS.rotors, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false });
 	private solids = Object.fromEntries(Object.entries(AID_COLORS).map(([k, c]) => [k, new THREE.MeshLambertMaterial({ color: c, transparent: true, opacity: 0.55, depthWrite: false })])) as Record<RigAid, THREE.MeshLambertMaterial>;
 	private chosen = material("#ffffff", 1);
 	private people = Object.fromEntries((["driver", "passenger", "dim"] as const).map((k) => [k, new THREE.MeshLambertMaterial({ color: k === "driver" ? "#5fe08a" : k === "passenger" ? "#7db8ff" : "#93a4b5", flatShading: true, ...(k === "dim" ? { transparent: true, opacity: 0.28, depthWrite: false } : {}) })])) as Record<"driver" | "passenger" | "dim", THREE.MeshLambertMaterial>;
@@ -96,7 +98,7 @@ export class VehicleStage {
 			if (definition.controller === "wheeled" || definition.controller === "plane") { const { bump, droop } = definition.handling, s = x + Math.sign(x || 1) * wheel.width; this.aids.add(lines([s, y - droop, z, s, y + bump, z, s - 0.06, y + bump, z, s + 0.06, y + bump, z, s - 0.06, y - droop, z, s + 0.06, y - droop, z, s - 0.03, y, z, s + 0.03, y, z], this.faint)); }
 			const pick = new THREE.Mesh(this.unit("wheel"), HIDDEN); pick.position.set(x, y, z); pick.scale.set(Math.max(0.08, wheel.width), r * 2, r * 2); this.aids.add(handle(pick, "wheel", wheel.id));
 		}
-		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); Object.assign(ball.material, { depthTest: false, opacity: 0.95 }); ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); }
+		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); Object.assign(ball.material, { depthTest: false, opacity: 0.95 }); ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); const [x, y, z] = definition.handling.centerOfMass, low = this.floor.position.y + 0.01; this.aids.add(lines([x, y, z, x, low, z, x - 0.18, low, z, x + 0.18, low, z, x, low, z - 0.18, x, low, z + 0.18], this.plumb)); }
 		if (aids.has("seats")) for (const seat of definition.seats) {
 			const any = selection?.kind === "seat", on = picked("seat", seat.id); this.aids.add(handle(this.rider(seat, any ? on : true), "seat", seat.id));
 			if (on && seat.exit) { const [x, y, z] = seat.exit; this.aids.add(lines([x - 0.2, y, z, x + 0.2, y, z, x, y, z - 0.2, x, y, z + 0.2, x, y, z, x, y + 0.5, z, ...seat.position, x, y, z], this.lines.seats)); }
@@ -104,7 +106,7 @@ export class VehicleStage {
 		if (aids.has("rotors")) for (const rotor of definition.rotors ?? []) {
 			const points: number[] = [], [x, y, z] = rotor.position, r = rotor.radius, on = picked("rotor", rotor.id), at = (a: number): Vec3 => rotor.axis === "y" ? [x + Math.cos(a) * r, y, z + Math.sin(a) * r] : rotor.axis === "z" ? [x + Math.cos(a) * r, y + Math.sin(a) * r, z] : [x, y + Math.cos(a) * r, z + Math.sin(a) * r];
 			for (let i = 0; i < 48; i++) points.push(...at(i / 24 * Math.PI), ...at((i + 1) / 24 * Math.PI)); points.push(...at(0), ...at(Math.PI), ...at(Math.PI / 2), ...at(Math.PI * 1.5));
-			this.aids.add(lines(points, on ? this.chosen : this.lines.rotors)); const pick = new THREE.Mesh(this.unit("ball"), on ? HIDDEN : this.solids.rotors); pick.position.set(x, y, z); pick.scale.setScalar(0.22); this.aids.add(handle(pick, "rotor", rotor.id));
+			this.aids.add(lines(points, on ? this.chosen : this.lines.rotors)); const sweep = new THREE.Mesh(this.unit("disc"), this.swept); sweep.position.set(x, y, z); sweep.scale.setScalar(r); if (rotor.axis === "y") sweep.rotation.x = Math.PI / 2; else if (rotor.axis === "x") sweep.rotation.y = Math.PI / 2; this.aids.add(sweep); const pick = new THREE.Mesh(this.unit("ball"), on ? HIDDEN : this.solids.rotors); pick.position.set(x, y, z); pick.scale.setScalar(0.22); this.aids.add(handle(pick, "rotor", rotor.id));
 		}
 		if (aids.has("water") && definition.craft?.kind === "hull") {
 			// The waterline, and the six points that push up.
@@ -127,9 +129,9 @@ export class VehicleStage {
 		if (selection?.kind === "node") for (const node of this.tree) if (selection.ids.includes(node.ref)) { const { min, max } = node.box; this.outline.add(box(min.map((v, i) => (v + max[i]) / 2) as Vec3, min.map((v, i) => Math.max(0.01, max[i] - v)) as Vec3, this.chosen)); }
 	}
 	private geometries = new Map<string, THREE.BufferGeometry>();
-	private unit(name: "wheel" | "ball" | "box" | "limb" | "head") {
+	private unit(name: "wheel" | "ball" | "box" | "limb" | "head" | "disc") {
 		let g = this.geometries.get(name);
-		if (!g) this.geometries.set(name, g = name === "wheel" ? new THREE.CylinderGeometry(0.5, 0.5, 1, 14).rotateZ(Math.PI / 2) : name === "ball" ? new THREE.IcosahedronGeometry(0.5, 1) : name === "head" ? new THREE.BoxGeometry(1, 1, 1, 2, 2, 2) : new THREE.BoxGeometry(1, 1, 1));
+		if (!g) this.geometries.set(name, g = name === "wheel" ? new THREE.CylinderGeometry(0.5, 0.5, 1, 14).rotateZ(Math.PI / 2) : name === "ball" ? new THREE.IcosahedronGeometry(0.5, 1) : name === "disc" ? new THREE.CircleGeometry(1, 40) : name === "head" ? new THREE.BoxGeometry(1, 1, 1, 2, 2, 2) : new THREE.BoxGeometry(1, 1, 1));
 		return g;
 	}
 	/** Someone seated, with the proportions of a VIPER character. Whoever is not being placed is only hinted. */
@@ -191,7 +193,7 @@ export class VehicleStage {
 	dispose() {
 		this.gizmo.detach(); this.gizmo.getHelper().removeFromParent(); this.gizmo.dispose(); this.clearVehicle(); this.clear(this.aids); this.clear(this.outline);
 		this.sun.shadow.map?.dispose(); this.sun.dispose(); this.front.geometry.dispose(); (this.front.material as THREE.Material).dispose(); this.floor.geometry.dispose(); (this.floor.material as THREE.Material).dispose(); this.grid.dispose();
-		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
+		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
 	}
 }
 const HIDDEN = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });

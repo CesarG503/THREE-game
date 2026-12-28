@@ -16,7 +16,7 @@ const cafe: VehiclePart[] = [
 	part("colin", "Colín", "profile", [0, 0.22, 0.76], [0.25, 0.22, 0.36], RED, "paint", { points: [[-0.5, -0.5], [-0.5, 0.2], [-0.2, 0.5], [0.25, 0.3], [0.5, -0.15], [0.3, -0.5]] }),
 	part("piloto", "Luz trasera", "box", [0, 0.22, 0.945], [0.13, 0.05, 0.03], "#ff4a35", "light"),
 	bar("viga", "Viga", [0, 0.12, -0.52], [0, 0.06, 0.6], 0.09, INK),
-	bar("cuna", "Cuna", [0.07, 0.1, -0.52], [0.09, -0.33, -0.16], 0.05, INK, "metal", { mirror: true }),
+	bar("cuna", "Cuna", [0.07, 0.1, -0.52], [0.09, -0.33, -0.16], 0.075, INK, "metal", { mirror: true }),
 	bar("basculante", "Basculante", [0.11, -0.27, 0.16], [0.12, -0.315, 0.8], 0.06, STEEL, "metal", { mirror: true }),
 	bar("amortiguador", "Amortiguador", [0.13, 0.1, 0.52], [0.13, -0.24, 0.7], 0.07, CREAM, "metal", { mirror: true }),
 	part("motor", "Motor", "box", [0, -0.24, 0.03], [0.3, 0.26, 0.38], INK, "metal", { bevel: 0.04 }),
@@ -35,9 +35,15 @@ const cafe: VehiclePart[] = [
 	part("guardabarros", "Guardabarros delantero", "profile", [0, -0.315, -0.82], [0.17, 0.74, 0.74], RED, "paint", { follows: "steering", points: guard(20, 120, 0.035) }),
 ];
 
+cafe.push(
+ part("aro-faro", "Aro del faro", "tube", [0,0.2,-0.89], [0.025,0.25,0.25], STEEL,"metal", {rotation:[0,90,0],follows:"steering"}),
+ ...[-0.82,0.8].map((z,i)=>part(`aro-llanta-${i}`,"Relieve de llanta","tube",[0.085,-0.315,z],[0.025,0.40,0.40],STEEL,"metal",{mirror:true,...(i===0?{follows:"steering"}:{})})),
+ part("rebaje-rodilla","Rebaje para rodilla","profile",[0.194,0.17,-0.12],[0.015,0.15,0.28],LEATHER,"matte",{mirror:true,points:[[-0.5,-0.5],[-0.5,0.25],[-0.2,0.5],[0.5,0.25],[0.5,-0.5]]}),
+);
+
 const SAND = "#f2a33a", TEAL = "#1f6f78";
 const dune: VehiclePart[] = [
-	part("casco", "Casco", "profile", [0, -0.36, -0.02], [0.98, 0.5, 2.5], SAND, "paint", { points: [[-0.5, -0.2], [-0.485, 0.12], [-0.22, 0.5], [-0.15, 0.5], [-0.13, -0.28], [0.17, -0.28], [0.24, 0.3], [0.44, 0.3], [0.5, 0.05], [0.46, -0.5], [-0.36, -0.5]] }),
+	part("casco", "Carrocería", "profile", [0, -0.36, -0.02], [0.98, 0.5, 2.5], SAND, "paint", { points: [[-0.5, -0.2], [-0.485, 0.12], [-0.22, 0.5], [-0.15, 0.5], [-0.13, -0.28], [0.17, -0.28], [0.24, 0.3], [0.44, 0.3], [0.5, 0.05], [0.46, -0.5], [-0.36, -0.5]] }),
 	part("costado", "Costado", "profile", [0.51, -0.3, 0.02], [0.07, 0.46, 1.36], SAND, "paint", { mirror: true, points: [[-0.5, -0.5], [-0.5, 0.42], [-0.3, 0.1], [0.12, 0.02], [0.5, 0.5], [0.5, -0.5]] }),
 	part("franja-capo", "Franja del capó", "box", [0, -0.185, -0.92], [0.26, 0.02, 0.7], TEAL, "paint", { rotation: [16, 0, 0] }),
 	part("franja-lateral", "Franja lateral", "box", [0.55, -0.42, 0.02], [0.02, 0.08, 1.3], TEAL, "paint", { mirror: true }),
@@ -62,7 +68,7 @@ const dune: VehiclePart[] = [
 	part("faro-luz", "Luz delantera", "cylinder", [0.34, -0.2, -1.235], [0.02, 0.2, 0.2], GLOW, "light", { mirror: true, rotation: [0, 90, 0] }),
 	bar("defensa", "Defensa", [-0.46, -0.36, -1.4], [0.46, -0.36, -1.4], 0.07, STEEL),
 	bar("defensa-soporte", "Soporte de la defensa", [0.3, -0.36, -1.4], [0.3, -0.5, -1.1], 0.05, STEEL, "metal", { mirror: true }),
-	part("cubrecarter", "Cubrecárter", "box", [0, -0.62, -1.08], [0.6, 0.03, 0.44], STEEL, "metal", { rotation: [-24, 0, 0] }),
+	part("cubrecarter", "Cubrecárter", "box", [0, -0.62, -1.08], [0.6, 0.03, 0.44], INK, "metal", { rotation: [-24, 0, 0] }),
 	part("aleta-delantera", "Guardabarros delantero", "profile", [0.8, -0.57, -1.02], [0.3, 1.2, 1.2], SAND, "paint", { mirror: true, points: guard(28, 142, 0.05) }),
 	part("aleta-trasera", "Guardabarros trasero", "profile", [0.8, -0.49, 1], [0.36, 1.36, 1.36], SAND, "paint", { mirror: true, points: guard(30, 140, 0.05) }),
 	part("motor", "Motor", "box", [0, -0.3, 1.2], [0.5, 0.32, 0.36], STEEL, "metal", { bevel: 0.04, group: "motor" }),
@@ -73,6 +79,16 @@ const dune: VehiclePart[] = [
 	part("bandera", "Banderín", "box", [-0.42, 0.78, 1.18], [0.015, 0.15, 0.24], TEAL, "matte"),
 	bar("antena", "Antena", [-0.42, -0.2, 1.05], [-0.42, 0.86, 1.06], 0.018, INK),
 ];
+
+dune.push(
+ ...[-1.02,1].map((z,i)=>bar(`soporte-aleta-${i}`,"Soporte de guardabarros",[0.48,-0.3,z],[0.8,i===0?0.0:0.16,z],0.055,INK,"metal",{mirror:true})),
+ ...[-0.95,0.95].map((z,i)=>bar(`amortiguador-${i}`,"Amortiguador",[0.49,-0.2,z],[0.7,-0.48,z+0.14],0.09,STEEL,"metal",{mirror:true})),
+ bar("barra-popa","Barra de popa",[-0.45,-0.32,1.48],[0.45,-0.32,1.48],0.07,INK),
+ bar("soporte-repuesto","Soporte de repuesto",[0,-0.32,1.48],[0,0.15,1.48],0.07,INK),
+ part("repuesto","Rueda de repuesto","tube",[0,0.14,1.5],[0.16,0.65,0.65],INK,"rubber",{rotation:[0,90,0]}),
+ part("centro-repuesto","Centro de repuesto","cylinder",[0,0.14,1.59],[0.03,0.25,0.25],STEEL,"metal",{rotation:[0,90,0]}),
+ ...[-0.33,-0.11,0.11,0.33].map((x,i)=>part(`marco-foco-${i}`,"Marco de foco","cylinder",[x,0.97,-0.105],[0.05,0.19,0.19],INK,"metal",{rotation:[0,90,0],group:"focos"})),
+);
 
 const wheel = (id: string, position: Vec3, radius: number, width: number, front: boolean, style: VehicleWheel["style"], color: string): VehicleWheel => ({ id, position, radius, width, steer: front, drive: !front, handbrake: !front, style, color });
 const profile = (id: string) => VEHICLE_PROFILES.find((p) => p.id === id)!;

@@ -89,6 +89,8 @@ export class VehicleStudioView {
 	showOrientation(yaw: number, pitch: number, view: SceneViewName) { this.gizmo.update(yaw, pitch, view); }
 	toast(text: string) { this.note.textContent = text; this.note.classList.add("on"); clearTimeout(this.noteTimer); this.noteTimer = window.setTimeout(() => this.note.classList.remove("on"), Math.max(4200, text.length * 65)); }
 
+	quiet() { clearTimeout(this.noteTimer); this.note.classList.remove("on"); }
+
 	// ---- questions ----
 	private show<T>(title: string, build: (done: (value: T) => void) => Child[], cancelled: T): Promise<T> {
 		this.closeDialog?.();
@@ -104,11 +106,11 @@ export class VehicleStudioView {
 	}
 	async ask(title: string, text: string, yes: string, no: string) { return await this.choose(title, text, [{ id: "", label: no }, { id: "yes", label: yes, primary: true }]) === "yes"; }
 	/** Several ways of doing something, each with what it would change. */
-	plan(title: string, text: string, options: PlanOption[], extra = ""): Promise<{ id: string; extra: boolean } | null> {
+	plan(title: string, text: string, options: PlanOption[], extra = "", [no, yes] = ["Dejarlo como está", "Aplicar"]): Promise<{ id: string; extra: boolean } | null> {
 		return this.show<{ id: string; extra: boolean } | null>(title, (done) => {
 			const radios = options.map((o, i) => { const input = el("input", { attrs: { type: "radio", name: "vv-plan", value: o.id } }); input.checked = i === 0; return input; }), more = el("input", { attrs: { type: "checkbox" } });
 			return [el("p", {}, text), el("div", { class: "vv-plans", attrs: { role: "radiogroup", "aria-label": title } }, ...options.map((o, i) => el("label", {}, radios[i], el("span", {}, el("b", {}, o.label), el("ul", {}, ...o.notes.map((n) => el("li", {}, n))))))),
-				extra && el("label", { class: "vv-check" }, more, el("span", {}, extra)), el("div", { class: "vv-answers" }, button("Dejarlo como está", () => done(null)), button("Aplicar", () => done({ id: radios.find((r) => r.checked)?.value ?? options[0].id, extra: more.checked }), { class: "primary" }))];
+				extra && el("label", { class: "vv-check" }, more, el("span", {}, extra)), el("div", { class: "vv-answers" }, button(no, () => done(null)), button(yes, () => done({ id: radios.find((r) => r.checked)?.value ?? options[0].id, extra: more.checked }), { class: "primary" }))];
 		}, null);
 	}
 	handleKey(event: KeyboardEvent): boolean {
@@ -138,7 +140,7 @@ export class VehicleStudioView {
 				["download", "Exportar vehículo VIPER", () => void s.exportPackage()], ["box", "Exportar solo el modelo (GLB)", () => void s.exportModel()]])));
 		return [button("Biblioteca", () => s.showHome(true), { icon: "home", iconOnly: true, key: "home", class: "ghost" }), name, el("span", { class: `vv-state ${d.dirty ? "on" : ""}` }, d.dirty ? "Sin guardar" : d.document.prefabId ? "Guardado" : ""), el("span", { class: "vv-space" }),
 			el("nav", { class: "vv-areas", attrs: { "aria-label": "Áreas" } }, ...AREAS.map((a, i) => el("button", { class: s.area === a.id ? "on" : "", key: `area-${a.id}`, title: `${this.areaName(a.id)} (${i + 1})`, attrs: { "aria-pressed": String(s.area === a.id) }, on: { click: () => s.setArea(a.id) } }, icon(a.icon, 15), this.areaName(a.id)))),
-			el("span", { class: "vv-space" }), button("Deshacer", () => d.undo(), { icon: "undo", iconOnly: true, key: "undo", class: "ghost", disabled: !d.canUndo }), button("Rehacer", () => d.redo(), { icon: "redo", iconOnly: true, key: "redo", class: "ghost", disabled: !d.canRedo }),
+			el("span", { class: "vv-space" }), button("Deshacer", () => s.travel(true), { icon: "undo", iconOnly: true, key: "undo", class: "ghost", disabled: !d.canUndo }), button("Rehacer", () => s.travel(false), { icon: "redo", iconOnly: true, key: "redo", class: "ghost", disabled: !d.canRedo }),
 			saveMenu, button("Probar", () => s.startDrive(), { icon: "play", key: "drive", class: "primary", title: "Conducirlo en la pista (P)" }), button("Cerrar", () => void s.leave(), { icon: "x", iconOnly: true, key: "close", class: "ghost" })];
 	}
 	private menuItems(items: ([StudioIconName, string, () => void] | null)[]) { return items.filter((i): i is [StudioIconName, string, () => void] => !!i).map(([name, label, run]) => { const b = button(label, () => { this.menu = null; this.studio.refresh(); run(); }, { icon: name, class: "ghost" }); b.setAttribute("role", "menuitem"); return b; }); }
@@ -170,7 +172,7 @@ export class VehicleStudioView {
 		const d = this.studio.definition, { medium } = VEHICLE_FAMILIES[d.controller];
 		this.line = new VehicleDash();
 		if (d.controller === "wheeled") { const cells = d.wheels.map((w) => el("span", { class: "vv-shock", title: wheelName(w, d.wheels) }, el("i"))); this.shocks = { root: el("div", { class: "vv-shocks" }, el("span", {}, "Recorrido de la suspensión"), el("div", {}, ...cells)), bars: cells.map((c) => c.firstElementChild as HTMLElement) }; }
-		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio acelerar", "Shift reducir y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
+		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio más motor", "Shift menos motor y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
 		this.help.replaceChildren(...[...keys, "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
 		clearTimeout(this.helpTimer); this.helpTimer = window.setTimeout(() => { this.helpOpen = false; this.help.classList.remove("on"); }, 9000);
 		this.dash.replaceChildren(el("div", { class: "vv-line" }, this.line.element), this.help);

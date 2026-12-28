@@ -1,5 +1,6 @@
 import { craftRange, familyProfiles, handlingRange, PART_SHAPES, VEHICLE_FAMILIES, VEHICLE_SEATS, type PartFinish, type PartShape, type Vec3, type VehicleCamera, type VehicleController, type VehicleHandling, type VehicleSeatId, type VehicleSound, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import { setVehicleComfort, vehicleComfort } from "../../vehicles/vehicleComfort";
+import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { modelMaterials } from "../../vehicles/VehicleModel";
 import { button, el, field, icon, segmented, select, slider, textField } from "../actors/actorUi";
 import { SEAT_NAMES } from "./vehicleChecks";
@@ -75,6 +76,7 @@ export class VehiclePanels {
 
 	// ---- rig ----
 	private rig(): Child[] {
+		if (this.studio.selection?.kind === "node") return this.piece(this.studio.selection.ids);
 		const s = this.studio, d = s.definition, { controller, craft } = d, id = s.selection?.ids[0], wheel = s.selection?.kind === "wheel" ? d.wheels.find((w) => w.id === id) : undefined, rotor = s.selection?.kind === "rotor" ? d.rotors?.find((r) => r.id === id) : undefined;
 		if (wheel) {
 			const set = (change: (w: VehicleWheel) => void, key = "") => s.draft.editWheel(wheel.id, change, s.symmetry, key), pair = across(d.wheels, wheel), sprung = controller === "wheeled" || controller === "plane";
@@ -136,7 +138,7 @@ export class VehiclePanels {
 		const rest = d.controller === "wheeled" ? ADVANCED : d.controller === "plane" ? ADVANCED.filter((x) => x.group === "Suspensión") : [];
 		return [this.section(quick ? "" : "Perfil", el("div", { class: "vv-profiles" }, ...profiles.map((p) => el("button", { key: `p-${p.id}`, class: d.profile === p.id ? "on" : "", title: p.hint, attrs: { "aria-pressed": String(d.profile === p.id) }, on: { click: () => s.draft.setProfile(p.id) } }, p.name)), (d.profile === "custom" || s.draft.hasCustomDrive) && el("button", { key: "p-custom", class: d.profile === "custom" ? "on" : "", attrs: { "aria-pressed": String(d.profile === "custom") }, on: { click: () => s.draft.setProfile("custom") } }, "Personalizado")), this.hint(profile?.hint ?? "Tus propios valores. Se conservan si probás otro perfil.")),
 			this.section(quick ? "" : "Lo esencial", ...main),
-			!quick && fold("advanced", "Ajustes avanzados", null, ...more, d.controller !== "motorbike" && handle("Masa", "mass", handlingRange("mass"), 10, (v) => `${num(v, 0)} kg`), drive("Combustible", "maxConsumableUse", 60, [5, 600], 5, (v) => `${v} s`),
+			!quick && fold("advanced", "Ajustes avanzados", null, ...more, d.controller !== "motorbike" && handle("Masa", "mass", handlingRange("mass"), 10, (v) => `${num(v, 0)} kg`), d.controller !== "motorbike" && this.hint("La masa cuenta en los choques. Cuánto acelera y cuánto se hunde se ajusta aparte."), drive("Combustible", "maxConsumableUse", 60, [5, 600], 5, (v) => `${v} s`),
 				...[...new Set(rest.map((x) => x.group))].flatMap((group) => [el("h3", {}, group), ...rest.filter((x) => x.group === group).map((x) => handle(x.name, x.key, handlingRange(x.key), x.step, (v) => `${num(v)}${x.unit}`))]))];
 	}
 
@@ -145,7 +147,7 @@ export class VehiclePanels {
 		const s = this.studio, d = s.definition, seat = s.selection?.kind === "seat" ? d.seats.find((x) => x.id === s.selection!.ids[0]) : undefined;
 		if (!seat) return [this.section("Quién va adentro", this.hint("Elegí un asiento y movelo con las flechas. La figura tiene el tamaño de un personaje de VIPER: verde conduce, azul acompaña."))];
 		const edit = (change: (x: typeof seat) => void, key = "") => s.draft.edit((x) => { const found = x.definition.seats.find((y) => y.id === seat.id); if (found) change(found); }, key), side = seat.position[0] < 0 ? -1 : 1;
-		return [this.section(SEAT_NAMES[seat.id], field("Postura", segmented("Postura", seat.pose, [{ id: "sit", label: "Sentado" }, { id: "ride", label: "Montado" }], (pose) => edit((x) => { x.pose = pose; }))), this.range("Altura", seat.position[1], [-d.size[1] / 2, d.size[1] / 2 + 0.5], 0.01, (v) => `${num(v * 100, 0)} cm`, (v) => edit((x) => { x.position[1] = v; }, "seat-height")),
+		return [this.section(SEAT_NAMES[seat.id], field("Postura", segmented("Postura", seat.pose, [{ id: "sit", label: "Sentado" }, { id: "ride", label: "Montado" }], (pose) => edit((x) => { x.pose = pose; }))), this.range("Altura", seat.position[1], [-d.size[1] / 2, d.size[1] / 2 + 0.5], 0.01, (v) => `${num((v - vehicleFloor(d)) * 100, 0)} cm del ${VEHICLE_FAMILIES[d.controller].medium === "water" ? "agua" : "suelo"}`, (v) => edit((x) => { x.position[1] = v; }, "seat-height")),
 				seat.id !== "driver" && this.range("Hacia dónde mira", seat.yaw ?? 0, [-180, 180], 5, (v) => v ? `${v}°` : "Al frente", (v) => edit((x) => { if (v) x.yaw = v; else delete x.yaw; }, "seat-yaw")),
 				d.seats.length > 1 && field("Lugar", select({ label: "Lugar", key: "seat-role", value: seat.id, choices: d.seats.map((x) => ({ value: x.id, label: x.id === "driver" ? "Conduce" : SEAT_NAMES[x.id] })), onPick: (v) => { if (v !== seat.id) s.changeRole(seat.id, v as VehicleSeatId); } })), button("Centrar", () => edit((x) => { x.position[0] = 0; }), { icon: "align-center", class: "wide" })),
 			this.section("Al bajar", this.toggle("Elegir dónde queda parado", !!seat.exit, (on) => edit((x) => { if (on) x.exit = [side * (d.size[0] / 2 + 0.7), -d.size[1] / 2, seat.position[2]]; else delete x.exit; }), "Si no, el juego busca un lugar libre al lado."), seat.exit && this.vector("Lugar para bajar", seat.exit, (v) => edit((x) => { x.exit = v; }))),

@@ -3979,41 +3979,28 @@ export class ConstructionMenu {
 
         // 5. Dimension Controls
         const dimContainer = document.createElement("div");
-        dimContainer.style.cssText = `
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            margin-top: 10px;
-            border-top: 1px solid #444;
-            padding-top: 10px;
-        `;
+        dimContainer.className = "vp-veh-dim-box";
         const dimLabel = document.createElement("span");
-        dimLabel.textContent = "Dimensiones (X, Y, Z):";
+        dimLabel.className = "vp-veh-dim-title";
+        dimLabel.textContent = "Dimensiones (X, Y, Z)";
         dimContainer.appendChild(dimLabel);
 
         const dimRow = document.createElement("div");
-        dimRow.style.cssText = "display: flex; gap: 5px;";
+        dimRow.className = "vp-veh-dim-grid";
 
         const createDimInput = (axis, label) => {
             const container = document.createElement("div");
-            container.style.cssText = "flex: 1; display: flex; flex-direction: column; gap: 2px;";
+            container.className = "vp-veh-dim-cell";
 
             const lbl = document.createElement("span");
+            lbl.className = "vp-field-label";
             lbl.textContent = label;
-            lbl.style.fontSize = "10px";
-            lbl.style.color = "#aaa";
 
             const input = document.createElement("input");
             input.type = "number";
+            input.className = "vp-input";
             input.step = "0.5";
             input.min = "0.1";
-            input.style.width = "100%";
-            input.style.backgroundColor = "#333";
-            input.style.color = "white";
-            input.style.border = "1px solid #555";
-            input.style.borderRadius = "4px";
-            input.style.padding = "4px";
             input.onchange = (e) => {
                 const val = parseFloat(e.target.value);
                 if (!isNaN(val) && val > 0) {
@@ -4036,16 +4023,15 @@ export class ConstructionMenu {
 
         // Radius row
         const radiusRow = document.createElement("div");
-        radiusRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        radiusRow.className = "vp-veh-dim-row";
         const radiusLbl = document.createElement("span");
+        radiusLbl.className = "vp-veh-dim-sublabel";
         radiusLbl.textContent = "Radio:";
-        radiusLbl.style.fontSize = "12px";
-        radiusLbl.style.color = "#aaa";
         const radiusInput = document.createElement("input");
         radiusInput.type = "number";
+        radiusInput.className = "vp-input";
         radiusInput.step = "0.5";
         radiusInput.min = "0.1";
-        radiusInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         radiusInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4073,16 +4059,15 @@ export class ConstructionMenu {
 
         // Length 1 (Height) row
         const length1Row = document.createElement("div");
-        length1Row.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        length1Row.className = "vp-veh-dim-row";
         const length1Lbl = document.createElement("span");
+        length1Lbl.className = "vp-veh-dim-sublabel";
         length1Lbl.textContent = "Largo 1 (Alto):";
-        length1Lbl.style.fontSize = "12px";
-        length1Lbl.style.color = "#aaa";
         const length1Input = document.createElement("input");
         length1Input.type = "number";
+        length1Input.className = "vp-input";
         length1Input.step = "0.5";
         length1Input.min = "0.1";
-        length1Input.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         length1Input.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4099,16 +4084,15 @@ export class ConstructionMenu {
 
         // Length 2 row
         const length2Row = document.createElement("div");
-        length2Row.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        length2Row.className = "vp-veh-dim-row";
         const length2Lbl = document.createElement("span");
+        length2Lbl.className = "vp-veh-dim-sublabel";
         length2Lbl.textContent = "Largo 2:";
-        length2Lbl.style.fontSize = "12px";
-        length2Lbl.style.color = "#aaa";
         const length2Input = document.createElement("input");
         length2Input.type = "number";
+        length2Input.className = "vp-input";
         length2Input.step = "0.5";
         length2Input.min = "0.1";
-        length2Input.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         length2Input.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4125,15 +4109,14 @@ export class ConstructionMenu {
 
         // Bend Angle X row
         const bendXRow = document.createElement("div");
-        bendXRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        bendXRow.className = "vp-veh-dim-row";
         const bendXLbl = document.createElement("span");
+        bendXLbl.className = "vp-veh-dim-sublabel";
         bendXLbl.textContent = "Doblez Ángulo X (°):";
-        bendXLbl.style.fontSize = "12px";
-        bendXLbl.style.color = "#aaa";
         const bendXInput = document.createElement("input");
         bendXInput.type = "number";
+        bendXInput.className = "vp-input";
         bendXInput.step = "15";
-        bendXInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         bendXInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val)) {
@@ -4150,15 +4133,14 @@ export class ConstructionMenu {
 
         // Bend Angle Y row
         const bendYRow = document.createElement("div");
-        bendYRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        bendYRow.className = "vp-veh-dim-row";
         const bendYLbl = document.createElement("span");
+        bendYLbl.className = "vp-veh-dim-sublabel";
         bendYLbl.textContent = "Doblez Ángulo Y (°):";
-        bendYLbl.style.fontSize = "12px";
-        bendYLbl.style.color = "#aaa";
         const bendYInput = document.createElement("input");
         bendYInput.type = "number";
+        bendYInput.className = "vp-input";
         bendYInput.step = "15";
-        bendYInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         bendYInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val)) {
@@ -4175,16 +4157,15 @@ export class ConstructionMenu {
 
         // Spike Radius row
         const spikeRadiusRow = document.createElement("div");
-        spikeRadiusRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        spikeRadiusRow.className = "vp-veh-dim-row";
         const spikeRadiusLbl = document.createElement("span");
+        spikeRadiusLbl.className = "vp-veh-dim-sublabel";
         spikeRadiusLbl.textContent = "Radio Pinchos:";
-        spikeRadiusLbl.style.fontSize = "12px";
-        spikeRadiusLbl.style.color = "#aaa";
         const spikeRadiusInput = document.createElement("input");
         spikeRadiusInput.type = "number";
+        spikeRadiusInput.className = "vp-input";
         spikeRadiusInput.step = "0.05";
         spikeRadiusInput.min = "0.01";
-        spikeRadiusInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         spikeRadiusInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4201,16 +4182,15 @@ export class ConstructionMenu {
 
         // Spike Height row
         const spikeHeightRow = document.createElement("div");
-        spikeHeightRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        spikeHeightRow.className = "vp-veh-dim-row";
         const spikeHeightLbl = document.createElement("span");
+        spikeHeightLbl.className = "vp-veh-dim-sublabel";
         spikeHeightLbl.textContent = "Alto Pinchos:";
-        spikeHeightLbl.style.fontSize = "12px";
-        spikeHeightLbl.style.color = "#aaa";
         const spikeHeightInput = document.createElement("input");
         spikeHeightInput.type = "number";
+        spikeHeightInput.className = "vp-input";
         spikeHeightInput.step = "0.05";
         spikeHeightInput.min = "0.01";
-        spikeHeightInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         spikeHeightInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4227,16 +4207,15 @@ export class ConstructionMenu {
 
         // Spike Spacing row
         const spikeSpacingRow = document.createElement("div");
-        spikeSpacingRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        spikeSpacingRow.className = "vp-veh-dim-row";
         const spikeSpacingLbl = document.createElement("span");
+        spikeSpacingLbl.className = "vp-veh-dim-sublabel";
         spikeSpacingLbl.textContent = "Separación Pinchos:";
-        spikeSpacingLbl.style.fontSize = "12px";
-        spikeSpacingLbl.style.color = "#aaa";
         const spikeSpacingInput = document.createElement("input");
         spikeSpacingInput.type = "number";
+        spikeSpacingInput.className = "vp-input";
         spikeSpacingInput.step = "0.05";
         spikeSpacingInput.min = "0.05";
-        spikeSpacingInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         spikeSpacingInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {

@@ -32,7 +32,9 @@ const SECTION_ACCENT_BY_ID: Record<string, string> = {
   durability: "var(--vp-danger, #ff7084)",
   jetpack: "var(--vp-indigo, #8aa6ff)",
   fx: "var(--vp-warning, #ffda57)",
+  effects: "var(--vp-warning, #ffda57)",
   stunts: "var(--vp-success, #45f0a6)",
+  score: "var(--vp-success, #45f0a6)",
   rewards: "var(--vp-amber, #ffda57)",
 };
 

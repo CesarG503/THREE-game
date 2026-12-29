@@ -51,7 +51,7 @@ function vehicle(signals = ['head', 'high', 'reverse', 'left', 'right', 'cabin',
 }
 function driver(car, body) {
   return Object.assign(Object.create(VehicleSystem.prototype), {
-    mounted: car, seat: 'driver', body, signalKeys: new Set(), lightEvent: null, speed: 0, verticalSpeed: 0, steering: 0, lean: 0, braking: false,
+    mounted: car, seat: 'driver', body, signalKeys: new Set(), signalHeld: new Set(), lightEvent: null, speed: 0, verticalSpeed: 0, steering: 0, lean: 0, braking: false,
     game: {}, durability: { state: () => ({}) }, boost: { of: () => null, state: () => ({ active: false }) }, physicsOf: () => ({ velocity: () => null }), wheeled: { wheels: () => [] }
   });
 }

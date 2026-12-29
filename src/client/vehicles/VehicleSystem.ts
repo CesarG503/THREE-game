@@ -100,6 +100,7 @@ export class VehicleSystem {
   private signalKeys = new Set<string>();
   private signalEvents = new AbortController();
   private lightEvent: KeyboardEvent | null = null;
+  private signalHeld = new Set<string>();
   /** The gamepad as read this frame, only while on board. */
   private pad: PadState | null = null;
   private turboLatch = false;
@@ -158,7 +159,7 @@ export class VehicleSystem {
         if (!this.isDriver || !input?.enabled || input.isPaused || this.paused || this.game.interaction?.blocksScene ||
             (input.movementCheckCallback ? input.movementCheckCallback() : input.uiCheckCallback?.()) || isTextInput(event.target) || isTextInput(document.activeElement) || event.ctrlKey || event.metaKey || event.altKey) return;
         // The existing game handler owns plain L; only its modified form is handled here.
-        if (event.code === vehicleComfort().lightsKey && !event.shiftKey) return;
+        if (event.code === vehicleComfort().lightsKey && !event.shiftKey) { this.signalHeld.add(event.code); return; }
         if (event.repeat && !this.signalKeys.has(event.code)) return;
         if (this.signalKey(event.code, true, event.shiftKey)) { event.preventDefault(); event.stopImmediatePropagation(); }
       }, { capture: true, signal });
@@ -537,7 +538,13 @@ export class VehicleSystem {
   /** Buttons that act once, and the camera. What is held is read with the keys. */
   private readPad(dt: number) {
     const input = this.game.inputManager;
-    if (!this.mounted || this.paused) { if (this.pad) { this.pad = null; input.dropPad?.(); } return; }
+    if (this.paused) { if (this.pad) { this.pad = null; input.dropPad?.(); } return; }
+    if (!this.mounted) {
+      this.pad = null;
+      const pad: PadState | null = input.pollPad?.() ?? null;
+      if (pad?.pressed.exit && this.nearest()) this.interact();
+      return;
+    }
     const pad: PadState | null = this.pad = input.pollPad?.() ?? null;
     if (!pad) return;
     if (pad.pressed.exit) { this.interact(); if (!this.mounted) { this.pad = null; input.dropPad?.(); } return; }
@@ -642,11 +649,12 @@ export class VehicleSystem {
       return true;
     }
     this.updateBikeGravity(bike, dt);
-    const typed = this.game.inputManager.keys, pad = this.pad, comfort = vehicleComfort();
+    const raw = this.game.inputManager.keys, comfort = vehicleComfort(), pad = this.pad;
+    const typed = raw.crouch && (this.signalHeld.has(comfort.lightsKey) || this.signalHeld.has('Comma')) ? { ...raw, crouch: false } : raw;
     const wheeled = isRigid(bike), craft = vehicleDefinition(bike)?.craft, flies = !!craft && craft.kind !== 'hull';
     // A held down is up in the air and the handbrake on the ground.
     const keys = pad ? { ...typed, forward: typed.forward || pad.throttle > 0, backward: typed.backward || pad.throttle < 0, left: typed.left || pad.steer < 0, right: typed.right || pad.steer > 0,
-      jump: typed.jump || flies && pad.a, crouch: typed.crouch || (flies ? pad.b : pad.a), turbo: typed.turbo || pad.x } : typed;
+      jump: typed.jump || (flies ? pad.a : pad.b), crouch: typed.crouch || (flies ? pad.b : pad.a), turbo: typed.turbo || pad.x } : typed;
     const throttle = this.paused ? 0 : Number(typed.forward) - Number(typed.backward) || pad?.throttle || 0;
     const running = engineAllows(bike), held = parked(bike);
     const brake = this.paused || keys.crouch || held;
@@ -1054,8 +1062,9 @@ export class VehicleSystem {
   toggleLights() { return this.isDriver && !this.lightEvent?.shiftKey && this.body.toggle(this.mounted); }
   /** Shared by the game keyboard and the driving preview. */
   signalKey(code: string, down: boolean, shift = false): boolean {
-    if (!down) { const had = this.signalKeys.delete(code); return had; }
+    if (!down) { this.signalHeld.delete(code); const had = this.signalKeys.delete(code); return had; }
     if (!this.isDriver) return false;
+    if (code === vehicleComfort().lightsKey || code === 'Comma') this.signalHeld.add(code);
     if (this.signalKeys.has(code)) return true;
     if (this.operate(code)) { this.signalKeys.add(code); return true; }
     const action = vehicleSignalKey(code, shift);
@@ -1080,7 +1089,7 @@ export class VehicleSystem {
     if (said) this.game.showToast?.(said);
     return said !== null;
   }
-  releaseSignalKeys() { this.signalKeys.clear(); this.lightEvent = null; this.turboLatch = false; }
+  releaseSignalKeys() { this.signalKeys.clear(); this.signalHeld.clear(); this.lightEvent = null; this.turboLatch = false; }
   private ownLamps(): VehicleLamps {
     const bike = this.mounted!;
     return { on: this.body.wanted, braking: this.braking, turbo: !!this.boost.of(bike) && this.boost.state(bike).active,

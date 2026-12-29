@@ -48,7 +48,7 @@ test('without a gamepad nothing is asked for, and driving is the same', () => {
   assert.equal(asked.count, 0);
   const idle = drive(); const b = trace(idle, 2, { forward: true, left: true });
   assert.ok(asked.count > 0); assert.deepEqual(a, b, 'a gamepad at rest changes nothing');
-  idle.system.dismount(); asked.count = 0; idle.run(1); assert.equal(asked.count, 0, 'on foot nothing is asked for');
+  idle.system.dismount(); idle.plug('gamepaddisconnected'); asked.count = 0; idle.run(0.1); assert.equal(asked.count, 0, 'an unplugged pad is not read on foot');
 });
 
 test('full triggers and stick drive like the keys, and half of them in between', () => {
@@ -126,3 +126,8 @@ test('preferences default to what there was, and each one does its thing', () =>
     tap(); t.system.dismount(); t.ride(t.v); t.run(0.3, { forward: true }); assert.equal(on(), false, 'getting on again starts without it');
   } finally { comfort.setVehicleComfort({ steering: 1, invertPitch: false, turboMode: 'hold' }); }
 });
+
+ test('Y mounts a nearby vehicle and B jumps on wheels', () => {
+  const t = drive({ logic: { jumpForce: 6 } }); t.system.dismount(); t.system.lastRiderPosition.copy(t.v.position); t.run(0.1); press(3); t.run(0.1); assert.equal(t.system.mounted, t.v);
+  press(3, 0); t.run(0.5); const seen = [], step = t.system.wheeled.step.bind(t.system.wheeled); t.system.wheeled.step = (...args) => { seen.push(args[5]); return step(...args); }; press(1); t.run(0.1); assert.ok(seen.some(c => c.jump > 0));
+ });

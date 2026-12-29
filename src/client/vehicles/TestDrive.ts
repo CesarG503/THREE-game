@@ -59,9 +59,10 @@ export class TestDrive {
 		controller.character = character; character.cameraController = controller;
 		const url = player?.polygonModelSkin?.skinUrl;
 		if (url) character.polygonModelSkin?.loadSkin?.(url);
+		const input = player?.game?.inputManager;
 		this.game = {
 			world: this.world, scene, sceneManager: { scene, camera, renderer }, character, cameraController: controller, networkManager: null, animationFrameId: 0, playerConfigManager: null, inventoryManager: null,
-			environmentConfig: { fallDeath: true, fallDeathY: -15 }, inputManager: { enabled: true, keys: this.keys }, showToast: (text: string) => { this.messages = text; },
+			environmentConfig: { fallDeath: true, fallDeathY: -15 }, inputManager: { enabled: true, keys: this.keys, pollPad: () => { const pad = input?.pollPad?.(true) ?? null; return pad && { ...pad, pressed: { ...pad.pressed, exit: false } }; }, dropPad: () => input?.dropPad?.(), rumble: (strength: number) => input?.rumble?.(strength) }, showToast: (text: string) => { this.messages = text; },
 			hud: { updateVehicle: (data: DashData | null) => { this.dash = data; }, updateStunts: () => {} },
 		};
 		character.game = this.game;

@@ -6,7 +6,7 @@ import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
 import { getAssetFileBlob, uploadAsset } from "../../platform/api";
 import { TestDrive } from "../../vehicles/TestDrive";
-import { analyzeModel, facesBack, frontOf, UNKNOWN_FRONT, rebody, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
+import { analyzeModel, facesBack, frontOf, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
 import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
 import { findNode, placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
 import { baseRefs, inspectImport, prepareWheelImport, readImportModel, separatedWheelRefs, settleSeats, type ImportVariant } from "../../vehicles/modelPieces";
@@ -524,7 +524,8 @@ export class VehicleStudio {
 			if (prepared.warning) made.report.check.unshift({ text: prepared.warning });
 			// Seats guessed from the reference can end up beside a narrow body, or under it.
 			if (id !== BODY && m.analysis.seats.some((s) => s.certainty !== "sure") && made.definition.look.kind === "glb") {
-				const moved = settleSeats(placeModel(variant(original).source, l), made.definition.seats, new Set([...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...l.kind === "glb" ? l.hidden : []]));
+				const clearance: { headOutside?: boolean } = {}, moved = settleSeats(placeModel(variant(original).source, l), made.definition.seats, new Set([...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...l.kind === "glb" ? l.hidden : []]), clearance);
+				reportSeatClearance(made.report, clearance.headOutside);
 				if (moved) made.report.check.push({ text: `Acerqué a la carrocería ${moved === 1 ? "un asiento que quedaba" : `${moved} asientos que quedaban`} afuera: revisalo.`, go: { kind: "seat", id: "driver" } });
 			}
 			if (id !== BODY && !frontOf(readModelTree(placeModel(variant(original).source, look)), fit.size)) made.report.check.unshift({ text: UNKNOWN_FRONT });

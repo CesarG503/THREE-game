@@ -12,6 +12,7 @@ export function vehicleSignalKey(code: string, shift: boolean): "lights" | "high
 	return null;
 }
 const KEY = "viper.vehicleComfort";
+const keyOrder = ["turboKey", "lightsKey", "hornKey"] as const;
 let current: VehicleComfort | null = null;
 
 export function vehicleComfort(): Readonly<VehicleComfort> {
@@ -22,7 +23,13 @@ export function vehicleComfort(): Readonly<VehicleComfort> {
 		const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
 		for (const key of ["shake", "fov", "sound"] as const) if (Number.isFinite(saved?.[key])) current[key] = Math.min(1, Math.max(0, saved[key]));
 		if (typeof saved?.lines === "boolean") current.lines = saved.lines;
-		for (const key of ["turboKey", "lightsKey", "hornKey"] as const) if (VEHICLE_KEYS[key].includes(saved?.[key])) current[key] = saved[key];
+		const used = new Set<string>();
+		for (const key of keyOrder) {
+			const wanted = saved?.[key];
+			const code = typeof wanted === "string" && (VEHICLE_KEYS[key].includes(wanted) || keyOrder.some((other) => VEHICLE_KEYS[other].includes(wanted))) ? wanted : current[key];
+			current[key] = !used.has(code) ? code : VEHICLE_KEYS[key].find((candidate) => !used.has(candidate))!;
+			used.add(current[key]);
+		}
 		if (saved?.hud === "classic") current.hud = "classic";
 		if (Number.isFinite(saved?.steering)) current.steering = Math.min(1.5, Math.max(0.5, saved.steering));
 		if (saved?.invertPitch === true) current.invertPitch = true;
@@ -31,6 +38,12 @@ export function vehicleComfort(): Readonly<VehicleComfort> {
 	return current;
 }
 export function setVehicleComfort(patch: Partial<VehicleComfort>) {
-	current = { ...vehicleComfort(), ...patch };
+	const next = { ...vehicleComfort() };
+	for (const key of keyOrder) if (patch[key] !== undefined && patch[key] !== next[key]) {
+		const other = keyOrder.find((candidate) => candidate !== key && next[candidate] === patch[key]);
+		if (other) next[other] = next[key];
+		next[key] = patch[key]!;
+	}
+	current = { ...next, ...Object.fromEntries(Object.entries(patch).filter(([key]) => !keyOrder.includes(key as typeof keyOrder[number]))) };
 	try { localStorage.setItem(KEY, JSON.stringify(current)); } catch { /* it lasts until the page closes */ }
 }

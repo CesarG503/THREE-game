@@ -67,6 +67,34 @@ test('a guessed seat beside the body or under it is brought over it', () => {
  assert.equal(seats[0].position[0], 0); assert.ok(seats[1].position[1] >= -.3); assert.deepEqual(seats[2].position, [.1, .2, 0]);
 });
 
+test('front glass moves all guessed seats together into the cabin', () => {
+ const root = new THREE.Group(); root.add(box('body', [2, .2, 4], [0, -.1, 0]), box('windshield', [1.5, 1, 1], [0, .8, -1]));
+ const seats = [{ id: 'driver', position: [0, .2, .8] }, { id: 'passenger', position: [.3, .2, 1.3] }];
+ assert.equal(P.settleSeats(root, seats, new Set()), 2);
+ assert.ok(Math.abs(seats[0].position[2] + 1) < 1e-9); assert.ok(Math.abs(seats[1].position[2] + .5) < 1e-9);
+});
+
+test('transparent headlights and absent glass do not count as a cabin', () => {
+ const root = new THREE.Group(), body = box('body', [2, .2, 4], [0, -.1, 0]); root.add(body);
+ const seat = [{ position: [0, .2, .8] }]; assert.equal(P.cabinOf(root, new Set()), null); assert.equal(P.settleSeats(root, seat, new Set()), 0);
+ const lamp = box('headlight', [.3, .3, .2], [0, .4, -1.8]); lamp.material.transparent = true; lamp.material.opacity = .4; root.add(lamp);
+ assert.equal(P.cabinOf(root, new Set()), null); assert.equal(P.settleSeats(root, seat, new Set()), 0); assert.deepEqual(seat[0].position, [0, .2, .8]);
+});
+
+test('a low roof limits the seat and replaces the generic warning', () => {
+ const root = new THREE.Group(); root.add(box('body', [2, .2, 4], [0, -.1, 0]), box('window', [1.5, .5, 1.2], [0, .5, -1]), box('roof', [1.5, .1, 1.2], [0, .85, -1]));
+ const seats = [{ id: 'driver', position: [0, .4, -1] }], result = {};
+ P.settleSeats(root, seats, new Set(), result); assert.equal(seats[0].position[1], -.1); assert.equal(result.headOutside, true);
+ const report = { found: [], check: [{ text: 'Es mucho más bajo que la referencia: quien maneja puede atravesar la carrocería.' }], missing: [], clash: [], optional: [] };
+ R.reportSeatClearance(report, result.headOutside); assert.deepEqual(report.check.map((n) => n.text), ['Es bajo para una persona sentada: la cabeza asoma por el techo. Podés agrandarlo o dejarlo así.']);
+});
+
+test('a seat inside a tall cabin with enough headroom stays put', () => {
+ const root = new THREE.Group(); root.add(box('body', [2, .2, 4], [0, -.1, 0]), box('window', [.1, 1, 1], [.8, 1, -1]), box('roof', [1.5, .1, 1.2], [0, 2, -1]));
+ const seat = [{ id: 'driver', position: [0, .2, -1] }], result = {};
+ assert.equal(P.settleSeats(root, seat, new Set(), result), 0); assert.deepEqual(seat[0].position, [0, .2, -1]); assert.equal(result.headOutside, undefined);
+});
+
 test('a cloth that hangs lower than the car is tall is a base when its name says so, and a hull is not', () => {
  const drape = (name) => { const root = car(); root.add(box(name, [6, 3, 8], [0, -1.4, 0])); return P.findBase(root).map((m) => m.name); };
  assert.deepEqual(drape('Fabric'), ['Fabric']); assert.deepEqual(drape('hull'), []); assert.deepEqual(drape('fabrication'), []);

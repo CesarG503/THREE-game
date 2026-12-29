@@ -129,7 +129,7 @@ export class VehicleStudioView {
 			const back = (document.activeElement as HTMLElement | null)?.dataset?.key, done = (value: T) => { this.dialog?.remove(); this.dialog = this.closeDialog = null; if (back) this.root.querySelector<HTMLElement>(`[data-key="${CSS.escape(back)}"]`)?.focus(); resolve(value); };
 			this.closeDialog = () => done(cancelled);
 			this.dialog = el("div", { class: "vv-dialog", attrs: { role: "alertdialog", "aria-modal": "true", "aria-label": title } }, el("div", {}, el("h2", {}, title), ...build(done)));
-			this.root.append(this.dialog); this.dialog.querySelector<HTMLElement>(".primary")?.focus();
+			this.root.append(this.dialog); this.dialog.querySelector<HTMLElement>(".primary")?.focus({ preventScroll: true });
 		});
 	}
 	choose(title: string, text: string, options: { id: string; label: string; primary?: boolean }[]): Promise<string> {

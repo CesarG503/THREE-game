@@ -106,9 +106,9 @@ export class InputManager {
   }
 
   /** Only asked for while driving. Without a gamepad it does not even look. */
-  pollPad(): PadState | null {
+  pollPad(inPreview = false): PadState | null {
     const pad = this.pad;
-    const blocked = !!pad && (this.isPaused || !this.enabled || isTextInput(document.activeElement) || !!(this.movementCheckCallback ? this.movementCheckCallback() : this.uiCheckCallback?.()));
+    const blocked = !!pad && (this.isPaused || !this.enabled || isTextInput(document.activeElement) || !inPreview && !!(this.movementCheckCallback ? this.movementCheckCallback() : this.uiCheckCallback?.()));
     if (!pad || blocked) { this.padButtons = null; return null; }
     const down = pad.buttons.map((button) => button.pressed), before = this.padButtons;
     this.padButtons = down;

@@ -154,6 +154,11 @@ export function transferRig(target: RigSource, reference: RigSource, parts: read
 /** Something to look at, and the component that shows it. */
 export interface RigNote { text: string; go?: { kind: "wheel" | "seat" | "chassis" | "rotor" | "door"; id: string } }
 export interface RigReport { /** Found in the file. */ found: string[]; /** Guessed: worth a look. */ check: RigNote[]; /** Not in the file, and what was done about it. */ missing: RigNote[]; /** Can be driven, but it will not look right however it is adjusted here. */ clash: RigNote[]; /** Nice to have, never needed. */ optional: string[] }
+export function reportSeatClearance(report: RigReport, headOutside?: boolean) {
+ if (!headOutside) return;
+ report.check = report.check.filter((note) => note.text !== "Es mucho más bajo que la referencia: quien maneja puede atravesar la carrocería.");
+ report.check.push({ text: "Es bajo para una persona sentada: la cabeza asoma por el techo. Podés agrandarlo o dejarlo así.", go: { kind: "seat", id: "driver" } });
+}
 /** How far the shape of a model is from that of the vehicle whose rig it takes, once both are as long. */
 function proportions(size: Vec3, of: Vec3): RigNote[] {
  const wide = size[0] / size[2] / (of[0] / of[2]), high = size[1] / size[2] / (of[1] / of[2]), notes: RigNote[] = [];

@@ -154,8 +154,27 @@ export function inspectImport(root: THREE.Object3D): { base: THREE.Mesh[]; along
  * A guessed seat with nothing under it, or far above the body, is brought over it. `skip` are wheels and other pieces
  * that are not body. Returns how many moved.
  */
-export function settleSeats(placed: THREE.Object3D, seats: { position: Point }[], skip: ReadonlySet<string>): number {
+const bodyMeshes = (placed: THREE.Object3D, skip: ReadonlySet<string>) => {
  const left = new Set(Array.from(skip, (ref) => findNode(placed, ref)).filter(Boolean)), body = meshesOf(placed).filter((mesh) => { for (let n: THREE.Object3D | null = mesh; n; n = n.parent) if (left.has(n)) return false; return true; });
+ return body;
+};
+export function cabinOf(placed: THREE.Object3D, skip: ReadonlySet<string>): THREE.Box3 | null {
+ const body = bodyMeshes(placed, skip), whole = new THREE.Box3(), cabin = new THREE.Box3(), glass = /glass|windshield|windscreen|window|cabin|cockpit|canopy|vidrio|parabrisas|cabina/i, light = /headlight|taillight|light|lamp|faro|luces|luz/i;
+ for (const mesh of body) {
+  const box = boundsOf(mesh); whole.union(box);
+  let named = false, lamp = false; for (let n: THREE.Object3D | null = mesh; n && n !== placed; n = n.parent) { named ||= glass.test(n.name); lamp ||= light.test(n.name); }
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  if (!lamp && (named || materials.some((m) => glass.test(m.name) || (m.transparent && m.opacity < 0.95) || ((m as THREE.MeshPhysicalMaterial).transmission ?? 0) > 0))) cabin.union(box);
+ }
+ return cabin.isEmpty() || cabin.max.z - cabin.min.z > (whole.max.z - whole.min.z) * 0.85 ? null : cabin;
+}
+export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }): number {
+ const body = bodyMeshes(placed, skip), cabin = cabinOf(placed, skip), before = seats.map((seat) => [...seat.position]);
+ const driver = seats.find((seat) => seat.id === "driver") ?? seats[0];
+ if (cabin && driver && (driver.position[2] < cabin.min.z || driver.position[2] > cabin.max.z)) {
+  const dz = (cabin.min.z + cabin.max.z) / 2 - driver.position[2];
+  for (const seat of seats) seat.position = [seat.position[0], seat.position[1], seat.position[2] + dz];
+ }
  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], REACH = 0.18;
  const column = (x: number, z: number) => {
   let low = Infinity, high = -Infinity;
@@ -170,18 +189,22 @@ export function settleSeats(placed: THREE.Object3D, seats: { position: Point }[]
   }
   return high === -Infinity ? null : { low, high };
  };
- let moved = 0;
  for (const seat of seats) {
   const [x, y, z] = seat.position;
   for (const nx of [x, x / 2, 0]) {
    const here = column(nx, z);
    if (!here || (nx && y < here.low - 0.15)) continue;
-   const ny = y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
-   if (nx !== x || ny !== y) { seat.position = [nx, +ny.toFixed(4), z]; moved++; }
+   let ny = y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
+   if (cabin) {
+    const ray = new THREE.Ray(new THREE.Vector3(nx, ny + 1e-6, z), new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3(); let roof = Infinity;
+    for (const mesh of body) { const attr = mesh.geometry.getAttribute("position"), count = mesh.geometry.index?.count ?? attr.count; for (let face = 0; face + 2 < count; face += 3) { for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(attr, indexAt(mesh.geometry, face + k)).applyMatrix4(mesh.matrixWorld); if (ray.intersectTriangle(v[0], v[1], v[2], false, hit)) roof = Math.min(roof, hit.y); } }
+    if (roof < ny + 1.1475) { ny = Math.min(ny, Math.max(here.low + 0.1, roof - 1.1475)); if (ny + 1.1475 > roof + 1e-6 && result) result.headOutside = true; }
+   }
+   if (nx !== x || ny !== y) seat.position = [nx, +ny.toFixed(4), z];
    break;
   }
  }
- return moved;
+ return seats.filter((seat, i) => seat.position.some((n, k) => n !== before[i][k])).length;
 }
 
 /** Separates confidently identified wheels in place. Coordinates are in the source's local space. */

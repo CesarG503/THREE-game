@@ -89,7 +89,7 @@ const board: VehiclePart[] = [
 const SKIM = kind("hover", "heavy");
 
 export const WONDER_TEMPLATES: readonly VehicleTemplate[] = [
-	{ id: "alfombra", name: "Alfombra mágica", hint: "Flota, sube cuando querés y se queda quieta al soltar", drawing: '<path d="M8 27c13-9 26 7 40 0s27-8 40 0l-7 9c-12-7-22 6-34 1s-22 5-33-1zM8 27l-4 6M88 27l5 5M38 28l9-4 9 3-9 4zM20 44h20M56 44h20"/>', logic: logic(FLY.drive),
+	{ id: "alfombra", name: "Alfombra mágica", hint: "Flota, sube cuando querés y planea un poco al soltar", drawing: '<path d="M8 27c13-9 26 7 40 0s27-8 40 0l-7 9c-12-7-22 6-34 1s-22 5-33-1zM8 27l-4 6M88 27l5 5M38 28l9-4 9 3-9 4zM20 44h20M56 44h20"/>', logic: logic(FLY.drive),
 		definition: normalizeVehicle({ name: "Alfombra mágica", controller: "hover", profile: "arcade", size: [1.7, 0.4, 2.9], look: { kind: "parts", parts: carpet }, chassis: { center: [0, 0, 0], size: [1.5, 0.16, 2.6] }, handling: { ...DEFAULT_HANDLING, ...FLY.handling, mass: 160, centerOfMass: [0, -0.06, 0] }, craft: { kind: "hover", ...FLY.craft }, wheels: [],
 			seats: [{ id: "driver", position: [0, 0.17, -0.12], pose: "sit", body: { lean: 4, handL: [-0.3, 0.27, -0.42], handR: [0.3, 0.27, -0.42], footL: [0.17, 0.13, -0.44], footR: [-0.17, 0.15, -0.52] } }, { id: "passenger", position: [0, 0.17, 0.78], pose: "sit", body: { lean: -8, handL: [-0.42, 0.12, 0.98], handR: [0.42, 0.12, 0.98], footL: [-0.16, 0.14, 0.26], footR: [0.16, 0.14, 0.26] } }],
 			motions: [{ id: "ondea", name: "Ondea", when: "always", speed: 3, play: { kind: "wave", height: 0.04, length: 1.5 } }, { id: "vuela", name: "A toda velocidad", when: "run", speed: 5, play: { kind: "wave", height: 0.065, length: 1.1 } }],

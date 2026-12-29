@@ -1,4 +1,5 @@
 ﻿import * as THREE from "three";
+import { clipTravel } from "./clipTravel";
 import type { MotionPose, MotionState, VehicleMotion, VehicleChain } from "../../../server/shared/vehicleContract";
 import { resolveStyleParams, styleEase } from "../character/emotes/EmoteStyles";
 
@@ -84,17 +85,13 @@ export class VehicleChainPath {
 }
 export class VehicleMotions {
 	private elapsed = 0; private active?: VehicleMotion; private previous?: MotionState;
-	private mixer?: THREE.AnimationMixer; private action?: THREE.AnimationAction; private clips: THREE.AnimationClip[] = []; private errors: string[] = [];
+	private strideRate = 0; private mixer?: THREE.AnimationMixer; private action?: THREE.AnimationAction; private clips: THREE.AnimationClip[] = []; private errors: string[] = [];
 	private surfaces = new Map<THREE.Mesh, WaveSurface>();
 	private rests = new Map<string, { node: THREE.Object3D; position: THREE.Vector3; quaternion: THREE.Quaternion }>();
 	constructor(private motions: readonly VehicleMotion[], private joints: Map<string, THREE.Object3D>, private model?: THREE.Object3D, clips: readonly THREE.AnimationClip[] = [], private waveRoot?: THREE.Object3D, owned: ReadonlySet<THREE.Object3D> = new Set()) {
 		if (model) {
 			this.mixer = new THREE.AnimationMixer(model);
-			this.clips = clips.map(clip => { const copy = clip.clone(); copy.tracks = copy.tracks.filter(track => { const parsed = THREE.PropertyBinding.parseTrackName(track.name), target = THREE.PropertyBinding.findNode(model, parsed.nodeName) as THREE.SkinnedMesh | null, node = parsed.objectName === "bones" ? target?.skeleton?.getBoneByName(String(parsed.objectIndex)) : target; return !node || !owned.has(node); }); for (const track of copy.tracks) {
-				const parsed = THREE.PropertyBinding.parseTrackName(track.name), target = THREE.PropertyBinding.findNode(model, parsed.nodeName) as THREE.SkinnedMesh | null, node = parsed.objectName === "bones" ? target?.skeleton?.getBoneByName(String(parsed.objectIndex)) : target;
-				if (parsed.propertyName !== "position" || !node || !(node === model || node.parent === model || (node as THREE.Bone).isBone && !(node.parent as THREE.Bone | null)?.isBone) || track.getValueSize() !== 3) continue;
-				for (let i = 0; i < track.values.length; i += 3) { track.values[i] = track.values[0]; track.values[i + 2] = track.values[2]; }
-			} return copy; });
+			this.clips = clips.map(clip => { const copy = clipTravel(model, clip).clip; copy.tracks = copy.tracks.filter(track => { const parsed = THREE.PropertyBinding.parseTrackName(track.name), target = THREE.PropertyBinding.findNode(model, parsed.nodeName) as THREE.SkinnedMesh | null, node = parsed.objectName === "bones" ? target?.skeleton?.getBoneByName(String(parsed.objectIndex)) : target; return !node || !owned.has(node); }); return copy; });
 		}
 		for (const m of motions) if (m.play.kind === "clip" && !this.findClip(m.play.clip, m.play.index)) this.errors.push(`${m.id}: clip ausente`);
 		for (const [id, node] of joints) this.rests.set(id, { node, position: node.position.clone(), quaternion: node.quaternion.clone() });
@@ -134,7 +131,8 @@ export class VehicleMotions {
 			if (motion?.play.kind === "clip" && this.mixer) { const clip = this.findClip(motion.play.clip, motion.play.index); if (clip) { this.action = this.mixer.clipAction(clip); this.action.reset().setLoop(motion.once ? THREE.LoopOnce : THREE.LoopRepeat, motion.once ? 1 : Infinity); this.action.clampWhenFinished = !!motion.once; this.action.setEffectiveTimeScale(motion.speed); this.action.setEffectiveWeight(1); this.action.fadeIn(0.25).play(); } }
 			if (old && old !== this.action) old.fadeOut(0.25);
 		}
-		if (this.action && motion?.pace) this.action.setEffectiveTimeScale(motion.speed * Math.max(0.1, Math.abs(input.speed) / Math.max(0.01, input.maxSpeed)));
+		if (this.action && motion?.stride) { const target = this.forced ? 1 : Math.min(3, Math.abs(input.speed) / motion.stride); this.strideRate += (target - this.strideRate) * (1 - Math.exp(-Math.max(0, dt) * 8)); this.action.setEffectiveTimeScale(this.strideRate); }
+		else if (this.action && motion?.pace) this.action.setEffectiveTimeScale(motion.speed * Math.max(0.1, Math.abs(input.speed) / Math.max(0.01, input.maxSpeed)));
 		this.mixer?.update(Math.max(0, dt));
 		for (const rest of this.rests.values()) { rest.node.position.copy(rest.position); rest.node.quaternion.copy(rest.quaternion); }
 		const wave = motion?.play.kind === "wave" ? motion.play : undefined;

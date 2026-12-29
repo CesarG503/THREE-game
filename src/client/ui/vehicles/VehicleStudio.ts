@@ -1,6 +1,9 @@
+import { clipTravel } from "../../vehicles/clipTravel";
+import { profileFor } from "../../vehicles/profileFor";
+import { settleRoom } from "../../vehicles/vehicleRoom";
 import { guessFacing, type Facing } from "../../vehicles/modelFront";
 import * as THREE from "three";
-import { onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleMotion, type VehiclePart, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
+import { familyProfiles, onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleMotion, type VehiclePart, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
 import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../editor/scene/SceneViewCamera";
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
@@ -299,6 +302,7 @@ export class VehicleStudio {
 	get motion(): VehicleMotion | null { return this.selection?.kind === "motion" ? this.definition.motions?.find((m) => m.id === this.selection!.ids[0]) ?? null : null; }
 	get posedJoint(): string | null { const { joints } = this.definition, { motion } = this; return motion?.play.kind === "poses" ? (joints?.some((j) => j.id === this.poseJoint) ? this.poseJoint : joints?.[0]?.id ?? null) : null; }
 	get clipNames(): string[] { return this.stage?.visual?.clipNames?.() ?? []; }
+	measureClip(motion: VehicleMotion): number | undefined { const model = this.stage?.visual?.model, play = motion.play, clip = play.kind === "clip" ? model?.animations.filter(c => c.name === play.clip)[play.index ?? 0] : undefined, result = model && clip ? clipTravel(model, clip) : undefined; if (result?.stride && result.confidence >= 0.8) return result.stride; this.ui?.toast("No pude medir el paso de esta animación."); }
 	/** On the vehicle, what the panel is about: still in a pose, or playing. Nothing of this is saved. */
 	private showMotion() {
 		if (!this.stage) return; const { motion } = this; if (motion?.play.kind === "poses") this.poseAt = Math.min(this.poseAt, motion.play.keys.length - 1);
@@ -641,8 +645,15 @@ export class VehicleStudio {
 				reportSeatClearance(made.report, clearance.headOutside);
 				if (moved) made.report.check.push({ text: `Acerqué a la carrocería ${moved === 1 ? "un asiento que quedaba" : `${moved} asientos que quedaban`} afuera: revisalo.`, go: { kind: "seat", id: "driver" } });
 			}
+			if (id !== BODY && made.definition.look.kind === "glb" && !inBasket(made.definition.controller, m.size)) {
+				const placed = placeModel(variant(original).source, l), apart = [...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...(l.kind === "glb" ? l.hidden : [])].flatMap((x) => findNode(placed, x) ?? []);
+				const { note, result } = settleRoom(made.definition, placed, new Set(apart), m.analysis.seats.length > 0 && m.analysis.seats.every((s) => s.certainty === "sure"));
+				if (note) { if (result.confidence >= 0.7) made.report.check = made.report.check.filter((x) => !/^Acerqué a la carrocería|la cabeza asoma por el techo/.test(x.text)); made.report.check.push({ text: note, go: { kind: "seat", id: "driver" } }); }
+				const drive = profileFor({ controller: made.definition.controller, name: title, size: m.size, mass: made.definition.handling.mass }), named = drive.profile && drive.profile !== made.definition.profile && familyProfiles(made.definition.controller).find((p) => p.id === drive.profile);
+				if (named) made.report.optional.push(`${drive.reason}: en Manejo podés probar «${named.name}».`);
+			}
 			if (id !== BODY && facing(original).by === "habit") made.report.check.unshift({ text: UNKNOWN_FRONT, fix: "turn" });
-			if (["creature", "hover"].includes(made.definition.controller) && input.animations.length) { const motions = motionsFromClips(input.animations.map((a) => a.name), statesOf(made.definition.controller)); if (motions.length) { made.definition.motions = motions; made.report.found.push(motions.length === 1 ? "Una animación" : `${motions.length} animaciones, cada una en su momento`); } }
+			if (["creature", "hover"].includes(made.definition.controller) && input.animations.length) { const motions = motionsFromClips(input.animations.map((a) => a.name), statesOf(made.definition.controller)); const placed = placeModel(variant(original).source, l); for (const motion of motions) { if (motion.play.kind !== "clip") continue; const play = motion.play, clip = input.animations.filter((c) => c.name === play.clip)[play.index ?? 0]; if (!clip) continue; const measured = clipTravel(placed, clip); if (measured.stride && measured.confidence >= 0.8 && (motion.when === "walk" || motion.when === "run" || (motion.when === "always" && input.animations.length === 1 && !measured.footBased))) { motion.stride = measured.stride; if (motion.when === "always") motion.when = "walk"; } } if (motions.length) { made.definition.motions = motions; made.report.found.push(motions.length === 1 ? "Una animación" : `${motions.length} animaciones, cada una en su momento`); } }
 			const base = l.kind === "glb" ? l.hidden.length : 0;
 			if (base) made.report.check.unshift({ text: `Aparté ${base === 1 ? "una pieza que parece una base decorativa" : `${base} piezas que parecen una base decorativa`}: no cuenta para las medidas ni para el choque y queda oculta. Podés mostrarla en Diseño.` });
 			return made;

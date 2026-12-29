@@ -22,7 +22,7 @@ export class RiderPose {
   private points?: RiderPoints;
   private fittedGlb?: THREE.Object3D | null;
   private wheelCenter?: readonly number[];
-  private scaled = false;
+  private scaled = false; private veiled = false;
   private target = new THREE.Vector3();
   private grip = new THREE.Vector3();
   private readonly wheelAxis = new THREE.Vector3(0, 0.45, 1).normalize();
@@ -111,6 +111,16 @@ export class RiderPose {
         else if (this.rest.has(model)) model.scale.copy(this.rest.get(model)!.scale);
       }
       this.scaled = scale !== undefined;
+    }
+    // Someone inside an opaque body is there for everything but the eyes.
+    const hidden = context?.seat.hidden === true;
+    if (hidden || this.veiled) {
+      for (const model of [avatar.glbModel?.model, avatar.polygonModel?.model, avatar.polygonModelSkin?.model]) {
+        if (!model) continue;
+        if (hidden) { this.remember(model); model.visible = false; }
+        else if (this.rest.has(model)) model.visible = this.rest.get(model)!.visible;
+      }
+      this.veiled = hidden;
     }
     if (passenger) {
       this.applyPassenger(avatar, dt, bikeYaw, aimDiff, isAttacking);
@@ -500,7 +510,7 @@ export class RiderPose {
     this.bent.clear();
     this.time = 0;
     this.punchTime = 0;
-    this.fittedSeat = undefined; this.fittedDefinition = undefined; this.fittedGlb = undefined; this.points = undefined; this.wheelCenter = undefined; this.scaled = false;
+    this.fittedSeat = undefined; this.fittedDefinition = undefined; this.fittedGlb = undefined; this.points = undefined; this.wheelCenter = undefined; this.scaled = false; this.veiled = false;
 
     if (avatar?.polygonModelSkin?.heldItemMesh) {
       avatar.polygonModelSkin.heldItemMesh.visible = Boolean(avatar?.equippedItem || avatar?.currentWeaponInstance);

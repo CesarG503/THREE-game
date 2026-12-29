@@ -200,10 +200,10 @@ function surface(b: CraftBody, level: THREE.Vector3, reach: number, water?: Wate
   }
   return best;
 }
-function moveCraft(b: CraftBody, s: CraftState, i: CraftInput, h: VehicleHandling, l: CraftLimits, level: THREE.Vector3, turn: number, response: number, dt: number) {
+function moveCraft(b: CraftBody, s: CraftState, i: CraftInput, h: VehicleHandling, l: CraftLimits, level: THREE.Vector3, turn: number, response: number, dt: number, coast?: number) {
   flat.copy(b.forward).projectOnPlane(level).normalize(); side.crossVectors(flat, level).normalize();
   const ahead = b.velocity.dot(flat), across = b.velocity.dot(side), target = i.engine ? i.throttle * (i.throttle < 0 ? l.reverseSpeed : l.maxSpeed) : 0;
-  const rate = i.throttle ? (ahead * i.throttle < 0 ? l.braking : l.acceleration) : l.braking * h.stability;
+  const rate = i.throttle ? (ahead * i.throttle < 0 ? l.braking : l.acceleration) : coast ?? l.braking * h.stability;
   b.velocity.addScaledVector(flat, clamp(target - ahead, -rate * dt, rate * dt));
   b.velocity.addScaledVector(side, -across * (1 - Math.exp(-response * dt)));
   steer(b.angular, level, i.engine ? i.steering * turn * RAD / (1 + Math.abs(ahead) / l.maxSpeed) : 0, response, dt);
@@ -221,7 +221,7 @@ function hover(c: Of<'hover'>, b: CraftBody, s: CraftState, i: CraftInput, h: Ve
     s.targetHeight = undefined; s.lastLift = 0;
     const falling = b.velocity.dot(level);
     if (falling < -3) b.velocity.addScaledVector(level, (-3 - falling) * (1 - Math.exp(-15 * dt)));
-    moveCraft(b, s, i, h, l, level, c.turn, c.response, dt); orient(b, level, level, c.response, dt); return;
+    moveCraft(b, s, i, h, l, level, c.turn, c.response, dt, c.coast); orient(b, level, level, c.response, dt); return;
   }
   const elevation = b.position.dot(level), floor = hit ? elevation - distance : -Infinity;
   if (c.climb > 0) {
@@ -239,7 +239,7 @@ function hover(c: Of<'hover'>, b: CraftBody, s: CraftState, i: CraftInput, h: Ve
     const omega = 5, error = s.targetHeight - elevation, rising = b.velocity.dot(level) + l.gravity * dt;
     b.velocity.addScaledVector(level, clamp(l.gravity + omega * omega * error - 2 * omega * rising, 0, l.gravity * 3) * dt);
   }
-  moveCraft(b, s, i, h, l, level, c.turn, c.response, dt);
+  moveCraft(b, s, i, h, l, level, c.turn, c.response, dt, c.coast);
   s.power = Math.max(0.2, s.power);
   const tilt = c.tilt * RAD; want.copy(level).addScaledVector(flat, i.throttle * tilt).addScaledVector(side, -i.steering * tilt).normalize(); orient(b, level, want, c.response, dt);
 }
@@ -269,7 +269,7 @@ function legs(c: Of<'legs'>, b: CraftBody, s: CraftState, i: CraftInput, h: Vehi
   s.jumpHeld = i.lift > 0;
   if (supported && !s.airborne) b.velocity.addScaledVector(level, clamp(l.gravity + (step - distance) * 100 - rising * 20, 0, l.gravity * 3) * dt);
   if (supported) {
-    moveCraft(b, s, i, h, l, level, c.turn, c.response, dt);
+    moveCraft(b, s, i, h, l, level, c.turn, c.response, dt, c.coast);
     if (blocked) b.velocity.addScaledVector(motion, -Math.max(0, b.velocity.dot(motion)));
     if (hit && hit.normal.dot(level) < Math.cos(35 * RAD)) b.velocity.addScaledVector(level.clone().projectOnPlane(hit.normal), -l.gravity * dt);
   } else s.power *= Math.exp(-dt);

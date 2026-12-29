@@ -74,7 +74,7 @@ export class VehicleDraft {
 		const profile = familyProfiles(this.definition.controller).find((p) => p.id === id);
 		if (this.definition.profile === "custom") this.customDrive = structuredClone({ handling: this.definition.handling, craft: this.definition.craft, logic: this.logic });
 		if (!profile) { const custom = this.customDrive; this.edit((d) => { d.definition.profile = "custom"; if (custom) { d.definition.handling = structuredClone(custom.handling); if (custom.craft && custom.craft.kind === d.definition.craft?.kind) d.definition.craft = structuredClone(custom.craft); d.logic = structuredClone(custom.logic); } }); return; }
-		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive); Object.assign(d.definition.handling, profile.handling); if (d.definition.craft) Object.assign(d.definition.craft, profile.craft); if (d.definition.tracks) Object.assign(d.definition.tracks, profile.tracks); });
+		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive); Object.assign(d.definition.handling, profile.handling); if (d.definition.craft) { if ((d.definition.craft.kind === "hover" || d.definition.craft.kind === "legs") && !(profile.craft && "coast" in profile.craft)) delete d.definition.craft.coast; Object.assign(d.definition.craft, profile.craft); } if (d.definition.tracks) Object.assign(d.definition.tracks, profile.tracks); });
 	}
 	/** Touching a value leaves the preset: from then on the driving is the creator's own. */
 	tune(change: Parameters<VehicleDraft["edit"]>[0], key: string) { this.edit((d) => { change(d); d.definition.profile = "custom"; }, key); }

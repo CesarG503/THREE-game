@@ -211,6 +211,8 @@ export interface VehicleSeatPlace {
 	position: Vec3;
 	pose: SeatPose;
 	body?: SeatBody;
+	/** An explicit choice for a passenger travelling inside an opaque body. */
+	hidden?: true;
 	/** Apart from `body`, which is where things are: changing the posture or going back to the plain one keeps it. Without it, still as always. */
 	life?: SeatLife;
 	/** It moves with this piece: the id of a door, a rotor, a link, a joint or a segment, or "node:" and a node reference. Without it, with the body. */
@@ -242,8 +244,8 @@ export type VehicleCraft =
 	| { kind: "rotor"; /** m/s going up. */ climb: number; /** Degrees it leans to move. */ tilt: number; /** Degrees per second. */ turn: number; /** 1 lazy, 10 immediate. */ response: number }
 	| { kind: "hull"; /** Metres of hull under the water at rest. */ draft: number; /** Degrees the engine turns. */ turn: number; /** 0–1: how much the hull refuses to slide sideways. */ keel: number; /** 0–1: how much it lifts the bow with speed. */ trim: number; /** Where the engine pushes. Out of the water it does nothing. */ propeller: Vec3 }
 	| { kind: "wing"; /** m/s under which the wings stop holding it. */ stall: number; /** Degrees per second of each control. */ pitch: number; roll: number; yaw: number }
-	| { kind: "hover"; /** Metres it floats over what is below. */ height: number; /** m/s going up. 0 never leaves the ground: it only floats over it. */ climb: number; /** Degrees it leans to move. */ tilt: number; /** Degrees per second. */ turn: number; /** 1 lazy, 10 immediate. */ response: number }
-	| { kind: "legs"; /** Degrees per second. */ turn: number; /** 1 lazy, 10 immediate. */ response: number; /** Metres of step it climbs without jumping. */ step: number; /** m/s it leaves the ground with. 0 does not jump. */ jump: number };
+	| { kind: "hover"; /** Metres it floats over what is below. */ height: number; /** m/s going up. 0 never leaves the ground: it only floats over it. */ climb: number; /** Degrees it leans to move. */ tilt: number; /** Degrees per second. */ turn: number; /** 1 lazy, 10 immediate. */ response: number; /** m/s² lost when coasting; absent keeps the old brake. */ coast?: number }
+	| { kind: "legs"; /** Degrees per second. */ turn: number; /** 1 lazy, 10 immediate. */ response: number; /** Metres of step it climbs without jumping. */ step: number; /** m/s it leaves the ground with. 0 does not jump. */ jump: number; coast?: number };
 
 /** Part of a look that is posed by hand: a leg, a wing, a jaw. Its pieces name it in `follows`; in an imported model it is `node`, which may be a bone. */
 export interface VehicleJoint {
@@ -280,6 +282,8 @@ export interface VehicleMotion {
 	speed: number;
 	/** It goes faster with the vehicle: feet that do not slide. */
 	pace?: true;
+	/** Natural gait speed in metres per second. */
+	stride?: number;
 	/** Plays once and stays at the end. */
 	once?: true;
 	play:
@@ -375,7 +379,7 @@ export interface VehicleDefinition {
 }
 
 /** `drive` are fields the motorcycle already had; `handling` the ones only wheeled vehicles use. */
-export type VehicleProfileId = "arcade" | "race" | "offroad" | "drift" | "heavy" | "custom";
+export type VehicleProfileId = "arcade" | "race" | "offroad" | "drift" | "heavy" | "bike-sport" | "bike-urban" | "bike-heavy" | "bike-field" | "bike-future" | "car-sport" | "car-street" | "car-truck" | "hover-board" | "hover-platform" | "hover-ship" | "custom";
 export interface VehicleProfile {
 	id: Exclude<VehicleProfileId, "custom">;
 	name: string;
@@ -423,14 +427,17 @@ const CRAFT_PROFILES: Record<"helicopter" | "boat" | "plane" | "hover" | "creatu
 		{ id: "heavy", name: "Planeador", hint: "Lento y suave: necesita más pista y avisa antes de caer", drive: { maxSpeed: 32, acceleration: 7, braking: 10, reverseSpeed: 0 }, handling: { stability: 0.9 }, craft: { stall: 11, pitch: 38, roll: 60, yaw: 24 } },
 	],
 	hover: [
-		{ id: "arcade", name: "Alfombra", hint: "Flota, sube cuando querés y se queda quieta al soltar", drive: { maxSpeed: 20, acceleration: 9, braking: 10, reverseSpeed: 7 }, handling: { stability: 0.9 }, craft: { height: 0.6, climb: 6, tilt: 12, turn: 95, response: 5 } },
+		{ id: "arcade", name: "Alfombra", hint: "Flota, sube cuando querés y planea un poco al soltar", drive: { maxSpeed: 20, acceleration: 9, braking: 10, reverseSpeed: 7 }, handling: { stability: 0.9 }, craft: { height: 0.6, climb: 6, tilt: 12, turn: 95, response: 5, coast: 4 } },
 		{ id: "race", name: "Veloz", hint: "Rápido y muy inclinado, sigue de largo si no frenás", drive: { maxSpeed: 38, acceleration: 15, braking: 13, reverseSpeed: 9 }, handling: { stability: 0.5 }, craft: { height: 0.5, climb: 10, tilt: 26, turn: 130, response: 7 } },
 		{ id: "heavy", name: "Al ras", hint: "Se desliza sobre el suelo sin despegar", drive: { maxSpeed: 16, acceleration: 7, braking: 8, reverseSpeed: 6 }, handling: { stability: 0.95 }, craft: { height: 0.35, climb: 0, tilt: 8, turn: 110, response: 6 } },
+		{ id: "hover-board", name: "Tabla", hint: "Ágil y pegada al suelo", drive: { maxSpeed: 24, acceleration: 13, braking: 12, reverseSpeed: 6 }, handling: { stability: 0.95 }, craft: { height: 0.35, climb: 0, tilt: 8, turn: 150, response: 8, coast: 5 } },
+		{ id: "hover-platform", name: "Plataforma", hint: "Lenta y suave, sigue de largo", drive: { maxSpeed: 15, acceleration: 5, braking: 8, reverseSpeed: 4 }, handling: { stability: 0.95 }, craft: { height: 0.7, climb: 4, tilt: 8, turn: 65, response: 3, coast: 1 } },
+		{ id: "hover-ship", name: "Nave", hint: "Rápida y muy inclinada", drive: { maxSpeed: 38, acceleration: 15, braking: 13, reverseSpeed: 9 }, handling: { stability: 0.5 }, craft: { height: 0.5, climb: 10, tilt: 26, turn: 130, response: 7, coast: 3 } },
 	],
 	creature: [
-		{ id: "arcade", name: "Montura", hint: "Trota, dobla en poco lugar y salta cercos", drive: { maxSpeed: 13, acceleration: 7, braking: 14, reverseSpeed: 2.5 }, handling: { stability: 0.9 }, craft: { turn: 130, response: 6, step: 0.45, jump: 6.5 } },
-		{ id: "race", name: "Galope", hint: "Muy rápida; a toda carrera dobla más abierto", drive: { maxSpeed: 21, acceleration: 10, braking: 15, reverseSpeed: 2.5 }, handling: { stability: 0.8 }, craft: { turn: 110, response: 7, step: 0.45, jump: 7.5 } },
-		{ id: "heavy", name: "Gigante", hint: "Lenta y pesada, pasa por encima de casi todo", drive: { maxSpeed: 7, acceleration: 3.5, braking: 8, reverseSpeed: 1.5 }, handling: { stability: 1 }, craft: { turn: 60, response: 3, step: 0.9, jump: 0 } },
+		{ id: "arcade", name: "Montura", hint: "Trota, dobla en poco lugar y salta cercos", drive: { maxSpeed: 13, acceleration: 7, braking: 14, reverseSpeed: 2.5 }, handling: { stability: 0.9 }, craft: { turn: 130, response: 6, step: 0.45, jump: 6.5, coast: 3 } },
+		{ id: "race", name: "Galope", hint: "Muy rápida; a toda carrera dobla más abierto", drive: { maxSpeed: 21, acceleration: 10, braking: 15, reverseSpeed: 2.5 }, handling: { stability: 0.8 }, craft: { turn: 110, response: 7, step: 0.45, jump: 7.5, coast: 4 } },
+		{ id: "heavy", name: "Gigante", hint: "Lenta y pesada, pasa por encima de casi todo", drive: { maxSpeed: 7, acceleration: 3.5, braking: 8, reverseSpeed: 1.5 }, handling: { stability: 1 }, craft: { turn: 60, response: 3, step: 0.9, jump: 0, coast: 3 } },
 	],
 };
 const TRACK_PROFILES: readonly FamilyProfile[] = [
@@ -439,6 +446,18 @@ const TRACK_PROFILES: readonly FamilyProfile[] = [
 	{ id: "heavy", name: "Pesado", hint: "Lento, firme y difícil de mover", drive: { maxSpeed: 7, acceleration: 3, braking: 10, reverseSpeed: 4 }, handling: { springHz: 2.4, compression: 0.85, rebound: 0.95, bump: 0.12, droop: 0.08, antiRoll: 0.5, grip: 1.5, slideGrip: 0.95, steerResponse: 2.5, stability: 0.7, airControl: 0, engineBrake: 8 }, tracks: { turn: 28, pivot: 42 } },
 ];
 const LAND = Object.fromEntries((["motorbike", "wheeled"] as const).map((c) => [c, VEHICLE_PROFILES.map((p): FamilyProfile => ({ id: p.id, name: p.name, hint: p.hint, drive: p.drive[c], handling: c === "wheeled" ? p.handling : {} }))])) as Record<"motorbike" | "wheeled", FamilyProfile[]>;
+LAND.motorbike.push(
+	{ id: "bike-sport", name: "Deportiva", hint: "Rápida y precisa en curvas", drive: { maxSpeed: 38, acceleration: 14, braking: 26, turnSpeed: 80, driftTurnMultiplier: 1.4, maxLean: 28 }, handling: {} },
+	{ id: "bike-urban", name: "Urbana", hint: "Liviana y fácil de girar", drive: { maxSpeed: 22, acceleration: 9, braking: 18, turnSpeed: 110, driftTurnMultiplier: 1.8, maxLean: 18 }, handling: {} },
+	{ id: "bike-heavy", name: "Pesada", hint: "Suave y lenta para doblar", drive: { maxSpeed: 26, acceleration: 6, braking: 15, turnSpeed: 60, driftTurnMultiplier: 1.3, maxLean: 12 }, handling: {} },
+	{ id: "bike-field", name: "Campo", hint: "Sale fuerte y gira firme fuera del camino", drive: { maxSpeed: 16, acceleration: 14, braking: 12, turnSpeed: 75, driftTurnMultiplier: 2, maxLean: 10 }, handling: {} },
+	{ id: "bike-future", name: "Futurista", hint: "Sale fuerte y gira con agilidad", drive: { maxSpeed: 32, acceleration: 18, braking: 23, turnSpeed: 125, driftTurnMultiplier: 2.3, maxLean: 25 }, handling: {} },
+);
+LAND.wheeled.push(
+	{ id: "car-sport", name: "Deportivo", hint: "Veloz y firme en curvas", drive: { maxSpeed: 40, acceleration: 14, braking: 26, reverseSpeed: 8 }, handling: VEHICLE_PROFILES[1]!.handling },
+	{ id: "car-street", name: "Calle", hint: "Equilibrado y fácil de llevar", drive: { maxSpeed: 26, acceleration: 10, braking: 18, reverseSpeed: 7 }, handling: VEHICLE_PROFILES[0]!.handling },
+	{ id: "car-truck", name: "Camión pesado", hint: "Lento para arrancar y girar", drive: { maxSpeed: 18, acceleration: 5, braking: 12, reverseSpeed: 5 }, handling: { ...VEHICLE_PROFILES[0]!.handling, steerAngle: 24, steerAngleFast: 6, steerResponse: 4 } },
+);
 export const familyProfiles = (controller: VehicleController): readonly FamilyProfile[] => controller === "motorbike" || controller === "wheeled" ? LAND[controller] : controller === "tracked" ? TRACK_PROFILES : CRAFT_PROFILES[controller];
 
 const HANDLING_RANGE: Record<Exclude<keyof VehicleHandling, "centerOfMass" | "weight">, [number, number]> = {
@@ -556,7 +575,7 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 	const seats = list(raw?.seats, VEHICLE_LIMITS.seats).flatMap((s): VehicleSeatPlace[] => {
 		if (!VEHICLE_SEATS.includes(s.id) || seen.has(s.id)) return [];
 		seen.add(s.id);
-		return [{ id: s.id, position: vec(s.position, [0, 0, 0], -20, 20), pose: one(s.pose, SEAT_POSES, wheeled ? "sit" : "ride"), ...seatBody(s.body), ...seatLife(s.life), ...(anchorOf(s.anchor) ? { anchor: anchorOf(s.anchor) } : {}), ...(s.yaw && s.id !== "driver" ? { yaw: num(s.yaw, 0, -180, 180) } : {}), ...(Array.isArray(s.exit) ? { exit: vec(s.exit, [0, 0, 0], -20, 20) } : {}), ...(Array.isArray(s.entry) ? { entry: vec(s.entry, [0, 0, 0], -20, 20) } : {}) }];
+		return [{ id: s.id, position: vec(s.position, [0, 0, 0], -20, 20), pose: one(s.pose, SEAT_POSES, wheeled ? "sit" : "ride"), ...seatBody(s.body), ...seatLife(s.life), ...(s.hidden === true ? { hidden: true as const } : {}), ...(anchorOf(s.anchor) ? { anchor: anchorOf(s.anchor) } : {}), ...(s.yaw && s.id !== "driver" ? { yaw: num(s.yaw, 0, -180, 180) } : {}), ...(Array.isArray(s.exit) ? { exit: vec(s.exit, [0, 0, 0], -20, 20) } : {}), ...(Array.isArray(s.entry) ? { entry: vec(s.entry, [0, 0, 0], -20, 20) } : {}) }];
 	});
 	if ((wheeled || seats.length) && !seen.has("driver")) seats.unshift({ id: "driver", position: [0, -half[1] * 0.2, 0.1], pose: wheeled ? "sit" : "ride" });
 	const rotorId = ids("rotor"), rotors = list(raw?.rotors, VEHICLE_LIMITS.rotors).map((r): VehicleRotor => ({ id: rotorId(r.id), axis: one(r.axis, ["x", "y", "z"] as const, "y"), position: vec(r.position, [0, half[1], 0], -20, 20), radius: num(r.radius, 1, 0.05, 15), speed: num(r.speed, 5, 0, 12), ...(r.reverse === true ? { reverse: true as const } : {}), ...(r.node ? { node: text(r.node, 160) } : {}) }));
@@ -571,13 +590,13 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 	// A joint hangs from an earlier one or from nothing: there is no way to write a circle.
 	joints.forEach((j, i) => { if (j.parent && !joints.slice(0, i).some((x) => x.id === j.parent)) delete j.parent; });
 	const segmentId = ids("tramo", [...taken, ...joints.map((x) => x.id)]), segments = list(raw?.chain?.segments, VEHICLE_LIMITS.segments).map((x) => ({ id: segmentId(x.id), ...(x.name ? { name: text(x.name, 40) } : {}), ...(x.node ? { node: text(x.node, 160) } : {}), at: num(x.at, 0, -20, 60) })).sort((a, b) => a.at - b.at);
-	const motionId = ids("movimiento"), motions = list(raw?.motions, VEHICLE_LIMITS.motions).flatMap((m): VehicleMotion[] => { const play = motionPlay(m.play, joints); return play ? [{ id: motionId(m.id), ...(m.name ? { name: text(m.name, 40) } : {}), when: one(m.when, MOTION_STATES, "always"), speed: num(m.speed, 1, 0.1, 5), ...(m.pace === true ? { pace: true as const } : {}), ...(m.once === true ? { once: true as const } : {}), play }] : []; });
+	const motionId = ids("movimiento"), motions = list(raw?.motions, VEHICLE_LIMITS.motions).flatMap((m): VehicleMotion[] => { const play = motionPlay(m.play, joints); return play ? [{ id: motionId(m.id), ...(m.name ? { name: text(m.name, 40) } : {}), when: one(m.when, MOTION_STATES, "always"), speed: num(m.speed, 1, 0.1, 5), ...(m.pace === true ? { pace: true as const } : {}), ...(typeof m.stride === "number" && Number.isFinite(m.stride) ? { stride: num(m.stride, 1, 0.1, 50) } : {}), ...(m.once === true ? { once: true as const } : {}), play }] : []; });
 	const moving = new Set([...taken, ...joints.map((x) => x.id), ...segments.map((x) => x.id)]);
 	for (const seat of seats) if (seat.anchor && !seat.anchor.startsWith("node:") && !moving.has(seat.anchor)) delete seat.anchor;
 	let craft: VehicleCraft | undefined;
 	if (kind) {
 		const from = raw?.craft?.kind === kind ? raw.craft : {};
-		craft = { kind, ...Object.fromEntries(Object.entries(CRAFT_RANGE[kind]).map(([key, [min, max]]) => [key, num(from[key], (CRAFT_DEFAULT[kind] as any)[key], min, max)])), ...(kind === "hull" ? { propeller: vec(from.propeller, [0, -half[1] * 0.9, half[2]], -20, 20) } : {}) } as VehicleCraft;
+		craft = { kind, ...Object.fromEntries(Object.entries(CRAFT_RANGE[kind]).map(([key, [min, max]]) => [key, num(from[key], (CRAFT_DEFAULT[kind] as any)[key], min, max)])), ...(kind === "hull" ? { propeller: vec(from.propeller, [0, -half[1] * 0.9, half[2]], -20, 20) } : {}), ...((kind === "hover" || kind === "legs") && typeof from.coast === "number" && Number.isFinite(from.coast) ? { coast: num(from.coast, 0, 0, 30) } : {}) } as VehicleCraft;
 	}
 	const t = raw?.tracks ?? {}, tracks: VehicleTracks | undefined = controller === "tracked" ? { width: num(t.width, wheels[0]?.width ?? 0.4, ...TRACK_RANGE.width), turn: num(t.turn, 45, ...TRACK_RANGE.turn), pivot: num(t.pivot, 75, ...TRACK_RANGE.pivot), color: color(t.color, "#30353a"), style: one(t.style, ["link", "none"] as const, raw?.look?.kind === "glb" ? "none" : "link") } : undefined;
 	const o = raw?.operation && typeof raw.operation === "object" ? raw.operation : {};

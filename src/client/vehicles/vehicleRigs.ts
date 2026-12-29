@@ -24,7 +24,7 @@ const notWheel = /steer|volante|spare|repuesto|auxilio|head.?light|faro/i;
 const rotorName = /rotor|blade|pala|aspa|propeller|h[eé]lice|\bprop\b/i;
 const words = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
 const FRONT = /head.?light|faro|\bhood\b|cap[oó]\b|bonnet|wind.?(?:shield|screen)|parabrisas|\bfront|delanter|steering|volante|grill/i, BACK = /tail|trunk|\brear|\bback|traser|exhaust|escape|spoiler|bumper.?(?:back|rear)|maletero/i;
-export const UNKNOWN_FRONT = "No pude saber cuál es el frente: miralo en la imagen y, si ves la cola, tocá Dar vuelta.";
+export const UNKNOWN_FRONT = "No pude saber cuál es el frente. Si anda hacia atrás, importalo de nuevo y tocá Dar vuelta debajo de la imagen.";
 /** Which way the names of the pieces say it looks. Null when they do not say: there is no other way to know. */
 export function frontOf(tree: readonly ModelTreeNode[], size: Vec3): "front" | "back" | null {
  const middle = (match: RegExp) => { const at = tree.filter((n) => match.test(words(n.name))).map((n) => (n.box.min[2] + n.box.max[2]) / 2); return at.length ? at.reduce((a, b) => a + b, 0) / at.length : null; };

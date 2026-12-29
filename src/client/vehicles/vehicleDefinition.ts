@@ -70,9 +70,9 @@ export function seatFrom(vehicle: THREE.Object3D, from: THREE.Vector3): VehicleS
 
 /** Motion of the seat's anchor relative to its rest frame. */
 export function seatFrame(vehicle: THREE.Object3D, seat: VehicleSeatId, out?: THREE.Matrix4): THREE.Matrix4 | null {
-  const anchor = vehicleDefinition(vehicle)?.seats.find(entry => entry.id === seat)?.anchor;
-  if (!anchor) return null;
-  const visual = vehicle as THREE.Object3D & { anchorMatrix?: (id: string, out: THREE.Matrix4) => unknown };
+  const definition = vehicleDefinition(vehicle), place = definition?.seats.find(entry => entry.id === seat), anchor = place?.anchor;
+  const visual = vehicle as THREE.Object3D & { anchorMatrix?: (id: string, out: THREE.Matrix4) => unknown; lifeMatrix?: (at: readonly number[], out: THREE.Matrix4) => boolean };
+  if (!anchor) { if (!definition?.life || !visual.lifeMatrix) return null; const frame = out ?? new THREE.Matrix4(); return visual.lifeMatrix(place!.position, frame) ? frame : null; }
   if (!visual.anchorMatrix) return null;
   const frame = out ?? new THREE.Matrix4();
   frame.identity();

@@ -1,3 +1,4 @@
+import { BodyLife } from "./bodyLife";
 import { leanContactFromPoints } from "./vehicleLeanContact";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -30,6 +31,8 @@ export interface VehicleVisual extends MotorbikeVisual {
 	previewMotion?: (id: string | null) => void;
 	holdPose?: (pose: Record<string, MotionPose> | null) => void;
 	anchorMatrix: (id: string, out: THREE.Matrix4) => boolean;
+	/** How far the living body carries a point of the vehicle, at its design size. False when nothing does. */
+	lifeMatrix?: (at: readonly number[], out: THREE.Matrix4) => boolean;
 	/** 0 shut, 1 open. False when it has no such door. */
 	openDoor: (id: string, amount: number) => boolean;
 	wheelObjects: THREE.Object3D[];
@@ -128,7 +131,7 @@ const MOTO_STEER = 0.35, WHEEL_TURNS = 2.6;
 /** The map object of a vehicle. Without a definition it is exactly the motorcycle that always was. */
 export function createVehicleModel(size: { x: number; y: number; z: number }, initial: VehicleDefinition | null, scene?: THREE.Scene): VehicleVisual {
 	if (!initial) { const bike = createMotorbikeModel(size, scene) as VehicleVisual; bike.anchorMatrix = () => false; bike.motionProblems = () => []; return bike; }
-	let leaning: ((lean: number) => number) | null = null;
+	const lifeAt = new THREE.Vector3(); let leaning: ((lean: number) => number) | null = null;
 	const root = new THREE.Group() as VehicleVisual, fitted = new THREE.Group(), body = new THREE.Group(), wheels = new THREE.Group();
 	root.add(fitted); fitted.add(body, wheels);
 	root.bodyGroup = body; root.wheelObjects = []; root.model = null;
@@ -138,7 +141,10 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	let joints = new Map<string, THREE.Object3D>(), segments = new Map<string, THREE.Object3D>(), motions: VehicleMotions | null = null, chain: VehicleChainPath | null = null;
 	let ownGeometries: THREE.BufferGeometry[] = [], releaseBatch = () => {};
 	let batchSource: THREE.Object3D | null = null;
-	const batch = () => { if (scene && batchSource && root.model) releaseBatch = joinVehicleMeshes(batchSource, root.model, definition, loadedClips, nodeAnchors); };
+	let life: BodyLife | null = null;
+	const buildLife = () => { life?.dispose(); life = definition.life && root.model && definition.look.kind === "glb" ? new BodyLife(definition.life, root, fitted, root.model) : null; };
+	// A living body is bent piece by piece.
+	const batch = () => { if (scene && !definition.life && batchSource && root.model) releaseBatch = joinVehicleMeshes(batchSource, root.model, definition, loadedClips, nodeAnchors); };
 	let glbRig: { node: THREE.Object3D; parent: THREE.Object3D; index: number; pivot?: THREE.Object3D; rig: unknown }[] = [], loadedClips: readonly THREE.AnimationClip[] = [];
 	let anchors = new Map<string, { node: THREE.Object3D; rest: THREE.Matrix4 }>(), nodeAnchors = new Map<string, THREE.Object3D>();
 	let links: LinkBinding[] = [], linkState: VehicleLinkState = { values: {} }, linkPivots: { pivot: THREE.Group; original: THREE.Object3D; visible: boolean }[] = [], copies = new WeakMap<THREE.Object3D, THREE.Object3D>();
@@ -284,9 +290,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	const buildMotions = () => {
 		motions?.dispose(); const model = root.model ?? undefined;
 		motions = definition.motions?.length && (definition.look.kind === "parts" || model) ? new VehicleMotions(definition.motions, joints, model, model ? loadedClips : [], model ?? body, motionOwned) : null;
-		root.userData.visualRestOnly = !(definition.motions ?? []).some(m => ["parked", "idle", "always"].includes(m.when));
+		root.userData.visualRestOnly = !definition.life && !(definition.motions ?? []).some(m => ["parked", "idle", "always"].includes(m.when));
 	};
-	const wireAnimate = () => { root.animate = motions || chain ? (dt, state) => { motions?.animate(dt, state); chain?.update(dt, state.speed); } : undefined; };
+	const wireAnimate = () => { root.animate = motions || chain || life ? (dt, state) => { motions?.animate(dt, state); life?.animate(dt, state); chain?.update(dt, state.speed); } : undefined; };
 	/** Pieces that bend are cut finer: a change there needs the body made again. */
 	const waves = (d: VehicleDefinition) => (d.motions ?? []).flatMap(m => m.play.kind === "wave" ? [m.play.joint ?? "*"] : []).sort();
 	/** Finds again what lights up: pieces may have moved to a door or a steering wheel. */
@@ -311,9 +317,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		const current = ++generation, look = definition.look;
 		releaseBatch(); releaseBatch = () => {}; batchSource = null;
 		disposeLinks(links); links = []; linkPivots = [];
-		motions?.dispose(); glbRig = []; loadedClips = []; ownGeometries.forEach(g => g.dispose()); ownGeometries = []; body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null; joints = new Map(); segments = new Map(); anchors.clear(); nodeAnchors.clear(); motions = null; chain = null; root.animate = undefined; buildRotors();
+		life?.dispose(); life = null; motions?.dispose(); glbRig = []; loadedClips = []; ownGeometries.forEach(g => g.dispose()); ownGeometries = []; body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null; joints = new Map(); segments = new Map(); anchors.clear(); nodeAnchors.clear(); motions = null; chain = null; root.animate = undefined; buildRotors();
 		root.userData.visualChain = !!definition.chain?.segments.length;
-		root.userData.visualRestOnly = !(definition.motions ?? []).some(m => ["parked", "idle", "always"].includes(m.when)); root.userData.visualMotionSleep = 0.25;
+		root.userData.visualRestOnly = !definition.life && !(definition.motions ?? []).some(m => ["parked", "idle", "always"].includes(m.when)); root.userData.visualMotionSleep = 0.25;
 		if (look.kind === "parts") {
 			for (const joint of definition.joints ?? []) { const pivot = new THREE.Group(), parent = joint.parent && joints.get(joint.parent), origin = parent ? (definition.joints ?? []).find(j => j.id === joint.parent)!.pivot : [0, 0, 0]; pivot.position.set(joint.pivot[0] - origin[0], joint.pivot[1] - origin[1], joint.pivot[2] - origin[2]); pivot.userData.rig = ["joint", joint.id, joint.pivot]; (parent || body).add(pivot); joints.set(joint.id, pivot); }
 			for (const segment of definition.chain?.segments ?? []) { const pivot = new THREE.Group(); pivot.position.z = segment.at; pivot.userData.rig = ["segment", segment.id, [0, 0, segment.at]]; body.add(pivot); segments.set(segment.id, pivot); }
@@ -368,7 +374,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 				body.add(model); root.model = model; marker.removeFromParent();
 				buildWheels();
 				loadedClips = source.animations; buildGlbMotions(model, loadedClips);
-				captureAnchors(); batchSource = source; batch();
+				captureAnchors(); buildLife(); wireAnimate(); batchSource = source; batch();
 				root.onLoad?.();
 				signal.addEventListener("abort", () => { if (generation !== current) return; releaseBatch(); releaseBatch = () => {}; batchSource = null; motions?.dispose(); motions = null; chain = null; root.animate = undefined; anchors.clear(); model.removeFromParent(); root.model = null; wheels.clear(); root.add(marker); }, { once: true });
 			}).catch(() => {
@@ -398,7 +404,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		releaseBatch(); releaseBatch = () => {};
 		definition = next;
 		const body = before.controller !== next.controller || JSON.stringify([before.look, before.rotors, before.doors, before.links, before.joints, waves(before), before.chain]) !== JSON.stringify([next.look, next.rotors, next.doors, next.links, next.joints, waves(next), next.chain]);
-		if (body) buildBody(); else if (JSON.stringify(before.motions) !== JSON.stringify(next.motions)) { buildMotions(); wireAnimate(); }
+		if (body) buildBody(); else if (JSON.stringify([before.motions, before.life]) !== JSON.stringify([next.motions, next.life])) { buildMotions(); if (before.life || next.life) buildLife(); wireAnimate(); }
 		if (body || before.wheels !== next.wheels || JSON.stringify(before.tracks) !== JSON.stringify(next.tracks)) {
 			// Parts borrowed by the wheels go back to the body first.
 			if (!body && root.model) { resetGlbRig(); root.model.traverse((node) => { node.visible = true; }); dress(root.model, next.look as GlbLook); }
@@ -444,8 +450,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	root.previewMotion = (id) => motions?.preview(id);
 	root.holdPose = (pose) => motions?.hold(pose);
 	root.anchorMatrix = (id, out) => { const entry = anchors.get(id); if (!entry) return false; root.updateWorldMatrix(true, true); out.copy(root.matrixWorld).invert().multiply(entry.node.matrixWorld).multiply(entry.rest); return true; };
+	root.lifeMatrix = (at, out) => { if (!life) return false; const p = life.move(lifeAt.fromArray(at)); out.makeTranslation((p.x - at[0]) * fitted.scale.x, (p.y - at[1]) * fitted.scale.y, (p.z - at[2]) * fitted.scale.z); return true; };
 	root.setLinks = (state) => { linkState = { values: { ...state.values }, ...(state.ranges ? { ranges: Object.fromEntries(Object.entries(state.ranges).map(([key, range]) => [key, range && [...range]])) } : {}) }; aplicar(links, linkState); };
-	root.addEventListener("removed", () => { generation++; releaseBatch(); releaseBatch = () => {}; batchSource = null; disposeLinks(links); motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });
+	root.addEventListener("removed", () => { generation++; releaseBatch(); releaseBatch = () => {}; batchSource = null; disposeLinks(links); life?.dispose(); life = null; motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });
 	root.openDoor = (id, amount) => {
 		const i = definition.doors?.findIndex((d) => d.id === id) ?? -1; if (i < 0 || !doors[i]) return false;
 		const { axis, angle } = definition.doors![i]; doors[i].rotation[axis] = angle * Math.PI / 180 * amount; return true;

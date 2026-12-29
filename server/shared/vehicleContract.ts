@@ -346,6 +346,7 @@ export interface VehicleOperation {
 /** Moments of a vehicle that the logic of a map can be told about. */
 export const VEHICLE_EVENTS = ["mount", "dismount", "seat", "engineOn", "engineOff", "turbo", "lightsOn", "doorOpen", "damaged", "repaired", "destroyed", "empty", "recovered"] as const;
 export type VehicleEvent = (typeof VEHICLE_EVENTS)[number];
+export interface VehicleLife { /** 0 to 1. */ amount: number; /** 1 is what its size asks for. */ pace: number }
 export interface VehicleDefinition {
 	v: 1 | 2 | 3 | 4;
 	name: string;
@@ -373,6 +374,8 @@ export interface VehicleDefinition {
 	joints?: VehicleJoint[];
 	chain?: VehicleChain;
 	motions?: VehicleMotion[];
+	/** Breath, steps and weight for a creature whose file moves nothing. Absent, it stays as rigid as its file. */
+	life?: VehicleLife;
 	operation?: VehicleOperation;
 	/** Signal to send to the map at each moment. */
 	events?: Partial<Record<VehicleEvent, string>>;
@@ -613,7 +616,7 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 			yaw: num(c.yaw, 0, -180, 180), fov: num(c.fov, 70, 30, 110), ...(VEHICLE_SEATS.includes(c.seat) ? { seat: c.seat } : {}) })),
 		feel: { camera: num(raw?.feel?.camera, 0.5, 0, 1), impacts: num(raw?.feel?.impacts, 0.5, 0, 1), dust: raw?.feel?.dust !== false, sound: one(raw?.feel?.sound, VEHICLE_SOUNDS, controller === "wheeled" ? "buggy" : controller === "tracked" ? "heavy" : controller === "hover" ? "magic" : controller), soundPitch: num(raw?.feel?.soundPitch, 1, 0.5, 2), ...(raw?.feel?.horn === "none" ? { horn: "none" as const } : {}) },
 		...(Array.isArray(raw?.contacts) && raw.contacts.length ? { contacts: list(raw.contacts, VEHICLE_LIMITS.contacts).map((b) => ({ center: vec(b.center, [0, 0, 0], -20, 20), size: vec(b.size, [0.1, 0.1, 0.1], 0.05, 20) })) } : {}),
-		...(craft ? { craft } : {}), ...(rotors.length ? { rotors } : {}), ...(doors.length ? { doors } : {}), ...(Array.isArray(raw?.lights) ? { lights } : {}), ...(Array.isArray(raw?.links) ? { links } : {}), ...(joints.length ? { joints } : {}), ...(segments.length ? { chain: { segments, sway: num(raw.chain.sway, 0, 0, 5), wave: num(raw.chain.wave, 1, 0.1, 10) } } : {}), ...(motions.length ? { motions } : {}), ...(Object.keys(operation).length ? { operation } : {}), ...(Object.keys(events).length ? { events } : {}), ...(tracks ? { tracks } : {}),
+		...(controller === "creature" && raw?.life && typeof raw.life === "object" && !Array.isArray(raw.life) ? { life: { amount: num(raw.life.amount, 0.6, 0, 1), pace: num(raw.life.pace, 1, 0.5, 2) } } : {}), ...(craft ? { craft } : {}), ...(rotors.length ? { rotors } : {}), ...(doors.length ? { doors } : {}), ...(Array.isArray(raw?.lights) ? { lights } : {}), ...(Array.isArray(raw?.links) ? { links } : {}), ...(joints.length ? { joints } : {}), ...(segments.length ? { chain: { segments, sway: num(raw.chain.sway, 0, 0, 5), wave: num(raw.chain.wave, 1, 0.1, 10) } } : {}), ...(motions.length ? { motions } : {}), ...(Object.keys(operation).length ? { operation } : {}), ...(Object.keys(events).length ? { events } : {}), ...(tracks ? { tracks } : {}),
 	};
 }
 

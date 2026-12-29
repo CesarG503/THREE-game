@@ -14,6 +14,7 @@ import type { StudioIconName } from "../studio/StudioIcons";
 import { familyName, VehicleHome } from "./vehicleHome";
 import { VehicleOutline, wheelName } from "./vehicleOutline";
 import { VehiclePanels } from "./vehiclePanels";
+import { findDestinations, type Destination } from "./vehicleFinder";
 import { AID_COLORS, type RigAid } from "./VehicleStage";
 import { BODY, type StudioArea, type VehicleStudio } from "./VehicleStudio";
 import { ensureVehicleStudioStyles } from "./vehicleStudioStyles";
@@ -32,6 +33,7 @@ const TIPS: Partial<Record<StudioArea, string>> = { design: "Tocá una pieza del
 export interface PlanOption { id: string; label: string; notes: string[] }
 
 /** Frame of the studio: header, tools, test track and questions. What is inside the panels lives in their own files. */
+const AREA_HINTS = { design: "Cómo se ve", rig: "Qué se mueve, se abre o ilumina", drive: "Cómo se maneja", seats: "Quién sube y cómo", cameras: "Qué se ve y se oye al manejar" } as const;
 export class VehicleStudioView {
 	private root = el("div", { attrs: { id: "viper-vehicle-studio" } });
 	private top = el("header", { class: "vv-top" });
@@ -50,6 +52,7 @@ export class VehicleStudioView {
 	private grips = el("div", { class: "vv-grips", attrs: { "aria-hidden": "true" } });
 	private card = el("aside", { class: "vv-side vv-right vv-peek", attrs: { "aria-label": "Vista previa" } });
 	private closeDialog: (() => void) | null = null;
+	private finderKey: ((event: KeyboardEvent) => boolean) | null = null;
 	private gizmo: SceneGizmo;
 	private file = el("input", { attrs: { type: "file", accept: ".glb,.json,.viper", hidden: "" } });
 	private menu: "save" | "aids" | null = null;
@@ -76,6 +79,7 @@ export class VehicleStudioView {
 		this.stage.append(this.grips, this.gizmo.root, this.tip, this.bar, this.dash, this.busy);
 	 this.root.append(this.top, this.left, this.right, this.card, this.stage, this.quick, this.homePage, this.note, this.file); document.body.append(this.root);
 		const options = { signal: this.abort.signal };
+		this.root.addEventListener("keydown", (event) => { const target = event.target as HTMLElement; if (!target.matches("input, textarea") || !(this.finderKey || ((event.ctrlKey || event.metaKey) && event.code === "KeyK"))) return; if (this.handleKey(event)) { event.preventDefault(); event.stopPropagation(); } }, options);
 		this.file.addEventListener("change", () => { const file = this.file.files?.[0]; this.file.value = ""; if (file) void this.studio.openFile(file); }, options);
 		// Building the panel again under the finger would let go of the slider or close the colour picker.
 		this.root.addEventListener("pointerdown", (e) => { if ((e.target as HTMLElement).matches?.("input[type=range]")) this.held = true; if (this.menu && !(e.target as HTMLElement).closest(".vv-menu-host")) { this.menu = null; this.studio.refresh(); } }, options);
@@ -189,6 +193,8 @@ export class VehicleStudioView {
 	}
 	private demoButton(wide = false) { const s = this.studio; return button(s.demo ? "Detener demostración" : "Ver en movimiento", () => s.setDemo(!s.demo), { icon: s.demo ? "x" : "repeat", iconOnly: !wide, class: `${wide ? "wide" : ""} ${s.demo ? "on" : ""}`, key: "demo", title: "Mueve ruedas, dirección, suspensión, rotores, luces y puertas. Es una demostración, no la física real.", attrs: { "aria-pressed": String(s.demo) } }); }
 	handleKey(event: KeyboardEvent): boolean {
+		if (this.finderKey?.(event)) return true;
+		if (!this.dialog && (event.ctrlKey || event.metaKey) && event.code === "KeyK" && !this.studio.home && !this.studio.peek && !this.studio.driving) { event.preventDefault(); if (!event.repeat) this.find(); return true; }
 		if (this.dialog) {
 			if (event.code === "Escape") this.closeDialog?.();
 			else if (event.code === "Tab") { const all = [...this.dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select")], at = all.indexOf(document.activeElement as HTMLElement); all[(at + (event.shiftKey ? all.length - 1 : 1)) % all.length]?.focus(); }
@@ -197,6 +203,49 @@ export class VehicleStudioView {
 		}
 		if (this.menu && event.code === "Escape") { this.menu = null; this.studio.refresh(); return true; }
 		return false;
+	}
+	private find() {
+		let chosen = 0, results: Destination[] = [];
+		const input = el("input", { class: "va-input", attrs: { type: "search", placeholder: "¿Qué querés hacer?", "aria-label": "Buscar un control", autocomplete: "off" } }), list = el("div", { class: "vv-finder-list", attrs: { "aria-live": "polite" } });
+		let finish = (_d: Destination) => {};
+		const show = () => { results = findDestinations(input.value, this.studio.definition); chosen = Math.min(chosen, Math.max(0, results.length - 1)); list.replaceChildren(...results.map((d, i) => el("button", { class: i === chosen ? "on" : "", attrs: { type: "button", "aria-selected": String(i === chosen) }, on: { click: () => finish(d) } }, el("span", {}, d.title), el("small", {}, this.areaName(d.area) + " › " + d.title))), ...(!results.length ? [el("p", { class: "vv-hint" }, "No encontré controles.")] : [])); };
+		void this.show<Destination | null>("¿Qué querés hacer?", done => { finish = d => done(d); input.addEventListener("input", () => { chosen = 0; show(); }); show(); return [input, list]; }, null).then(d => { this.finderKey = null; if (d) this.goToDestination(d); });
+		this.finderKey = event => { if (event.code === "ArrowDown" || event.code === "ArrowUp") { event.preventDefault(); if (results.length) { chosen = (chosen + (event.code === "ArrowDown" ? 1 : results.length - 1)) % results.length; show(); } return true; } if (event.code === "Enter") { event.preventDefault(); if (results[chosen]) finish(results[chosen]); return true; } return false; };
+		input.addEventListener("blur", () => { setTimeout(() => { if (this.finderKey && this.dialog && document.activeElement === document.body) this.handleKey(new KeyboardEvent("keydown", { code: "Escape" })); }, 0); });
+		input.focus();
+	}
+	private goToDestination(d: Destination) {
+		const s = this.studio, def = s.definition;
+		s.setArea(d.area); s.select(null); if (d.area !== "drive") s.setList(true);
+		if (d.select === "seat") { const seat = def.seats.find(x => x.id === "driver") ?? def.seats[0]; if (seat) s.select("seat", seat.id); }
+		if (d.select === "wheel" && def.wheels[0]) s.select("wheel", def.wheels[0].id);
+		if (d.select === "door" && def.doors?.[0]) s.select("door", def.doors[0].id);
+		if (d.select === "motion") { const motion = def.motions?.find(m => m.play.kind === "clip" && (m.when === "walk" || m.when === "run" || m.stride != null)); if (motion) s.select("motion", motion.id); }
+		if (d.select === "node" && s.modelTree[0]) s.select("node", s.modelTree[0].ref);
+		if (d.id === "cabin-light") { const light = def.lights?.find(l => l.signal === "cabin"); if (light) s.select("light", light.id); }
+		if (d.id === "color" && def.look.kind === "parts" && def.look.parts[0]) s.select("part", def.look.parts[0].id);
+		if (d.target === "export") this.menu = "save";
+		s.refresh(); this.render();
+		requestAnimationFrame(() => requestAnimationFrame(() => {
+			const byKey = (key: string) => this.root.querySelector<HTMLElement>('[data-key="' + CSS.escape(key) + '"]');
+			const fold = d.fold ? byKey("fold-" + d.fold) : null; if (fold?.parentElement instanceof HTMLDetailsElement) fold.parentElement.open = true;
+			let target = d.key ? byKey(d.key) : null;
+			if (!target && d.target) {
+				const special: Record<string, string> = { "light-cabin": "light-cabin", "add-light": "add-light", "pose-sit": "pose-sit", "cabin-light": "light-signal", "seats": "add-seat", "wheels": "add-wheel", "cameras": "fold-add-camera", "color": def.look.kind === "parts" ? "c-Color" : "mat-0", "Viaja adentro, sin verse": "t-Viaja adentro, sin verse" };
+				if (d.target === "hide") target = [...this.right.querySelectorAll<HTMLButtonElement>("button")].find(x => x.textContent === "Ocultar" || x.textContent === "Mostrar") ?? null;
+				else if (d.target === "export") target = [...this.top.querySelectorAll<HTMLButtonElement>("button")].find(x => x.textContent?.includes("Exportar vehículo")) ?? null;
+				else target = byKey(special[d.target] ?? d.target) ?? [...this.right.querySelectorAll<HTMLElement>("h2, button")].find(x => x.textContent?.trim() === d.target) ?? null;
+			}
+			if (d.id === "wheels" && def.wheels.length) target = this.left.querySelector<HTMLElement>('[data-key^="wheel:"]');
+			if (!target && d.id === "doors") target = this.left.querySelector<HTMLElement>('[data-key^="door:"]');
+			if (!target && d.id === "seats") target = this.left.querySelector<HTMLElement>('[data-key^="seat:"]');
+			if (!target && d.id === "cameras") target = this.left.querySelector<HTMLElement>('[data-key^="camera:"]');
+			target ??= fold || null;
+			if (!target) { this.toast("Elegí una pieza o componente en la lista."); return; }
+			for (let parent = target.parentElement; parent; parent = parent.parentElement) if (parent instanceof HTMLDetailsElement) parent.open = true;
+			if (!target.matches("button, input, select, summary, textarea, a")) target.tabIndex = -1;
+			target.scrollIntoView({ block: "center", behavior: "auto" }); target.focus({ preventScroll: true }); target.classList.add("vv-found-target"); setTimeout(() => target?.classList.remove("vv-found-target"), 1200);
+		}));
 	}
 	/** A question is open: nothing behind it listens to the keyboard. */
 	get asking() { return !!this.dialog; }
@@ -215,8 +264,8 @@ export class VehicleStudioView {
 				s.targetId ? ["save", "Guardar en mi biblioteca", () => void s.save()] : null, ["plus", "Colocar en el mapa", () => void s.placeOnMap()], d.document.prefabId ? ["copy", "Guardar como otro vehículo", () => void s.save(true)] : null,
 				["download", "Exportar vehículo VIPER", () => void s.exportPackage()], ["box", "Exportar como GLB, con su rig adentro", () => void s.exportModel()]])));
 		return [button("Biblioteca", () => s.showHome(true), { icon: "home", iconOnly: true, key: "home", class: "ghost" }), name, el("span", { class: `vv-state ${d.dirty ? "on" : ""}` }, d.dirty ? "Sin guardar" : d.document.prefabId ? "Guardado" : ""), el("span", { class: "vv-space" }),
-			el("nav", { class: "vv-areas", attrs: { "aria-label": "Áreas" } }, ...AREAS.map((a, i) => el("button", { class: s.area === a.id ? "on" : "", key: `area-${a.id}`, title: `${this.areaName(a.id)} (${i + 1})`, attrs: { "aria-pressed": String(s.area === a.id) }, on: { click: () => s.setArea(a.id) } }, icon(a.icon, 15), this.areaName(a.id)))),
-			el("span", { class: "vv-space" }), button("Deshacer", () => s.travel(true), { icon: "undo", iconOnly: true, key: "undo", class: "ghost", disabled: !d.canUndo }), button("Rehacer", () => s.travel(false), { icon: "redo", iconOnly: true, key: "redo", class: "ghost", disabled: !d.canRedo }),
+			el("nav", { class: "vv-areas", attrs: { "aria-label": "Áreas" } }, ...AREAS.map((a, i) => el("button", { class: s.area === a.id ? "on" : "", key: `area-${a.id}`, title: `${this.areaName(a.id)}: ${AREA_HINTS[a.id].toLowerCase()} (${i + 1})`, attrs: { "aria-pressed": String(s.area === a.id) }, on: { click: () => s.setArea(a.id) } }, icon(a.icon, 15), el("span", {}, this.areaName(a.id), el("small", { class: "vv-area-hint" }, AREA_HINTS[a.id]))))),
+			el("span", { class: "vv-space" }), button("Buscar", () => this.find(), { icon: "search", key: "finder", title: "Buscar un control (Ctrl+K)" }), button("Deshacer", () => s.travel(true), { icon: "undo", iconOnly: true, key: "undo", class: "ghost", disabled: !d.canUndo }), button("Rehacer", () => s.travel(false), { icon: "redo", iconOnly: true, key: "redo", class: "ghost", disabled: !d.canRedo }),
 			saveMenu, button("Probar", () => s.startDrive(), { icon: "play", key: "drive", class: "primary", title: "Conducirlo en la pista (P)" }), button("Cerrar", () => void s.leave(), { icon: "x", iconOnly: true, key: "close", class: "ghost" })];
 	}
 	private menuItems(items: ([StudioIconName, string, () => void] | null)[]) { return items.filter((i): i is [StudioIconName, string, () => void] => !!i).map(([name, label, run]) => { const b = button(label, () => { this.menu = null; this.studio.refresh(); run(); }, { icon: name, class: "ghost" }); b.setAttribute("role", "menuitem"); return b; }); }

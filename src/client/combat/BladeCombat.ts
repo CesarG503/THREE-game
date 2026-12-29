@@ -17,7 +17,7 @@ import {
   type BladeMove,
 } from '../../../server/shared/sword';
 import { impactPresets, type ImpactSequence } from './ImpactFrames';
-import { CHARGE_MS } from '../../../server/shared/vortex';
+import { CHARGE_MS, HELD, blastTime } from '../../../server/shared/vortex';
 import { VortexSystem } from './VortexSystem';
 import { BladeHUD } from './BladeHUD';
 import { BladeEffects } from './BladeEffects';
@@ -45,7 +45,12 @@ export class BladeCombat {
 
   private buffered = 0;
   private dash?: { dir: T.Vector3; start: number; roll: boolean };
+  private holdKey?: string;
+  private released = false;
+  private renewed = 0;
+  private waitingUntil = 0;
   private delayed?: {
+    release?: string;
     move: BladeMove;
     dx: number;
     dz: number;
@@ -59,6 +64,8 @@ export class BladeCombat {
     this.effects = new BladeEffects(g);
     this.vortex = new VortexSystem(g);
     const signal = g.inputEvents.signal;
+    window.addEventListener('keyup', (e) => this.lift(e.code), { capture: true, signal });
+    window.addEventListener('mouseup', (e) => this.lift('Mouse' + e.button), { capture: true, signal });
     window.addEventListener('blur', () => this.cancel(), { signal });
     document.addEventListener(
       'visibilitychange',
@@ -95,11 +102,20 @@ export class BladeCombat {
       !document.hidden
     );
   }
+  private lift(code?: string) {
+    if (this.holdKey && this.holdKey === code) this.released = true;
+  }
   private cancel() {
-    if (this.clock.window || this.pending.size || this.dash || this.vortex.charging) {
+    if (this.holdKey || this.waitingUntil || this.vortex.charging) {
+      if (!this.item?.blade.tuning.vortex.chain) this.clock.lock = 0;
+      this.holdKey = undefined;
+      this.released = false;
+    }
+    if (this.waitingUntil || this.clock.window || this.pending.size || this.dash || this.vortex.charging) {
       if (this.g.networkManager?.isConnected) this.g.networkManager.sendPlayerAction('bladeCancel', {});
     }
     if (this.motion.delete(this.own) || this.dash) this.effects.stopRun(this.own);
+    this.waitingUntil = 0;
     this.vortex.cancel();
     this.clock.runUntil = 0;
     if (this.g.character?.polygonModelSkin?.motion)
@@ -192,11 +208,18 @@ export class BladeCombat {
     if (dir.lengthSq() < 0.001) return;
     dir.normalize();
     if (throwing) {
+      const cast = this.vortex.charge(now)!;
+      if (cast.options.hold && !this.released) return;
       if (this.vortex.release(dir, now)) {
+        this.holdKey = undefined;
+        this.released = false;
         if (g.networkManager?.isConnected) {
-          this.delayed = { move, dx: dir.x, dz: dir.z, until: now + 240, roll: false };
+          this.delayed = { move, release: cast.id, dx: dir.x, dz: dir.z, until: now + 240, roll: false };
           this.send();
-        } else if (!kit.tuning.vortex.chain) this.clock.lock = now + 150;
+        } else {
+          if (!kit.tuning.vortex.chain) this.clock.lock = cast.launch + 150;
+          this.clock.ready.vortex = Math.max(this.clock.ready.vortex ?? 0, blastTime(cast) + 100);
+        }
       }
       return;
     }
@@ -238,8 +261,16 @@ export class BladeCombat {
     if (move === 'dash') this.dash = { dir, start: now, roll };
     else if (move !== 'guard') g.character.cancelProtectionOnAttack?.();
     if (move === 'vortex') {
-      if (!g.networkManager?.isConnected) this.vortex.local(cue, kit.vortexRadius);
-      else return;
+      if (kit.vortex.hold) {
+        this.holdKey = kit.keys[kit.slots.findIndex((s) => s.skill === 'vortex')];
+        this.released = false;
+        this.renewed = now;
+      }
+      if (!g.networkManager?.isConnected) this.vortex.local(cue, kit.vortexRadius, kit.vortex);
+      else {
+        this.waitingUntil = now + 4000;
+        return;
+      }
     }
     this.animate(cue);
   }
@@ -259,6 +290,8 @@ export class BladeCombat {
       ...(this.g.gameMode === 'play' ? {} : { kit: skillKit(item.blade) }),
       ...(d.move === 'barrage' ? { clearance: this.lanes(d.dx, d.dz) } : {}),
       move: d.move,
+      release: d.release,
+      elevation: d.move === 'vortex' ? this.vortex.elevation(d.dx, d.dz) : undefined,
       dx: d.dx,
       dz: d.dz,
       roll: d.roll,
@@ -309,13 +342,18 @@ export class BladeCombat {
   receive(event: BladeCue | BladeHit) {
     if (event.type === 'bladeCue' && event.vortex) {
       this.vortex.receive(event.vortex, event.cancelled);
-      if (
-        event.owner === this.own &&
-        !this.equipped?.blade.tuning.vortex.chain &&
-        this.clock.lock >= event.vortex.launch &&
-        event.vortex.launch < event.vortex.stamp + CHARGE_MS
-      )
-        this.clock.lock = Math.min(this.clock.lock, event.vortex.launch + 150);
+      if (event.owner === this.own) {
+        this.waitingUntil = 0;
+        const cast = event.vortex;
+        if (event.cancelled || cast.launch !== HELD) {
+          this.holdKey = undefined;
+          this.released = false;
+          if (!this.equipped?.blade.tuning.vortex.chain)
+            this.clock.lock = event.cancelled ? 0 : cast.launch + (event.stamp > cast.stamp ? 150 : 0);
+          if (!event.cancelled)
+            this.clock.ready.vortex = Math.max(this.clock.ready.vortex ?? 0, blastTime(cast) + 100);
+        }
+      }
       if (!event.cancelled && this.now() - event.stamp < 900) this.animate(event);
       if (!event.cancelled) return;
     }
@@ -673,7 +711,10 @@ export class BladeCombat {
     const equipped = this.equipped,
       available = !!equipped && this.available();
     if (equipped && !this.hud) {
-      this.hud = new BladeHUD((i) => this.pressSlot(i));
+      this.hud = new BladeHUD(
+        (i) => this.pressSlot(i),
+        () => this.lift(this.holdKey),
+      );
       void this.effects.preload();
     }
     if (equipped?.blade.slots.some((s) => s.skill === 'vortex')) this.vortex.preload();
@@ -683,7 +724,27 @@ export class BladeCombat {
       this.hud?.hide();
     } else {
       if (this.dash && !this.running) this.dash = undefined;
-      this.hud?.show(now, equipped!.blade, this.clock, this.vortex.charge(now));
+      const cast = this.vortex.charge(now);
+      if (!cast && this.holdKey && !this.waitingUntil) {
+        // A room reset removes the field via snapshot, without a release cue.
+        this.holdKey = undefined;
+        this.released = false;
+        if (!equipped!.blade.tuning.vortex.chain) this.clock.lock = 0;
+        this.motion.delete(this.own);
+      }
+      if (this.waitingUntil && now > this.waitingUntil) {
+        this.cancel();
+        this.clock.ready.vortex = now;
+        this.hud?.notice('VÓRTICE NO DISPONIBLE', now);
+      }
+      if (cast?.launch === HELD && this.holdKey) {
+        if (this.released) this.press('vortex');
+        else if (net?.isConnected && now - this.renewed > 1200) {
+          this.renewed = now;
+          net.sendPlayerAction('bladeStart', { uid: equipped!.uid, renew: cast.id });
+        }
+      }
+      this.hud?.show(now, equipped!.blade, this.clock, cast);
       this.send();
       for (const a of this.pending.values()) {
         const age = now - a.stamp;

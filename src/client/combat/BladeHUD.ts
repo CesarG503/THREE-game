@@ -43,7 +43,7 @@ export const skills = {
     'Vórtice astral',
     '#ffb766',
     'M2 27Q8 12 26 8Q44 6 42 17Q33 10 20 17Q8 21 2 27M42 17Q37 35 18 36Q3 38 2 27Q12 34 24 27Q34 23 42 17M15 22a7 7 0 1 0 14 0a7 7 0 1 0 -14 0',
-    'Asciende protegido. Apunta y pulsa otra vez para lanzar. Se dispara solo tras 3,2 s.',
+    'Asciende protegido y atrae a los rivales. Ajusta el vuelo, la gravedad y el estallido.',
   ],
   empty: [
     'Sin habilidad',
@@ -81,7 +81,10 @@ export class BladeHUD {
   private kit?: SkillKit;
   private feedback = '';
   private until = 0;
-  constructor(private press: (i: number) => void) {
+  constructor(
+    private press: (i: number) => void,
+    private release: () => void,
+  ) {
     this.root.style.cssText =
       'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:14px;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
     this.label.style.cssText =
@@ -113,7 +116,11 @@ export class BladeHUD {
         b.onpointerdown = (e) => {
           e.preventDefault();
           e.stopPropagation();
+          b.setPointerCapture(e.pointerId);
           this.press(i);
+        };
+        b.onlostpointercapture = () => {
+          if (skill === 'vortex') this.release();
         };
         this.root.append(b);
         return b;
@@ -136,11 +143,12 @@ export class BladeHUD {
     }
     if (charging && !w) {
       const key = keyLabel(kit.keys[kit.slots.findIndex((s) => s.skill === 'vortex')] ?? '');
-      title =
-        (now - charging.stamp < MIN_CHARGE ? 'CARGANDO VÓRTICE' : key + ' · LANZAR VÓRTICE') +
-        '  ' +
-        ((charging.launch - now) / 1000).toFixed(1) +
-        ' s';
+      title = charging.options.hold
+        ? '∞ · SUELTA ' + key + ' PARA LANZAR'
+        : (now - charging.stamp < MIN_CHARGE ? 'CARGANDO VÓRTICE' : key + ' · LANZAR VÓRTICE') +
+          '  ' +
+          ((charging.launch - now) / 1000).toFixed(1) +
+          ' s';
     }
     if (this.until > now) title = this.feedback;
     if (this.label.firstChild?.nodeValue !== title)

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import clipping, { type Pair, type MultiPolygon } from 'polygon-clipping';
-import type { RiftCast } from '../../../server/shared/rift';
+import { riftPoint, type RiftCast } from '../../../server/shared/rift';
 import { shardTemplate } from './RiftFracture';
 import { footprint } from './RiftBasin';
 
@@ -154,7 +154,12 @@ export function structuralBreaks(
   const shapes = cuts
     .filter((c) => c.breakProps)
     .map((owner) => {
-      const hull = footprint(owner)[0];
+      // Buildings have their own reach, independent of the size of the hole.
+      const reach = owner.vortexReach;
+      const hull =
+        reach && owner.round
+          ? footprint(owner, (2 * reach) / owner.width)[0]
+          : footprint(reach ? { ...owner, width: reach * 2 } : owner)[0];
       const axes: Pair[] = hull
         .map(([x, z], i) => {
           const end = hull[(i + 1) % hull.length],
@@ -381,9 +386,33 @@ export function structuralBreaks(
     }
     for (const m of loads.get(p) ?? []) touch(m, cause);
   }
-  for (const [id, cause] of instances) {
-    const members = prefabs.get(id)!;
-    if (anchored(members)) continue;
+  // A very close prefab loses even its still anchored pieces. Test the centre
+  // of its combined bounding box against the swept core, not an outlying wall.
+  const cores = shapes.filter((s) => s.owner.vortexCore);
+  const center = new T.Vector3(),
+    box = new T.Box3();
+  for (const [id, members] of prefabs) {
+    let cause = instances.get(id),
+      engulfed = false;
+    if (cores.length) {
+      box.makeEmpty();
+      for (const p of members) box.union(p.bounds);
+      box.getCenter(center);
+      for (const { owner: c } of cores) {
+        const start = riftPoint(c, 0);
+        const d = c.round
+          ? c.length / 2
+          : T.MathUtils.clamp((center.x - start.x) * c.dx + (center.z - start.z) * c.dz, 0, c.length);
+        const x = start.x + c.dx * d - center.x,
+          z = start.z + c.dz * d - center.z;
+        if (x * x + z * z <= c.vortexCore! ** 2 && box.min.y <= c.y + 16 && box.max.y >= c.y - 12) {
+          cause = c;
+          engulfed = true;
+          break;
+        }
+      }
+    }
+    if (!cause || (!engulfed && anchored(members))) continue;
     for (const p of members) {
       if (p.fixed) continue;
       // A previously destroyed base must not reappear or deal damage twice.

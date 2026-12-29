@@ -1,5 +1,7 @@
+import { VortexCracks } from './VortexCracks';
+import { VortexBlast, type EmberPool } from './VortexBlast';
 import * as T from 'three';
-import { FLIGHT_MS, vortexPoint, type Vortex } from '../../../server/shared/vortex';
+import { blastTime, crackStage, vortexPoint, type Vortex } from '../../../server/shared/vortex';
 import { shardTemplate } from '../magic/RiftFracture';
 import type { Break } from '../magic/RiftStructures';
 
@@ -33,6 +35,10 @@ type Fragment = {
 // The same positions drive the horizon, the ribbon discharges and debris.
 // Fragments borrow geometry and materials. They never become gameplay bodies.
 export class VortexVisual {
+  private blast?: VortexBlast;
+  private cracks = new VortexCracks();
+  private heights = new Float32Array(96);
+  private cycles = new Int32Array(96).fill(-1);
   private root = new T.Group();
   private hole: ReturnType<Art[0]['default']>;
   private burst?: ReturnType<Art[1]['default']>;
@@ -69,17 +75,18 @@ export class VortexVisual {
   private size: number;
   constructor(
     private art: Art,
-    scene: T.Scene,
+    private game: any,
     v: Vortex,
+    private pool: EmberPool,
   ) {
-    this.size = v.radius * 0.161;
+    this.size = Math.min(3.5, v.radius * 0.161);
     this.hole = art[0].default({ size: this.size, detail: 0.82, density: 0.58, color: '#ffbf79' });
     this.hole.group.rotation.z = -0.11;
     this.hole.group.traverse((o: T.Object3D) => (o.frustumCulled = false));
     this.rubble.frustumCulled = false;
     this.rubble.count = 0;
     this.root.userData.ignorePlacementRaycast = true;
-    this.root.add(this.rubble);
+    this.root.add(this.rubble, this.cracks.mesh);
     this.rocks.frustumCulled = this.arcs.frustumCulled = false;
     for (let i = 0; i < this.rocks.count; i++)
       this.rocks.setColorAt(i, white.setHex(bands[i % bands.length]!));
@@ -103,7 +110,7 @@ export class VortexVisual {
     this.root.name = 'Vórtice astral';
     this.root.add(this.hole.group, this.rocks, this.arcs, this.light, this.glow);
     this.root.traverse(unpickable);
-    scene.add(this.root);
+    game.sceneManager.scene.add(this.root);
   }
   absorb(parts: Break[], now: number) {
     for (const part of parts) {
@@ -144,7 +151,8 @@ export class VortexVisual {
   update(v: Vortex, now: number) {
     const s = (now - v.stamp) * 0.001,
       travel = (now - v.launch) * 0.001,
-      after = travel - FLIGHT_MS * 0.001;
+      after = (now - blastTime(v)) * 0.001;
+    const compression = T.MathUtils.smoothstep(after, -Math.max(0.15, v.options.pause), 0);
     const t = this.point.copy(vortexPoint(v, now)),
       radius = v.radius;
     const growth = T.MathUtils.smoothstep(s, 0, 0.65) * (1 - T.MathUtils.smoothstep(after, -0.17, 0.02));
@@ -152,13 +160,16 @@ export class VortexVisual {
       flash = Math.exp(-Math.abs(after) * 4);
     this.hole.group.visible = live;
     this.light.position.copy(t);
-    this.light.intensity = live ? growth * (75 + 15 * Math.sin(s * 18)) : 800 * flash;
+    this.light.color.setHex(after >= 0 && after < 0.18 ? 0xfff9ec : 0xffad5e);
+    this.light.intensity = live
+      ? growth * (72 + compression * 350 + 15 * Math.sin(s * 18))
+      : 1000 * flash + T.MathUtils.smoothstep(v.options.fire - after, 0, 1) * (50 + 10 * Math.sin(s * 15));
     this.glow.position.copy(t);
     this.glow.scale.setScalar(radius * (live ? 1.12 * growth : 1.55 + Math.min(1, after) * 3));
     this.glow.material.opacity = live ? 0.69 + 0.16 * Math.cos(s * 9) : flash;
     if (live) {
       const group = this.hole.group;
-      group.scale.setScalar(1 - T.MathUtils.smoothstep(after, -0.17, 0) * 0.96);
+      group.scale.setScalar((1 - 0.62 * compression) * (1 - T.MathUtils.smoothstep(after, -0.12, 0) * 0.96));
       group.position
         .set(0, -1.5 * this.size * group.scale.x, 0)
         .applyQuaternion(group.quaternion)
@@ -166,14 +177,19 @@ export class VortexVisual {
       this.hole.update(Math.max(0, s - this.hole.elapsed));
       this.light.position.y -= 2;
     } else {
-      if (!this.burst) {
+      this.blast ??= new VortexBlast(this.root, this.pool, v, t, this.game, after);
+      this.blast.update(after);
+      if (!this.burst && after < 1.75) {
         this.burst = this.art[1].default({ size: Math.min(4, radius * 0.28), speed: 1 });
         this.burst.group.traverse(unpickable);
         this.burst.group.scale.setScalar(1.9);
         this.burst.group.position.copy(t);
         this.root.add(this.burst.group);
       }
-      this.burst.update(Math.max(0, after - this.burst.elapsed));
+      if (this.burst) {
+        this.burst.group.visible = after < 2;
+        if (after < 2) this.burst.update(Math.max(0, after - this.burst.elapsed));
+      }
     }
     this.rubble.count = 0;
     for (let i = this.fragments.length - 1; i >= 0; i--) {
@@ -215,22 +231,42 @@ export class VortexVisual {
       this.rubble.instanceMatrix.needsUpdate = true;
       this.rubble.instanceColor!.needsUpdate = true;
     }
+    this.cracks.mesh.visible = false;
     this.rocks.visible = after < 1.5;
     if (this.rocks.visible) {
+      const stage = crackStage(v, now);
+      const ring = v.options.ground * (travel > 0 ? 1 : [0.37, 0.48, 0.76, 1][stage]!);
+      this.cracks.update(v, s, travel > 0 ? -1 : stage, ring, this.game);
       const count = this.rocks.count;
       for (let i = 0; i < count; i++) {
         const f = seed(i),
-          p = (s * (0.48 + 0.48 * f) + seed(i + 63)) % 1;
-        const eject = after >= 0;
-        const a = TAU * f + (eject ? 0 : 3.8 * p * p + s * 0.33);
-        const r = radius * (0.23 + 0.56 * seed(i + 38)) * (eject ? after * 2.6 : 1 - p * p);
+          slab = i < 22,
+          eject = after >= 0;
+        // Start on the lip, prise a tilted slab out, orbit, and finally
+        // collapse it into the core. A new slab reuses the same instance.
+        const age = s * (0.39 + 0.45 * f) + seed(i + 63),
+          u = age % 1;
+        const p = eject ? 0 : Math.min(1, u + compression * 0.62);
+        const pull = p * p * (2 - p);
+        const a = TAU * f + (eject ? 0 : 4.7 * pull + s * 0.12);
+        const r = eject
+          ? radius * (0.23 + 0.56 * seed(i + 38)) * after * 2.3
+          : ring * (0.88 + 0.18 * seed(i + 38)) * (1 - pull);
+        if (!eject && this.cycles[i] !== Math.floor(age)) {
+          this.cycles[i] = Math.floor(age);
+          this.heights[i] = this.game.rifts.surfaceY(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r);
+        }
         const lift = eject
           ? after * (8 + seed(i + 111) * 11) - 14 * after * after
-          : (v.origin.y - t.y + 0.15) * (1 - p) + Math.sin(Math.PI * p) * f * 3;
+          : (this.heights[i] - t.y - 0.18) * (1 - pull) + Math.sin(Math.PI * p) * (1.3 + f * 4.6);
         scratch.position.set(Math.cos(a) * r, lift, Math.sin(a) * r).add(t);
-        scratch.rotation.set(f + s * (1 + 4 * f), a, s * (1 + f * 3));
-        const size = (0.055 + 0.42 * f * f) * (eject ? 1 - after / 1.5 : growth * Math.sin(Math.PI * p));
-        scratch.scale.set(size, size * (0.5 + 0.6 * f), size * 1.27);
+        scratch.rotation.set(f * 0.3 + p * 4, a, s * (slab ? 0.1 : 0.9) + p * 3);
+        const size =
+          (slab ? 0.62 + 1.08 * f : 0.07 + 0.42 * f * f) *
+          (eject
+            ? 1 - after / 1.5
+            : growth * T.MathUtils.smoothstep(p, 0, 0.14) * (1 - T.MathUtils.smoothstep(p, 0.56, 1)));
+        scratch.scale.set(size, size * (slab ? 0.27 + 0.12 * f : 0.5 + 0.6 * f), size * 1.27);
         scratch.updateMatrix();
         this.rocks.setMatrixAt(i, scratch.matrix);
       }
@@ -264,6 +300,8 @@ export class VortexVisual {
   }
   dispose() {
     this.root.removeFromParent();
+    this.cracks.dispose();
+    this.blast?.dispose();
     this.hole.dispose();
     this.burst?.dispose();
     this.rubble.dispose();

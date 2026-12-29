@@ -7465,3 +7465,58 @@ test('Vortex lifts and protects the caster, pulls once per wave, releases early 
     expect(errors).toEqual([])
   }finally{close()}
 })
+
+test('Vortex settings allow indefinite flight until keyup, a pause, then fire that extinguishes',async({page},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+  try {
+    await connect(page)
+    await page.evaluate(()=>{
+      const g=(window as any).game,m=g.constructionMenu
+      if(!m.isVisible)m.toggle()
+      g.character.noClip=false;g.character.isFlying=false
+    })
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    await kit.getByRole('button',{name:'Vórtice astral · V'}).click()
+    await kit.getByLabel('Mantener sin límite hasta soltar').check()
+    await expect(kit.getByLabel('Tiempo en el aire')).toBeDisabled()
+    await kit.getByLabel('Movilidad aérea').fill('3')
+    await kit.getByRole('button',{name:'Gravedad',exact:true}).click()
+    await kit.getByLabel('Control al resistir').fill('80')
+    await kit.getByRole('button',{name:'Terreno',exact:true}).click()
+    await kit.getByLabel('Radio del suelo').fill('11')
+    await kit.getByRole('button',{name:'Estallido',exact:true}).click()
+    await kit.getByLabel('Pausa al impactar').fill('0.7')
+    await kit.getByLabel('Fuego temporal').fill('3')
+    await page.screenshot({path:testInfo.outputPath('ajustes.png')})
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    await page.evaluate(async()=>{
+      const g=(window as any).game,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      await g.blade.vortex.preload()
+    })
+    await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+    await page.keyboard.down('v')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.charging)
+    await page.waitForTimeout(5400)
+    const v=[...room.rifts.get('E2E')!.vortices.values()][0]
+    expect(v.launch).toBe(Number.MAX_SAFE_INTEGER)
+    expect(v.options).toMatchObject({airSpeed:3,resistance:80,ground:11,pause:.7,fire:3})
+    expect(room.rifts.get('E2E')!.snapshot().cuts.map(c=>c.width)).toEqual([22])
+    await page.screenshot({path:testInfo.outputPath('vuelo.png')})
+    await page.keyboard.up('v')
+    await expect.poll(()=>v.launch).toBeLessThan(Number.MAX_SAFE_INTEGER)
+    await expect.poll(()=>room.rifts.get('E2E')!.snapshot().cuts.length).toBe(3)
+    expect(Date.now()-v.launch).toBeGreaterThanOrEqual(2150)
+    await page.waitForFunction(()=>[...(window as any).game.blade.vortex.casts.values()].some((c:any)=>!!c.visual?.blast?.sparks))
+    await page.waitForTimeout(180)
+    await page.screenshot({path:testInfo.outputPath('estallido.png')})
+    await page.waitForTimeout(850)
+    await page.screenshot({path:testInfo.outputPath('fuego.png')})
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.casts.size===0,undefined,{timeout:6500})
+    expect(await page.evaluate(()=>(window as any).game.blade.vortex.embers.free.length)).toBe(1)
+    expect(errors).toEqual([])
+  }finally{close()}
+})

@@ -218,7 +218,7 @@ test('custom kit bounds controls, keeps old swords intact and chains without byp
  assert.equal(invalid.keys.includes('KeyW'),false)
  assert.equal(invalid.keys.includes('Escape'),false)
  assert.equal(invalid.slots.filter(s=>s.skill).length,1)
- assert.equal(invalid.vortexRadius,16)
+ assert.equal(invalid.vortexRadius,30)
  assert.equal(skillKit({slots:[{skill:'dash'}]}).slots.length,1)
 })
 
@@ -267,7 +267,7 @@ test('vortex rejects early release, changes direction once and has bounded attra
  const {cuts}=room.snapshot()
  assert.equal(cuts.length,3)
  assert.ok(riftMask(cuts[2],32,0)>.95)
- assert.equal(riftMask(cuts[2],42,10),0)
+ assert.equal(riftMask(cuts[2],45,12),0)
  assert.equal(room.clear().cuts.length,0)
 })
 
@@ -283,4 +283,103 @@ test('chaining keeps guard independent of a second timing window and consumes th
  assert.equal(advanceBlade(clock,kit,'barrage',1500).grade,'good')
  assert.equal(advanceBlade(clock,kit,'barrage',1550),undefined)
  assert.equal(guarding(clock,1600),false)
+})
+
+test('vortex settings survive inventory copies, clamp inputs and require a holdable binding',async()=>{
+ const {SwordItem}=await load('src/client/items/SwordItem')
+ const {serializeItemForNetwork,createItemFromNetworkData}=await load('src/client/items/ItemNetworkSerializer')
+ const item=new SwordItem()
+ Object.assign(item.blade.vortex,{airSpeed:5.6,hold:true,ground:20,core:10,structures:6,pause:1.2,gravity:-50,fire:99})
+ const copy=createItemFromNetworkData(serializeItemForNetwork(item))
+ const o=copy.blade.vortex
+ assert.equal(o.hold,true)
+ assert.equal(o.airSpeed,5.6)
+ assert.equal(o.pause,1.2)
+ assert.equal(o.ground,20)
+ assert.equal(o.core,6)
+ assert.equal(o.gravity,0)
+ assert.equal(o.fire,12)
+ copy.blade.keys[4]='WheelUp'
+ assert.equal(copy.clone().blade.vortex.hold,false)
+ assert.equal(item.blade.vortex.hold,true)
+})
+
+test('infinite charge survives JSON, expands one opening and has a single delayed detonation',async()=>{
+ const {createVortex,throwVortex,blastTime,crackStage,vortexScar,vortexPoint,scarTime,vortexOptions,HELD}=await load('server/shared/vortex')
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const room=new RoomRifts()
+ const c=JSON.parse(JSON.stringify(createVortex({id:'a@1',owner:'a',origin:{x:0,y:0,z:0},stamp:10,dx:1,dz:0},18,vortexOptions({hold:true,pause:.6}))))
+ assert.equal(c.launch,HELD)
+ for(const t of [500,1600,2800]){
+   assert.ok(room.scar(vortexScar(c,0,crackStage(c,t)),t))
+   assert.equal(room.snapshot().cuts.length,1)
+ }
+ assert.equal(room.snapshot().cuts[0].width,26)
+ assert.equal(crackStage(c,320000),3)
+ assert.ok(throwVortex(c,320000,0,1))
+ assert.equal(throwVortex(c,320001,1,0),false)
+ const t=blastTime(c)
+ assert.equal(scarTime(c,2),t)
+ assert.deepEqual(vortexPoint(c,t-580),vortexPoint(c,t))
+ assert.equal(t,322050)
+ const combat=new CombatTracker(()=>320000)
+ assert.ok(combat.recordVortexHit('r','b',c,1066,5))
+ assert.ok(!combat.recordVortexHit('r','b',c,1066,5))
+ assert.ok(combat.recordVortexHit('r','b',c,1067,5))
+ const death=combat.recordDeath('r','b',{cause:'projectile',projectileId:c.id},{},()=>true)
+ assert.equal(death.weaponLabel,'Vórtice astral')
+ assert.equal(death.killerDamage,10)
+})
+
+test('vortex core takes a whole grounded prefab and leaves adjacent and fixed pieces intact',async()=>{
+ const T=await import('three')
+ const {structuralBreaks}=await load('src/client/magic/RiftStructures')
+ const {createVortex,vortexScar,vortexOptions}=await load('server/shared/vortex')
+ const scene=new T.Scene()
+ for(const [x,fixed,id] of [[0,false,'a'],[10,false,'a'],[-10,false,'a'],[2,true,'a'],[8,false,'b']]){
+   const wall=new T.Mesh(new T.BoxGeometry(1,2,1))
+   wall.userData={isEditableMapObject:true,mapObjectType:'wall',prefabInstanceId:id,logicProperties:{indestructible:fixed}}
+   wall.position.set(x,1,0);scene.add(wall)
+ }
+ const cue={id:'v',owner:'a',origin:{x:0,y:0,z:0},stamp:0,dx:1,dz:0}
+ const hits=core=>structuralBreaks(scene,[vortexScar(createVortex(cue,16,vortexOptions({ground:12,structures:6,core})),0)],()=>0).map(b=>b.object.position.x)
+ assert.deepEqual(hits(0),[0])
+ assert.deepEqual(hits(3).sort((a,b)=>a-b),[-10,0,10])
+})
+
+test('holding briefly queues exactly one throw, the timed variant respects the configured interval and elevation',async()=>{
+ const {createVortex,throwVortex,vortexPoint,vortexOptions,MIN_CHARGE,blastTime}=await load('server/shared/vortex')
+ const cue={id:'v',owner:'a',origin:{x:0,y:3,z:0},stamp:500,dx:1,dz:0}
+ const c=createVortex(cue,16,vortexOptions({hold:true}))
+ assert.ok(throwVortex(c,560,0,1,10))
+ assert.equal(c.launch,500+MIN_CHARGE)
+ assert.equal(throwVortex(c,800,1,0),false)
+ assert.equal(vortexPoint(c,blastTime(c)).z,32)
+ assert.equal(vortexPoint(c,blastTime(c)).y,11.2)
+ const timed=createVortex(cue,16,vortexOptions({charge:12.3,pause:0}),1e6)
+ assert.equal(timed.launch,12800)
+ assert.equal(timed.landingY,35)
+ assert.equal(blastTime(timed),14250)
+})
+
+test('field admits counter-steering, lifts nearby players, and stops after detonation',async()=>{
+ const {createVortex,blastTime}=await load('server/shared/vortex')
+ const {VortexSystem}=await load('src/client/combat/VortexSystem')
+ const T=await import('three')
+ const cast=createVortex({id:'v',owner:'a',origin:{x:0,y:0,z:0},stamp:0,dx:1,dz:0},16)
+ const actor={getPosition:()=>new T.Vector3(4,0,0),verticalVelocity:-5,grounded:true,gravityAcceleration:50}
+ const sys=Object.create(VortexSystem.prototype)
+ sys.casts=new Map([['v',{v:cast}]])
+ sys.g={character:actor,networkManager:{playerId:'b'}}
+ const sample=(input,now=1900)=>{
+   const d=new T.Vector3(input,0,0)
+   sys.attract(d,1/60,now)
+   return d.x
+ }
+ assert.ok(sample(0)<0)
+ assert.ok(actor.verticalVelocity>0)
+ assert.ok(sample(20/60)>0)
+ cast.options.resistance=0
+ assert.ok(sample(20/60)<0)
+ assert.equal(sample(20/60,blastTime(cast)),20/60)
 })

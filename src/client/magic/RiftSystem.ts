@@ -3,6 +3,8 @@ import * as T from 'three';
 import {
   makeRift,
   riftMask,
+  riftStart,
+  riftWidth,
   RIFT_ID,
   MAX_RIFTS,
   RIFT_IMPACT_MS,
@@ -293,11 +295,31 @@ export class RiftSystem {
     if (!frame.pose.length) this.live.get(frame.id)?.fall?.transfer(frame.driver);
     this.physics.receive(frame, this.cuts, this.now());
   }
+  // Ground for ephemeral effects including the cut under a crossing.
+  surfaceY(x: number, z: number) {
+    const terrain = this.g.proceduralTerrain;
+    if (terrain?.settings.enabled) return terrain.surfaceHeight(x, z) ?? 0;
+    let y = 0;
+    for (const cut of this.cuts) {
+      const along = (x - cut.x) * cut.dx + (z - cut.z) * cut.dz - riftStart;
+      if (
+        along > 0 &&
+        along < cut.length &&
+        Math.abs((z - cut.z) * cut.dx - (x - cut.x) * cut.dz) < riftWidth(cut, along)
+      )
+        y = Math.min(y, -cut.depth);
+    }
+    return y;
+  }
   vortexShake(power: number) {
     this.shake.power = Math.max(this.shake.power, power);
   }
   addScar(cut: RiftCast) {
-    this.receive({ type: 'riftState', cuts: [...this.cuts, cut].slice(-MAX_RIFTS), live: cut.id });
+    this.receive({
+      type: 'riftState',
+      cuts: [...this.cuts.filter((old) => old.id !== cut.id), cut].slice(-MAX_RIFTS),
+      live: cut.id,
+    });
   }
   receive(state: RiftSync) {
     if (state.vortices) this.g.blade?.vortex.sync(state.vortices);
@@ -324,9 +346,9 @@ export class RiftSystem {
       if (!cut.vortex && cut.owner === own) this.ready = cut.time + 1000 * cut.cooldown;
       if (
         cut.id === state.live &&
-        !prior.some((old) => old.id === cut.id) &&
+        !prior.some((old) => old.id === cut.id && old.width === cut.width) &&
         !document.hidden &&
-        now - cut.time < 950
+        now - cut.time < (cut.vortex ? 3600 : 950)
       ) {
         if (cut.vortex) {
           this.live.set(cut.id, { cut, hit: true });
@@ -634,7 +656,7 @@ export class RiftSystem {
     if (now >= this.dirtyAt) {
       this.physics.prune(this.cuts, now);
       const active = this.cuts.filter((c) => now >= c.time + RIFT_IMPACT_MS);
-      const key = active.map((c) => c.id).join(',');
+      const key = active.map((c) => (c.vortex ? c.id + '@' + c.width : c.id)).join(',');
       if (key !== this.key || key !== this.floorKey) this.apply(active, key);
       this.dirtyAt = Infinity;
       for (const c of this.cuts)

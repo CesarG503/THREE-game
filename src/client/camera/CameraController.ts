@@ -105,6 +105,8 @@ export class CameraController {
   pairTargetProvider: ((from: THREE.Vector3) => THREE.Vector3 | null) | null = null;
   private profileFraming: "single" | "pair" = "single";
   vortexActive=false;
+  vortexFloor?: number;
+  private vortexLift=0;
   private vortexBlend=0;
   private pairExtraDistance = 0;
   private pairMidpoint = new THREE.Vector3();
@@ -382,11 +384,14 @@ export class CameraController {
         extra = Math.min(Math.max(0, 20 - this.thirdPersonDistance), gap * 0.6);
       }
     }
-    this.vortexBlend+=((this.vortexActive?1:0)-this.vortexBlend)*(1-Math.exp(-4*Math.min(dt,.1)));
+    const blend=1-Math.exp(-4*Math.min(dt,.1));
+    this.vortexBlend+=((this.vortexActive?1:0)-this.vortexBlend)*blend;
+    const lift=this.vortexFloor===undefined ? 0 : THREE.MathUtils.clamp(this.vortexFloor-subject.y,0,10);
+    this.vortexLift+=(lift-this.vortexLift)*blend;
     if(this.vortexBlend>.001){
       extra=Math.max(extra,Math.max(0,10.5-this.thirdPersonDistance)*this.vortexBlend);
       subject=this.pairMidpoint.copy(subject);
-      subject.y+=1.32*this.vortexBlend;
+      subject.y+=(1.32+this.vortexLift)*this.vortexBlend;
     }
     this.pairExtraDistance += (extra - this.pairExtraDistance) * (1 - Math.exp(-4 * Math.min(dt, 0.1)));
     return subject;

@@ -19,9 +19,20 @@ Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **
 
 ## Vórtice astral
 
-Durante la carga, el lanzador está protegido de los ataques y puede desplazarse unos metros. Se puede lanzar a partir de 0,85 s. A los 3,2 s se lanza automáticamente en la dirección inicial. Se desactiva la protección al lanzar. Cambiar de arma durante la carga cancela el vórtice y conserva las fracturas que ya causó.
+Selecciona el icono de **Vórtice astral** en la espada. El radio de atracción es de 16 m por defecto y admite de 6 a 30 m. Las cuatro pestañas se guardan con cada copia del arma.
 
-El recorrido es de 32 m en 1,45 s. El servidor aplica la atracción y el daño por pulsos de 300 ms, y al final una explosión de hasta 110 de daño base. El radio por defecto es 12 m y el de la explosión es un 35 % mayor. La recarga base es de 24 s. Las tres fracturas comparten con RIFT el historial de los diez últimos cortes. Respetan los elementos indestructibles del mapa. Los jugadores que llegan tarde reciben la trayectoria y las fracturas vigentes. Las rocas y los fragmentos visuales no producen daño adicional.
+| Pestaña | Qué puedes ajustar |
+|---|---|
+| Vuelo | Velocidad con WASD, altura y tiempo de carga de 1 a 30 s. De fábrica se lanza a los 3,2 s en la dirección inicial. Pulsa otra vez tras 0,85 s para apuntar y lanzar antes. |
+| Gravedad | Atracción, gravedad restante, control del rival al resistirse y fuerza sobre objetos dinámicos. Un rival puede alejarse con las teclas de movimiento. Si se solapan varios campos, para el jugador se aplica el más intenso. |
+| Terreno | Radio del suelo, profundidad inicial, alcance sobre construcciones y radio interior que absorbe prefabs completos por su centro. El radio interior nunca supera el de las construcciones. Un valor de 0 desactiva la absorción completa. Las piezas indestructibles se conservan. |
+| Estallido | Pausa al llegar, impulso radial, temblor de cámara, distorsión térmica y duración de las llamas entre 0 y 12 s. El fuego dura 5 s de fábrica y es visual. Se extingue sin propagarse ni causar daño adicional. |
+
+Con **Mantener sin límite hasta soltar**, usa una tecla, un botón de ratón o el icono del HUD. Al soltar se toma la dirección horizontal de la cámara. Si sueltas antes de 0,85 s, se completa la carga mínima. La rueda siempre utiliza el modo temporizado. La protección termina al lanzar. Cambiar de arma o perder el foco cancela la carga. El servidor también la cancela al pasar cinco segundos sin recibir la confirmación de que el control sigue pulsado.
+
+El recorrido es de 32 m en 1,45 s. La altura de destino se obtiene del terreno local del lanzador y el servidor limita el desnivel a 32 m. Durante la carga se abre una sola grieta en un máximo de tres etapas. Las rocas visuales siguen desprendiéndose durante toda la espera. El trayecto y el impacto añaden dos cortes al historial compartido con RIFT, que conserva los diez más recientes. La profundidad final equivale a 1,7 veces la inicial.
+
+La sala registra los pulsos de daño cada 300 ms y una sola explosión de hasta 110 de daño base en un radio un 35 % mayor. La recarga base es de 24 s. Quien entra tarde recibe la trayectoria activa y las fracturas vigentes. Las fuerzas se calculan localmente desde el reloj compartido, con hasta 32 cuerpos dinámicos por consulta y campo. Los efectos de escombros y las llamas no crean cuerpos físicos. La onda y el anillo comparten una esfera. Las brasas usan hasta cuatro emisores reutilizables de Three Quarks.
 
 Los destellos de lanzamiento y explosión se pueden desactivar con **Impact Frames → Sin destellos**. La preferencia de movimiento reducido del sistema también evita los destellos, la distorsión de pantalla y el cambio de encuadre.
 

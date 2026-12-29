@@ -23,7 +23,12 @@ export class RoomRifts {
   private falls = new RoomFalls();
   readonly vortices = new Map<string, import('../shared/vortex.js').Vortex>();
   scar(cut: RiftCast, now: number) {
-    if (this.history.some((c) => c.id === cut.id)) return;
+    const existing = this.history.find(c => c.id === cut.id);
+    if (existing) {
+      if (!cut.vortex || existing.vortex !== cut.vortex || existing.width >= cut.width) return;
+      this.history[this.history.indexOf(existing)] = cut;
+      return this.snapshot(cut.id, now);
+    }
     this.history.push(cut);
     if (this.history.length > MAX_RIFTS) this.history.shift();
     return this.snapshot(cut.id, now);

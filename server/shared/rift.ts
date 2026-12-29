@@ -141,6 +141,8 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
 export interface RiftCast extends RiftSettings {
   id: string;
   vortex?: string;
+  vortexReach?: number;
+  vortexCore?: number;
   round?: boolean;
   crushed?: string[];
   projectileId?: string;

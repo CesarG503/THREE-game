@@ -893,3 +893,32 @@ test('RIFT shake attenuates along the cut and never changes the actual aim',asyn
   fx.after(camera);
   assert.ok(camera.quaternion.equals(before)&&camera.position.equals(pos));
 });
+
+test('Vortex attracts nearby dynamic bodies, never sensors, and repels once without changing gravity',async()=>{
+  await RAPIER.init();
+  const {VortexGravity}=await load('src/client/combat/VortexGravity');
+  const {createVortex,blastTime}=await load('server/shared/vortex');
+  const v=createVortex({id:'v',owner:'a',origin:{x:0,y:0,z:0},stamp:0,dx:1,dz:0},16);
+  const world=new RAPIER.World({x:0,y:-20,z:0});
+  try {
+    const make=(x,sensor=false)=>{
+      const b=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,1,0));
+      world.createCollider(RAPIER.ColliderDesc.ball(.1).setSensor(sensor),b);
+      return b;
+    };
+    const near=make(5),far=make(60),sensor=make(8,true),landing=make(34);
+    world.step();
+    const field=new VortexGravity();
+    field.update(world,v,1500,1500-blastTime(v));
+    assert.ok(near.linvel().x<0 && near.linvel().y>0);
+    assert.equal(sensor.linvel().x,0);
+    assert.equal(far.linvel().x,0);
+    assert.equal(near.gravityScale(),1);
+    assert.equal(world.gravity.y,-20);
+    field.update(world,v,blastTime(v),0);
+    assert.ok(landing.linvel().x>0);
+    const x=landing.linvel().x;
+    field.update(world,v,blastTime(v)+100,100);
+    assert.equal(landing.linvel().x,x);
+  } finally {world.free()}
+});

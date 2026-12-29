@@ -17,10 +17,11 @@ import {
   type BladeClock,
 } from '../shared/sword.js';
 import {
-  CHARGE_MS,
+  HELD,
+  crackStage,
   createVortex,
   throwVortex,
-  FLIGHT_MS,
+  blastTime,
   PULSE_MS,
   vortexHit,
   scarTime,
@@ -39,6 +40,7 @@ type State = {
   contacts?: Map<string, BladeCue>;
   volley?: BladeCue;
   vortex?: Vortex;
+  renewed?: number;
   stance?: BladeCue;
 };
 const states = new WeakMap<object, State>();
@@ -46,6 +48,7 @@ export function cancelBlade(ws: object, room?: HandlerContext['room'], now = Dat
   const s = states.get(ws);
   if (!s) return;
   if (s.vortex && now < s.vortex.launch && room) {
+    if (!s.kit?.tuning.vortex.chain) s.clock.lock = now + 150;
     stopVortex(s.vortex, room, s.room, now);
     s.vortex = undefined;
   }
@@ -135,6 +138,10 @@ export function bladeAction(
     }
     return;
   }
+  if (data.renew) {
+    if (s.vortex?.id === data.renew && s.vortex?.launch === HELD) s.renewed = now;
+    return;
+  }
   const { move, dx, dz } = data as { move: BladeMove; dx: number; dz: number };
   if (!(move === 'barrage' || SKILLS.includes(move)) || !Number.isFinite(dx) || !Number.isFinite(dz)) return;
   if (
@@ -154,13 +161,15 @@ export function bladeAction(
     if (!scars || ![p.position.x, p.position.y, p.position.z].every(Number.isFinite)) return;
     const v = s.vortex;
     if (v && now < v.launch && scars.vortices.has(v.id)) {
-      if (throwVortex(v, now, dx / len, dz / len)) {
-        if (s.clock.lock === v.stamp + CHARGE_MS) s.clock.lock = now + 150;
+      if (data.release !== v.id) return;
+      if (throwVortex(v, now, dx / len, dz / len, data.elevation)) {
+        if (!s.kit?.tuning.vortex.chain) s.clock.lock = v.launch + 150;
+        s.clock.ready.vortex = Math.max(s.clock.ready.vortex ?? 0, blastTime(v) + 100);
         room.broadcast(roomId, vortexCue(v, now));
       }
       return;
     }
-    if (scars.vortices.size >= 8) return;
+    if (data.release || scars.vortices.size >= 8 || (v && scars.vortices.has(v.id))) return;
   }
   const active = s.clock.window && now < s.clock.window.end;
   const outcome = advanceBlade(s.clock, active && s.kit ? s.kit : kit, move, now, 22, data.elapsed);
@@ -179,14 +188,13 @@ export function bladeAction(
   const rule = strike(move, step);
   const damage = Math.round(rule.damage * factor);
   const id =
-    rule.max === 0 && move !== 'vortex'
+    rule.max === 0
       ? playerId + '@' + now
       : room.combat.registerShot(roomId, playerId, {
           origin: p.position,
           damage,
           weaponId: SWORD_ID,
-          weaponLabel: move === 'vortex' ? 'Vórtice astral' : 'Defensa astral',
-          ...(move === 'vortex' ? { blast: { enabled: true, impacts: 20, damage } } : {}),
+          weaponLabel: 'Defensa astral',
           ...(move === 'barrage' ? { blast: { enabled: true, impacts: BARRAGE.count, damage } } : {}),
         })?.projectileId;
   if (!id) return;
@@ -208,7 +216,9 @@ export function bladeAction(
   s.stance = rule.max || move === 'vortex' ? undefined : cue;
 
   if (move === 'vortex') {
-    const v = (s.vortex = createVortex(cue, s.kit!.vortexRadius));
+    const v = (s.vortex = createVortex(cue, s.kit!.vortexRadius, s.kit!.vortex, data.elevation));
+    s.renewed = now;
+    if (!v.options.hold) s.clock.ready.vortex = Math.max(s.clock.ready.vortex ?? 0, blastTime(v) + 100);
     room.rifts.get(roomId)!.vortices.set(v.id, v);
     cue.vortex = { ...v };
     startVortex({ ws, room, roomId, playerId }, v, s);
@@ -358,13 +368,21 @@ export function shielded(room: HandlerContext['room'], roomId: string, id: strin
 // a suspended process resumes at the current wave instead of replaying hits.
 function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, state: State) {
   const scars = room.rifts.get(roomId)!;
-  let phase = 0,
+  let phase = 1,
+    stage = 0,
     lastWave = -1;
   function tick() {
     const now = Date.now();
-    if (room.rifts.get(roomId) !== scars || scars.vortices.get(v.id) !== v) return;
+    if (room.rifts.get(roomId) !== scars || scars.vortices.get(v.id) !== v) {
+      if (state.vortex === v) {
+        state.vortex = undefined;
+        if (!state.kit?.tuning.vortex.chain && now < v.launch) state.clock.lock = now;
+      }
+      return;
+    }
     const match = room.sessions.get(roomId);
     if (
+      (v.launch === HELD && now - (state.renewed ?? v.stamp) > 5000) ||
       match !== state.round ||
       (match && match.stage !== 'game') ||
       room.getSocket(roomId, playerId) !== ws ||
@@ -373,15 +391,25 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
           room.combat.isDead(roomId, playerId) ||
           room.getPlayer(roomId, playerId)?.state.equippedWeapon !== SWORD_ID))
     ) {
+      if (state.vortex === v) {
+        state.vortex = undefined;
+        if (!state.kit?.tuning.vortex.chain && now < v.launch) state.clock.lock = now;
+      }
       stopVortex(v, room, roomId, now);
       return;
     }
-    const blast = now >= v.launch + FLIGHT_MS;
+    const blast = now >= blastTime(v);
+    const current = crackStage(v, now);
+    if (current > stage) {
+      stage = current;
+      const update = scars.scar(vortexScar(v, 0, stage), now);
+      if (update) room.broadcast(roomId, update);
+    }
     while (phase < 3 && now >= scarTime(v, phase)) {
       const update = scars.scar(vortexScar(v, phase++), now);
       if (update) room.broadcast(roomId, update);
     }
-    const wave = blast ? 19 : Math.floor((now - v.stamp) / PULSE_MS);
+    const wave = Math.floor((now - v.stamp) / PULSE_MS) + (blast ? 1 : 0);
     if (wave > lastWave) {
       lastWave = wave;
       const session = room.sessions.get(roomId);
@@ -397,15 +425,7 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
           continue;
         const hit = vortexHit(v, now, p.position, blast);
         if (!hit) continue;
-        if (
-          !room.combat.recordHit(roomId, p.id, {
-            projectileId: v.id,
-            headshot: false,
-            damage: hit.damage,
-            blastImpact: wave + 1,
-          }).ok
-        )
-          continue;
+        if (!room.combat.recordVortexHit(roomId, p.id, v, wave, hit.damage)) continue;
         room.sendToPlayer(roomId, p.id, {
           type: 'bladeHit',
           owner: playerId,
@@ -415,7 +435,8 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
           stamp: now,
           victim: p.id,
           wave,
-          ...hit,
+          damage: hit.damage,
+          impulse: blast ? hit.impulse : undefined,
           point: { ...p.position },
         });
       }

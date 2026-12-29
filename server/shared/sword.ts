@@ -1,4 +1,4 @@
-import { CHARGE_MS } from './vortex.js';
+import { chargeDuration, vortexOptions, type VortexOptions } from './vortex.js';
 import type { Vector3 } from '../types.js';
 
 export const SWORD_ID = 'magic_astral_blade';
@@ -49,6 +49,7 @@ export type SkillKit = {
   push: number;
   runSpeed: number;
   vortexRadius: number;
+  vortex: VortexOptions;
 };
 export const DEFENSE_MS = 3000,
   RUN_MS = 2300,
@@ -82,9 +83,13 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
     const mode: TimingMode = o && ['off', 'bonus', 'require'].includes(o.mode) ? o.mode : defaultMode(skill);
     return { skill, mode: skill === 'dash' && mode === 'bonus' ? 'require' : mode };
   });
+  const keys = bindings(raw?.keys, count);
+  const vortex = vortexOptions(raw?.vortex);
+  if (keys[slots.findIndex((s) => s.skill === 'vortex')]?.startsWith('Wheel')) vortex.hold = false;
   return {
     slots,
-    keys: bindings(raw?.keys, count),
+    keys,
+    vortex,
     tuning: Object.fromEntries(
       SKILLS.map((id) => {
         const o = raw?.tuning?.[id];
@@ -100,7 +105,7 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
     ) as SkillKit['tuning'],
     push: bounded(raw?.push, 0, 14, 5),
     runSpeed: bounded(raw?.runSpeed, 60, 150, 100),
-    vortexRadius: bounded(raw?.vortexRadius, 6, 16, 12),
+    vortexRadius: bounded(raw?.vortexRadius, 6, 30, 16),
     rhythm: {
       passMs: field('passMs', 400, 1800),
       width: field('width', 8, 65),
@@ -294,7 +299,11 @@ export function advanceBlade(
   s.last = skill === 'cut' ? now : -Infinity;
   const cd = cooldown(kit, requested, step);
   const lock =
-    skill === 'vortex' ? CHARGE_MS : skill === 'cut' || skill === 'heavy' ? cd : moveLock(requested, step);
+    skill === 'vortex'
+      ? chargeDuration(kit.vortex)
+      : skill === 'cut' || skill === 'heavy'
+        ? cd
+        : moveLock(requested, step);
   s.lock = now + (tune.chain ? Math.min(lock, Math.max(150, strike(requested, step).windup + 60)) : lock);
   if (skill === 'dash') s.runUntil = now + RUN_MS;
   s.ready[requested] = now + cd + (skill === 'dash' ? RUN_MS : 0);

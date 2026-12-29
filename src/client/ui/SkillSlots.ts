@@ -1,3 +1,4 @@
+import { vortexSettings } from './VortexSettings';
 import {
   keyLabel,
   validBinding,
@@ -207,7 +208,10 @@ export function skillSlots(menu: any, item: SwordItem) {
       if (idNow !== 'dash') control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
       if (idNow === 'dash') control('Velocidad', 60, 150, ' %', kit.runSpeed, (n) => (kit.runSpeed = n));
       if (idNow === 'guard') control('Empuje', 0, 14, ' m/s', kit.push, (n) => (kit.push = n));
-      if (idNow === 'vortex') control('Radio', 6, 16, ' m', kit.vortexRadius, (n) => (kit.vortexRadius = n));
+      if (idNow === 'vortex') {
+        control('Radio de atracción', 6, 30, ' m', kit.vortexRadius, (n) => (kit.vortexRadius = n));
+        tune.append(vortexSettings(kit, kit.keys[index]!));
+      }
     }
     previewList.replaceChildren();
     row.replaceChildren();

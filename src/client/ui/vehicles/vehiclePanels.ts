@@ -10,6 +10,9 @@ import { EVENT_NAMES, possibleEvents } from "../../vehicles/vehicleEvents";
 import { mapSignals } from "../actors/actorSignals";
 import { beamsOf, FULL_USE, lightAcross, linkOf, roleGroups, roleOf, SIGNAL_NAMES, SOURCE_NAMES, useMode, useSteps, type PieceRole } from "./pieceRoles";
 import { across, isSupport } from "./vehicleDraft";
+import { ExpressionPanels } from "./expressionPanels";
+import { USE_NAMES } from "../../vehicles/vehicleComfort";
+import { VEHICLE_USES, type VehicleUse } from "../../../../server/shared/vehicleContract";
 import { SHAPES, wheelName } from "./vehicleOutline";
 import type { VehicleStudio } from "./VehicleStudio";
 import { fold, kmh, length, num, percent, type Child } from "./vehicleUi";
@@ -29,15 +32,16 @@ const ADVANCED: { key: Tuned; name: string; step: number; unit: string; group: s
 export class VehiclePanels {
 	/** Choosing step by step, even while the steps match a preset. */
 	private custom = false;
-	constructor(private studio: VehicleStudio, private held: () => boolean) {}
+	readonly expression: ExpressionPanels;
+	constructor(private studio: VehicleStudio, private held: () => boolean) { this.expression = new ExpressionPanels(studio, this); }
 
-	private section(title: string, ...children: Child[]) { return el("section", { class: "vv-section" }, title && el("h2", {}, title), ...children); }
-	private hint(text: string) { return el("p", { class: "vv-hint" }, text); }
-	private vector(label: string, value: Vec3, set: (value: Vec3) => void, step = 0.01, digits = 3) {
+	section(title: string, ...children: Child[]) { return el("section", { class: "vv-section" }, title && el("h2", {}, title), ...children); }
+	hint(text: string) { return el("p", { class: "vv-hint" }, text); }
+	vector(label: string, value: Vec3, set: (value: Vec3) => void, step = 0.01, digits = 3) {
 		return el("div", { class: "va-field" }, el("span", { class: "va-label" }, label), el("div", { class: "vv-xyz" }, ...["X", "Y", "Z"].map((axis, i) => { const input = el("input", { key: `${label}-${axis}`, class: "va-input", attrs: { type: "number", step: String(step), "aria-label": `${label} ${axis}` } }); input.value = String(Number(value[i].toFixed(digits))); input.addEventListener("change", () => { const n = Number(input.value); if (!Number.isFinite(n) || input.value === "" || Math.abs(n - value[i]) < 10 ** -digits / 2) return; const next = [...value] as Vec3; next[i] = n; set(next); }); return el("label", {}, el("span", {}, axis), input); })));
 	}
-	private range(label: string, value: number, [min, max]: readonly [number, number], step: number, format: (v: number) => string, set: (v: number) => void) { return slider({ label, min, max, step, value, format, onInput: set, onCommit: (v) => { set(v); this.studio.draft.endGesture(); } }); }
-	private toggle(label: string, on: boolean, set: (on: boolean) => void, hint?: string) { const input = el("input", { key: `t-${label}`, attrs: { type: "checkbox" } }); input.checked = on; input.addEventListener("change", () => set(input.checked)); return el("label", { class: "vv-check" }, input, el("span", {}, label, hint && el("small", {}, hint))); }
+	range(label: string, value: number, [min, max]: readonly [number, number], step: number, format: (v: number) => string, set: (v: number) => void) { return slider({ label, min, max, step, value, format, onInput: set, onCommit: (v) => { set(v); this.studio.draft.endGesture(); } }); }
+	toggle(label: string, on: boolean, set: (on: boolean) => void, hint?: string) { const input = el("input", { key: `t-${label}`, attrs: { type: "checkbox" } }); input.checked = on; input.addEventListener("change", () => set(input.checked)); return el("label", { class: "vv-check" }, input, el("span", {}, label, hint && el("small", {}, hint))); }
 	private color(label: string, value: string, set: (color: string) => void) {
 		const input = el("input", { key: `c-${label}`, attrs: { type: "color", "aria-label": label } }); input.value = value; input.addEventListener("input", () => set(input.value));
 		return el("div", { class: "va-field" }, el("span", { class: "va-label" }, label), el("div", { class: "vv-colors" }, input, ...PALETTE.map((c) => { const b = el("button", { title: c, class: c === value ? "on" : "", on: { click: () => set(c) } }); b.style.background = c; return b; })));
@@ -66,7 +70,7 @@ export class VehiclePanels {
 		if (s.selection?.kind === "node" && look.kind === "glb") return this.piece(ids);
 		const materials = look.kind === "glb" && s.model ? modelMaterials(s.model) : [];
 		return [this.section("Medidas", this.range("Largo", d.size[2], [Math.min(0.8, d.size[2]), Math.max(8, Math.min(20, d.size[2] * 1.5))], 0.01, length, (v) => s.resize(v)), this.hint(`Ancho ${length(d.size[0])} · alto ${length(d.size[1])}. Todo crece a la par.`)),
-			look.kind === "glb" && this.section("Orientación", this.hint("El frente mira hacia la flecha azul del suelo."), button("Girar un cuarto de vuelta", () => s.draft.turnModel(), { icon: "rotate", class: "wide", key: "turn" })),
+			look.kind === "glb" && this.section("Orientación", this.hint("El frente mira hacia la flecha azul del suelo."), el("div", { class: "vv-row" }, button("Dar vuelta", () => s.turnAround(), { icon: "repeat", key: "turn-back", title: "El frente pasa a ser la otra punta" }), button("Un cuarto", () => s.turnAround(1), { icon: "rotate", key: "turn", title: "Gira hacia un costado" }), button("Parar", () => s.turnAround(1, "x"), { icon: "rotate", key: "turn-up", title: "Para un modelo que llegó acostado o de punta" })), this.hint("Asientos, ruedas, luces y movimientos giran con él.")),
 			materials.length > 0 && look.kind === "glb" && this.section("Colores", ...materials.slice(0, 12).map((m: any, i) => el("div", { class: "vv-mat" }, el("span", {}, m.name && !/^material[_ ]?\d*$/i.test(m.name) ? m.name : `Color ${i + 1}`), (() => { const input = el("input", { key: `mat-${i}`, attrs: { type: "color", "aria-label": m.name || `Color ${i + 1}` } }); input.value = look.tints[i] ?? (m.color ? `#${m.color.getHexString()}` : "#ffffff"); input.addEventListener("input", () => s.draft.edit((x) => { (x.definition.look as any).tints[i] = input.value; }, `mat-${i}`)); return input; })(), look.tints[i] && button("Quitar color", () => s.draft.edit((x) => { delete (x.definition.look as any).tints[i]; }), { icon: "x", iconOnly: true, class: "ghost small" })))),
 			look.kind === "parts" && this.hint("Hacé clic en una pieza del vehículo para cambiarla. Con Shift elegís varias."),
 			this.section("Cómo se mueve", el("div", { class: "vv-families", attrs: { role: "group", "aria-label": "Cómo se mueve" } }, ...(Object.keys(VEHICLE_FAMILIES) as VehicleController[]).map((id) => el("button", { key: `family-${id}`, class: d.controller === id ? "on" : "", attrs: { "aria-pressed": String(d.controller === id) }, on: { click: () => void s.changeFamily(id) } }, VEHICLE_FAMILIES[id].name))), this.hint("Antes de cambiarlo te muestro qué pasa con las ruedas. Cómo se ve no se toca."))];
@@ -87,7 +91,14 @@ export class VehiclePanels {
 		const s = this.studio, d = s.definition, groups = roleGroups(d, s.draft.logic), now = ids.every((id) => roleOf(d, id) === roleOf(d, ids[0])) ? roleOf(d, ids[0]) : "", link = linkOf(d, ids[0]), door = now.startsWith("door") ? d.doors?.find((x) => x.node === ids[0] || now === `door:${x.id}`) : undefined, beam = beamsOf(d, ids[0])[0];
 		return [this.section("Qué hace", select({ label: "Qué hace", key: "piece-role", value: now, choices: [{ value: "", label: "Nada: es parte de la carrocería" }, ...groups.flatMap((g) => g.items.map((x) => ({ ...x, group: g.name })))], onPick: (v) => s.setRole(ids, v as PieceRole) }),
 			now.startsWith("signal:") && this.hold("Mantené para encenderla", (on) => s.tryLamp(now.slice(7) as VehicleSignal, on)), beam && button("Ajustar cómo ilumina", () => { s.setArea("rig"); s.select("light", beam.id); }, { icon: "eye", class: "wide", key: "go-beam" }),
-			door && button("Ver la bisagra", () => { s.setArea("rig"); s.select("door", door.id); }, { icon: "rotate", class: "wide", key: "go-door" })), ...(link ? this.linked(link, false) : [])];
+			door && button("Ver la bisagra", () => { s.setArea("rig"); s.select("door", door.id); }, { icon: "rotate", class: "wide", key: "go-door" })), ...(link ? this.linked(link, false) : []), ...(now ? [] : this.moving(ids))];
+	}
+	/** Pieces that move by themselves: one that turns, or several that follow each other. */
+	private moving(ids: string[]): Child[] {
+		const s = this.studio, d = s.definition, held = d.look.kind === "parts" ? d.look.parts.find((p) => p.id === ids[0])?.follows : undefined, joint = d.joints?.find((j) => j.id === held || j.node === ids[0]), segment = d.chain?.segments.some((x) => x.id === held || x.node === ids[0]);
+		if (joint) return [button("Ver su articulación", () => { s.setArea("rig"); s.select("joint", joint.id); }, { icon: "rotate", class: "wide", key: "go-joint" })];
+		if (segment) return [button("Ver los tramos", () => { s.setArea("rig"); s.select("chain", "chain"); }, { icon: "repeat", class: "wide", key: "go-chain" })];
+		return [button("Articular", () => s.articulate(ids), { icon: "rotate", class: "wide", key: "articulate", title: "Una pata, un ala, una cola: gira aparte del cuerpo y se le pueden dar poses" }), ids.length > 2 && !d.chain && button("Hacer que se sigan", () => s.followInLine(ids), { icon: "repeat", class: "wide", key: "follow-line", title: "La primera guía y las demás pasan por donde ella pasó, como un gusano" })];
 	}
 	private hold(label: string, run: (on: boolean) => void) { const b = button(label, () => {}, { icon: "play", class: "wide", key: "hold" }), off = () => run(false); b.addEventListener("pointerdown", () => { run(true); window.addEventListener("pointerup", off, { once: true }); }); b.addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat) run(true); }); b.addEventListener("keyup", off); b.addEventListener("blur", off); return b; }
 	/** A piece that follows a value: how far it goes, seen on the vehicle while it is changed. */
@@ -98,6 +109,7 @@ export class VehiclePanels {
 				!glow && field("Alrededor de", segmented("Eje", link.axis, [{ id: "x", label: "Costado" }, { id: "y", label: "Arriba" }, { id: "z", label: "Frente" }], (axis) => set((l) => { l.axis = axis; }))),
 				slider({ label: "Probar", min: 0, max: 1, step: 0.01, value: 0, format: percent, onInput: (v) => s.tryLink(link.source, v), onCommit: () => s.tryLink(link.source, null) }),
 				el("div", { class: "vv-row" }, button("Invertir", () => set((l) => { [l.from, l.to] = [l.to, l.from]; }), { icon: "repeat", key: "link-flip" }), !alone && button("Punto de giro", () => { s.setArea("rig"); s.select("link", link.id); }, { icon: "crosshair", key: "link-pivot" }))),
+			!alone && !glow && field("Al hacer clic desde la cabina", select({ label: "Al hacer clic desde la cabina", key: "link-use", value: link.use ?? "", choices: [{ value: "", label: "Nada" }, ...VEHICLE_USES.map((x) => ({ value: x as string, label: USE_NAMES[x] }))], onPick: (v) => set((l) => { if (v) l.use = v as VehicleUse; else delete l.use; }) })),
 			fold("link-more", "Más", null, field("Movimiento", segmented("Movimiento", link.motion, [{ id: "turn", label: "Gira" }, { id: "slide", label: "Se desliza" }, { id: "glow", label: "Brilla" }], (motion) => set((l) => { l.motion = motion; [l.from, l.to] = motion === "turn" ? [120, -120] : motion === "slide" ? [0, 0.1] : [0, 2]; }))), field("Nombre", textField({ label: "Nombre del vínculo", key: "link-name", value: link.name ?? "", max: 40, onCommit: (v) => set((l) => { if (v.trim()) l.name = v.trim(); else delete l.name; }) })), this.vector("Punto de giro", link.pivot, (v) => set((l) => { l.pivot = v; }))),
 			alone && button("Quitar vínculo", () => s.remove(), { icon: "trash", class: "danger wide" })];
 	}
@@ -138,6 +150,9 @@ export class VehiclePanels {
 		}
 		if (s.selection?.kind === "light") { const light = d.lights?.find((x) => x.id === id); return light ? this.light(light) : []; }
 		if (s.selection?.kind === "link") { const link = d.links?.find((x) => x.id === id); return link ? this.linked(link, true) : []; }
+		if (s.selection?.kind === "joint") return this.expression.joint(id!);
+		if (s.selection?.kind === "chain") return this.expression.chain();
+		if (s.motion) return this.expression.motion(s.motion);
 		if (s.selection?.kind === "propeller" && craft?.kind === "hull") return [this.section("Hélice", this.hint("Solo empuja mientras está dentro del agua. Más atrás, dobla mejor."), this.vector("Posición", craft.propeller, (v) => s.draft.edit((x) => { if (x.definition.craft?.kind === "hull") x.definition.craft.propeller = v; })))];
 		if (s.selection?.kind === "chassis") return [this.section(craft?.kind === "hull" ? "Casco" : "Chasis", this.hint(craft?.kind === "hull" ? "La caja que choca y la que flota. La línea azul es hasta donde se hunde." : "La caja que choca con el mundo. Dejala por encima del suelo para que trabaje la suspensión."),
 				craft?.kind === "hull" && this.range("Cuánto se hunde", craft.draft, craftRange("hull", "draft"), 0.01, length, (v) => s.draft.edit((x) => { if (x.definition.craft?.kind === "hull") x.definition.craft.draft = v; }, "draft")),
@@ -159,7 +174,7 @@ export class VehiclePanels {
 	/** What the import guessed, to be confirmed one by one; the rest of the rig stays as it is. */
 	private pending(): Child {
 		const s = this.studio; if (!s.pending.length) return null;
-		return this.section("Por revisar", el("div", { class: "vv-todo" }, ...s.pending.map((note, i) => el("div", {}, el("span", {}, note.text), el("div", {}, note.go && button("Ver", () => s.goTo(note.go!), { class: "small", key: `todo-${i}` }), button("Está bien", () => s.settle(note), { icon: "check", class: "small ghost", key: `done-${i}` }))))));
+		return this.section("Por revisar", el("div", { class: "vv-todo" }, ...s.pending.map((note, i) => el("div", {}, el("span", {}, note.text), el("div", {}, note.fix === "turn" && button("Dar vuelta", () => s.turnAround(), { class: "small", icon: "repeat", key: `fix-${i}` }), note.go && button("Ver", () => s.goTo(note.go!), { class: "small", key: `todo-${i}` }), button("Está bien", () => s.settle(note), { icon: "check", class: "small ghost", key: `done-${i}` }))))));
 	}
 	/** What stops it and what would drive badly, each one with a way to get there. */
 	private checks(): Child {
@@ -242,13 +257,7 @@ export class VehiclePanels {
 	private seats(): Child[] {
 		const s = this.studio, d = s.definition, seat = s.selection?.kind === "seat" ? d.seats.find((x) => x.id === s.selection!.ids[0]) : undefined;
 		if (!seat) return [this.section("Quién va adentro", this.hint("Elegí un asiento y movelo con las flechas. La figura tiene el tamaño de un personaje de VIPER: verde conduce, azul acompaña."))];
-		const edit = (change: (x: typeof seat) => void, key = "") => s.draft.edit((x) => { const found = x.definition.seats.find((y) => y.id === seat.id); if (found) change(found); }, key), side = seat.position[0] < 0 ? -1 : 1;
-		return [this.section(SEAT_NAMES[seat.id], field("Postura", segmented("Postura", seat.pose, [{ id: "sit", label: "Sentado" }, { id: "ride", label: "Montado" }], (pose) => edit((x) => { x.pose = pose; }))), this.range("Altura", seat.position[1], [-d.size[1] / 2, d.size[1] / 2 + 0.5], 0.01, (v) => `${length(v - vehicleFloor(d))} del ${VEHICLE_FAMILIES[d.controller].medium === "water" ? "agua" : "suelo"}`, (v) => edit((x) => { x.position[1] = v; }, "seat-height")),
-				seat.id !== "driver" && this.range("Hacia dónde mira", seat.yaw ?? 0, [-180, 180], 5, (v) => v ? `${v}°` : "Al frente", (v) => edit((x) => { if (v) x.yaw = v; else delete x.yaw; }, "seat-yaw")),
-				d.seats.length > 1 && field("Lugar", select({ label: "Lugar", key: "seat-role", value: seat.id, choices: d.seats.map((x) => ({ value: x.id, label: x.id === "driver" ? "Conduce" : SEAT_NAMES[x.id] })), onPick: (v) => { if (v !== seat.id) s.changeRole(seat.id, v as VehicleSeatId); } })), el("div", { class: "vv-row" }, button("Centrar", () => edit((x) => { x.position[0] = 0; }), { icon: "align-center" }), button(s.inside ? "Volver afuera" : "Ver desde acá", () => s.lookInside(!s.inside, seat.id), { icon: "eye", key: "seat-view", title: "Lo que ve quien va en este asiento" }))),
-			this.section("Al subir", this.toggle("Elegir por dónde se sube", !!seat.entry, (on) => edit((x) => { if (on) x.entry = [side * (d.size[0] / 2 + 0.5), -d.size[1] / 2, seat.position[2]]; else delete x.entry; }), "Quien llega por ahí ocupa este lugar. Movés el punto en el vehículo.")),
-			this.section("Al bajar", this.toggle("Elegir dónde queda parado", !!seat.exit, (on) => edit((x) => { if (on) x.exit = [side * (d.size[0] / 2 + 0.7), -d.size[1] / 2, seat.position[2]]; else delete x.exit; }), "Si no, el juego busca un lugar libre al lado."), seat.exit && this.vector("Lugar para bajar", seat.exit, (v) => edit((x) => { x.exit = v; }))),
-			fold("exact", "Posición exacta", null, this.vector("Cadera", seat.position, (v) => edit((x) => { x.position = v; }))), seat.id !== "driver" && button("Quitar asiento", () => s.remove(), { icon: "trash", class: "danger wide" })];
+		return this.expression.seat(seat);
 	}
 
 	// ---- cameras and effects ----

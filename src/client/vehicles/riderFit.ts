@@ -23,7 +23,7 @@ function partBox(part: VehiclePart, mirror = false): Box {
 
 function glbBoxes(root: THREE.Object3D): Box[] {
   const boxes: Box[] = [], inverse = root.matrixWorld.clone().invert();
-  root.traverse(node => {
+  root.traverseVisible(node => {
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry?.attributes.position || !mesh.visible || /(glass|vidrio|ventana|window)/i.test(node.name)) return;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -41,9 +41,16 @@ function glbBoxes(root: THREE.Object3D): Box[] {
   return boxes;
 }
 
+const measured = new WeakMap<THREE.Object3D, { key: string; boxes: Box[] }>();
+/** Reading every vertex of a file once is enough: its pieces only change when something is hidden. */
+function fileBoxes(root: THREE.Object3D, key: string): Box[] {
+  let known = measured.get(root); if (known?.key !== key) measured.set(root, known = { key, boxes: glbBoxes(root) });
+  return known.boxes.map(box => ({ ...box, center: box.center.clone(), half: box.half.clone(), q: box.q.clone() }));
+}
+
 function boxesFor(definition: VehicleDefinition, glb?: THREE.Object3D): Box[] {
   if (glb) {
-    const boxes = glbBoxes(glb);
+    const boxes = fileBoxes(glb, definition.look.kind === 'glb' ? definition.look.hidden.join() : '');
     if (definition.look.kind === 'glb') {
       const look = definition.look, rotation = orientation(look.rotation), offset = v(look.offset);
       for (const box of boxes) { box.center.multiplyScalar(look.scale).applyQuaternion(rotation).add(offset); box.half.multiplyScalar(look.scale); box.q.premultiply(rotation); }

@@ -126,10 +126,11 @@ export class VehicleBody {
     this.time += dt;
     const flashTime = Date.now() / 1000;
     const candidates: LightCandidate<THREE.Object3D>[] = [], eye = camera?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3(), point = new THREE.Vector3();
-    let configured = false;
+    let configured = false, ownLights = false;
     for (const vehicle of vehicles) {
       const definition = vehicleDefinition(vehicle), visual = vehicle as VehicleVisual; if (!definition) continue;
       if (definition.lights !== undefined) configured = true;
+      if (definition.lights?.length) ownLights = true;
       if (definition.doors?.length && visual.openDoor) this.swing(vehicle, visual, dt);
       const remote = vehicle !== mounted || !own, clock = remote && vehicle.userData.vehicleDriver ? this.remoteClock.get(vehicle) : undefined;
       const lamps = { ...(remote ? vehicle.userData.vehicleDriver ? this.remote.get(vehicle) ?? OFF : OFF : own), time: clock ? clock.phase + Math.max(0, flashTime - clock.received) : flashTime, doorOpen: this.isDoorOpen(vehicle) };
@@ -138,6 +139,7 @@ export class VehicleBody {
       if (occupied) candidates.push({ vehicle, driven: !remote, occupied, distance: vehicle.getWorldPosition(point).distanceToSquared(eye), lamps, lights: definition.lights, head: this.heads(vehicle) });
     }
     if (this.doors.size > vehicles.length) for (const vehicle of this.doors.keys()) if (!vehicle.parent) this.doors.delete(vehicle);
+    if (ownLights) this.reserve(3);
     this.shine(candidates, configured);
   }
   private swing(vehicle: THREE.Object3D, visual: VehicleVisual, dt: number) {
@@ -151,17 +153,19 @@ export class VehicleBody {
       if (!next && this.time >= until) state.until.delete(id);
     }
   }
-  /** Made the first time somebody turns the lights on, and then only dimmed: adding a light makes every material be built again. */
-  private shine(candidates: readonly LightCandidate<THREE.Object3D>[], configured: boolean) {
-    // The renderer's light count is fixed at the first use, unused slots included. It only grows once, when somebody turns on a vehicle with lights of its own.
-    const wanted = configured && candidates.some(c => c.lights?.length && c.occupied) ? 3 : 1, selected = distributeVehicleLights(candidates, Math.max(this.beams.length, wanted));
-    if (!selected.length && !this.beams.length) return;
-    const capacity = selected.some(s => s.light) ? 3 : Math.max(1, this.beams.length);
-    for (let i = this.beams.length; i < capacity; i++) {
+  /** Adding a light makes every material be built again, about a second of pause. A map with vehicles that bring their own lights has the three from its first picture; the rest get one when somebody turns it on. */
+  private reserve(count: number) {
+    for (let i = this.beams.length; i < count; i++) {
       const beam = new THREE.SpotLight('#fff2d6', 0, 46, 0.55, 0.6, 1.1); beam.name = 'vehicle-beam'; beam.castShadow = false;
       for (const o of [beam, beam.target]) { o.userData.ignoreRaycast = o.userData.ignorePlacementRaycast = true; this.scene.add(o); }
       this.beams.push(beam);
     }
+  }
+  private shine(candidates: readonly LightCandidate<THREE.Object3D>[], configured: boolean) {
+    const wanted = configured && candidates.some(c => c.lights?.length && c.occupied) ? 3 : 1, selected = distributeVehicleLights(candidates, Math.max(this.beams.length, wanted));
+    if (!selected.length && !this.beams.length) return;
+    const capacity = selected.some(s => s.light) ? 3 : Math.max(1, this.beams.length);
+    this.reserve(capacity);
     this.beams.forEach((beam, i) => {
       const assignment = selected[i]; if (!assignment) { beam.intensity = 0; return; }
       const { vehicle, light, level } = assignment, size = vehicle.userData.originalScale;

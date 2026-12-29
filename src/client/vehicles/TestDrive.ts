@@ -66,7 +66,7 @@ export class TestDrive {
 			hud: { updateVehicle: (data: DashData | null) => { this.dash = data; }, updateStunts: () => {} },
 		};
 		character.game = this.game;
-		this.game.vehicleSystem = new VehicleSystem(this.game);
+		this.game.vehicleSystem = new VehicleSystem(this.game); this.game.vehicleSystem.pointerFree = true;
 	}
 	get system(): VehicleSystem { return this.game.vehicleSystem; }
 	get object() { return this.vehicle; }
@@ -139,7 +139,11 @@ export class TestDrive {
 		return false;
 	}
 	release() { for (const key of Object.keys(this.keys)) this.keys[key] = false; this.shifts.clear(); this.system.releaseSignalKeys(); }
-	look(dx: number, dy: number) { this.game.cameraController.handleTouchLook(dx, dy); }
+	look(dx: number, dy: number) { this.game.cameraController.handleTouchLook(dx, dy); this.system.feedback.glance(dx * 1.6, dy * 1.6); }
+	/** A control of the cabin under the pointer, from -1 to 1. */
+	control(x: number, y: number) { return this.system.controlAt(x, y); }
+	press(x: number, y: number) { return this.system.pressControl(x, y); }
+	letGo() { this.system.releaseControl(); }
 	nextCamera() { return this.system.feedback.cycleCamera(); }
 	pickCamera(id: string) { this.system.feedback.pick(id); }
 	/** Whole again, where it is. */

@@ -7,6 +7,7 @@ import { vehicleComfort } from "./vehicleComfort";
 import { vehicleDefinition, vehicleFloor } from "./vehicleDefinition";
 import type { CraftState } from "./craftForces";
 import { VehicleDust } from "./VehicleDust";
+import { seeThroughGlass } from "./vehicleParts";
 import { vehicleUp } from "./VehicleGravity";
 import { VEHICLE_SURFACES, VehicleSurfaces } from "./vehicleSurface";
 import type { VehicleHit, WheelState } from "./WheeledPhysics";
@@ -28,6 +29,7 @@ export class VehicleFeedback {
 	private shake = 0;
 	private shakeAge = 0;
 	private turbo = 0;
+	private lookingOut: THREE.Object3D | null = null;
 	private lastSpeed = 0;
 	private lastFall = 0;
 	private wasGrounded = true;
@@ -65,7 +67,12 @@ export class VehicleFeedback {
 		const front = new THREE.Vector3(0, 0, -1).applyQuaternion(vehicle.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.quaternion);
 		if (up.y > 0.8) controller.theta = Math.atan2(front.x, front.z);
 	}
-	dismount() { this.vehicle = this.seat = null; if (this.game.cameraController) this.game.cameraController.passVehicle = null; }
+	/** Clear windows from the seat, tinted again as soon as the view leaves it. */
+	private windows() {
+		const inside = this.vehicle && this.camera?.kind === "mount" ? this.vehicle : null; if (inside === this.lookingOut) return;
+		if (this.lookingOut) seeThroughGlass(this.lookingOut, false); if (inside) seeThroughGlass(inside, true); this.lookingOut = inside;
+	}
+	dismount() { this.vehicle = this.seat = null; this.windows(); if (this.game.cameraController) this.game.cameraController.passVehicle = null; }
 	/** Tab. False when the vehicle has one camera or none, so that the game keeps doing what it did. */
 	cycleCamera(): boolean {
 		const list = this.cameras;
@@ -155,7 +162,7 @@ export class VehicleFeedback {
 
 	/** Once per frame. `others` are the vehicles that other players drive. */
 	update(dt: number, camera: THREE.Camera | undefined, others: readonly THREE.Object3D[]) {
-		this.dust.update(dt); this.foam.update(dt);
+		this.dust.update(dt); this.foam.update(dt); this.windows();
 		const driven: Parameters<VehicleAudio["update"]>[0] = [];
 		const add = (vehicle: THREE.Object3D, own: boolean, signal: EngineSignal) => { const feel = vehicleDefinition(vehicle)?.feel; if (feel && vehicle.visible) driven.push({ vehicle, feel, own, signal: Object.assign(signal, this.heard(vehicle)), inside: vehicle === this.vehicle && this.indoors }); };
 		if (this.vehicle && this.seat === "driver") { this.surfaces.update(dt); add(this.vehicle, true, this.signal); }
@@ -178,16 +185,24 @@ export class VehicleFeedback {
 		for (const part of hidden) part.visible = false;
 		return () => { for (const part of hidden) part.visible = true; };
 	}
+	private glanceYaw = 0; private glancePitch = 0; private glanceIdle = 0;
+	/** Turning the head in the cabin. It comes back to the road on its own once the vehicle moves. */
+	glance(dx: number, dy: number) {
+		if (!this.vehicle || this.camera?.kind !== "mount") return;
+		this.glanceIdle = 0; this.glanceYaw = clamp(this.glanceYaw - dx * 0.0022, -2.1, 2.1); this.glancePitch = clamp(this.glancePitch - dy * 0.0022, -0.9, 0.7);
+	}
 	/** After the game's camera has decided where it goes: fixed cameras take over, and weight and knocks are added on top. */
 	afterCamera(dt: number) {
 		const vehicle = this.vehicle, camera: THREE.PerspectiveCamera | undefined = this.game.cameraController?.camera, view = this.camera;
 		if (!vehicle || !camera || !view || this.game.cameraController.mode === "free-fly") return;
 		const definition = vehicleDefinition(vehicle)!, comfort = vehicleComfort(), feel = definition.feel;
 		const mounted = view.kind === "mount" && (!this.game.playerConfigManager || this.game.cameraController.activeProfileId === `vehicle-${view.id}`);
+		if (!mounted) this.glanceYaw = this.glancePitch = 0;
+		else if ((this.glanceIdle += dt) > 1.4 && Math.abs(this.signal.speed) > 3) { const back = Math.exp(-dt * 3); this.glanceYaw *= back; this.glancePitch *= back; }
 		if (mounted) {
 			const size = vehicle.userData.originalScale ?? { x: definition.size[0], y: definition.size[1], z: definition.size[2] };
 			camera.position.set(view.position[0] * size.x / definition.size[0], view.position[1] * size.y / definition.size[1], view.position[2] * size.z / definition.size[2]).applyQuaternion(vehicle.quaternion).add(vehicle.position);
-			this.turn.copy(vehicle.quaternion).multiply(Q.setFromEuler(this.euler.set(view.pitch * RAD, view.yaw * RAD, 0, "YXZ")));
+			this.turn.copy(vehicle.quaternion).multiply(Q.setFromEuler(this.euler.set(clamp(view.pitch * RAD + this.glancePitch, -1.5, 1.5), view.yaw * RAD + this.glanceYaw, 0, "YXZ")));
 			// Bumps are felt, the chatter of every pebble is not.
 			if (!this.viewReady) { this.view.copy(this.turn); this.viewReady = true; } else this.view.slerp(this.turn, 1 - Math.exp(-dt / 0.045));
 			camera.quaternion.copy(this.view);

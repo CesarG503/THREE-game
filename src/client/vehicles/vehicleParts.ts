@@ -16,6 +16,12 @@ export const partMaterials: Record<PartFinish, THREE.Material> = {
   glass: new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, opacity: 0.45, roughness: 0.2, flatShading: true }),
   light: new THREE.MeshBasicMaterial({ vertexColors: true }),
 };
+/** The same glass for whoever looks through it from the seat: the road matters more than the window. */
+const cabinGlass = (partMaterials.glass as THREE.MeshStandardMaterial).clone(); cabinGlass.opacity = 0.12;
+export function seeThroughGlass(vehicle: THREE.Object3D, inside: boolean) {
+  const from = inside ? partMaterials.glass : cabinGlass, to = inside ? cabinGlass : partMaterials.glass;
+  vehicle.traverse(node => { const mesh = node as THREE.Mesh; if (mesh.isMesh && mesh.material === from) mesh.material = to; });
+}
 /** Roughness, metalness and own light of each vertex. */
 const FINISH: Record<PartFinish, [number, number, number]> = { paint: [0.55, 0, 0], metal: [0.4, 0.65, 0], rubber: [1, 0, 0], matte: [0.9, 0, 0], glass: [0.2, 0, 0], light: [1, 0, 1] };
 /** One material for every opaque finish: a vehicle is a couple of draws and not one per finish. */

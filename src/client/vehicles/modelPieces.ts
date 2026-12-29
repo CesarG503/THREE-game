@@ -147,7 +147,9 @@ export function lengthAlongX(root: THREE.Object3D, skip: ReadonlySet<THREE.Objec
 }
 /** What has to be known about a file before it is brought to size. */
 export function inspectImport(root: THREE.Object3D): { base: THREE.Mesh[]; alongX?: boolean } {
- const base = findBase(root); return { base, alongX: lengthAlongX(root, new Set(base)) };
+ const base = findBase(root); let bones = false; root.traverse((n) => { bones ||= !!(n as THREE.SkinnedMesh).isSkinnedMesh; });
+ // What has a skeleton is drawn looking along Z, however wide its arms or wings are.
+ return { base, alongX: lengthAlongX(root, new Set(base)) ?? (bones ? false : undefined) };
 }
 
 /**
@@ -168,8 +170,9 @@ export function cabinOf(placed: THREE.Object3D, skip: ReadonlySet<string>): THRE
  }
  return cabin.isEmpty() || cabin.max.z - cabin.min.z > (whole.max.z - whole.min.z) * 0.85 ? null : cabin;
 }
-export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }): number {
- const body = bodyMeshes(placed, skip), cabin = cabinOf(placed, skip), before = seats.map((seat) => [...seat.position]);
+/** `onTop`: a back, a deck or a cloth, where one goes over what is seen and never inside. */
+export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }, onTop = false): number {
+ const body = bodyMeshes(placed, skip), cabin = onTop ? null : cabinOf(placed, skip), before = seats.map((seat) => [...seat.position]);
  const driver = seats.find((seat) => seat.id === "driver") ?? seats[0];
  if (cabin && driver && (driver.position[2] < cabin.min.z || driver.position[2] > cabin.max.z)) {
   const dz = (cabin.min.z + cabin.max.z) / 2 - driver.position[2];
@@ -193,8 +196,8 @@ export function settleSeats(placed: THREE.Object3D, seats: { id?: string; positi
   const [x, y, z] = seat.position;
   for (const nx of [x, x / 2, 0]) {
    const here = column(nx, z);
-   if (!here || (nx && y < here.low - 0.15)) continue;
-   let ny = y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
+   if (!here || (nx && !onTop && y < here.low - 0.15)) continue;
+   let ny = onTop ? here.high : y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
    if (cabin) {
     const ray = new THREE.Ray(new THREE.Vector3(nx, ny + 1e-6, z), new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3(); let roof = Infinity;
     for (const mesh of body) { const attr = mesh.geometry.getAttribute("position"), count = mesh.geometry.index?.count ?? attr.count; for (let face = 0; face + 2 < count; face += 3) { for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(attr, indexAt(mesh.geometry, face + k)).applyMatrix4(mesh.matrixWorld); if (ray.intersectTriangle(v[0], v[1], v[2], false, hit)) roof = Math.min(roof, hit.y); } }

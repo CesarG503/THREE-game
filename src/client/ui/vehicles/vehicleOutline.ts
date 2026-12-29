@@ -4,6 +4,8 @@ import { button, el, icon } from "../actors/actorUi";
 import { SEAT_NAMES } from "./vehicleChecks";
 import { fold, num, type Child } from "./vehicleUi";
 import { isSupport } from "./vehicleDraft";
+import { jointName, POSE_NAMES, STATE_NAMES } from "./vehicleExpression";
+import type { ExpressionPanels } from "./expressionPanels";
 import { AID_COLORS } from "./VehicleStage";
 import type { VehicleStudio } from "./VehicleStudio";
 import { SIGNAL_NAMES, SOURCE_NAMES } from "./pieceRoles";
@@ -41,7 +43,7 @@ export class VehicleOutline {
 	private kept: { key: string; nodes: HTMLElement } | null = null;
 	private ids = new WeakMap<object, number>();
 	private nextId = 0;
-	constructor(private studio: VehicleStudio) {}
+	constructor(private studio: VehicleStudio, private expression: ExpressionPanels) {}
 
 	private identity(thing: object) { let id = this.ids.get(thing); if (!id) this.ids.set(thing, id = ++this.nextId); return id; }
 	private list(key: string, make: () => HTMLElement) { if (this.kept?.key !== key) this.kept = { key, nodes: make() }; return this.kept.nodes; }
@@ -94,7 +96,7 @@ export class VehicleOutline {
 	}
 	private seats(): Child[] {
 		const s = this.studio, d = s.definition, original = d.look.kind === "motorbike" && !d.seats.length;
-		return [this.title("Asientos", el("small", {}, `${original ? 2 : d.seats.length} de 4`)), original ? el("p", { class: "vv-hint" }, "La moto original usa sus dos asientos de siempre.") : el("div", { class: "vv-items" }, ...d.seats.map((seat) => this.item("seat", seat.id, SEAT_NAMES[seat.id], seat.pose === "sit" ? "sentado" : "montado", this.dot(seat.id === "driver" ? "#5fe08a" : "#7db8ff")))),
+		return [this.title("Asientos", el("small", {}, `${original ? 2 : d.seats.length} de 4`)), original ? el("p", { class: "vv-hint" }, "La moto original usa sus dos asientos de siempre.") : el("div", { class: "vv-items" }, ...d.seats.map((seat) => this.item("seat", seat.id, SEAT_NAMES[seat.id], POSE_NAMES[seat.pose].toLowerCase(), this.dot(seat.id === "driver" ? "#5fe08a" : "#7db8ff")))),
 			d.seats.length < 4 && button(d.seats.length ? "Añadir asiento" : "Personalizar asientos", () => this.addSeat(), { icon: "plus", class: "wide", key: "add-seat" })];
 	}
 	private addSeat() { const s = this.studio, d = s.definition, id = VEHICLE_SEATS.find((x) => !d.seats.some((seat) => seat.id === x)); if (!id) return; const last = d.seats.at(-1), cabin = d.controller !== "motorbike"; s.draft.edit((x) => x.definition.seats.push({ id, pose: cabin ? "sit" : "ride", position: last ? cabin && d.seats.length % 2 && Math.abs(last.position[0]) > 0.15 ? [-last.position[0], last.position[1], last.position[2]] : [d.seats[0].position[0], last.position[1], last.position[2] + (cabin ? 0.85 : 0.42)] : [0, d.size[1] * (cabin ? -0.1 : 0.22), 0.1] })); s.select("seat", id); }
@@ -105,13 +107,18 @@ export class VehicleOutline {
 	}
 	private addCamera(preset: (typeof CAMERA_PRESETS)[number]) { const s = this.studio, d = s.definition; let n = 1; while (d.cameras.some((c) => c.id === `camara-${n}`)) n++; const id = `camara-${n}`, { name, make } = preset; s.draft.edit((x) => x.definition.cameras.push({ id, name, yaw: 0, ...make(d.size, d.seats[0]?.position ?? [0, d.size[1] * 0.2, 0]) })); s.select("camera", id); s.lookThrough(id); }
 	private rig(): Child[] {
-		const s = this.studio, d = s.definition, { look, controller, craft } = d, wheels = (controller !== "boat" && controller !== "helicopter") || d.wheels.length > 0;
+		const s = this.studio, d = s.definition, { look, controller, craft } = d, wheels = !["boat", "helicopter", "hover", "creature"].includes(controller) || d.wheels.length > 0;
 		return [this.title("Rig", el("small", {}, VEHICLE_FAMILIES[controller].name)), controller !== "motorbike" && el("div", { class: "vv-items" }, this.item("chassis", "chassis", craft?.kind === "hull" ? "Casco" : "Chasis", "choca", this.dot(AID_COLORS.chassis)), this.item("com", "com", "Centro de masa", "", this.dot(AID_COLORS.com)),
 				craft?.kind === "hull" && this.item("propeller", "propeller", "Hélice", "empuja", this.dot(AID_COLORS.rotors)), ...(d.rotors ?? []).map((r) => this.item("rotor", r.id, r.axis === "y" ? "Rotor principal" : r.axis === "z" ? "Hélice" : "Rotor de cola", r.node ? "del modelo" : "", this.dot(AID_COLORS.rotors)))),
 			(controller === "helicopter" || controller === "plane") && (d.rotors?.length ?? 0) < VEHICLE_LIMITS.rotors && button("Añadir rotor", () => this.addRotor(), { icon: "plus", class: "wide", key: "add-rotor" }),
 			!!d.doors?.length && el("div", { class: "vv-items" }, ...d.doors.map((r) => this.item("door", r.id, r.name || (d.doors!.length > 1 && Math.abs(r.hinge[0]) > 0.05 ? `Puerta ${r.hinge[0] < 0 ? "izq." : "der."}` : "Puerta"), "", this.dot(AID_COLORS.doors)))),
 			!!d.lights?.length && el("div", { class: "vv-items" }, ...d.lights.map((l) => this.item("light", l.id, `${SIGNAL_NAMES[l.signal]}${Math.abs(l.position[0]) < 0.05 ? "" : l.position[0] < 0 ? " izq." : " der."}`, "ilumina", this.dot(AID_COLORS.lights)))),
 			!!d.links?.length && el("div", { class: "vv-items" }, ...d.links.map((l) => this.item("link", l.id, l.name || SOURCE_NAMES[l.source], "se mueve", this.dot(AID_COLORS.links)))),
+			!!d.joints?.length && fold("joints", `Piezas que se articulan (${d.joints.length})`, null, el("div", { class: "vv-items" }, ...d.joints.map((j) => this.item("joint", j.id, jointName(d, j.id), "", this.dot(AID_COLORS.joints))))),
+			!!d.chain && el("div", { class: "vv-items" },  this.item("chain", "chain", "Tramos que se siguen", String(d.chain.segments.length), this.dot(AID_COLORS.joints))),
+			look.kind !== "motorbike" && (!!d.motions?.length || !!d.joints?.length || ["hover", "creature"].includes(controller) || s.clipNames.length > 0) && this.title("Movimientos", el("small", {}, `${d.motions?.length ?? 0} de ${VEHICLE_LIMITS.motions}`)),
+			!!d.motions?.length && el("div", { class: "vv-items" }, ...d.motions.map((m) => this.item("motion", m.id, m.name || STATE_NAMES[m.when], m.play.kind === "clip" ? "del archivo" : m.play.kind === "wave" ? "ondula" : "poses", this.dot("#ffb0e0")))),
+			...(look.kind !== "motorbike" ? this.expression.adding() : []),
 			look.kind !== "motorbike" && button("Añadir luz", () => s.addLight(), { icon: "plus", class: "wide", key: "add-light", disabled: (d.lights?.length ?? 0) >= VEHICLE_LIMITS.lights }),
 			wheels && this.title(d.tracks ? "Rodillos" : "Ruedas", el("small", {}, String(d.wheels.length))), look.kind === "motorbike" ? el("p", { class: "vv-hint" }, "Las ruedas de la moto original ya vienen en su modelo.") : d.wheels.length > 0 && el("div", { class: "vv-items" }, ...d.wheels.map((w) => this.item("wheel", w.id, wheelName(w, d.wheels), isSupport(w) ? "" : [w.drive && controller === "wheeled" && "tracción", w.steer && "gira"].filter(Boolean).join(" · "), this.dot(AID_COLORS.wheels)))),
 			look.kind !== "motorbike" && wheels && controller !== "boat" && button(d.tracks ? "Añadir rodillo" : "Añadir rueda", () => { const id = s.draft.addWheel(); if (id) s.select("wheel", id); }, { icon: "plus", class: "wide", key: "add-wheel", disabled: d.wheels.length >= VEHICLE_LIMITS.wheels }), look.kind === "glb" && wheels && controller !== "boat" && button("Buscar ruedas", () => s.redetectWheels(), { icon: "search", class: "wide", key: "detect", disabled: !s.modelReady })];

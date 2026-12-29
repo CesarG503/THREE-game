@@ -198,12 +198,12 @@ test('pure allocation prioritizes the driver, then distance, and joins only remo
   assert.equal(distributeVehicleLights([candidate('zero', 0, { lights: [light('z', 0, { intensity: 0 })] })], 3).length, 0);
 });
 
-test('thirty parked vehicles create no spots; the pool stays fixed after first illumination', () => {
+test('thirty parked vehicles light nothing; their three spots are there from the first picture and never grow', () => {
   const scene = new THREE.Scene(), body = new VehicleBody(scene, () => []), cars = Array.from({ length: 30 }, () => vehicle());
   cars.forEach((car, index) => { car.userData.logicProperties.vehicle.lights = [light(`lamp-${index}`)]; car.position.x = index * 4; scene.add(car); });
   const spots = () => scene.children.filter(node => node.isSpotLight), camera = new THREE.PerspectiveCamera();
   for (const car of cars) body.receive(car, lit);
-  body.update(cars, 0.016, null, null, camera); assert.equal(spots().length, 0);
+  body.update(cars, 0.016, null, null, camera); assert.equal(spots().length, 3); assert.ok(spots().every(s => s.intensity === 0));
   cars[1].userData.vehicleDriver = 'one'; body.update(cars, 0.016, null, null, camera);
   const fixed = spots(); assert.equal(fixed.length, 3); assert.equal(fixed.filter(s => s.intensity > 0).length, 1); assert.ok(fixed.every(s => !s.castShadow));
   cars[2].userData.vehicleDriver = 'two'; body.update(cars, 0.016, null, null, camera); assert.deepEqual(spots(), fixed); assert.equal(fixed.filter(s => s.intensity > 0).length, 2);

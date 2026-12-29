@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
-import { nodeRef, VEHICLE_LIMITS, type VehicleDefinition, type VehicleLook, type VehicleSignal, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
+import { nodeRef, VEHICLE_LIMITS, type MotionPose, type VehicleDefinition, type VehicleLook, type VehicleSignal, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 import { zoneResource } from "../map/MapVisualZones";
 import { getAssetFileBlob } from "../platform/api";
 import { createMotorbikeModel, type MotorbikeVisual } from "./MotorbikeModel";
@@ -22,6 +22,11 @@ export interface VehicleVisual extends MotorbikeVisual {
 	setLinks: (state: VehicleLinkState) => void;
 	animate?: (dt: number, state: MotionInput) => void;
 	motionProblems?: () => string[];
+	/** Animations that came in the file. */
+	clipNames?: () => string[];
+	/** Plays one motion whatever the vehicle does, or stays in one pose. For whoever is making them. */
+	previewMotion?: (id: string | null) => void;
+	holdPose?: (pose: Record<string, MotionPose> | null) => void;
 	anchorMatrix: (id: string, out: THREE.Matrix4) => boolean;
 	/** 0 shut, 1 open. False when it has no such door. */
 	openDoor: (id: string, amount: number) => boolean;
@@ -251,10 +256,19 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		};
 		for (const joint of definition.joints ?? []) { const pivot = pivotFor(joint.node, joint.pivot, joint.parent ? joints.get(joint.parent) : undefined); if (pivot) { pivot.userData.rig = ["joint", joint.id, joint.pivot]; joints.set(joint.id, pivot); } }
 		for (const segment of definition.chain?.segments ?? []) { const pivot = pivotFor(segment.node, [0, 0, segment.at]); if (pivot) { pivot.userData.rig = ["segment", segment.id, [0, 0, segment.at]]; segments.set(segment.id, pivot); } }
-		if (definition.motions?.length) motions = new VehicleMotions(definition.motions, joints, model, clips, model, owned);
+		motionOwned = owned; buildMotions();
 		if (definition.chain?.segments.length) chain = new VehicleChainPath(definition.chain, root, segments, undefined, body);
-		if (motions || chain) root.animate = (dt, state) => { motions?.animate(dt, state); chain?.update(dt, state.speed); };
+		wireAnimate();
 	};
+	let motionOwned: ReadonlySet<THREE.Object3D> = new Set();
+	const buildMotions = () => {
+		motions?.dispose(); const model = root.model ?? undefined;
+		motions = definition.motions?.length && (definition.look.kind === "parts" || model) ? new VehicleMotions(definition.motions, joints, model, model ? loadedClips : [], model ?? body, motionOwned) : null;
+		root.userData.visualRestOnly = !(definition.motions ?? []).some(m => ["parked", "idle", "always"].includes(m.when));
+	};
+	const wireAnimate = () => { root.animate = motions || chain ? (dt, state) => { motions?.animate(dt, state); chain?.update(dt, state.speed); } : undefined; };
+	/** Pieces that bend are cut finer: a change there needs the body made again. */
+	const waves = (d: VehicleDefinition) => (d.motions ?? []).flatMap(m => m.play.kind === "wave" ? [m.play.joint ?? "*"] : []).sort();
 	/** Finds again what lights up: pieces may have moved to a door or a steering wheel. */
 	const wireLamps = () => {
 		lamps = [];
@@ -282,9 +296,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		if (look.kind === "parts") {
 			for (const joint of definition.joints ?? []) { const pivot = new THREE.Group(), parent = joint.parent && joints.get(joint.parent), origin = parent ? (definition.joints ?? []).find(j => j.id === joint.parent)!.pivot : [0, 0, 0]; pivot.position.set(joint.pivot[0] - origin[0], joint.pivot[1] - origin[1], joint.pivot[2] - origin[2]); pivot.userData.rig = ["joint", joint.id, joint.pivot]; (parent || body).add(pivot); joints.set(joint.id, pivot); }
 			for (const segment of definition.chain?.segments ?? []) { const pivot = new THREE.Group(); pivot.position.z = segment.at; pivot.userData.rig = ["segment", segment.id, [0, 0, segment.at]]; body.add(pivot); segments.set(segment.id, pivot); }
-			if (definition.motions?.length) motions = new VehicleMotions(definition.motions, joints, undefined, [], body);
+			motionOwned = new Set(); buildMotions();
 			if (definition.chain?.segments.length) chain = new VehicleChainPath(definition.chain, root, segments, undefined, body);
-			if (motions || chain) root.animate = (dt, state) => { motions?.animate(dt, state); chain?.update(dt, state.speed); };
+			wireAnimate();
 		}
 		delete root.userData.vehicleError;
 		if (look.kind === "motorbike") { bike = createMotorbikeModel(bikeSize(), scene); body.add(bike); return; }
@@ -357,8 +371,8 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		if (!next) return;
 		const before = definition;
 		definition = next;
-		const body = before.controller !== next.controller || JSON.stringify([before.look, before.rotors, before.doors, before.links, before.joints, before.motions, before.chain]) !== JSON.stringify([next.look, next.rotors, next.doors, next.links, next.joints, next.motions, next.chain]);
-		if (body) buildBody();
+		const body = before.controller !== next.controller || JSON.stringify([before.look, before.rotors, before.doors, before.links, before.joints, waves(before), before.chain]) !== JSON.stringify([next.look, next.rotors, next.doors, next.links, next.joints, waves(next), next.chain]);
+		if (body) buildBody(); else if (JSON.stringify(before.motions) !== JSON.stringify(next.motions)) { buildMotions(); wireAnimate(); }
 		if (body || before.wheels !== next.wheels || JSON.stringify(before.tracks) !== JSON.stringify(next.tracks)) {
 			// Parts borrowed by the wheels go back to the body first.
 			if (!body && root.model) { resetGlbRig(); root.model.traverse((node) => { node.visible = true; }); dress(root.model, next.look as GlbLook); }
@@ -400,6 +414,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		lit = { ...next };
 	};
 	root.motionProblems = () => motions?.problems() ?? [];
+	root.clipNames = () => loadedClips.map((clip) => clip.name);
+	root.previewMotion = (id) => motions?.preview(id);
+	root.holdPose = (pose) => motions?.hold(pose);
 	root.anchorMatrix = (id, out) => { const entry = anchors.get(id); if (!entry) return false; root.updateWorldMatrix(true, true); out.copy(root.matrixWorld).invert().multiply(entry.node.matrixWorld).multiply(entry.rest); return true; };
 	root.setLinks = (state) => { linkState = { values: { ...state.values }, ...(state.ranges ? { ranges: Object.fromEntries(Object.entries(state.ranges).map(([key, range]) => [key, range && [...range]])) } : {}) }; aplicar(links, linkState); };
 	root.addEventListener("removed", () => { disposeLinks(links); motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });

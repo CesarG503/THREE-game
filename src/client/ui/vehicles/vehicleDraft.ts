@@ -1,9 +1,10 @@
+import { turnVehicle } from "../../vehicles/vehicleTurn";
 import * as THREE from "three";
 import { clearRole } from "./pieceRoles";
 import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, trackRollers, VEHICLE_FAMILIES, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
-export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door" | "light" | "link";
+export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door" | "light" | "link" | "joint" | "motion" | "chain";
 /** keep: looks the same, with unseen supports when it could not stand. manual: only what it already has. template: wheels of VIPER. */
 export type RigPlan = "keep" | "manual" | "template";
 export interface VehicleSelection { kind: SelectionKind; ids: string[] }
@@ -178,25 +179,8 @@ export class VehicleDraft {
 		}, "resize");
 	}
 	/** Turns an imported model a quarter turn and takes its rig along. */
-	turnModel() {
-		if (this.definition.look.kind !== "glb") return;
-		const q = (a: Vec3): Vec3 => roundVec([a[2], a[1], -a[0]]), swap = (a: Vec3): Vec3 => [a[2], a[1], a[0]];
-		this.edit((d) => {
-			const def = d.definition, look = def.look as GlbLook, euler = new THREE.Euler(...(look.rotation.map(THREE.MathUtils.degToRad) as Vec3));
-			const turned = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2).multiply(new THREE.Quaternion().setFromEuler(euler)));
-			look.rotation = roundVec([turned.x, turned.y, turned.z].map(THREE.MathUtils.radToDeg), 2); look.offset = q(look.offset);
-			def.size = swap(def.size); def.chassis = { center: q(def.chassis.center), size: swap(def.chassis.size) }; def.handling.centerOfMass = q(def.handling.centerOfMass);
-			for (const w of def.wheels) w.position = q(w.position);
-			for (const s of def.seats) { s.position = q(s.position); if (s.exit) s.exit = q(s.exit); if (s.entry) s.entry = q(s.entry); }
-			for (const door of def.doors ?? []) { door.hinge = q(door.hinge); if (door.axis === "x") { door.axis = "z"; door.angle = -door.angle; } else if (door.axis === "z") door.axis = "x"; }
-			for (const light of def.lights ?? []) { light.position = q(light.position); light.yaw = ((light.yaw + 90 + 540) % 360) - 180; }
-			for (const link of def.links ?? []) { link.pivot = q(link.pivot); if (link.axis === "x") { link.axis = "z"; if (link.motion !== "glow") { link.from = -link.from; link.to = -link.to; } } else if (link.axis === "z") link.axis = "x"; }
-			for (const r of def.rotors ?? []) { r.position = q(r.position); if (r.axis !== "y") r.axis = r.axis === "x" ? "z" : "x"; }
-			if (def.craft?.kind === "hull") def.craft.propeller = q(def.craft.propeller);
-			const middle = def.wheels.reduce((s, w) => s + w.position[2], 0) / (def.wheels.length || 1);
-			for (const w of def.wheels) { w.steer = w.position[2] < middle - 0.01; w.drive = w.handbrake = !w.steer; }
-		});
-	}
+	/** Another front, or standing up what came lying, with everything placed on it. True when the rows of segments had to go. */
+	turnModel(quarters = 1, around: "x" | "y" = "y"): boolean { let lost = false; if (this.definition.look.kind === "glb") this.edit((d) => { lost = turnVehicle(d.definition, quarters, around); }); return lost; }
 }
 export function across(wheels: VehicleWheel[], wheel: VehicleWheel) { return Math.abs(wheel.position[0]) < 0.05 ? undefined : wheels.find((w) => w !== wheel && w.position[0] * wheel.position[0] < 0 && Math.abs(w.position[2] - wheel.position[2]) < 0.1); }
 function freeId(list: { id: string }[], prefix: string) { let n = 1; while (list.some((item) => item.id === `${prefix}-${n}`)) n++; return `${prefix}-${n}`; }

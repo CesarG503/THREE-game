@@ -2,12 +2,14 @@ import * as THREE from "three";
 import { craftRange, handlingRange, onSprings, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { across, roundVec, type VehicleSelection } from "./vehicleDraft";
+import { riderPoints } from "../../vehicles/riderFit";
+import { LIMB_NAMES, LIMBS, placeLimb, type Limb } from "./vehicleExpression";
 import { length as metres } from "./vehicleUi";
 
-export type HandleKind = "radius" | "width" | "bump" | "droop" | "face" | "yaw" | "exit" | "entry" | "fov" | "distance" | "target" | "height" | "axis" | "draft" | "hinge" | "angle";
+export type HandleKind = "radius" | "width" | "bump" | "droop" | "face" | "yaw" | "exit" | "entry" | "fov" | "distance" | "target" | "height" | "axis" | "draft" | "hinge" | "angle" | "limb";
 export interface HandleSpec {
  id: string; kind: HandleKind; label: string; at: Vec3;
- move: { type: "line"; direction: Vec3 } | { type: "plane"; normal: Vec3 } | { type: "arc"; center: Vec3; direction: Vec3 };
+ move: { type: "line"; direction: Vec3 } | { type: "plane"; normal: Vec3 } | { type: "arc"; center: Vec3; direction: Vec3 } | { type: "free" };
  color: string; value: string;
 }
 /** One thing at a time over the vehicle: what is dragged now, and nothing else. `gizmo` are the arrows; `kinds`, the grips. */
@@ -20,12 +22,15 @@ export function toolsFor(d: VehicleDefinition, s: VehicleSelection | null): RigT
  if (s.kind === "part") return [place(), { id: "turn", key: "E", label: "Rotar", hint: `Arrastrá un aro. ${STEPS}`, gizmo: "rotate", kinds: [] }, { id: "size", key: "R", label: "Tamaño", hint: "Arrastrá un extremo. El cubo del medio cambia todo a la par.", gizmo: "scale", kinds: [] }];
  if (s.kind === "wheel") return [place(), { id: "size", key: "R", label: "Medidas", hint: `Arrastrá el borde para el radio y el costado para el ancho. ${STEPS}`, kinds: ["radius", "width"] }, ...(onSprings(d.controller) || d.controller === "plane" ? [{ id: "extra" as const, key: "T" as const, label: "Suspensión", hint: "Arrastrá cuánto sube y cuánto baja la rueda. Vale para este eje.", kinds: ["bump", "droop"] as HandleKind[] }] : [])];
  if (s.kind === "chassis") return [place(), { id: "size", key: "R", label: "Medidas", hint: "Arrastrá una cara. Con Alt crecen las dos a la vez.", kinds: ["face"] }, ...(d.craft?.kind === "hull" ? [{ id: "extra" as const, key: "T" as const, label: "Calado", hint: "Arrastrá la línea de agua: es cuánto se hunde.", kinds: ["draft"] as HandleKind[] }] : [])];
- if (s.kind === "seat") { const seat = d.seats.find((x) => x.id === s.ids[0]); return [place("Lugar"), ...(seat && seat.id !== "driver" ? [{ id: "turn" as const, key: "E" as const, label: "Orientar", hint: "Arrastrá el punto para elegir hacia dónde mira.", kinds: ["yaw"] as HandleKind[] }] : []), ...(seat?.exit || seat?.entry ? [{ id: "extra" as const, key: "T" as const, label: "Subida y bajada", hint: "Arrastrá por el suelo dónde aparece al bajar.", kinds: ["exit", "entry"] as HandleKind[] }] : [])]; }
+ if (s.kind === "seat") { const seat = d.seats.find((x) => x.id === s.ids[0]); return [place("Lugar"), { id: "size", key: "R", label: "Manos y pies", hint: "Arrastrá una mano o un pie hasta donde se apoya. Con Alt se mueve solo ese lado.", kinds: ["limb"] }, ...(seat && seat.id !== "driver" ? [{ id: "turn" as const, key: "E" as const, label: "Orientar", hint: "Arrastrá el punto para elegir hacia dónde mira.", kinds: ["yaw"] as HandleKind[] }] : []), ...(seat?.exit || seat?.entry ? [{ id: "extra" as const, key: "T" as const, label: "Subida y bajada", hint: "Arrastrá por el suelo dónde aparece al bajar.", kinds: ["exit", "entry"] as HandleKind[] }] : [])]; }
  if (s.kind === "camera") { const lens: RigTool = { id: "size", key: "R", label: "Lente", hint: "Arrastrá el punto: más abierto se ve más y parece más rápido.", kinds: ["fov"] }; return d.cameras.find((x) => x.id === s.ids[0])?.kind === "chase" ? [{ id: "place", key: "W", label: "Encuadre", hint: "Arrastrá la distancia y el punto al que mira.", kinds: ["target", "distance"] }, lens] : [place(), { id: "turn", key: "E", label: "Rotar", hint: `Arrastrá un aro. ${STEPS}`, gizmo: "rotate", kinds: [] }, lens]; }
  if (s.kind === "rotor") return [place(), { id: "turn", key: "E", label: "Eje", hint: "Tocá el eje alrededor del que gira.", kinds: ["axis"] }, { id: "size", key: "R", label: "Radio", hint: `Arrastrá la punta de la pala. ${STEPS}`, kinds: ["radius"] }];
  if (s.kind === "door") return [place("Bisagra", "Llevala al borde que no se mueve."), { id: "turn", key: "E", label: "Apertura", hint: "Arrastrá el punto hasta donde se abre.", kinds: ["angle"] }];
  if (s.kind === "light") return [place("Lugar"), { id: "turn", key: "E", label: "Dirección", hint: `Arrastrá un aro para apuntar la luz. ${STEPS}`, gizmo: "rotate", kinds: [] }];
  if (s.kind === "link") return [place("Punto de giro", "Llevalo a donde la pieza está sujeta."), { id: "turn", key: "E", label: "Eje", hint: "Tocá el eje alrededor del que se mueve.", kinds: ["axis"] }];
+ if (s.kind === "joint") return [place("Punto de giro", "Llevalo a donde la pieza está unida: el hombro, la cadera, la base de la cola.")];
+ if (s.kind === "chain") return [];
+ if (s.kind === "motion") { const m = d.motions?.find((x) => x.id === s.ids[0]); return m?.play.kind === "poses" && d.joints?.length ? [{ id: "turn", key: "E", label: "Girar", hint: "Tocá una pieza que se articula y arrastrá un aro. Queda en la pose elegida.", gizmo: "rotate", kinds: [] }, place("Mover", "Arrastrá una flecha: la pieza se corre solo en esta pose.")] : []; }
  return s.kind === "node" ? [] : [place()];
 }
 const axes: Vec3[] = [[1,0,0],[0,1,0],[0,0,1]], colors = { wheel: "#35d3ff", chassis: "#ff9d3c", seat: "#5fe08a", camera: "#c58bff", rotor: "#ff7fa8", water: "#4aa8ff" };
@@ -38,7 +43,7 @@ const cameraRight = (c: VehicleDefinition["cameras"][number]): Vec3 => new THREE
 const cameraForward = (c: VehicleDefinition["cameras"][number]): Vec3 => new THREE.Vector3(0,0,-1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(c.pitch), THREE.MathUtils.degToRad(c.yaw), 0, "YXZ")).toArray() as Vec3;
 /** Between the arrows of the gizmo, where nothing covers it. */
 const SLOPE: Vec3 = [0, Math.SQRT1_2, -Math.SQRT1_2];
-export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null): HandleSpec[] {
+export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null, glb?: THREE.Object3D): HandleSpec[] {
  if (!s || s.ids.length !== 1) return [];
  const out: HandleSpec[] = [], id = s.ids[0];
  const line = (id: string, kind: HandleKind, label: string, at: Vec3, direction: Vec3, color: string, value: string) => out.push({ id, kind, label, at, move: { type: "line", direction }, color, value });
@@ -52,6 +57,7 @@ export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null): Ha
   if (d.craft?.kind === "hull") line("draft", "draft", "Calado", add(d.chassis.center, axes[1], -d.chassis.size[1]/2+d.craft.draft), axes[1], colors.water, cm(d.craft.draft));
  } else if (s.kind === "seat") { const seat = d.seats.find(x => x.id === id); if (!seat) return out;
   if (seat.id !== "driver") { const a = THREE.MathUtils.degToRad(seat.yaw ?? 0); arc("yaw", "yaw", "Orientación", seat.position, axes[1], add(seat.position, [Math.sin(a),0,Math.cos(a)], 0.5), colors.seat, deg(seat.yaw ?? 0)); }
+  const body = riderPoints(d, seat, glb); for (const limb of LIMBS) out.push({ id: limb, kind: "limb", label: LIMB_NAMES[limb], at: roundVec(body[limb]), move: { type: "free" }, color: limb.startsWith("hand") ? "#ffd27a" : "#7db8ff", value: "" });
   for (const key of ["exit", "entry"] as const) if (seat[key]) plane(key, key, key === "exit" ? "Salida" : "Entrada", seat[key]!, axes[1], colors.seat, "");
   line("height", "height", "Altura", add(seat.position, axes[1], 0.25), axes[1], colors.seat, `${cm(seat.position[1] - vehicleFloor(d))} del suelo`);
  } else if (s.kind === "camera") { const c = d.cameras.find(x => x.id === id); if (!c) return out; const p = cameraPoint(c), up = cameraUp(c);
@@ -64,8 +70,8 @@ export function handlesFor(d: VehicleDefinition, s: VehicleSelection | null): Ha
 }
 const clamp = (n: number, min: number, max: number) => Math.min(max,Math.max(min,n));
 const rounded = (n: number) => Number(n.toFixed(4));
-export function applyHandle(d: VehicleDefinition, before: VehicleDefinition, s: VehicleSelection, id: string, moved: { delta: Vec3; angle: number }, options: { snap: boolean; symmetry: boolean; fromCenter: boolean }): void {
- const spec = handlesFor(before,s).find(h => h.id === id); if (!spec) return;
+export function applyHandle(d: VehicleDefinition, before: VehicleDefinition, s: VehicleSelection, id: string, moved: { delta: Vec3; angle: number }, options: { snap: boolean; symmetry: boolean; fromCenter: boolean }, glb?: THREE.Object3D): void {
+ const spec = handlesFor(before,s,glb).find(h => h.id === id); if (!spec) return;
  const step = (n: number, angle = false) => rounded(options.snap ? Math.round(n / (angle ? 5 : 0.01)) * (angle ? 5 : 0.01) : n);
  const scalar = spec.move.type === "line" ? moved.delta.reduce((n,v,i) => n + v * (spec.move.type === "line" ? spec.move.direction[i] : 0),0) : 0;
  const length = (base: number, change: number, min: number, max: number) => rounded(clamp(step(base + change),min,max));
@@ -76,7 +82,7 @@ export function applyHandle(d: VehicleDefinition, before: VehicleDefinition, s: 
   else if (id === "bump" || id === "droop") { const range = handlingRange(id), value = length(old.suspension?.[id] ?? before.handling[id],scalar,...range); for (const axle of d.wheels) if (Math.abs(axle.position[2] - old.position[2]) <= 0.25) axle.suspension = { ...axle.suspension, [id]: value }; }
   if (options.symmetry && (id === "radius" || id === "width")) { const otherOld = across(before.wheels,old), other = otherOld && d.wheels.find(x => x.id === otherOld.id); if (other && otherOld) { if (id === "radius") { other.radius = w.radius; other.position = [...otherOld.position]; other.position[1] = clamp(rounded(otherOld.position[1]+w.radius-otherOld.radius),-20,20); } else other.width = w.width; } }
  } else if (s.kind === "chassis") { if (id === "draft" && d.craft?.kind === "hull" && before.craft?.kind === "hull") d.craft.draft = length(before.craft.draft,scalar,...craftRange("hull","draft")); else if (id.startsWith("face:")) { const [,a,b] = id.split(":").map(Number), old = before.chassis, sign = b, factor = options.fromCenter ? 2 : 1, max = options.fromCenter ? 20 : Math.min(20, 2*(sign > 0 ? 20-old.center[a] : 20+old.center[a])+old.size[a]); d.chassis.size[a] = length(old.size[a],scalar*factor,0.1,max); d.chassis.center[a] = options.fromCenter ? old.center[a] : rounded(old.center[a]+sign*(d.chassis.size[a]-old.size[a])/2); }
- } else if (s.kind === "seat") { const old = before.seats.find(x => x.id === s.ids[0]), seat = d.seats.find(x => x.id === s.ids[0]); if (!old || !seat) return; if (id === "yaw") { const v = clamp(step((old.yaw ?? 0)+THREE.MathUtils.radToDeg(moved.angle),true),-180,180); if (v) seat.yaw = v; else delete seat.yaw; } else if (id === "height") seat.position = pos(old.position,[0,scalar,0],-20,20); else if ((id === "entry" || id === "exit") && old[id]) seat[id] = pos(old[id]!,[moved.delta[0],0,moved.delta[2]],-20,20);
+ } else if (s.kind === "seat") { const old = before.seats.find(x => x.id === s.ids[0]), seat = d.seats.find(x => x.id === s.ids[0]); if (!old || !seat) return; if (spec.kind === "limb") { placeLimb(d, seat.id, id as Limb, spec.at.map((n, i) => step(n + moved.delta[i])) as Vec3, options.symmetry && !options.fromCenter); return; } if (id === "yaw") { const v = clamp(step((old.yaw ?? 0)+THREE.MathUtils.radToDeg(moved.angle),true),-180,180); if (v) seat.yaw = v; else delete seat.yaw; } else if (id === "height") seat.position = pos(old.position,[0,scalar,0],-20,20); else if ((id === "entry" || id === "exit") && old[id]) seat[id] = pos(old[id]!,[moved.delta[0],0,moved.delta[2]],-20,20);
  } else if (s.kind === "camera") { const old = before.cameras.find(x => x.id === s.ids[0]), c = d.cameras.find(x => x.id === s.ids[0]); if (!old || !c) return; if (id === "target") c.position = pos(old.position,[moved.delta[0],moved.delta[1],0],-30,30); else if (id === "distance") c.position = pos(old.position,[0,0,scalar],-30,30); else if (id === "fov") { const n = THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(old.fov/2))+scalar/0.45)); c.fov = rounded(clamp(step(n,true),30,110)); }
  } else if (s.kind === "rotor") { const old = before.rotors?.find(x => x.id === s.ids[0]), r = d.rotors?.find(x => x.id === s.ids[0]); if (!old || !r) return; if (id === "radius") r.radius = length(old.radius,scalar,0.05,15); else if (id.startsWith("axis:")) r.axis = (["x","y","z"] as const)[Number(id.slice(5))];
  } else if (s.kind === "link") { const l = d.links?.find(x => x.id === s.ids[0]); if (l && id.startsWith("axis:")) l.axis = (["x","y","z"] as const)[Number(id.slice(5))];
@@ -118,6 +124,7 @@ export class VehicleHandles {
  private solve(e: PointerEvent, spec: HandleSpec): boolean {
   const rect = this.canvas.getBoundingClientRect(); if (!rect.width || !rect.height) return false; this.mouse.set((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2); this.camera().updateMatrixWorld(); this.ray.setFromCamera(this.mouse,this.camera());
   if (spec.move.type === "line") { this.origin.fromArray(spec.at); this.direction.fromArray(spec.move.direction).normalize(); const ray = this.ray.ray, b = ray.direction.dot(this.direction), denom = 1-b*b; if (denom < 0.0001) return false; this.temp.copy(ray.origin).sub(this.origin); const t = (this.direction.dot(this.temp)-b*ray.direction.dot(this.temp))/denom; this.point.copy(this.origin).addScaledVector(this.direction,t); return true; }
+  if (spec.move.type === "free") { this.camera().getWorldDirection(this.direction); this.origin.fromArray(spec.at); this.plane.setFromNormalAndCoplanarPoint(this.direction,this.origin); return !!this.ray.ray.intersectPlane(this.plane,this.point); }
   this.direction.fromArray(spec.move.type === "plane" ? spec.move.normal : spec.move.direction).normalize(); this.origin.fromArray(spec.move.type === "plane" ? spec.at : spec.move.center); this.plane.setFromNormalAndCoplanarPoint(this.direction,this.origin); if (Math.abs(this.direction.dot(this.ray.ray.direction)) < 0.0001) return false; return !!this.ray.ray.intersectPlane(this.plane,this.point);
  }
  pointerdown(e: PointerEvent): boolean { if (this.active || e.button !== 0) return false; const spec = this.pick(e); if (!spec) return false; this.active = spec; this.pointer = e.pointerId; if (this.solve(e,spec)) { this.start.copy(this.point); if (spec.move.type === "arc") this.startVector.copy(this.point).sub(this.origin).normalize(); } else { this.start.set(NaN,NaN,NaN); } this.canvas.setPointerCapture?.(e.pointerId); if (spec.kind === "axis") this.callbacks.move(spec.id,{ delta: [0,0,0], angle: 0 },e); return true; }

@@ -1,14 +1,16 @@
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { onSprings, type Vec3, type VehicleDefinition, type VehicleDoor, type VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
+import { onSprings, type MotionPose, type Vec3, type VehicleDefinition, type VehicleDoor, type VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
 import { createVehicleModel, findNode, readModelTree, type ModelTreeNode, type VehicleVisual } from "../../vehicles/VehicleModel";
 import { partAt } from "../../vehicles/vehicleParts";
 import type { VehicleSelection } from "./vehicleDraft";
+import { riderPoints, type RiderPoints } from "../../vehicles/riderFit";
+import { clipping } from "./vehicleExpression";
 import { VehicleHandles, handlesFor, type HandleKind, type HandleSpec, type RigTool } from "./VehicleHandles";
 
 export type GizmoMode = "translate" | "rotate" | "scale";
-export type RigAid = "chassis" | "wheels" | "seats" | "cameras" | "com" | "rotors" | "water" | "doors" | "lights" | "links";
-export const AID_COLORS: Record<RigAid, string> = { chassis: "#ff9d3c", wheels: "#35d3ff", seats: "#5fe08a", cameras: "#c58bff", com: "#ffe14d", rotors: "#ff7fa8", water: "#4aa8ff", doors: "#ffd27a", lights: "#fff0a8", links: "#7ee0c0" };
+export type RigAid = "chassis" | "wheels" | "seats" | "cameras" | "com" | "rotors" | "water" | "doors" | "lights" | "links" | "joints";
+export const AID_COLORS: Record<RigAid, string> = { chassis: "#ff9d3c", wheels: "#35d3ff", seats: "#5fe08a", cameras: "#c58bff", com: "#ffe14d", rotors: "#ff7fa8", water: "#4aa8ff", doors: "#ffd27a", lights: "#fff0a8", links: "#7ee0c0", joints: "#ff8fd0" };
 export interface GizmoMove { position: Vec3; quaternion: THREE.Quaternion; scale: Vec3; /** From where the drag began. */ delta: THREE.Matrix4; turned: THREE.Quaternion; start: THREE.Vector3 }
 const material = (color: string, opacity = 1) => new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
 /** Standing still: what goes both ways is in the middle. */
@@ -41,6 +43,15 @@ export class VehicleStage {
 	private people = Object.fromEntries((["driver", "passenger", "dim"] as const).map((k) => [k, new THREE.MeshLambertMaterial({ color: k === "driver" ? "#5fe08a" : k === "passenger" ? "#7db8ff" : "#93a4b5", flatShading: true, ...(k === "dim" ? { transparent: true, opacity: 0.28, depthWrite: false } : {}) })])) as Record<"driver" | "passenger" | "dim", THREE.MeshLambertMaterial>;
 	/** Guides over the body, or only where they are really seen. */
 	xray = true;
+	/** The piece being posed, and the bodies that go through something. */
+	posed: string | null = null;
+	private hurt = new THREE.MeshLambertMaterial({ color: "#ff5d5d", flatShading: true });
+	private cut: THREE.Plane[] | null = null;
+	/** Cuts the vehicle over a height, to work inside. Null is whole. */
+	openAbove(height: number | null) { this.cut = height === null ? null : [new THREE.Plane(new THREE.Vector3(0, -1, 0), height)]; this.slice(); }
+	get opened() { return !!this.cut; }
+	recut() { if (this.cut) this.slice(); }
+	private slice() { const planes = this.cut; this.visual?.traverse((node: any) => { if (node.isMesh) for (const m of Array.isArray(node.material) ? node.material : [node.material]) if (m && (m.clippingPlanes ?? null) !== planes) { m.clippingPlanes = planes; m.needsUpdate = true; } }); }
 	private shared: THREE.BufferGeometry[] = [];
 	private handles: { object: THREE.Object3D; selection: VehicleSelection }[] = [];
 	private startMatrix = new THREE.Matrix4();
@@ -87,7 +98,7 @@ export class VehicleStage {
 			this.visual = createVehicleModel(size, definition); this.visual.onLoad = (error) => { this.tree = this.visual?.model ? readModelTree(this.visual.model) : []; this.callbacks.loaded(error); };
 			this.scene.add(this.visual);
 		} else { this.visual.setDefinition(definition); this.visual.resizeMotorbike(size); }
-		if (definition.look.kind !== "glb") this.tree = []; this.visual.setLinks(REST);
+		if (this.cut) this.slice(); if (definition.look.kind !== "glb") this.tree = []; this.visual.setLinks(REST);
 		const low = definition.craft?.kind === "hull" ? definition.chassis.center[1] - definition.chassis.size[1] / 2 - 0.02 : definition.look.kind !== "motorbike" && definition.wheels.length ? Math.min(...definition.wheels.map((w) => w.position[1] - w.radius)) : -definition.size[1] / 2;
 		this.floor.position.y = low - 0.004; this.grid.position.y = low; const long = THREE.MathUtils.clamp(definition.size[2] * 0.17, 0.35, 0.9); this.front.scale.setScalar(long); this.front.position.set(0, low + 0.004, -definition.size[2] / 2 - 0.15);
 	}
@@ -111,7 +122,7 @@ export class VehicleStage {
 		}
 		if (aids.has("com")) { const ball = new THREE.Mesh(this.unit("ball"), this.solids.com); ball.position.set(...definition.handling.centerOfMass); ball.scale.setScalar(picked("com", "com") ? 0.17 : 0.13); Object.assign(ball.material, { depthTest: false, opacity: 0.95 }); ball.renderOrder = 7; this.aids.add(handle(ball, "com", "com")); const [x, y, z] = definition.handling.centerOfMass, low = this.floor.position.y + 0.01; this.aids.add(lines([x, y, z, x, low, z, x - 0.18, low, z, x + 0.18, low, z, x, low, z - 0.18, x, low, z + 0.18], this.plumb)); }
 		if (aids.has("seats")) for (const seat of definition.seats) {
-			const any = selection?.kind === "seat", on = picked("seat", seat.id); const rider = this.rider(seat, any ? on : true); this.aids.add(handle(rider, "seat", seat.id));
+			const any = selection?.kind === "seat", on = picked("seat", seat.id); const rider = this.rider(definition, seat, any ? on : true, any && on); this.aids.add(handle(rider, "seat", seat.id));
 			// Inside a body one cannot see through, the one being placed still shows.
 			if (on) for (const part of [...rider.children] as THREE.Mesh[]) { const ghost = new THREE.Mesh(part.geometry, this.through); ghost.position.copy(part.position); ghost.quaternion.copy(part.quaternion); ghost.scale.copy(part.scale); ghost.renderOrder = 5; ghost.raycast = () => {}; rider.add(ghost); }
 			if (on && seat.exit) { const [x, y, z] = seat.exit; this.aids.add(lines([x - 0.2, y, z, x + 0.2, y, z, x, y, z - 0.2, x, y, z + 0.2, x, y, z, x, y + 0.5, z, ...seat.position, x, y, z], this.lines.seats)); }
@@ -135,6 +146,10 @@ export class VehicleStage {
 		if (aids.has("links")) for (const link of definition.links ?? []) {
 			const [x, y, z] = link.pivot, on = picked("link", link.id), k = 0.14, a: Vec3 = [link.axis === "x" ? k : 0, link.axis === "y" ? k : 0, link.axis === "z" ? k : 0], pin = new THREE.Mesh(this.unit("ball"), this.solids.links); pin.position.set(x, y, z); pin.scale.setScalar(on ? 0.05 : 0.035);
 			this.aids.add(lines([x - a[0], y - a[1], z - a[2], x + a[0], y + a[1], z + a[2]], on ? this.chosen : this.lines.links), handle(pin, "link", link.id));
+		}
+		if (aids.has("joints")) for (const joint of definition.joints ?? []) {
+			const at = this.jointAt(joint.id)?.position ?? joint.pivot, on = picked("joint", joint.id) || this.posed === joint.id, pin = new THREE.Mesh(this.unit("ball"), this.solids.joints); pin.position.set(...at); pin.scale.setScalar(on ? 0.1 : 0.07); pin.renderOrder = 7;
+			this.aids.add(handle(pin, "joint", joint.id)); if (on) { const k = 0.16; this.aids.add(lines([at[0] - k, at[1], at[2], at[0] + k, at[1], at[2], at[0], at[1] - k, at[2], at[0], at[1] + k, at[2], at[0], at[1], at[2] - k, at[0], at[1], at[2] + k], this.chosen)); }
 		}
 		if (aids.has("water") && definition.craft?.kind === "hull") {
 			// The waterline, and the six points that push up.
@@ -164,22 +179,24 @@ export class VehicleStage {
 		return g;
 	}
 	/** Someone seated, with the proportions of a VIPER character. Whoever is not being placed is only hinted. */
-	private rider(seat: VehicleSeatPlace, on: boolean) {
-		const body = new THREE.Group(), skin = on ? this.people[seat.id === "driver" ? "driver" : "passenger"] : this.people.dim, ride = seat.pose === "ride";
-		const limb = (from: Vec3, to: Vec3, w: number, d = w) => {
-			const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), m = new THREE.Mesh(this.unit("box"), skin); m.position.copy(a).add(b).multiplyScalar(0.5); m.scale.set(w, a.distanceTo(b), d);
-			m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize()); m.castShadow = on; body.add(m); return m;
-		};
-		const neck: Vec3 = ride ? [0, 0.56, -0.2] : [0, 0.6, 0.1], head = new THREE.Mesh(this.unit("head"), skin); head.position.set(0, neck[1] + 0.2, neck[2] - (ride ? 0.04 : 0.02)); head.scale.setScalar(0.36); head.castShadow = on; body.add(head);
-		const visor = new THREE.Mesh(this.unit("box"), this.solids.chassis); visor.position.set(0, head.position.y + 0.02, head.position.z - 0.185); visor.scale.set(0.24, 0.05, 0.02); if (on) body.add(visor);
-		limb([0, 0, 0.02], neck, 0.4, 0.21);
-		for (const s of [-1, 1]) {
-			const knee: Vec3 = ride ? [s * 0.2, -0.14, -0.38] : [s * 0.12, 0.05, -0.44], foot: Vec3 = ride ? [s * 0.2, -0.48, -0.16] : [s * 0.12, -0.38, -0.56], hand: Vec3 = ride ? [s * 0.27, 0.24, -0.62] : [s * 0.17, 0.3, -0.42];
-			limb([s * 0.11, 0, 0], knee, 0.17); limb(knee, foot, 0.15); limb([s * 0.27, neck[1] - 0.06, neck[2]], hand, 0.12);
-		}
-		body.position.set(...seat.position); body.rotation.y = (seat.yaw ?? 0) * Math.PI / 180;
+	private rider(definition: VehicleDefinition, seat: VehicleSeatPlace, on: boolean, chosen: boolean) {
+		const glb = this.visual?.model ?? undefined, p = riderPoints(definition, seat, glb), k = seat.body?.scale ?? 1, body = new THREE.Group(), skin = on ? this.people[seat.id === "driver" ? "driver" : "passenger"] : this.people.dim;
+		const hurt = new Set(chosen ? clipping(definition, seat, glb).map((i) => i.body) : []), of = (name: keyof RiderPoints) => hurt.has(name) ? this.hurt : skin;
+		const bone = (from: Vec3, to: Vec3, w: number, m: THREE.Material) => { const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), mesh = new THREE.Mesh(this.unit("box"), m); mesh.position.copy(a).add(b).multiplyScalar(0.5); mesh.scale.set(w * k, a.distanceTo(b) + w * k * 0.5, w * k); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize()); mesh.castShadow = on; body.add(mesh); };
+		const mid = (a: Vec3, b: Vec3) => new THREE.Vector3(...a).add(new THREE.Vector3(...b)).multiplyScalar(0.5), hip = mid(p.hipL, p.hipR), chest = mid(p.shoulderL, p.shoulderR), turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(p.head.rotation.map(THREE.MathUtils.degToRad) as Vec3)));
+		const side = new THREE.Vector3(...p.shoulderR).sub(new THREE.Vector3(...p.shoulderL)).normalize(), up = chest.clone().sub(hip).normalize(), trunk = new THREE.Mesh(this.unit("box"), skin); trunk.position.copy(hip).add(chest).multiplyScalar(0.5).addScaledVector(up, 0.05 * k); trunk.scale.set(0.45 * k, hip.distanceTo(chest) + 0.12 * k, 0.225 * k); trunk.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, up, side.clone().cross(up))); trunk.castShadow = on; body.add(trunk);
+		const head = new THREE.Mesh(this.unit("head"), of("head")); head.position.set(...p.head.center); head.scale.set(...p.head.size); head.quaternion.copy(turn); head.castShadow = on; body.add(head);
+		if (on) { const visor = new THREE.Mesh(this.unit("box"), this.solids.chassis); visor.position.set(0, 0.03 * k, p.head.size[2] / 2).applyQuaternion(turn).add(head.position); visor.scale.set(0.3 * k, 0.07 * k, 0.02); visor.quaternion.copy(turn); body.add(visor); }
+		for (const s of ["L", "R"] as const) { bone(p[`shoulder${s}`], p[`elbow${s}`], 0.2, of(`elbow${s}`)); bone(p[`elbow${s}`], p[`hand${s}`], 0.19, of(`hand${s}`)); bone(p[`hip${s}`], p[`knee${s}`], 0.21, of(`knee${s}`)); bone(p[`knee${s}`], p[`foot${s}`], 0.2, of(`foot${s}`)); }
 		return body;
 	}
+	private jointNode(id: string) { let found: THREE.Object3D | null = null; this.visual?.traverse((o) => { if (o.userData.rig?.[0] === "joint" && o.userData.rig[1] === id) found = o; }); return found as THREE.Object3D | null; }
+	/** Where a joint is now, as posed. */
+	jointAt(id: string): { position: Vec3; quaternion: THREE.Quaternion } | null { const node = this.jointNode(id); if (!node) return null; node.updateWorldMatrix(true, false); return { position: node.getWorldPosition(new THREE.Vector3()).toArray() as Vec3, quaternion: node.getWorldQuaternion(new THREE.Quaternion()) }; }
+	/** A step in the vehicle, as the joint sees it. */
+	jointStep(id: string, by: THREE.Vector3): Vec3 { const parent = this.jointNode(id)?.parent; return (parent ? by.clone().applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()).invert()) : by).toArray() as Vec3; }
+	/** Plays a motion, stays in a pose, or goes back to how everything rests. */
+	motion(show: { play: string } | { pose: Record<string, MotionPose> } | null) { const v = this.visual; v?.holdPose?.(show && "pose" in show ? show.pose : null); v?.previewMotion?.(show && "play" in show ? show.play : null); }
 
 	/** Faint box around what the pointer is over in the list. */
 	hint(definition: VehicleDefinition, kind: "part" | "node" | null, id: string) {
@@ -219,7 +236,7 @@ export class VehicleStage {
 	/** Where a grip and an arrow meet, the grip wins. */
 	yieldGizmo(on: boolean) { if (this.grabbed) return; this.gizmo.enabled = !on; if (on) this.gizmo.axis = null; }
 	/** Grips of the chosen thing; none while looking through a camera or trying it. */
-	grip(definition: VehicleDefinition | null, selection: VehicleSelection | null, kinds: readonly HandleKind[]) { this.grips.set(definition ? handlesFor(definition, selection).filter((h) => kinds.includes(h.kind)) : []); }
+	grip(definition: VehicleDefinition | null, selection: VehicleSelection | null, kinds: readonly HandleKind[]) { this.grips.set(definition ? handlesFor(definition, selection, this.visual?.model ?? undefined).filter((h) => kinds.includes(h.kind)) : []); }
 	/** Only for the eye: what is saved keeps every piece. */
 	veil(isolated: ReadonlySet<string> | null) {
 		this.visual?.traverse((node: any) => {
@@ -262,11 +279,11 @@ export class VehicleStage {
 		hidden.forEach((o) => { o.visible = false; });
 		try { return draw(); } finally { hidden.forEach((o, i) => { o.visible = was[i]; }); }
 	}
-	clearVehicle() { if (!this.visual) return; this.visual.onLoad = undefined; this.visual.removeFromParent(); this.visual = null; this.tree = []; }
+	clearVehicle() { if (!this.visual) return; if (this.cut) { const was = this.cut; this.cut = null; this.slice(); this.cut = was; } this.visual.onLoad = undefined; this.visual.removeFromParent(); this.visual = null; this.tree = []; }
 	dispose() {
 		this.grips.dispose(); this.ghost.dispose(); this.gizmo.detach(); this.gizmo.getHelper().removeFromParent(); this.gizmo.dispose(); this.clearVehicle(); this.clear(this.aids); this.clear(this.outline);
 		this.sun.shadow.map?.dispose(); this.sun.dispose(); this.front.geometry.dispose(); (this.front.material as THREE.Material).dispose(); this.floor.geometry.dispose(); (this.floor.material as THREE.Material).dispose(); this.grid.dispose();
-		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.through, this.lit, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
+		for (const g of this.geometries.values()) g.dispose(); for (const m of [...Object.values(this.lines), ...Object.values(this.solids), ...Object.values(this.people), this.dimCamera, this.hurt, this.through, this.lit, this.plumb, this.swept, this.faint, this.ring, this.behind, this.chosen]) m.dispose();
 	}
 }
 const HIDDEN = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });

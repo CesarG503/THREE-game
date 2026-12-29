@@ -1,5 +1,5 @@
 import { VehicleFeedback } from './VehicleFeedback';
-import { keyName, OPERATION_KEYS, vehicleComfort, vehicleSignalKey } from './vehicleComfort';
+import { keyName, OPERATION_KEYS, USE_NAMES, vehicleComfort, vehicleSignalKey } from './vehicleComfort';
 import { engineAllows, engineOn, holdsExit, leaveWheel, operationNotice, operationOf, parked, receiveOperation, shareOperation, tickOperation, toggleEngine, toggleParking, validOperation } from './vehicleOperation';
 import { isTextInput } from '../input/keyboardGuards';
 import type { PadState } from '../input/InputManager';
@@ -14,7 +14,7 @@ import { consumeFuel } from '../items/Fuel';
 import { normalizeMotorbikeSettings, MAX_PASSENGER_YAW } from './MotorbikeSettings';
 import { RiderPose } from './RiderPose';
 import { VehicleFall } from './VehicleFall';
-import { massFactor, VEHICLE_LIMITS, VEHICLE_SEATS } from '../../../server/shared/vehicleContract';
+import { massFactor, VEHICLE_LIMITS, VEHICLE_SEATS, type VehicleLink } from '../../../server/shared/vehicleContract';
 import { decidedSeats, isVehicleSeat, resolveVehicleSeats, type VehicleSeat } from './VehicleSeats';
 import { WaterSurfaces } from './WaterSurfaces';
 import { freeSeat, seatFrom, isOccupied, isRigid, vehicleBlocker, vehicleFamily, seatField, seatPose, seatTurn, seatPosition, seatFrame, vehicleDefinition, vehicleNoun, vehicleSeats } from './vehicleDefinition';
@@ -165,6 +165,11 @@ export class VehicleSystem {
       }, { capture: true, signal });
       document.addEventListener('keyup', event => { this.signalKey(event.code, false, event.shiftKey); if (event.code === this.lightEvent?.code) this.lightEvent = null; }, { capture: true, signal });
       window.addEventListener('blur', () => this.releaseSignalKeys(), { signal });
+      const looking = () => !!this.mounted && !!document.pointerLockElement && !this.paused && !this.game.interaction?.blocksScene;
+      document.addEventListener('mousemove', event => { if (looking()) this.feedback.glance(event.movementX || 0, event.movementY || 0); }, { signal });
+      // What is pointed at in the cabin answers to the click; anything else keeps meaning what it meant.
+      document.addEventListener('mousedown', event => { if (event.button === 0 && looking() && this.pressControl(0, 0)) { event.preventDefault(); event.stopImmediatePropagation(); } }, { capture: true, signal });
+      document.addEventListener('mouseup', event => { if (event.button === 0) this.releaseControl(); }, { capture: true, signal });
     }
   }
 
@@ -1060,6 +1065,8 @@ export class VehicleSystem {
       if (theirs) this.durability.impact(other, theirs, { ...hit, into: hit.into * Math.min(3, a / b), other: bike });
     }
   }
+  /** On the test track the pointer is loose: it says what it is over on its own. */
+  pointerFree = false;
   /** The lights key. False when there is nothing to turn on, so that the key keeps meaning what it meant. */
   toggleLights() { return this.isDriver && !this.lightEvent?.shiftKey && this.body.toggle(this.mounted); }
   /** Shared by the game keyboard and the driving preview. */
@@ -1091,7 +1098,43 @@ export class VehicleSystem {
     if (said) this.game.showToast?.(said);
     return said !== null;
   }
-  releaseSignalKeys() { this.signalKeys.clear(); this.signalHeld.clear(); this.lightEvent = null; this.turboLatch = false; }
+  private aimRay = new THREE.Raycaster();
+  private aimed: { id: string; clear: boolean } | null = null;
+  /** A switch only says it can be clicked when this vehicle leaves that to its driver. */
+  private answers(bike: MotorbikeVisual, use: NonNullable<VehicleLink['use']>): boolean {
+    const own = operationOf(bike);
+    return use === 'engine' ? own?.engine === 'manual' : use === 'parking' ? !!own?.parkingBrake : use === 'door' ? own?.doors === 'manual' : true;
+  }
+  /** The control of the cabin the driver points at, within an arm's reach and with nothing in between. `x` and `y` go from -1 to 1. */
+  controlAt(x: number, y: number): VehicleLink | null {
+    const bike = this.mounted, lens = this.game.cameraController?.camera as THREE.PerspectiveCamera | undefined, links = bike && this.isDriver && this.feedback.camera?.kind === 'mount' ? vehicleDefinition(bike)?.links?.filter(link => link.use && this.answers(bike, link.use)) : undefined;
+    if (!bike || !lens || !links?.length) { this.aimed = null; return null; }
+    lens.updateMatrixWorld(); this.aimRay.setFromCamera(new THREE.Vector2(x, y), lens);
+    const { origin, direction } = this.aimRay.ray, at = new THREE.Vector3(), pivots = new Map<string, THREE.Object3D>();
+    bike.traverse(node => { if (node.userData.rig?.[0] === 'link') pivots.set(node.userData.rig[1], node); });
+    let best: VehicleLink | null = null, near = 0.08, reach = 0;
+    for (const link of links) {
+      const node = pivots.get(link.id); if (!node) continue;
+      node.getWorldPosition(at).sub(origin); const far = at.length(), angle = at.angleTo(direction);
+      if (far <= 1.6 && angle < near) { best = link; near = angle; reach = far; }
+    }
+    if (!best) { this.aimed = null; return null; }
+    if (this.aimed?.id !== best.id) {
+      const mine = (node: THREE.Object3D | null) => { for (; node && node !== bike; node = node.parent) if (['link', 'steering'].includes(node.userData.rig?.[0])) return true; return false; };
+      pivots.get(best.id)!.getWorldPosition(at).sub(origin); this.aimRay.set(origin, at.normalize()); this.aimRay.far = Math.max(0.01, reach - 0.12);
+      this.aimed = { id: best.id, clear: !this.aimRay.intersectObject(bike, true).some(({ object }) => object.visible && !mine(object) && !(object as any).material?.transparent) }; this.aimRay.far = Infinity;
+    }
+    return this.aimed!.clear ? best : null;
+  }
+  /** The same as its key, with the same permissions. */
+  pressControl(x: number, y: number): boolean {
+    const use = this.controlAt(x, y)?.use; if (!use) return false;
+    if (use === 'horn') { const feel = vehicleDefinition(this.mounted!)?.feel; if (!feel || !hasHorn(feel)) return false; this.signalKeys.add(vehicleComfort().hornKey); this.clickedHorn = true; return true; }
+    return use === 'lights' ? this.body.toggle(this.mounted) : use === 'high' || use === 'hazard' ? this.body.control(this.mounted, use) : this.operate(OPERATION_KEYS[use]);
+  }
+  private clickedHorn = false;
+  releaseControl() { if (this.clickedHorn) { this.clickedHorn = false; this.signalKeys.delete(vehicleComfort().hornKey); } }
+  releaseSignalKeys() { this.clickedHorn = false; this.signalKeys.clear(); this.signalHeld.clear(); this.lightEvent = null; this.turboLatch = false; }
   private ownLamps(): VehicleLamps {
     const bike = this.mounted!;
     return { on: this.body.wanted, braking: this.braking, turbo: !!this.boost.of(bike) && this.boost.state(bike).active,
@@ -1641,7 +1684,7 @@ export class VehicleSystem {
     const bike = this.mounted, definition = bike ? vehicleDefinition(bike) : null;
     if (!bike || !definition) return undefined;
     const state = this.wheeled.craft(bike), family = vehicleFamily(bike);
-    const notice = operationNotice(bike, { engine: keyName(OPERATION_KEYS.engine), parking: keyName(OPERATION_KEYS.parking) });
+    const control = this.pointerFree ? null : this.controlAt(0, 0), notice = control ? `CLIC: ${USE_NAMES[control.use!].toUpperCase()}` : operationNotice(bike, { engine: keyName(OPERATION_KEYS.engine), parking: keyName(OPERATION_KEYS.parking) });
     if (!state) return { family: definition.controller, medium: family.medium, ...(notice ? { status: notice } : {}) };
     let altitude: number | undefined;
     if (family.medium === 'air') {
@@ -1651,7 +1694,7 @@ export class VehicleSystem {
     }
     const heading = new THREE.Vector3(0, 0, -1).applyQuaternion(bike.quaternion);
     return { family: definition.controller, medium: family.medium, altitude, climb: this.verticalSpeed, power: state.power, heading: (Math.atan2(heading.x, -heading.z) * 180 / Math.PI + 360) % 360,
-      status: notice || (definition.controller === 'boat' ? (state.driving || state.wet > 0.1 ? '' : 'FUERA DEL AGUA') : state.stalled && this.speed > 3 ? 'PÉRDIDA' : this.grounded ? 'EN TIERRA' : 'EN VUELO') };
+      status: notice || (definition.controller === 'boat' ? (state.driving || state.wet > 0.1 ? '' : 'FUERA DEL AGUA') : state.stalled && this.speed > 3 ? 'PÉRDIDA' : definition.controller === 'creature' ? '' : this.grounded ? 'EN TIERRA' : 'EN VUELO') };
   }
 
   private show(message: string, fuel?: number, maxFuel = 1) {

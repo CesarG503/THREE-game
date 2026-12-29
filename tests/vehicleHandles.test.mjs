@@ -39,7 +39,7 @@ test('vehicle measures and pointer gestures', async () => {
   applyHandle(chassis,before,{kind:'chassis',ids:['chassis']},'face:0:1',{delta:[-100,0,0],angle:0},opts); assert.equal(chassis.chassis.size[0],0.1);
   const extra = normalizeVehicle({ ...before, seats: [...before.seats.filter(s => s.id !== 'passenger'), {id:'passenger',position:[0,0,0],pose:'sit',yaw:10,exit:[1,0,0],entry:[-1,0,0]}], doors:[{id:'puerta',hinge:[0,0,0],axis:'y',angle:60}], cameras:[{id:'mount',name:'Interior',kind:'mount',position:[0,0,0],pitch:0,yaw:0,fov:70}] });
   const passenger = {kind:'seat',ids:['passenger']}, door = {kind:'door',ids:['puerta']}, mount = {kind:'camera',ids:['mount']};
-  assert.deepEqual(handlesFor(extra,passenger).map(h=>h.kind),['yaw','exit','entry','height']); assert.deepEqual(handlesFor(extra,mount).map(h=>h.kind),['fov']);
+  assert.deepEqual(handlesFor(extra,passenger).map(h=>h.kind),['yaw', 'limb', 'limb', 'limb', 'limb', 'exit','entry','height']); assert.deepEqual(handlesFor(extra,mount).map(h=>h.kind),['fov']);
   const changed = structuredClone(extra); applyHandle(changed,extra,passenger,'yaw',{delta:[0,0,0],angle:THREE.MathUtils.degToRad(7)},{...opts,snap:true}); assert.equal(changed.seats.find(x=>x.id==='passenger').yaw,15);
   applyHandle(changed,extra,passenger,'exit',{delta:[0.2,9,-0.3],angle:0},opts); assert.deepEqual(changed.seats.find(x=>x.id==='passenger').exit,[1.2,0,-0.3]);
   applyHandle(changed,extra,door,'angle',{delta:[0,0,0],angle:10},opts); assert.equal(changed.doors[0].angle,170);

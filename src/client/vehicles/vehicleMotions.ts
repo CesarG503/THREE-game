@@ -1,5 +1,5 @@
 ﻿import * as THREE from "three";
-import type { MotionState, VehicleMotion, VehicleChain } from "../../../server/shared/vehicleContract";
+import type { MotionPose, MotionState, VehicleMotion, VehicleChain } from "../../../server/shared/vehicleContract";
 import { resolveStyleParams, styleEase } from "../character/emotes/EmoteStyles";
 
 export interface MotionInput { speed: number; maxSpeed: number; grounded: boolean; airborne?: boolean; rising?: boolean; ridden: boolean; throttle?: number; jumped?: boolean; previous?: MotionState }
@@ -97,10 +97,34 @@ export class VehicleMotions {
 	}
 	private findClip(name: string, index = 0) { return this.clips.filter(c => c.name === name)[index]; }
 	problems() { return [...this.errors]; }
+	private forced: VehicleMotion | null = null; private held: Record<string, MotionPose> | null = null; private landing = 0;
+	/** Plays one motion whatever the vehicle does: to look at it while it is made. */
+	preview(id: string | null) {
+		const next = this.motions.find(m => m.id === id) ?? null;
+		if (this.forced && !next) { this.mixer?.stopAllAction(); this.action = undefined; this.active = undefined; this.place({}, {}, 0); for (const surface of this.surfaces.values()) surface.dispose(); this.surfaces.clear(); }
+		this.forced = next;
+	}
+	/** Stays still in one pose, or goes back to moving. */
+	hold(pose: Record<string, MotionPose> | null) { if (!pose && this.held) this.place({}, {}, 0); this.held = pose; if (pose) this.place(pose, pose, 0); }
+	private lasts(motion: VehicleMotion | undefined) { if (!motion) return 0; const { play } = motion, seconds = play.kind === "poses" ? play.duration : play.kind === "clip" ? this.findClip(play.clip, play.index)?.duration ?? 0 : 0.4; return Math.min(1.2, seconds / motion.speed); }
+	private place(a: Record<string, MotionPose>, b: Record<string, MotionPose>, u: number) {
+		for (const [id, rest] of this.rests) {
+			const pa = a[id], pb = b[id];
+			const p = [0, 1, 2].map(i => THREE.MathUtils.lerp(pa?.p?.[i] ?? 0, pb?.p?.[i] ?? 0, u));
+			const r = [0, 1, 2].map(i => THREE.MathUtils.degToRad(THREE.MathUtils.lerp(pa?.r?.[i] ?? 0, pb?.r?.[i] ?? 0, u)));
+			rest.node.position.copy(rest.position).add(new THREE.Vector3(...p as [number, number, number]));
+			rest.node.quaternion.copy(rest.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...r as [number, number, number])));
+		}
+	}
 	dispose() { if (this.mixer && this.model) { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.model); } this.action = undefined; for (const rest of this.rests.values()) { rest.node.position.copy(rest.position); rest.node.quaternion.copy(rest.quaternion); } for (const surface of this.surfaces.values()) surface.dispose(); this.surfaces.clear(); }
 	animate(dt: number, input: MotionInput) {
-		const state = motionState({ ...input, previous: this.previous }); this.previous = state;
-		const motion = selectMotion(this.motions, state);
+		if (this.held) { this.place(this.held, this.held, 0); return; }
+		let state = motionState({ ...input, previous: this.previous });
+		// A landing is seen whole: touching the ground lasts one frame, its motion does not.
+		if (state === "land") this.landing = this.lasts(this.motions.find(m => m.when === "land"));
+		else if (this.previous === "land" && this.landing > 0 && (state === "idle" || state === "walk" || state === "run")) { this.landing -= Math.max(0, dt); if (this.landing > 0) state = "land"; }
+		this.previous = state;
+		const motion = this.forced ?? selectMotion(this.motions, state);
 		if (motion !== this.active) {
 			const old = this.action; this.action = undefined; this.active = motion; this.elapsed = 0;
 			if (motion?.play.kind === "clip" && this.mixer) { const clip = this.findClip(motion.play.clip, motion.play.index); if (clip) { this.action = this.mixer.clipAction(clip); this.action.reset().setLoop(motion.once ? THREE.LoopOnce : THREE.LoopRepeat, motion.once ? 1 : Infinity); this.action.clampWhenFinished = !!motion.once; this.action.setEffectiveTimeScale(motion.speed); this.action.setEffectiveWeight(1); this.action.fadeIn(0.25).play(); } }
@@ -127,12 +151,6 @@ export class VehicleMotions {
 		if (time < a.t && !motion.once) { a = keys[keys.length - 1]; b = keys[0]; time += duration; end = b.t + duration; }
 		else { for (let i = 0; i < keys.length; i++) { if (keys[i].t <= time) a = keys[i]; else { b = keys[i]; break; } b = a; } if (a === b && !motion.once && a === keys[keys.length - 1]) { b = keys[0]; end = b.t + duration; } else end = b.t; }
 		const u = end > a.t ? styleEase(play.style, (time - a.t) / (end - a.t)) : 0;
-		for (const [id, rest] of this.rests) {
-			const pa = a.joints[id], pb = b.joints[id];
-			const p = [0, 1, 2].map(i => THREE.MathUtils.lerp(pa?.p?.[i] ?? 0, pb?.p?.[i] ?? 0, u));
-			const r = [0, 1, 2].map(i => THREE.MathUtils.degToRad(THREE.MathUtils.lerp(pa?.r?.[i] ?? 0, pb?.r?.[i] ?? 0, u)));
-			rest.node.position.copy(rest.position).add(new THREE.Vector3(...p as [number, number, number]));
-			rest.node.quaternion.copy(rest.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...r as [number, number, number])));
-		}
+		this.place(a.joints, b.joints, u);
 	}
 }

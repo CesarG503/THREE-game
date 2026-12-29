@@ -1,34 +1,34 @@
-/* Viper Motion Studio window theme over dockview-core (colors from StudioTokens). */
+/* Viper Motion Studio window theme over dockview-core (canonical `--vp-*` tokens). */
 .dockview-theme-viper {
-	--dv-group-view-background-color: #0f1217;
-	--dv-tabs-and-actions-container-background-color: #0b0e12;
-	--dv-tabs-and-actions-container-height: 30px;
-	--dv-tabs-and-actions-container-font-size: 12px;
-	--dv-activegroup-visiblepanel-tab-background-color: #161a22;
-	--dv-activegroup-visiblepanel-tab-color: #f1f5f9;
-	--dv-activegroup-hiddenpanel-tab-background-color: #0b0e12;
-	--dv-activegroup-hiddenpanel-tab-color: #94a3b8;
-	--dv-inactivegroup-visiblepanel-tab-background-color: #12161d;
-	--dv-inactivegroup-visiblepanel-tab-color: #cbd5e1;
-	--dv-inactivegroup-hiddenpanel-tab-background-color: #0b0e12;
-	--dv-inactivegroup-hiddenpanel-tab-color: #64748b;
-	--dv-tab-divider-color: #1c222d;
-	--dv-separator-border: #1c222d;
-	--dv-paneview-header-border-color: #1c222d;
-	--dv-sash-color: #1c222d;
-	--dv-active-sash-color: #00d2ff;
-	--dv-active-sash-transition-delay: 0.15s;
-	--dv-drag-over-background-color: rgba(0, 210, 255, 0.16);
-	--dv-drag-over-border-color: rgba(0, 210, 255, 0.85);
-	--dv-drag-over-border: 2px solid rgba(0, 210, 255, 0.85);
-	--dv-edge-dock-indicator-color: rgba(0, 210, 255, 0.9);
-	--dv-icon-hover-background-color: rgba(0, 210, 255, 0.12);
-	--dv-floating-box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-	--dv-floating-border: 1px solid rgba(0, 210, 255, 0.28);
-	--dv-scrollbar-background-color: #2a3240;
-	--dv-paneview-active-outline-color: #00d2ff;
-	font-family: inherit;
-	color: #f1f5f9;
+	--dv-group-view-background-color: var(--vp-panel, #283059);
+	--dv-tabs-and-actions-container-background-color: var(--vp-panel-3, #1f2648);
+	--dv-tabs-and-actions-container-height: 32px;
+	--dv-tabs-and-actions-container-font-size: var(--vp-text-md, 12px);
+	--dv-activegroup-visiblepanel-tab-background-color: var(--vp-panel-2, #333c6e);
+	--dv-activegroup-visiblepanel-tab-color: var(--vp-text, #fffdf5);
+	--dv-activegroup-hiddenpanel-tab-background-color: var(--vp-panel-3, #1f2648);
+	--dv-activegroup-hiddenpanel-tab-color: var(--vp-muted, #c9d2f5);
+	--dv-inactivegroup-visiblepanel-tab-background-color: color-mix(in srgb, var(--vp-panel, #283059) 88%, var(--vp-panel-2, #333c6e));
+	--dv-inactivegroup-visiblepanel-tab-color: color-mix(in srgb, var(--vp-text, #fffdf5) 78%, var(--vp-muted, #c9d2f5));
+	--dv-inactivegroup-hiddenpanel-tab-background-color: var(--vp-panel-3, #1f2648);
+	--dv-inactivegroup-hiddenpanel-tab-color: var(--vp-subtle, #96a4db);
+	--dv-tab-divider-color: var(--vp-border-subtle, rgba(16, 20, 41, 0.65));
+	--dv-separator-border: var(--vp-ink, #101429);
+	--dv-paneview-header-border-color: var(--vp-ink, #101429);
+	--dv-sash-color: var(--vp-border-subtle, rgba(16, 20, 41, 0.65));
+	--dv-active-sash-color: var(--vp-amber, #ffd447);
+	--dv-active-sash-transition-delay: 0.12s;
+	--dv-drag-over-background-color: color-mix(in srgb, var(--vp-accent, #33d6ff) 20%, transparent);
+	--dv-drag-over-border-color: var(--vp-amber, #ffd447);
+	--dv-drag-over-border: 2.5px dashed var(--vp-amber, #ffd447);
+	--dv-edge-dock-indicator-color: var(--vp-amber, #ffd447);
+	--dv-icon-hover-background-color: var(--vp-accent-muted, rgba(51, 214, 255, 0.22));
+	--dv-floating-box-shadow: var(--vp-shadow-dropdown, 0 8px 0 #101429);
+	--dv-floating-border: 2.5px solid var(--vp-ink, #101429);
+	--dv-scrollbar-background-color: var(--vp-surface-hover, #3d4880);
+	--dv-paneview-active-outline-color: var(--vp-border-focus, #ffd447);
+	font-family: var(--vp-font, inherit);
+	color: var(--vp-text, #fffdf5);
 }
 .viper-studio-dock {
 	flex: 1 1 auto;
@@ -37,7 +37,7 @@
 	overflow: hidden;
 }
 .viper-studio-dock .dv-tab { font-weight: 600; letter-spacing: 0.2px; }
-.viper-studio-dock .dv-tab:focus-visible { outline: 2px solid #00d2ff; outline-offset: -2px; }
+.viper-studio-dock .dv-tab:focus-visible { outline: 2px solid var(--vp-border-focus, #08d9ff); outline-offset: -2px; }
 .viper-dock-host {
 	width: 100%;
 	height: 100%;

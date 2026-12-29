@@ -25,18 +25,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Name
         if (props.name !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; flex-direction: column; gap: 5px; margin-top: 10px;"
+            row.className = "vp-logic-field";
 
             const label = document.createElement('label')
             label.textContent = "Nombre"
-            label.style.color = "#aaa"
-            label.style.fontSize = "11px"
             row.appendChild(label)
 
             const input = document.createElement('input')
             input.type = 'text'
             input.value = props.name
-            input.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 4px;"
+            input.className = "vp-input";
             input.onchange = (e) => updateCallback('name', e.target.value)
             row.appendChild(input)
 
@@ -46,17 +44,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Traversable
         if (props.isTraversable !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-check-row";
 
             const chk = document.createElement('input')
-            chk.type = 'checkbox'
+            chk.type = "checkbox";
+            chk.className = "vp-check";
             chk.checked = props.isTraversable
             chk.onchange = (e) => updateCallback('isTraversable', e.target.checked)
 
             const label = document.createElement('label')
             label.textContent = "Atravesable (Sin colisión)"
-            label.style.color = "#ccc"
-            label.style.fontSize = "11px"
 
             row.appendChild(chk)
             row.appendChild(label)
@@ -66,17 +63,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Trigger on Touch
         if (props.triggerOnTouch !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-check-row";
 
             const chk = document.createElement('input')
-            chk.type = 'checkbox'
+            chk.type = "checkbox";
+            chk.className = "vp-check";
             chk.checked = props.triggerOnTouch
             chk.onchange = (e) => updateCallback('triggerOnTouch', e.target.checked)
 
             const label = document.createElement('label')
             label.textContent = "Disparar al Tocar"
-            label.style.color = "#ccc"
-            label.style.fontSize = "11px"
 
             row.appendChild(chk)
             row.appendChild(label)
@@ -86,17 +82,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Trigger on Enter
         if (props.triggerOnEnter !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-check-row";
 
             const chk = document.createElement('input')
-            chk.type = 'checkbox'
+            chk.type = "checkbox";
+            chk.className = "vp-check";
             chk.checked = props.triggerOnEnter
             chk.onchange = (e) => updateCallback('triggerOnEnter', e.target.checked)
 
             const label = document.createElement('label')
             label.textContent = "Disparar al Entrar"
-            label.style.color = "#ccc"
-            label.style.fontSize = "11px"
 
             row.appendChild(chk)
             row.appendChild(label)
@@ -106,18 +101,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Checkpoint
         if (props.isCheckpoint !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-check-row";
 
             const chk = document.createElement('input')
-            chk.type = 'checkbox'
+            chk.type = "checkbox";
+            chk.className = "vp-check";
             chk.checked = props.isCheckpoint
             chk.onchange = (e) => updateCallback('isCheckpoint', e.target.checked)
 
             const label = document.createElement('label')
             label.textContent = "Actuar como Checkpoint (Punto de Reaparición)"
-            label.style.color = "#00d2ff"
-            label.style.fontSize = "11px"
-            label.style.fontWeight = "bold"
 
             row.appendChild(chk)
             row.appendChild(label)
@@ -127,18 +120,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Kill Player / Trampa mortal
         if (props.killPlayer !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-check-row";
 
             const chk = document.createElement('input')
-            chk.type = 'checkbox'
+            chk.type = "checkbox";
+            chk.className = "vp-check";
             chk.checked = props.killPlayer
             chk.onchange = (e) => updateCallback('killPlayer', e.target.checked)
 
             const label = document.createElement('label')
             label.textContent = "Trampa Mortal (Eliminar Jugador - Causa Lógica)"
-            label.style.color = "#ff4d4d"
-            label.style.fontSize = "11px"
-            label.style.fontWeight = "bold"
 
             row.appendChild(chk)
             row.appendChild(label)
@@ -148,18 +139,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Trap Message
         if (props.killPlayer && props.trapMessage !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding-left: 20px;"
+            row.className = "vp-logic-field";
 
             const label = document.createElement('label')
             label.textContent = "Mensaje de la Trampa"
-            label.style.color = "#aaa"
-            label.style.fontSize = "10px"
             row.appendChild(label)
 
             const input = document.createElement('input')
             input.type = 'text'
             input.value = props.trapMessage
-            input.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 4px; font-size: 11px;"
+            input.className = "vp-input";
             input.onchange = (e) => updateCallback('trapMessage', e.target.value)
             row.appendChild(input)
 
@@ -169,19 +158,17 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Movement Speed
         if (props.speed !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; flex-direction: column; gap: 5px; margin-top: 10px;"
+            row.className = "vp-logic-field";
 
             const label = document.createElement('label')
             label.textContent = "Velocidad Movimiento"
-            label.style.color = "#aaa"
-            label.style.fontSize = "11px"
             row.appendChild(label)
 
             const input = document.createElement('input')
             input.type = 'number'
             input.step = '0.1'
             input.value = props.speed
-            input.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 4px;"
+            input.className = "vp-input";
             input.onchange = (e) => updateCallback('speed', parseFloat(e.target.value))
             row.appendChild(input)
 
@@ -191,16 +178,14 @@ export class InteractiveCollisionLogic extends LogicItem {
         // Easing
         if (props.easing !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; flex-direction: column; gap: 5px; margin-top: 10px;"
+            row.className = "vp-logic-field";
 
             const label = document.createElement('label')
             label.textContent = "Tipo de Movimiento"
-            label.style.color = "#aaa"
-            label.style.fontSize = "11px"
             row.appendChild(label)
 
             const select = document.createElement('select')
-            select.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 4px;"
+            select.className = "vp-select";
 
             const options = [
                 { id: 'linear', name: 'Lineal' },
@@ -224,17 +209,16 @@ export class InteractiveCollisionLogic extends LogicItem {
         // 4. Rotation Toggle (New)
         if (props.followRotation !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-check-row";
 
             const chk = document.createElement('input')
-            chk.type = 'checkbox'
+            chk.type = "checkbox";
+            chk.className = "vp-check";
             chk.checked = props.followRotation
             chk.onchange = (e) => updateCallback('followRotation', e.target.checked)
 
             const label = document.createElement('label')
             label.textContent = "Mover con Rotación"
-            label.style.color = "#ccc"
-            label.style.fontSize = "11px"
 
             row.appendChild(chk)
             row.appendChild(label)
@@ -244,11 +228,11 @@ export class InteractiveCollisionLogic extends LogicItem {
         // 5. Direction Line Visual (Optional in UI)
         if (this.game && this.game.sceneManager && props.direction !== undefined) {
             const row = document.createElement('div')
-            row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 10px;"
+            row.className = "vp-logic-line";
 
             const btn = document.createElement('button')
             btn.textContent = "Visualizar Dirección"
-            btn.style.cssText = "background: #333; border: 1px solid #555; color: white; padding: 4px 8px; cursor: pointer; font-size: 10px;"
+            btn.className = "vp-btn vp-btn--sm vp-btn--secondary";
 
             btn.onclick = () => {
                 if (!props.direction) return

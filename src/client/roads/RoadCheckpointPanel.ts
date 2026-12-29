@@ -1,3 +1,4 @@
+import { createVpButton } from "@viper/ui-components";
 import { pointLabel, renderCheckpointRoles, renderCircuitDirection } from "../checkpoints/CheckpointRoles";
 import { loopLayout } from "./RoadLoops";
 import { addRecoveryZone, recoveryZones, renderRecoveryPanel } from "../checkpoints/RecoveryPanel";
@@ -6,7 +7,6 @@ import { linkedPoints, maxRoadGates, roadGateFrame, roadGates, type RoadCheckpoi
 import type { RoadTrackObject } from "./RoadTrackObject";
 
 type XY = { x: number; y: number };
-const inputStyle = "border:1px solid #47515b;background:#20262b;color:#f1f5f9;border-radius:5px;padding:6px;font:inherit";
 
 export class RoadCheckpointPanel {
     private placingZone = false;
@@ -21,14 +21,14 @@ export class RoadCheckpointPanel {
     render(container: HTMLElement, playhead: () => number, select: (ids: string[]) => void, close: () => void, redraw: () => void) {
         const cfg = this.config ?? { enabled: false, count: Math.max(2, Math.min(64, Math.ceil(this.length / 50))), margin: 0.5, manual: [] };
         const panel = document.createElement("div");
-        panel.style.cssText = "display:grid;gap:10px;color:#cbd5e1;font:12px/1.45 system-ui";
+        panel.className = "road-stack";
         container.append(panel);
         const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        checkbox.type = "checkbox"; checkbox.className = "vp-check";
         checkbox.checked = cfg.enabled;
-        checkbox.style.accentColor = "#49dcba";
+
         const label = document.createElement("label");
-        label.style.cssText = "display:flex;align-items:center;gap:6px;font-weight:650;color:#7cedcf;cursor:pointer";
+        label.className = "vp-check-row";
         label.append(checkbox, "Activar puntos de control");
         panel.append(label);
         checkbox.onchange = () => this.commit({ ...cfg, enabled: checkbox.checked });
@@ -38,10 +38,10 @@ export class RoadCheckpointPanel {
         }
         const number = (title: string, value: number, max: number, step: number, change: (n: number) => void) => {
             const row = document.createElement("label");
-            row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px";
+            row.className = "road-field";
             const input = document.createElement("input");
-            input.type = "number";
-            input.style.cssText = inputStyle + ";width:68px";
+            input.type = "number"; input.className = "vp-input";
+
             input.min = "0";
             input.max = String(max);
             input.step = String(step);
@@ -54,14 +54,7 @@ export class RoadCheckpointPanel {
             panel.append(row);
             return row;
         };
-        const button = (text: string, click: () => void) => {
-            const el = document.createElement("button");
-            el.textContent = text;
-            el.type = "button";
-            el.style.cssText = inputStyle + ";cursor:pointer";
-            el.onclick = click;
-            return el;
-        };
+        const button = (label: string, onClick: () => void) => createVpButton({ label, size: "xs", onClick });
         const settings = this.road.roadSettings;
         const gates = roadGates(settings, this.length);
         const summary = document.createElement("strong");
@@ -72,7 +65,7 @@ export class RoadCheckpointPanel {
         number("Cantidad automática", cfg.count, maxRoadGates, 1, n => this.commit({ ...cfg, count: Math.round(n) }));
         number("Margen por lado (m)", cfg.margin, 10, 0.1, n => this.commit({ ...cfg, margin: n }));
         const legend = document.createElement("div");
-        legend.innerHTML = '<span style="color:#62f0cd">● Automático</span> &nbsp; <span style="color:#ffc16b">● Manual</span>';
+        legend.innerHTML = '<span class="road-auto">Automático</span> &nbsp; <span class="road-manual">Manual</span>';
         panel.append(legend);
         if (!this.length) panel.append("Dibuja primero el trazado de la pista.");
         else if (gates.length < cfg.count + cfg.manual.length) panel.append("Si coinciden controles, se conserva el manual salvo en la salida automática.");
@@ -86,12 +79,14 @@ export class RoadCheckpointPanel {
         panel.append(add);
         for (const item of [...cfg.manual].sort((a, b) => a.u - b.u)) {
             const row = number("Manual · distancia (m)", +(item.u * this.length).toFixed(2), this.length, 0.1, n => this.place(n / this.length, item.id));
-            const remove = button("×", () => this.commit({ ...cfg, manual: cfg.manual.filter(m => m.id !== item.id) }));
-            remove.setAttribute("aria-label", "Eliminar punto manual");
+            const remove = createVpButton({
+                icon: "delete", variant: "danger", size: "xs", ariaLabel: "Eliminar punto manual",
+                onClick: () => this.commit({ ...cfg, manual: cfg.manual.filter(m => m.id !== item.id) }),
+            });
             row.append(remove);
         }
         const inspect = button("Editar todos en H", () => select(linkedPoints(this.road.parent as Scene, this.road.userData.uuid).map(p => p.userData.uuid)));
-        inspect.style.background = "#15554c";
+        inspect.classList.replace("vp-btn--secondary", "vp-btn--accent");
         inspect.disabled = !gates.length;
         panel.append(inspect);
         const points = linkedPoints(this.road.parent as Scene, this.road.userData.uuid)
@@ -99,7 +94,7 @@ export class RoadCheckpointPanel {
         if (points.length) {
             const picker = document.createElement("select");
             picker.setAttribute("aria-label", "Editar punto de control");
-            picker.style.cssText = inputStyle + ";width:100%";
+            picker.className = "vp-select";
             points.forEach((point, i) => picker.add(new Option(pointLabel(point, i), point.userData.uuid)));
             const roles = document.createElement("div");
             const showRoles = () => {

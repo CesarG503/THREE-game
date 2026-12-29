@@ -38,6 +38,8 @@ import { DeathManager } from "./managers/DeathManager";
 import { createDefaultExperienceModes, normalizeExperienceModesConfig } from "./types/experienceMode.types";
 import { normalizeMapScreensConfig, type MapScreensConfig } from "./types/screenExperience.types";
 import type { ScreenExperiencePlayer } from "./managers/screens/ScreenExperiencePlayer";
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core";
+import { applyVpConfigGroup, applyVpItemAccent, injectVpSystemStyles, syncVpRange } from "@viper/ui-components";
 import { endRouteLoading, failRouteLoading, setRouteLoadingStage } from "./managers/screens/RouteLoadingPresentation";
 import { Projectile } from "./weapons/Projectile";
 import { BlasterSystem } from "./fx/BlasterSystem";
@@ -411,7 +413,7 @@ export class Game {
 
 		this.networkManager.onPlayerConfigUpdate = (configData: any) => {
 			console.log("[Collab] Actualización de configuración de jugador recibida", configData);
-			this.playerConfigManager.loadData(configData);
+			this.playerConfigManager.loadData(configData, { restoreLocalHud: false });
 
 			if (this.constructionMenu && this.constructionMenu.playerConfigPanel) {
 				if (this.constructionMenu.playerConfigPanel.container) {
@@ -1003,13 +1005,28 @@ export class Game {
 			}
 		}
 
-		inventoryContainer.style.visibility = "visible";
-		inventoryContainer.style.opacity = "1";
-		inventoryContainer.style.pointerEvents = "auto";
+		if (this.hud?.isEngineMode?.()) {
+			inventoryContainer.style.display = "none";
+			inventoryContainer.style.visibility = "hidden";
+			inventoryContainer.style.pointerEvents = "none";
+		} else {
+			inventoryContainer.style.visibility = "visible";
+			inventoryContainer.style.opacity = "1";
+			inventoryContainer.style.pointerEvents = "auto";
+		}
 	}
 
 	showInventoryContainer(inventoryContainer = document.getElementById("inventory-container")) {
 		if (!inventoryContainer) return;
+
+		// The legacy `#inventory-container` DOM stays hidden so `@viper/ui-engine`'s
+		// `hotbar` widget is the sole visible inventory bar.
+		if (this.hud?.isEngineMode?.()) {
+			inventoryContainer.style.display = "none";
+			inventoryContainer.style.visibility = "hidden";
+			inventoryContainer.style.pointerEvents = "none";
+			return;
+		}
 
 		inventoryContainer.style.visibility = "visible";
 		inventoryContainer.style.opacity = "1";
@@ -1320,23 +1337,77 @@ export class Game {
 	setupSettingsPanel() {
 		const settingsPanel = document.getElementById("settings-panel") as HTMLElement | null;
 		const overlay = document.getElementById("overlay") as HTMLElement | null;
-		const resumeBtn = document.getElementById("resume-btn") as HTMLElement | null;
+		const resumeBtn = document.getElementById("resume-btn") as HTMLButtonElement | null;
+		const closeBtn = document.getElementById("settings-close-btn") as HTMLButtonElement | null;
 
 		if (!settingsPanel || !overlay || !resumeBtn) return;
 
-		const tabs = document.querySelectorAll(".tab-btn");
-		const contents = document.querySelectorAll(".settings-content");
+		injectVpSystemStyles();
 
-		tabs.forEach((tab) => {
-			tab.addEventListener("click", () => {
-				tabs.forEach((t) => t.classList.remove("active"));
-				contents.forEach((c) => c.classList.remove("active"));
+		// Reuse shared .vp-config-group / applyVpConfigGroup / applyVpItemAccent primitives.
+		settingsPanel.querySelectorAll<HTMLElement>("[data-vp-group-icon]").forEach((group) => {
+			const heading = group.querySelector<HTMLElement>(".vp-config-group-head");
+			const icon = group.dataset.vpGroupIcon as VpIconName | undefined;
+			const accent = group.dataset.accent;
+			if (!heading || !icon || !accent || heading.querySelector(".vp-config-group-icon")) return;
+			applyVpConfigGroup(group, heading, icon, `var(--vp-${accent})`);
+		});
 
-				tab.classList.add("active");
-				const target = document.getElementById((tab as HTMLElement).dataset.tab || "");
-				if (target) target.classList.add("active");
+		// Mount offline Solar icons once for the modal header, row chips, close button, tabs, and primary action.
+		settingsPanel.querySelectorAll<HTMLElement>("[data-vp-icon]").forEach((host) => {
+			if (host.childElementCount > 0) return;
+			const name = host.dataset.vpIcon as VpIconName | undefined;
+			if (!name) return;
+			host.appendChild(createVpIcon(name, { size: 18 }));
+		});
+		if (closeBtn && closeBtn.childElementCount === 0) {
+			closeBtn.appendChild(createVpIcon("close", { size: 16 }));
+		}
+		if (!resumeBtn.querySelector(".vp-icon")) {
+			resumeBtn.prepend(createVpIcon("play", { size: 15 }));
+		}
+
+		const tabs = Array.from(settingsPanel.querySelectorAll<HTMLButtonElement>("[role='tab'][data-tab]"));
+		const contents = Array.from(settingsPanel.querySelectorAll<HTMLElement>(".vp-settings-pane"));
+
+		const activateTab = (tab: HTMLButtonElement) => {
+			const targetId = tab.dataset.tab || "";
+			tabs.forEach((t) => {
+				const active = t === tab;
+				t.classList.toggle("is-active", active);
+				t.setAttribute("aria-selected", String(active));
+				t.tabIndex = active ? 0 : -1;
+			});
+			contents.forEach((c) => {
+				const active = c.id === targetId;
+				c.classList.toggle("is-active", active);
+				c.hidden = !active;
+			});
+		};
+
+		tabs.forEach((tab, idx) => {
+			if (tab.dataset.accent) {
+				applyVpItemAccent(tab, `var(--vp-${tab.dataset.accent})`);
+			}
+			const iconName = tab.dataset.vpTabIcon as VpIconName | undefined;
+			if (iconName && !tab.querySelector(".vp-icon")) {
+				tab.prepend(createVpIcon(iconName, { size: 14 }));
+			}
+			tab.addEventListener("click", () => activateTab(tab));
+			tab.addEventListener("keydown", (event) => {
+				if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+				event.preventDefault();
+				const next = tabs[(idx + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+				if (next) {
+					activateTab(next);
+					next.focus();
+				}
 			});
 		});
+
+		const syncAllRanges = () => {
+			settingsPanel.querySelectorAll<HTMLInputElement>("input.vp-range").forEach(syncVpRange);
+		};
 
 		const fpInvertX = document.getElementById("fp-invert-x") as HTMLInputElement | null;
 		const fpInvertY = document.getElementById("fp-invert-y") as HTMLInputElement | null;
@@ -1345,11 +1416,22 @@ export class Game {
 		const tpDynamicOffset = document.getElementById("tp-dynamic-offset") as HTMLInputElement | null;
 		const tpTrackingCheckbox = document.getElementById("tp-tracking") as HTMLInputElement | null;
 		const cameraModeText = document.getElementById("camera-mode-text") as HTMLElement | null;
+		const camHorizontalOffset = document.getElementById("cam-horizontal-offset") as HTMLInputElement | null;
+		const camHorizontalOffsetVal = document.getElementById("cam-horizontal-offset-val") as HTMLElement | null;
+
+		let previousFocus: HTMLElement | null = null;
+		const setOpen = (open: boolean) => {
+			settingsPanel.classList.toggle("is-open", open);
+			overlay.classList.toggle("is-open", open);
+			settingsPanel.style.display = open ? "" : "none";
+			overlay.style.display = open ? "" : "none";
+		};
+		setOpen(false);
 
 		document.addEventListener("gamePauseChanged", (e: any) => {
 			if (e.detail.isPaused) {
-				settingsPanel.style.display = "block";
-				overlay.style.display = "block";
+				previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+				setOpen(true);
 
 				if (fpInvertX) fpInvertX.checked = e.detail.fpInvertAxisX;
 				if (fpInvertY) fpInvertY.checked = e.detail.fpInvertAxisY;
@@ -1359,21 +1441,27 @@ export class Game {
 				if (tpDynamicOffset) tpDynamicOffset.checked = this.cameraController.enableDynamicOffset;
 				if (tpTrackingCheckbox) tpTrackingCheckbox.checked = this.cameraController.alwaysRotateThirdPerson;
 
-				const camHorizontalOffset = document.getElementById("cam-horizontal-offset") as HTMLInputElement | null;
-				const camHorizontalOffsetVal = document.getElementById("cam-horizontal-offset-val") as HTMLElement | null;
 				if (camHorizontalOffset) {
-					camHorizontalOffset.value = this.cameraController.horizontalOffset;
-					if (camHorizontalOffsetVal) camHorizontalOffsetVal.textContent = this.cameraController.horizontalOffset.toFixed(2);
+					camHorizontalOffset.value = String(this.cameraController.horizontalOffset);
+					if (camHorizontalOffsetVal) camHorizontalOffsetVal.textContent = Number(this.cameraController.horizontalOffset).toFixed(2);
 				}
 
-				if (cameraModeText) cameraModeText.textContent = e.detail.isFirstPerson ? "First Person" : "Third Person";
+				if (cameraModeText) cameraModeText.textContent = e.detail.isFirstPerson ? "Primera persona" : "Tercera persona";
+				syncAllRanges();
+				queueMicrotask(() => (closeBtn ?? resumeBtn).focus());
 			} else {
-				settingsPanel.style.display = "none";
-				overlay.style.display = "none";
+				setOpen(false);
+				if (previousFocus && previousFocus.isConnected) {
+					previousFocus.focus();
+				}
+				previousFocus = null;
 			}
 		});
 
 		resumeBtn.addEventListener("click", () => {
+			this.cameraController.togglePause();
+		});
+		closeBtn?.addEventListener("click", () => {
 			this.cameraController.togglePause();
 		});
 
@@ -1405,9 +1493,10 @@ export class Game {
 			renderDistanceVal.textContent = renderDistance.value;
 
 			renderDistance.addEventListener("input", (e: any) => {
-				const val = parseInt(e.target.value);
+				const val = parseInt(e.target.value, 10);
 				this.sceneManager.setRenderDistance(val);
 				renderDistanceVal.textContent = String(val);
+				syncVpRange(renderDistance);
 			});
 		}
 
@@ -1418,18 +1507,18 @@ export class Game {
 				const val = parseFloat(e.target.value);
 				this.cameraController.setSmoothing(val);
 				camSmoothingVal.textContent = val.toFixed(2);
+				syncVpRange(camSmoothing);
 			});
-			camSmoothing.value = this.cameraController.smoothing;
+			camSmoothing.value = String(this.cameraController.smoothing);
 			camSmoothingVal.textContent = this.cameraController.smoothing.toFixed(2);
 		}
 
-		const camHorizontalOffset = document.getElementById("cam-horizontal-offset") as HTMLInputElement | null;
-		const camHorizontalOffsetVal = document.getElementById("cam-horizontal-offset-val") as HTMLElement | null;
 		if (camHorizontalOffset && camHorizontalOffsetVal) {
 			camHorizontalOffset.addEventListener("input", (e: any) => {
 				const val = parseFloat(e.target.value);
 				this.cameraController.setHorizontalOffset(val);
-				camHorizontalOffsetVal.textContent = val.toFixed(1);
+				camHorizontalOffsetVal.textContent = val.toFixed(2);
+				syncVpRange(camHorizontalOffset);
 			});
 		}
 
@@ -1479,8 +1568,11 @@ export class Game {
 				crosshair.style.width = size + "px";
 				crosshair.style.height = size + "px";
 				chSizeVal.textContent = size + "px";
+				syncVpRange(chSize);
 			});
 		}
+
+		syncAllRanges();
 
 		const charModelType = document.getElementById("char-model-type") as HTMLSelectElement | null;
 		console.log("Setup Settings Panel: charModelType element:", charModelType);

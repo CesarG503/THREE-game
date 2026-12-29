@@ -2,6 +2,7 @@ import { AssetKind, type Prisma } from "@prisma/client"
 import { prisma } from "../db/prisma.js"
 import { assertAssetUsable } from "./AssetService.js"
 import { AuthError } from "./AuthService.js"
+import { assertUiPacksUsableForMap } from "./UiPackService.js"
 import { validateMapMotion } from "./ViperMotionValidation.js"
 
 export interface MapWriteInput {
@@ -62,6 +63,7 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
   if (coverAssetId) {
     await assertAssetUsable(coverAssetId, ownerId, AssetKind.MAP_IMAGE)
   }
+  await assertUiPacksUsableForMap(data, ownerId)
 
   const created = await prisma.$transaction(async (tx) => {
     const map = await tx.gameMap.create({
@@ -124,6 +126,9 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
 
   if (coverAssetId) {
     await assertAssetUsable(coverAssetId, ownerId, AssetKind.MAP_IMAGE)
+  }
+  if (shouldCreateVersion && data) {
+    await assertUiPacksUsableForMap(data, ownerId)
   }
 
   const updated = await prisma.$transaction(async (tx) => {

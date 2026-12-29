@@ -4,8 +4,8 @@ import type {
 	ExperienceModeProfile,
 } from "../../types/experienceMode.types";
 import { normalizeDeathScreenBackground } from "../../types/experienceMode.types";
-import { StudioTokens } from "../studio/StudioTokens";
-import { renderStudioIcon } from "../studio/StudioIcons";
+import { createVpIcon } from "@viper/ui-engine/core";
+import { syncVpRange } from "@viper/ui-components";
 import { StudioBackgroundManager } from "../studio/StudioBackgroundManager";
 import {
 	createMotionRenderer,
@@ -792,129 +792,27 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	overlay.setAttribute("role", "dialog");
 	overlay.setAttribute("aria-modal", "true");
 	overlay.setAttribute("aria-label", "Personalizar pantalla de muerte");
-	overlay.style.cssText = `
-		position:fixed;inset:0;z-index:10045;
-		background:rgba(4,7,12,0.84);backdrop-filter:blur(6px);
-		display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;
-		font-family:${StudioTokens.typography.fontFamily};color:${StudioTokens.colors.textPrimary};
-	`;
+	overlay.classList.add("vp-mq-overlay");
 
-	const styleEl = document.createElement("style");
-	styleEl.textContent = `
-		.viper-motion-quick-editor-modal button:focus-visible,
-		.viper-motion-quick-editor-modal input:focus-visible,
-		.viper-motion-quick-editor-modal select:focus-visible,
-		.viper-motion-quick-editor-modal summary:focus-visible,
-		.viper-motion-quick-editor-modal [tabindex]:focus-visible {
-			outline: 2px solid #00d2ff !important;
-			outline-offset: 2px !important;
-		}
-		.viper-mqe-btn:not(:disabled):hover {
-			filter: brightness(1.12);
-		}
-		.viper-mqe-chip:not(:disabled):hover {
-			border-color: #00d2ff !important;
-			color: #f1f5f9 !important;
-		}
-		.viper-mqe-swatch:hover {
-			transform: scale(1.1);
-		}
-		.viper-mqe-stage-wrap:fullscreen {
-			background: #05070b !important;
-			display: flex !important;
-			align-items: center !important;
-			justify-content: center !important;
-			padding: 0 !important;
-			border: none !important;
-			border-radius: 0 !important;
-		}
-		.viper-mqe-stage-wrap:fullscreen .viper-mqe-stage-box {
-			width: min(100vw, calc(100vh * 16 / 9)) !important;
-			max-height: 100vh !important;
-			border-radius: 0 !important;
-		}
-		.viper-mqe-fs-exit {
-			display: none;
-		}
-		.viper-mqe-stage-wrap:fullscreen .viper-mqe-fs-exit {
-			display: inline-flex;
-		}
-		.viper-mqe-details > summary {
-			list-style: none;
-			cursor: pointer;
-			user-select: none;
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			gap: 8px;
-			padding: 8px 10px;
-			border-radius: 6px;
-			background: ${StudioTokens.colors.surface2};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			font-size: 12px;
-			font-weight: 600;
-			color: ${StudioTokens.colors.textSecondary};
-		}
-		.viper-mqe-details > summary::-webkit-details-marker {
-			display: none;
-		}
-		.viper-mqe-details[open] .viper-mqe-chevron {
-			transform: rotate(90deg);
-		}
-		.viper-mqe-chevron {
-			transition: transform 0.14s ease;
-			display: inline-flex;
-		}
-		@media (max-width: 700px) {
-			.viper-motion-quick-editor-modal { padding: 8px !important; }
-			.viper-mqe-dialog { width: 100% !important; height: calc(100dvh - 16px) !important; }
-			.viper-mqe-body { flex-direction: column !important; }
-			.viper-mqe-preview-col {
-				order: 0; flex: 0 0 240px !important; width: 100% !important;
-				padding: 8px !important; gap: 6px !important;
-				border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			}
-			.viper-mqe-stage-wrap { padding: 4px !important; }
-			.viper-mqe-sidebar {
-				order: 1; flex: 1 1 auto !important; width: 100% !important;
-				border-right: 0 !important; padding: 10px 12px !important;
-			}
-			.viper-mqe-footer { flex-wrap: wrap; gap: 8px !important; padding: 8px 12px !important; }
-			.viper-mqe-status { display: none !important; }
-			.viper-mqe-footer-actions { width: 100%; justify-content: space-between; gap: 6px !important; }
-			.viper-mqe-footer-actions > button { white-space: nowrap; padding: 8px !important; }
-		}
-	`;
-	overlay.appendChild(styleEl);
 
 	const dialog = document.createElement("div");
 	dialog.className = "viper-mqe-dialog";
-	dialog.style.cssText = `
-		width:min(1120px, 96vw);height:min(720px, 92vh);
-		display:flex;flex-direction:column;overflow:hidden;
-		background:${StudioTokens.colors.surface1};
-		border:1px solid ${StudioTokens.colors.borderNormal};
-		border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,0.78);
-	`;
+	dialog.classList.add("vp-surface", "vp-mq-dialog");
 
 	// ─── Header ──────────────────────────────────────────────────────────────
 
 	const header = document.createElement("header");
-	header.style.cssText = `
-		display:flex;align-items:center;justify-content:space-between;gap:12px;
-		padding:12px 18px;background:${StudioTokens.colors.surface2};
-		border-bottom:1px solid ${StudioTokens.colors.borderSubtle};flex-shrink:0;
-	`;
+	header.classList.add("vp-mq-header");
 
 	const titleWrap = document.createElement("div");
-	titleWrap.style.cssText = "display:flex;flex-direction:column;gap:2px;min-width:0;";
+	titleWrap.classList.add("vp-mq-title-wrap");
 	const heading = document.createElement("h2");
 	heading.textContent = "Personalizar pantalla de muerte";
-	heading.style.cssText = "margin:0;font-size:15px;font-weight:700;color:#f1f5f9;";
+	heading.classList.add("vp-mq-heading");
 	const subtitleEl = document.createElement("span");
 	const templateTitle = (draft.motion as Partial<MotionComposition> | undefined)?.name || draft.title || "Pantalla de muerte";
 	subtitleEl.textContent = `Modo: ${options.mode.name} · ${templateTitle}`;
-	subtitleEl.style.cssText = `font-size:11.5px;color:${StudioTokens.colors.textSecondary};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;`;
+	subtitleEl.classList.add("vp-mq-subtitle");
 	titleWrap.append(heading, subtitleEl);
 
 	const closeXBtn = document.createElement("button");
@@ -922,72 +820,43 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	closeXBtn.className = "viper-mqe-btn";
 	closeXBtn.setAttribute("aria-label", "Cerrar personalización");
 	closeXBtn.title = "Cerrar (Esc)";
-	closeXBtn.innerHTML = renderStudioIcon("x", 16);
-	closeXBtn.style.cssText = `
-		display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;
-		border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};
-		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};cursor:pointer;flex-shrink:0;
-	`;
+	closeXBtn.replaceChildren(createVpIcon("close", { size: 16 }));
+	closeXBtn.classList.add("vp-btn", "vp-btn--xs", "vp-mq-close-x-btn");
 	header.append(titleWrap, closeXBtn);
 
 	// ─── Main Split Body ─────────────────────────────────────────────────────
 
 	const body = document.createElement("div");
 	body.className = "viper-mqe-body";
-	body.style.cssText = "display:flex;flex:1;min-height:0;overflow:hidden;";
+	body.classList.add("vp-mq-body");
 
 	// Left Sidebar (Controls ~360px)
 	const sidebar = document.createElement("aside");
 	sidebar.className = "viper-mqe-sidebar";
 	sidebar.setAttribute("aria-label", "Controles de personalización");
-	sidebar.style.cssText = `
-		width:360px;flex:0 0 360px;min-height:0;overflow-y:auto;
-		padding:14px 16px;box-sizing:border-box;
-		border-right:1px solid ${StudioTokens.colors.borderSubtle};
-		background:${StudioTokens.colors.surface1};
-		display:flex;flex-direction:column;gap:14px;
-	`;
+	sidebar.classList.add("vp-mq-sidebar");
 
 	// Right Stage Column
 	const previewCol = document.createElement("section");
 	previewCol.className = "viper-mqe-preview-col";
 	previewCol.setAttribute("aria-label", "Vista previa de la pantalla de muerte");
-	previewCol.style.cssText = `
-		flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;
-		justify-content:center;gap:12px;padding:16px 18px;box-sizing:border-box;
-		background:${StudioTokens.colors.surfaceBase};overflow:hidden;
-	`;
+	previewCol.classList.add("vp-mq-preview-col");
 
 	// Stage Wrapper (Fullscreen target)
 	const stageWrap = document.createElement("div");
 	stageWrap.className = "viper-mqe-stage-wrap";
-	stageWrap.style.cssText = `
-		position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
-		background:#05070b;border:1px solid ${StudioTokens.colors.borderNormal};
-		border-radius:10px;padding:10px;box-sizing:border-box;overflow:hidden;
-	`;
+	stageWrap.classList.add("vp-mq-stage-wrap");
 
 	const stageBox = document.createElement("div");
 	stageBox.className = "viper-mqe-stage-box";
-	stageBox.style.cssText = `
-		position:relative;width:100%;max-height:100%;aspect-ratio:16 / 9;
-		border-radius:6px;overflow:hidden;background:#090b0e;
-		box-shadow:0 12px 36px rgba(0,0,0,0.65);
-	`;
+	stageBox.classList.add("vp-mq-stage-box");
 
 	const stageViewport = document.createElement("div");
 	stageViewport.className = "viper-mqe-stage-viewport";
-	stageViewport.style.cssText = `
-		position:absolute;top:0;left:0;width:1920px;height:1080px;
-		transform-origin:top left;pointer-events:none;overflow:hidden;
-	`;
+	stageViewport.classList.add("vp-mq-stage-viewport");
 
 	const stageErrorBox = document.createElement("div");
-	stageErrorBox.style.cssText = `
-		display:none;position:absolute;inset:0;align-items:center;justify-content:center;
-		padding:20px;text-align:center;background:rgba(9,11,14,0.92);
-		color:${StudioTokens.colors.warning};font-size:12.5px;line-height:1.45;
-	`;
+	stageErrorBox.classList.add("vp-mq-stage-error-box");
 
 	stageBox.append(stageViewport, stageErrorBox);
 
@@ -995,12 +864,8 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	fsExitBtn.type = "button";
 	fsExitBtn.className = "viper-mqe-fs-exit viper-mqe-btn";
 	fsExitBtn.setAttribute("aria-label", "Salir de pantalla completa");
-	fsExitBtn.innerHTML = `${renderStudioIcon("minimize", 14)} <span>Salir</span>`;
-	fsExitBtn.style.cssText = `
-		position:absolute;top:16px;right:16px;z-index:20;align-items:center;gap:6px;
-		padding:7px 12px;border-radius:7px;border:1px solid rgba(255,255,255,0.28);
-		background:rgba(9,11,14,0.84);color:#f1f5f9;font-size:12px;font-weight:700;cursor:pointer;
-	`;
+	fsExitBtn.replaceChildren(createVpIcon("minimize", { size: 14 }), "Salir");
+	fsExitBtn.classList.add("vp-btn", "vp-btn--xs", "vp-mq-fs-exit-btn");
 	fsExitBtn.onclick = () => {
 		if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 	};
@@ -1011,24 +876,16 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	const reducedNotice = document.createElement("div");
 	reducedNotice.className = "viper-mqe-reduced-notice";
 	reducedNotice.textContent = "Movimiento reducido activo en tu sistema: la vista previa muestra el fotograma estático.";
-	reducedNotice.style.cssText = `
-		display:${reducedMotion ? "block" : "none"};
-		font-size:11.5px;color:${StudioTokens.colors.textSecondary};
-		background:${StudioTokens.colors.surface2};border:1px solid ${StudioTokens.colors.borderNormal};
-		border-radius:6px;padding:6px 10px;
-	`;
+	reducedNotice.classList.add("vp-mq-reduced-notice");
+	reducedNotice.hidden = !reducedMotion;
 
 	// Transport Bar
 	const transport = document.createElement("div");
 	transport.className = "viper-mqe-transport";
-	transport.style.cssText = `
-		display:flex;flex-direction:column;gap:8px;padding:10px 12px;flex-shrink:0;
-		background:${StudioTokens.colors.surface2};border:1px solid ${StudioTokens.colors.borderNormal};
-		border-radius:8px;
-	`;
+	transport.classList.add("vp-mq-transport");
 
 	const transportTopRow = document.createElement("div");
-	transportTopRow.style.cssText = "display:flex;align-items:center;gap:8px;";
+	transportTopRow.classList.add("vp-mq-transport-top-row");
 
 	const playPauseBtn = document.createElement("button");
 	playPauseBtn.type = "button";
@@ -1037,12 +894,8 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	playPauseBtn.setAttribute("aria-label", "Pausar vista previa");
 	playPauseBtn.title = "Reproducir / Pausar";
 	playPauseBtn.disabled = reducedMotion;
-	playPauseBtn.innerHTML = renderStudioIcon("pause", 14, "#06090f");
-	playPauseBtn.style.cssText = `
-		display:inline-flex;align-items:center;justify-content:center;width:32px;height:30px;
-		border-radius:6px;border:none;background:${StudioTokens.colors.accent};color:#06090f;
-		cursor:${reducedMotion ? "not-allowed" : "pointer"};opacity:${reducedMotion ? "0.45" : "1"};flex-shrink:0;
-	`;
+	playPauseBtn.replaceChildren(createVpIcon("pause", { size: 14 }));
+	playPauseBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary", "vp-mq-play-pause-btn");
 
 	const restartBtn = document.createElement("button");
 	restartBtn.type = "button";
@@ -1051,13 +904,8 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	restartBtn.setAttribute("aria-label", "Reiniciar vista previa");
 	restartBtn.title = "Reiniciar desde el principio";
 	restartBtn.disabled = reducedMotion;
-	restartBtn.innerHTML = renderStudioIcon("rotate-ccw", 14);
-	restartBtn.style.cssText = `
-		display:inline-flex;align-items:center;justify-content:center;width:32px;height:30px;
-		border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};
-		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-		cursor:${reducedMotion ? "not-allowed" : "pointer"};opacity:${reducedMotion ? "0.45" : "1"};flex-shrink:0;
-	`;
+	restartBtn.replaceChildren(createVpIcon("restart", { size: 14 }));
+	restartBtn.classList.add("vp-btn", "vp-btn--xs", "vp-mq-restart-btn");
 
 	const scrubber = document.createElement("input");
 	scrubber.type = "range";
@@ -1066,17 +914,16 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	scrubber.max = "1000";
 	scrubber.step = "10";
 	scrubber.value = "0";
+	syncVpRange(scrubber);
 	scrubber.disabled = reducedMotion;
 	scrubber.setAttribute("aria-label", "Tiempo de la vista previa");
-	scrubber.style.cssText = `flex:1;min-width:80px;cursor:${reducedMotion ? "not-allowed" : "pointer"};accent-color:${StudioTokens.colors.accent};`;
+	scrubber.classList.add("vp-range", "vp-mq-scrubber");
+	scrubber.addEventListener("input", () => syncVpRange(scrubber));
 
 	const timeLabel = document.createElement("span");
 	timeLabel.dataset.control = "time";
 	timeLabel.textContent = "0.0 s / 0.0 s";
-	timeLabel.style.cssText = `
-		font-family:${StudioTokens.typography.fontMono};font-size:11.5px;
-		color:${StudioTokens.colors.textSecondary};min-width:86px;text-align:right;white-space:nowrap;
-	`;
+	timeLabel.classList.add("vp-mq-time-label");
 
 	const fullscreenBtn = document.createElement("button");
 	fullscreenBtn.type = "button";
@@ -1084,23 +931,18 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	fullscreenBtn.dataset.control = "fullscreen";
 	fullscreenBtn.setAttribute("aria-label", "Ver vista previa en pantalla completa");
 	fullscreenBtn.title = "Pantalla completa";
-	fullscreenBtn.innerHTML = renderStudioIcon("maximize", 14);
-	fullscreenBtn.style.cssText = `
-		display:inline-flex;align-items:center;justify-content:center;width:32px;height:30px;
-		border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};
-		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-		cursor:pointer;flex-shrink:0;
-	`;
+	fullscreenBtn.replaceChildren(createVpIcon("maximize", { size: 14 }));
+	fullscreenBtn.classList.add("vp-btn", "vp-btn--xs", "vp-mq-fullscreen-btn");
 
 	transportTopRow.append(playPauseBtn, restartBtn, scrubber, timeLabel, fullscreenBtn);
 
 	const transportBottomRow = document.createElement("div");
-	transportBottomRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+	transportBottomRow.classList.add("vp-mq-transport-bottom-row");
 
 	const phaseGroup = document.createElement("div");
 	phaseGroup.setAttribute("role", "group");
 	phaseGroup.setAttribute("aria-label", "Fases de animación");
-	phaseGroup.style.cssText = "display:inline-flex;align-items:center;gap:6px;";
+	phaseGroup.classList.add("vp-mq-phase-group");
 
 	const phaseDefs: ReadonlyArray<{ phase: MotionPhaseName; label: string }> = [
 		{ phase: "enter", label: "Entrada" },
@@ -1116,13 +958,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		chip.textContent = def.label;
 		chip.disabled = reducedMotion;
 		chip.setAttribute("aria-pressed", def.phase === "enter" ? "true" : "false");
-		chip.style.cssText = `
-			padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:600;
-			border:1px solid ${StudioTokens.colors.borderNormal};
-			background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};
-			cursor:${reducedMotion ? "not-allowed" : "pointer"};opacity:${reducedMotion ? "0.45" : "1"};
-			transition:${StudioTokens.transitions.fast};
-		`;
+		chip.classList.add("vp-btn", "vp-btn--xs");
 		phaseButtons.set(def.phase, chip);
 		phaseGroup.appendChild(chip);
 	}
@@ -1131,11 +967,8 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	testInGameBtn.type = "button";
 	testInGameBtn.className = "viper-mqe-btn";
 	testInGameBtn.dataset.control = "test-in-game";
-	testInGameBtn.innerHTML = `${renderStudioIcon("monitor", 13, "#ffffff")} <span>Probar en el juego</span>`;
-	testInGameBtn.style.cssText = `
-		display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;
-		border:none;background:#2a9d8f;color:#ffffff;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;
-	`;
+	testInGameBtn.replaceChildren(createVpIcon("gamepad", { size: 13 }), "Probar en el juego");
+	testInGameBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 
 	transportBottomRow.append(phaseGroup, testInGameBtn);
 	transport.append(transportTopRow, transportBottomRow);
@@ -1147,21 +980,17 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 	const footer = document.createElement("footer");
 	footer.className = "viper-mqe-footer";
-	footer.style.cssText = `
-		display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-		padding:12px 18px;background:${StudioTokens.colors.surface2};
-		border-top:1px solid ${StudioTokens.colors.borderSubtle};flex-shrink:0;
-	`;
+	footer.classList.add("vp-mq-footer");
 
 	const statusEl = document.createElement("div");
 	statusEl.className = "viper-mqe-status";
 	statusEl.setAttribute("role", "status");
 	statusEl.setAttribute("aria-live", "polite");
-	statusEl.style.cssText = `font-size:12px;font-weight:600;color:${StudioTokens.colors.textSecondary};min-height:18px;flex:1;min-width:160px;`;
+	statusEl.classList.add("vp-mq-status");
 
 	const footerActions = document.createElement("div");
 	footerActions.className = "viper-mqe-footer-actions";
-	footerActions.style.cssText = "display:flex;align-items:center;gap:10px;flex-shrink:0;";
+	footerActions.classList.add("vp-mq-footer-actions");
 
 	const openStudioBtn = document.createElement("button");
 	openStudioBtn.type = "button";
@@ -1172,35 +1001,22 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		"aria-label",
 		"Abrir el editor profesional con todos tus cambios. Puedes volver aquí sin perder nada.",
 	);
-	openStudioBtn.innerHTML = `${renderStudioIcon("sliders", 14, StudioTokens.colors.accent)} <span>Studio avanzado</span>`;
-	openStudioBtn.style.cssText = `
-		display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:6px;
-		border:1px solid ${StudioTokens.colors.accentBorder};
-		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-		font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;
-	`;
+	openStudioBtn.replaceChildren(createVpIcon("sliders", { size: 14 }), "Studio avanzado");
+	openStudioBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 
 	const cancelBtn = document.createElement("button");
 	cancelBtn.type = "button";
 	cancelBtn.className = "viper-mqe-btn";
 	cancelBtn.dataset.action = "cancel";
 	cancelBtn.textContent = "Cancelar";
-	cancelBtn.style.cssText = `
-		padding:8px 16px;border-radius:6px;border:1px solid ${StudioTokens.colors.borderStrong};
-		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-		font-size:12.5px;font-weight:600;cursor:pointer;
-	`;
+	cancelBtn.classList.add("vp-btn", "vp-btn--xs");
 
 	const saveBtn = document.createElement("button");
 	saveBtn.type = "button";
 	saveBtn.className = "viper-mqe-btn";
 	saveBtn.dataset.action = "save";
-	saveBtn.innerHTML = `${renderStudioIcon("check", 14, "#06090f")} <span>Guardar y aplicar</span>`;
-	saveBtn.style.cssText = `
-		display:inline-flex;align-items:center;gap:6px;padding:8px 18px;border-radius:6px;
-		border:none;background:${StudioTokens.colors.accent};color:#06090f;
-		font-size:12.5px;font-weight:800;cursor:pointer;
-	`;
+	saveBtn.replaceChildren(createVpIcon("check", { size: 14 }), "Guardar y aplicar");
+	saveBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 
 	footerActions.append(openStudioBtn, cancelBtn, saveBtn);
 	footer.append(statusEl, footerActions);
@@ -1213,12 +1029,6 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 	const setStatus = (text: string, tone: "muted" | "warning" | "busy" | "success" | "error") => {
 		statusEl.textContent = text;
 		statusEl.dataset.tone = tone;
-		statusEl.style.color =
-			tone === "success" ? StudioTokens.colors.success
-				: tone === "error" ? StudioTokens.colors.danger
-					: tone === "warning" ? StudioTokens.colors.warning
-						: tone === "busy" ? StudioTokens.colors.accent
-							: StudioTokens.colors.textSecondary;
 	};
 
 	const markDirty = () => {
@@ -1258,18 +1068,16 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		if (!isScrubbing) {
 			scrubber.max = String(Math.max(1, Math.round(duration)));
 			scrubber.value = String(Math.min(Math.round(duration), Math.max(0, Math.round(time))));
+			syncVpRange(scrubber);
 		}
 		timeLabel.textContent = `${formatSeconds(time)} / ${formatSeconds(duration)}`;
-		playPauseBtn.innerHTML = renderStudioIcon(playing ? "pause" : "play", 14, "#06090f");
+		playPauseBtn.replaceChildren(createVpIcon(playing ? "pause" : "play", { size: 14 }));
 		playPauseBtn.setAttribute("aria-label", playing ? "Pausar vista previa" : "Reproducir vista previa");
 
 		const activePhase = controller ? resolveCurrentPhase(controller, time) : "enter";
 		for (const [phase, btn] of phaseButtons.entries()) {
 			const isActive = phase === activePhase;
 			btn.setAttribute("aria-pressed", isActive ? "true" : "false");
-			btn.style.borderColor = isActive ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
-			btn.style.background = isActive ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface1;
-			btn.style.color = isActive ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
 		}
 	};
 
@@ -1419,7 +1227,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 	const onFullscreenChange = () => {
 		const isFs = document.fullscreenElement === stageWrap;
-		fullscreenBtn.innerHTML = renderStudioIcon(isFs ? "minimize" : "maximize", 14);
+		fullscreenBtn.replaceChildren(createVpIcon(isFs ? "minimize" : "maximize", { size: 14 }));
 		fullscreenBtn.setAttribute("aria-label", isFs ? "Salir de pantalla completa" : "Ver vista previa en pantalla completa");
 		requestAnimationFrame(updateStageScale);
 	};
@@ -1496,15 +1304,12 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 	const makeSectionCard = (titleText: string): { card: HTMLElement; bodyEl: HTMLElement } => {
 		const card = document.createElement("section");
-		card.style.cssText = `
-			display:flex;flex-direction:column;gap:8px;padding:11px 12px;border-radius:8px;
-			background:${StudioTokens.colors.surface2};border:1px solid ${StudioTokens.colors.borderSubtle};
-		`;
+		card.classList.add("vp-card", "vp-mq-card");
 		const title = document.createElement("h3");
 		title.textContent = titleText;
-		title.style.cssText = `margin:0;font-size:11px;font-weight:800;letter-spacing:0.6px;text-transform:uppercase;color:${StudioTokens.colors.accent};`;
+		title.classList.add("vp-mq-title");
 		const bodyEl = document.createElement("div");
-		bodyEl.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+		bodyEl.classList.add("vp-mq-section-body");
 		card.append(title, bodyEl);
 		return { card, bodyEl };
 	};
@@ -1557,10 +1362,10 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			for (const el of textElements) {
 				const friendlyLabel = resolveTextFieldLabel(el, motionLayersById, counters, totals);
 				const fieldWrap = document.createElement("label");
-				fieldWrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+				fieldWrap.classList.add("vp-mq-field-wrap");
 				const labelSpan = document.createElement("span");
 				labelSpan.textContent = friendlyLabel;
-				labelSpan.style.cssText = `font-size:11.5px;font-weight:600;color:${StudioTokens.colors.textSecondary};`;
+				labelSpan.classList.add("vp-mq-label-span");
 
 				const input = document.createElement("input");
 				input.type = "text";
@@ -1569,12 +1374,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				input.dataset.layerId = el.id;
 				input.dataset.layerType = el.type;
 				input.setAttribute("aria-label", friendlyLabel);
-				input.style.cssText = `
-					width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;
-					border:1px solid ${StudioTokens.colors.borderNormal};
-					background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-					font-size:12.5px;font-family:inherit;
-				`;
+				input.classList.add("vp-input", "vp-mq-input");
 				input.onfocus = () => {
 					focusedTextInput = input;
 				};
@@ -1608,12 +1408,12 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			];
 
 			const varsHeader = document.createElement("div");
-			varsHeader.style.cssText = `font-size:11px;color:${StudioTokens.colors.textMuted};margin-top:2px;`;
+			varsHeader.classList.add("vp-mq-vars-header");
 			varsHeader.textContent = "Insertar variable en el campo activo:";
 
 			const varsWrap = document.createElement("div");
 			varsWrap.className = "viper-mqe-variables";
-			varsWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;";
+			varsWrap.classList.add("vp-mq-vars-wrap");
 
 			const renderVariableChips = () => {
 				varsWrap.replaceChildren();
@@ -1626,13 +1426,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 					chip.dataset.variable = varName;
 					chip.textContent = token;
 					chip.title = `Insertar ${token}`;
-					chip.style.cssText = `
-						padding:3px 7px;border-radius:999px;font-size:10.5px;font-weight:600;
-						font-family:${StudioTokens.typography.fontMono};
-						border:1px solid ${StudioTokens.colors.borderNormal};
-						background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};
-						cursor:pointer;
-					`;
+					chip.classList.add("vp-btn", "vp-btn--xs");
 					chip.onmousedown = (e) => e.preventDefault();
 					chip.onclick = () => {
 						const target = focusedTextInput ?? textBindings[0]?.input;
@@ -1654,11 +1448,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 					moreBtn.type = "button";
 					moreBtn.className = "viper-mqe-chip";
 					moreBtn.textContent = showAllVariables ? "Menos" : `+${orderedVars.length - PRIMARY_DEATH_VARIABLES.length} más`;
-					moreBtn.style.cssText = `
-						padding:3px 8px;border-radius:999px;font-size:10.5px;font-weight:700;
-						border:1px dashed ${StudioTokens.colors.borderStrong};
-						background:transparent;color:${StudioTokens.colors.accent};cursor:pointer;
-					`;
+					moreBtn.classList.add("vp-btn", "vp-btn--xs");
 					moreBtn.onclick = () => {
 						showAllVariables = !showAllVariables;
 						renderVariableChips();
@@ -1688,25 +1478,22 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			const currentHex = normalizeHex6(accentParam?.value) ?? normalizeHex6(draft.accentColor) ?? "#00d2ff";
 
 			const pickerRow = document.createElement("div");
-			pickerRow.style.cssText = "display:flex;align-items:center;gap:10px;";
+			pickerRow.classList.add("vp-mq-picker-row");
 
 			const colorInput = document.createElement("input");
 			colorInput.type = "color";
 			colorInput.value = currentHex;
 			colorInput.dataset.control = "accent-color";
 			colorInput.setAttribute("aria-label", accentLabelText);
-			colorInput.style.cssText = `
-				width:44px;height:32px;padding:2px;border-radius:6px;cursor:pointer;
-				border:1px solid ${StudioTokens.colors.borderStrong};background:${StudioTokens.colors.surface1};
-			`;
+			colorInput.classList.add("vp-color");
 
 			const hexLabel = document.createElement("span");
 			hexLabel.textContent = currentHex.toUpperCase();
-			hexLabel.style.cssText = `font-family:${StudioTokens.typography.fontMono};font-size:12px;color:${StudioTokens.colors.textPrimary};font-weight:600;`;
+			hexLabel.classList.add("vp-mq-hex-label");
 
 			const accentCaption = document.createElement("span");
 			accentCaption.textContent = accentLabelText;
-			accentCaption.style.cssText = `font-size:11.5px;color:${StudioTokens.colors.textSecondary};margin-left:auto;`;
+			accentCaption.classList.add("vp-mq-accent-caption");
 
 			const applyAccent = (nextHexRaw: string) => {
 				const prev = draft.accentColor || "#00d2ff";
@@ -1723,7 +1510,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			pickerRow.append(colorInput, hexLabel, accentCaption);
 
 			const swatchesRow = document.createElement("div");
-			swatchesRow.style.cssText = "display:flex;align-items:center;gap:7px;flex-wrap:wrap;";
+			swatchesRow.classList.add("vp-mq-swatches-row");
 			for (const swatch of ACCENT_SWATCHES) {
 				const btn = document.createElement("button");
 				btn.type = "button";
@@ -1731,11 +1518,8 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				btn.dataset.accentSwatch = swatch.hex;
 				btn.setAttribute("aria-label", `Acento ${swatch.name}`);
 				btn.title = `${swatch.name} (${swatch.hex})`;
-				btn.style.cssText = `
-					width:24px;height:24px;border-radius:999px;cursor:pointer;
-					background:${swatch.hex};border:2px solid rgba(255,255,255,0.22);
-					transition:transform 0.12s ease;padding:0;
-				`;
+				btn.classList.add("vp-mq-swatch");
+				btn.style.background = swatch.hex;
 				btn.onclick = () => applyAccent(swatch.hex);
 				swatchesRow.appendChild(btn);
 			}
@@ -1749,14 +1533,11 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			if (extraColorParams.length > 0) {
 				const templateColorsBox = document.createElement("div");
 				templateColorsBox.className = "viper-mqe-template-colors";
-				templateColorsBox.style.cssText = `
-					display:flex;flex-direction:column;gap:7px;margin-top:4px;padding-top:10px;
-					border-top:1px solid ${StudioTokens.colors.borderSubtle};
-				`;
+				templateColorsBox.classList.add("vp-mq-template-colors-box");
 
 				const templateColorsHeading = document.createElement("div");
 				templateColorsHeading.textContent = "Colores de la plantilla";
-				templateColorsHeading.style.cssText = `font-size:11.5px;font-weight:700;color:${StudioTokens.colors.textPrimary};`;
+				templateColorsHeading.classList.add("vp-mq-template-colors-heading");
 				templateColorsBox.appendChild(templateColorsHeading);
 
 				for (const [paramKey, param] of extraColorParams) {
@@ -1767,7 +1548,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 							: paramKey;
 
 					const row = document.createElement("div");
-					row.style.cssText = "display:flex;align-items:center;gap:10px;";
+					row.classList.add("vp-mq-row");
 
 					const paramInput = document.createElement("input");
 					paramInput.type = "color";
@@ -1780,26 +1561,15 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 						paramInput.value = "#000000";
 						paramInput.disabled = true;
 					}
-					paramInput.style.cssText = `
-						width:36px;height:28px;padding:2px;border-radius:6px;flex-shrink:0;
-						border:1px solid ${StudioTokens.colors.borderStrong};background:${StudioTokens.colors.surface1};
-						cursor:${normalizedHex ? "pointer" : "not-allowed"};
-						opacity:${normalizedHex ? "1" : "0.45"};
-					`;
+					paramInput.classList.add("vp-color");
 
 					const paramName = document.createElement("span");
 					paramName.textContent = paramLabelText;
-					paramName.style.cssText = `
-						flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-						font-size:11.5px;color:${StudioTokens.colors.textSecondary};
-					`;
+					paramName.classList.add("vp-mq-param-name");
 
 					const paramHex = document.createElement("span");
 					paramHex.textContent = normalizedHex ? normalizedHex.toUpperCase() : String(param.value ?? "—");
-					paramHex.style.cssText = `
-						font-family:${StudioTokens.typography.fontMono};font-size:11.5px;font-weight:600;flex-shrink:0;
-						color:${normalizedHex ? StudioTokens.colors.textPrimary : StudioTokens.colors.textMuted};
-					`;
+					paramHex.classList.add("vp-mq-param-hex");
 
 					const applyParamColor = () => {
 						if (paramInput.disabled) return;
@@ -1845,12 +1615,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			const fontSelect = document.createElement("select");
 			fontSelect.dataset.control = "font-family";
 			fontSelect.setAttribute("aria-label", "Tipografía del título");
-			fontSelect.style.cssText = `
-				width:100%;padding:7px 9px;border-radius:6px;
-				border:1px solid ${StudioTokens.colors.borderNormal};
-				background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-				font-size:12.5px;cursor:pointer;
-			`;
+			fontSelect.classList.add("vp-select", "vp-mq-font-select");
 			for (const optDef of FONT_OPTIONS) {
 				const opt = document.createElement("option");
 				opt.value = optDef.key;
@@ -1871,9 +1636,10 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			fontSelect.onchange = applySelectedFont;
 
 			const allRow = document.createElement("label");
-			allRow.style.cssText = `display:flex;align-items:center;gap:7px;font-size:11.5px;color:${StudioTokens.colors.textSecondary};cursor:pointer;`;
+			allRow.classList.add("vp-mq-all-row");
 			const allCb = document.createElement("input");
 			allCb.type = "checkbox";
+			allCb.classList.add("vp-check");
 			allCb.checked = applyFontToAll;
 			allCb.dataset.control = "font-apply-all";
 			allCb.onchange = () => {
@@ -1894,12 +1660,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			const bgSelect = document.createElement("select");
 			bgSelect.dataset.control = "background-preset";
 			bgSelect.setAttribute("aria-label", "Fondo de pantalla de muerte");
-			bgSelect.style.cssText = `
-				width:100%;padding:7px 9px;border-radius:6px;
-				border:1px solid ${StudioTokens.colors.borderNormal};
-				background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-				font-size:12.5px;cursor:pointer;
-			`;
+			bgSelect.classList.add("vp-select", "vp-mq-bg-select");
 			for (const optDef of BACKGROUND_OPTIONS) {
 				const opt = document.createElement("option");
 				opt.value = optDef.value;
@@ -1963,7 +1724,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				const reason = document.createElement("p");
 				reason.className = "viper-mqe-motion-unavailable";
 				reason.textContent = `Intensidad, velocidad y animación del título no disponibles: ${upgradeCheck.error}`;
-				reason.style.cssText = `margin:0;font-size:11.5px;line-height:1.4;color:${StudioTokens.colors.textSecondary};`;
+				reason.classList.add("vp-mq-reason");
 				bodyEl.appendChild(reason);
 			} else {
 				const currentMotion = draft.motion as MotionComposition;
@@ -1974,14 +1735,14 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 				// Intensity slider (0 - 1.5)
 				const intWrap = document.createElement("div");
-				intWrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+				intWrap.classList.add("vp-mq-int-wrap");
 				const intHeader = document.createElement("div");
-				intHeader.style.cssText = `display:flex;justify-content:space-between;font-size:11.5px;color:${StudioTokens.colors.textSecondary};`;
+				intHeader.classList.add("vp-mq-int-header");
 				const intTitle = document.createElement("span");
 				intTitle.textContent = "Intensidad";
 				const intVal = document.createElement("span");
 				intVal.textContent = curIntensity.toFixed(2);
-				intVal.style.cssText = `font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.accent};font-weight:700;`;
+				intVal.classList.add("vp-mq-int-val");
 				intHeader.append(intTitle, intVal);
 
 				const intSlider = document.createElement("input");
@@ -1992,7 +1753,9 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				intSlider.max = "1.5";
 				intSlider.step = "0.05";
 				intSlider.value = String(curIntensity);
-				intSlider.style.cssText = `width:100%;cursor:pointer;accent-color:${StudioTokens.colors.accent};`;
+				syncVpRange(intSlider);
+				intSlider.classList.add("vp-range", "vp-mq-int-slider");
+				intSlider.addEventListener("input", () => syncVpRange(intSlider));
 				intSlider.oninput = () => {
 					const val = Number(intSlider.value);
 					intVal.textContent = val.toFixed(2);
@@ -2006,14 +1769,14 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 				// Speed slider (0.5 - 2, respecting contract 30s real-duration ceiling)
 				const spdWrap = document.createElement("div");
-				spdWrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+				spdWrap.classList.add("vp-mq-spd-wrap");
 				const spdHeader = document.createElement("div");
-				spdHeader.style.cssText = `display:flex;justify-content:space-between;font-size:11.5px;color:${StudioTokens.colors.textSecondary};`;
+				spdHeader.classList.add("vp-mq-spd-header");
 				const spdTitle = document.createElement("span");
 				spdTitle.textContent = "Velocidad";
 				const spdVal = document.createElement("span");
 				spdVal.textContent = `${curSpeed.toFixed(2)}×`;
-				spdVal.style.cssText = `font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.accent};font-weight:700;`;
+				spdVal.classList.add("vp-mq-spd-val");
 				spdHeader.append(spdTitle, spdVal);
 
 				const spdSlider = document.createElement("input");
@@ -2024,7 +1787,9 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				spdSlider.max = "2";
 				spdSlider.step = "0.05";
 				spdSlider.value = String(curSpeed);
-				spdSlider.style.cssText = `width:100%;cursor:pointer;accent-color:${StudioTokens.colors.accent};`;
+				syncVpRange(spdSlider);
+				spdSlider.classList.add("vp-range", "vp-mq-spd-slider");
+				spdSlider.addEventListener("input", () => syncVpRange(spdSlider));
 				spdSlider.oninput = () => {
 					const val = Math.max(minValidSpeed, Number(spdSlider.value));
 					spdVal.textContent = `${val.toFixed(2)}×`;
@@ -2041,14 +1806,11 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 				// Sub-section: Animación del título
 				const titleAnimBox = document.createElement("div");
 				titleAnimBox.className = "viper-mqe-title-anim";
-				titleAnimBox.style.cssText = `
-					display:flex;flex-direction:column;gap:8px;margin-top:4px;padding-top:10px;
-					border-top:1px solid ${StudioTokens.colors.borderSubtle};
-				`;
+				titleAnimBox.classList.add("vp-mq-title-anim-box");
 
 				const titleAnimHeading = document.createElement("div");
 				titleAnimHeading.textContent = "Animación del título";
-				titleAnimHeading.style.cssText = `font-size:11.5px;font-weight:700;color:${StudioTokens.colors.textPrimary};`;
+				titleAnimHeading.classList.add("vp-mq-title-anim-heading");
 				titleAnimBox.appendChild(titleAnimHeading);
 
 				const makeAnimSelect = <T extends string>(
@@ -2059,19 +1821,14 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 					selected: T,
 				): { wrap: HTMLLabelElement; select: HTMLSelectElement } => {
 					const wrap = document.createElement("label");
-					wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+					wrap.classList.add("vp-mq-wrap");
 					const lbl = document.createElement("span");
 					lbl.textContent = labelText;
-					lbl.style.cssText = `font-size:11px;font-weight:600;color:${StudioTokens.colors.textSecondary};`;
+					lbl.classList.add("vp-mq-lbl");
 					const sel = document.createElement("select");
 					sel.dataset.control = controlName;
 					sel.setAttribute("aria-label", ariaLabel);
-					sel.style.cssText = `
-						width:100%;padding:6px 8px;border-radius:6px;
-						border:1px solid ${StudioTokens.colors.borderNormal};
-						background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};
-						font-size:12px;cursor:pointer;
-					`;
+					sel.classList.add("vp-select", "vp-mq-sel");
 					for (const optDef of opts) {
 						const opt = document.createElement("option");
 						opt.value = optDef.value;
@@ -2096,7 +1853,7 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 
 				const titleAnimReason = document.createElement("p");
 				titleAnimReason.className = "viper-mqe-title-anim-unavailable";
-				titleAnimReason.style.cssText = `display:none;margin:0;font-size:11px;line-height:1.35;color:${StudioTokens.colors.warning};`;
+				titleAnimReason.classList.add("vp-mq-title-anim-reason");
 
 				const getLiveTitleLayer = (): { id: string; content: string } | null => {
 					const motionLayers = (draft.motion as MotionComposition | undefined)?.layers || [];
@@ -2357,8 +2114,6 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 					const isDisabled = Boolean(disableMsg);
 					for (const sel of [enterField.select, ambientField.select, exitField.select]) {
 						sel.disabled = isDisabled;
-						sel.style.opacity = isDisabled ? "0.48" : "1";
-						sel.style.cursor = isDisabled ? "not-allowed" : "pointer";
 					}
 					titleAnimReason.textContent = disableMsg;
 					titleAnimReason.style.display = isDisabled ? "block" : "none";
@@ -2403,24 +2158,18 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			summaryLeft.textContent = "Más opciones";
 			const chevron = document.createElement("span");
 			chevron.className = "viper-mqe-chevron";
-			chevron.innerHTML = renderStudioIcon("chevron-right", 14, StudioTokens.colors.textSecondary);
+			chevron.replaceChildren(createVpIcon("arrowRight", { size: 14 }));
 			summary.append(summaryLeft, chevron);
 
 			const moreBody = document.createElement("div");
-			moreBody.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:10px 2px 2px;";
+			moreBody.classList.add("vp-mq-more-body");
 
 			const resetTplBtn = document.createElement("button");
 			resetTplBtn.type = "button";
 			resetTplBtn.className = "viper-mqe-btn";
 			resetTplBtn.dataset.action = "reset-template";
-			resetTplBtn.innerHTML = `${renderStudioIcon("rotate-ccw", 13)} <span>Restablecer plantilla</span>`;
-			resetTplBtn.style.cssText = `
-				display:flex;align-items:center;justify-content:center;gap:7px;width:100%;
-				padding:7px 10px;border-radius:6px;cursor:pointer;
-				border:1px solid ${StudioTokens.colors.borderNormal};
-				background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};
-				font-size:12px;font-weight:600;
-			`;
+			resetTplBtn.replaceChildren(createVpIcon("restart", { size: 13 }), "Restablecer plantilla");
+			resetTplBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--danger", "vp-mq-reset-tpl-btn");
 			resetTplBtn.onclick = () => {
 				const defaults = options.onResolveTemplateDefaults?.(draft);
 				draft = structuredClone(defaults ?? initialSnapshot);
@@ -2452,8 +2201,6 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 		isSaving = true;
 		const savedRevision = draftRevision;
 		saveBtn.disabled = true;
-		saveBtn.style.opacity = "0.65";
-		saveBtn.style.cursor = "wait";
 		setStatus("Guardando…", "busy");
 
 		const commitCopy = structuredClone(draft);
@@ -2486,8 +2233,6 @@ export function openMotionQuickEditor(options: MotionQuickEditorOptions): Motion
 			isSaving = false;
 			if (!closed) {
 				saveBtn.disabled = false;
-				saveBtn.style.opacity = "1";
-				saveBtn.style.cursor = "pointer";
 			}
 		}
 	};

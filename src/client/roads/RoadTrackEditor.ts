@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { createVpIcon, drawVpCanvasIcon } from "@viper/ui-engine/core";
+import { createVpButton, createVpModal, createVpTabs, syncVpRange } from "@viper/ui-components";
 import { firstActiveGate, requestRoadTest } from "./RoadCircuitTest";
 import { RoadJumpPanel } from "./RoadJumpPanel";
 import { checkJumps } from "./RoadJumps";
@@ -83,7 +85,10 @@ export class RoadTrackEditor {
     private roadSelect!: HTMLSelectElement;
     private roadViewButton!: HTMLButtonElement;
     private trackNameInput!: HTMLInputElement;
-    private tabButtons = new Map();
+    private header!: HTMLElement;
+    private modal: ReturnType<typeof createVpModal> | null = null;
+    private tabs!: ReturnType<typeof createVpTabs>;
+    private tabButtons = new Map<string, { btn: HTMLButtonElement; title: string }>();
     private tabContentArea!: HTMLElement;
     private zoomReadout!: HTMLElement;
     private pathMessage!: HTMLElement;
@@ -150,67 +155,19 @@ export class RoadTrackEditor {
     }
 
     private initUI() {
-        // Main Backdrop Overlay
+        this.header = this.buildHeader();
         this.container = document.createElement("div");
-        this.container.id = "road-track-editor";
-        this.container.style.cssText = `
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
-            height: 100vh;
-            background: rgba(0, 0, 0, 0.75);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            display: none;
-            align-items: center;
-            justify-content: center;
-            z-index: 10050;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            color: #f1f5f9;
-            user-select: none;
-        `;
-
-        // Editor Dialog Window (Styling matching lateral right-click panel & EditorExplorer)
-        const modal = document.createElement("div");
-        modal.style.cssText = `
-            width: 95vw;
-            max-width: 1560px;
-            height: 92vh;
-            max-height: 960px;
-            background: rgba(15, 15, 15, 0.88);
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 12px;
-            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            position: relative;
-        `;
-        this.container.appendChild(modal);
-
-        // 1. Top Header Bar
-        const header = this.buildHeader();
-        modal.appendChild(header);
+        this.container.className = "road-workspace";
         this.pathMessage = document.createElement("div");
         this.pathMessage.setAttribute("role", "status");
         this.pathMessage.setAttribute("aria-live", "polite");
-        this.pathMessage.style.cssText = "display:none;padding:10px 18px;background:#382b13;color:#ffe1a6;font-size:13px;flex-shrink:0;";
-        modal.appendChild(this.pathMessage);
+        this.pathMessage.classList.add("road-message");
+        this.container.appendChild(this.pathMessage);
 
         // 2. Main Content Area (Sidebar + Canvas + Bottom Profile)
         const contentArea = document.createElement("div");
-        contentArea.style.cssText = `
-            display: flex;
-            flex: 1;
-            width: 100%;
-            min-height: 0;
-            position: relative;
-            overflow: hidden;
-        `;
-        modal.appendChild(contentArea);
+        contentArea.classList.add("road-content");
+        this.container.appendChild(contentArea);
 
         // Left Sidebar
         this.leftSidebar = this.buildSidebar();
@@ -218,28 +175,12 @@ export class RoadTrackEditor {
 
         // Center Area (Canvas + Toolbar + Profile)
         const centerWrapper = document.createElement("div");
-        centerWrapper.style.cssText = `
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            position: relative;
-            background: #141416;
-            min-height: 0;
-            overflow: hidden;
-        `;
+        centerWrapper.classList.add("road-center");
         contentArea.appendChild(centerWrapper);
 
         // 2D Interactive Grid Canvas
         this.canvas = document.createElement("canvas");
-        this.canvas.style.cssText = `
-            flex: 1 1 0;
-            min-height: 0;
-            width: 100%;
-            height: 0;
-            cursor: crosshair;
-            display: block;
-            background: #141416;
-        `;
+        this.canvas.classList.add("road-canvas");
         centerWrapper.appendChild(this.canvas);
         this.ctx = this.canvas.getContext("2d")!;
 
@@ -251,7 +192,8 @@ export class RoadTrackEditor {
         this.profileContainer = this.buildProfileDrawer();
         centerWrapper.appendChild(this.profileContainer);
 
-        document.body.appendChild(this.container);
+        this.canvas.addEventListener("vp-icons-change", () => { if (this.isVisible) this.draw2D(); });
+        this.profileCanvas.addEventListener("vp-icons-change", () => { if (this.isVisible) this.drawProfile(); });
 
         // Resize observer
         const ro = new ResizeObserver(() => {
@@ -266,31 +208,24 @@ export class RoadTrackEditor {
     }
 
     private updateTestButton?: () => void;
+    private dismissTestMenu?: () => void;
+
+    public onEscape() {
+        if (this.dismissTestMenu) this.dismissTestMenu();
+        else this.close();
+    }
 
     private buildHeader(): HTMLElement {
         const header = document.createElement("div");
-        header.style.cssText = `
-            height: 56px;
-            background: rgba(0, 0, 0, 0.42);
-            border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 0 18px;
-            gap: 16px;
-            flex-shrink: 0;
-            box-sizing: border-box;
-        `;
+        header.classList.add("road-header");
 
         // Left brand & track name
         const leftBox = document.createElement("div");
-        leftBox.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0;";
-
-        const logo = document.createElement("div");
-        logo.innerHTML = `<span style="font-size: 16px;">🛣️</span> <span style="font-weight: 700; font-size: 13.5px; letter-spacing: 0.5px; color: #ffffff;">EDITOR DE CALLES Y PISTAS</span>`;
+        leftBox.classList.add("road-row");
 
         this.trackNameInput = document.createElement("input");
         this.trackNameInput.type = "text";
+        this.trackNameInput.setAttribute("aria-label", "Nombre de la carretera");
         this.settings = structuredClone(this.settings);
         this.lastValidSettings = structuredClone(this.settings);
         this.playheadNorm = 0.0;
@@ -303,18 +238,7 @@ export class RoadTrackEditor {
         this.invalidateEditorCaches();
         this.showPathMessage("");
         this.trackNameInput.value = this.settings.name || "Pista 1";
-        this.trackNameInput.style.cssText = `
-            background: #222;
-            border: 1px solid #444;
-            border-radius: 4px;
-            color: #fff;
-            padding: 5px 10px;
-            font-size: 12.5px;
-            font-weight: bold;
-            outline: none;
-            width: 160px;
-            transition: border-color 0.15s;
-        `;
+        this.trackNameInput.classList.add("vp-input");
         this.trackNameInput.onchange = () => {
             this.pristineNewRoad = false;
             this.settings.name = this.trackNameInput.value.trim() || "Pista";
@@ -325,12 +249,11 @@ export class RoadTrackEditor {
             this.updateRoadSelect();
         };
 
-        leftBox.appendChild(logo);
         leftBox.appendChild(this.trackNameInput);
 
         this.roadSelect = document.createElement("select");
         this.roadSelect.setAttribute("aria-label", "Carretera activa");
-        this.roadSelect.style.cssText = "min-width:0;max-width:220px;background:#222;color:#eee;border:1px solid #444;border-radius:4px;padding:5px 8px;font-size:12px;";
+        this.roadSelect.classList.add("vp-select");
         this.roadSelect.onchange = () => {
             const road = this.mapRoads().find(item => item.userData.uuid === this.roadSelect.value);
             if (!road || road === this.currentRoad) return;
@@ -345,11 +268,10 @@ export class RoadTrackEditor {
 
         // Right Action Buttons
         const rightBox = document.createElement("div");
-        rightBox.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        rightBox.classList.add("road-row");
 
-        const viewButton = this.roadViewButton = document.createElement("button");
+        const viewButton = this.roadViewButton = createVpButton({ variant: "secondary", size: "xs" });
         viewButton.type = "button";
-        viewButton.style.cssText = "display:grid;place-items:center;width:32px;height:32px;background:#282828;border:1px solid #444;border-radius:4px;color:#ddd;cursor:pointer;";
         viewButton.onclick = () => {
             this.showRoadContext = !this.showRoadContext;
             this.updateRoadViewButton();
@@ -358,14 +280,13 @@ export class RoadTrackEditor {
         this.updateRoadViewButton();
 
         const testControl = document.createElement("div");
-        testControl.style.cssText = "position:relative;z-index:10";
-        const play = document.createElement("button");
+        testControl.classList.add("road-test");
+        const play = createVpButton({ variant: "success", size: "sm" });
         play.type = "button";
-        play.style.cssText = "display:grid;place-items:center;width:36px;height:32px;border:1px solid;border-radius:6px;cursor:pointer";
         const choices = document.createElement("div");
-        choices.style.cssText = "position:absolute;top:100%;right:0;padding-top:6px;width:246px;display:none";
+        choices.classList.add("road-choices");
         const list = document.createElement("div");
-        list.style.cssText = "display:grid;gap:4px;padding:6px;background:#1b222a;border:1px solid #42505d;border-radius:9px;box-shadow:0 10px 28px #0008";
+        list.classList.add("road-list");
         choices.append(list);
         testControl.append(play, choices);
         const system = this.game.checkpointSystem;
@@ -377,17 +298,19 @@ export class RoadTrackEditor {
         const showChoices = (open: boolean) => {
             choices.style.display = open ? "block" : "none";
             play.setAttribute("aria-expanded", String(open));
+            this.dismissTestMenu = open ? () => {
+                showChoices(false);
+                play.focus();
+            } : undefined;
         };
         this.updateTestButton = () => {
             const stop = !!activeId();
             testControl.hidden = !!this.settings.city;
             play.title = stop ? "Detener prueba" : "Probar circuito";
             play.setAttribute("aria-label", play.title);
-            play.style.color = stop ? "#ffd5d5" : "#89ffd0";
-            play.style.background = stop ? "#b42337" : "#194b3e";
-            play.style.borderColor = stop ? "#ff7480" : "#63deae";
-            play.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">' +
-                (stop ? '<rect x="5" y="5" width="14" height="14" rx="2"/>' : '<path d="M6 3 21 12 6 21Z"/>') + '</svg>';
+            play.classList.toggle("vp-btn--danger", stop);
+            play.classList.toggle("vp-btn--success", !stop);
+            play.replaceChildren(createVpIcon(stop ? "stop" : "play", { size: 18 }));
             showChoices(false);
         };
         system?.addEventListener("change", () => {
@@ -404,15 +327,12 @@ export class RoadTrackEditor {
         testControl.onpointerleave = () => showChoices(false);
         testControl.onfocusout = e => { if (!testControl.contains(e.relatedTarget)) showChoices(false); };
         testControl.onkeydown = e => {
-            if (e.key === "Escape") { showChoices(false); play.focus(); e.stopPropagation(); }
+            if (e.key === "Escape" && this.dismissTestMenu) { this.dismissTestMenu(); e.stopPropagation(); }
         };
         for (const shared of [false,true]) {
-            const option = document.createElement("button");
+            const option = createVpButton({ variant: "secondary", size: "xs" });
             option.type = "button";
             option.textContent = shared ? "Probar con jugadores en el editor" : "Probar solo";
-            option.style.cssText = "text-align:left;background:#26313c;color:#f5fafc;border:0;border-radius:5px;font:600 12px system-ui;padding:10px;cursor:pointer";
-            option.onmouseenter = () => option.style.background = "#236451";
-            option.onmouseleave = () => option.style.background = "#26313c";
             option.onclick = () => {
                 showChoices(false);
                 if (!this.currentRoad || this.settings.city || this.settings.points.length < 2) {
@@ -430,58 +350,15 @@ export class RoadTrackEditor {
             list.append(option);
         }
 
-        const btnSave = document.createElement("button");
-        btnSave.innerHTML = "Listo / Guardar";
-        btnSave.style.cssText = `
-            background: rgba(255, 255, 255, 0.16);
-            border: 1px solid rgba(255, 255, 255, 0.32);
-            color: #ffffff;
-            padding: 6px 14px;
-            border-radius: 4px;
-            font-size: 11.5px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.15s;
-        `;
-        btnSave.onmouseenter = () => btnSave.style.background = "rgba(255, 255, 255, 0.26)";
-        btnSave.onmouseleave = () => btnSave.style.background = "rgba(255, 255, 255, 0.16)";
+        const btnSave = createVpButton({ label: "Listo / Guardar", variant: "success", size: "sm" });
         btnSave.onclick = () => {
             this.syncToRoadObject();
             this.close();
         };
 
-        const btnClose = document.createElement("button");
-        btnClose.innerHTML = "✕";
-        btnClose.style.cssText = `
-            background: #282828;
-            border: 1px solid #444;
-            color: #aaa;
-            width: 30px;
-            height: 30px;
-            border-radius: 4px;
-            font-size: 13px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.15s;
-        `;
-        btnClose.onmouseenter = () => {
-            btnClose.style.background = "rgba(239, 68, 68, 0.2)";
-            btnClose.style.color = "#f87171";
-            btnClose.style.borderColor = "#ef4444";
-        };
-        btnClose.onmouseleave = () => {
-            btnClose.style.background = "#282828";
-            btnClose.style.color = "#aaa";
-            btnClose.style.borderColor = "#444";
-        };
-        btnClose.onclick = () => this.close();
-
         if (this.game.gameMode === "editor") rightBox.appendChild(testControl);
         rightBox.appendChild(viewButton);
         rightBox.appendChild(btnSave);
-        rightBox.appendChild(btnClose);
 
         header.appendChild(leftBox);
         header.appendChild(rightBox);
@@ -491,106 +368,48 @@ export class RoadTrackEditor {
 
     private buildSidebar(): HTMLElement {
         const sidebar = document.createElement("div");
-        sidebar.style.cssText = `
-            width: 310px;
-            background: rgba(18, 18, 18, 0.95);
-            border-right: 1px solid rgba(255, 255, 255, 0.12);
-            display: flex;
-            flex-direction: column;
-            padding: 14px;
-            gap: 10px;
-            overflow-y: auto;
-            flex-shrink: 0;
-            box-sizing: border-box;
-        `;
-
-        // Step Tabs
-        const tabsContainer = document.createElement("div");
-        tabsContainer.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
+        sidebar.classList.add("road-sidebar");
 
         const tabDefs = [
-            { id: "draw", num: "1", title: "Trazado", subtitle: "Mano alzada y Formas" },
-            { id: "size", num: "2", title: "Dimensiones", subtitle: "Ancho y Escala" },
-            { id: "curves", num: "3", title: "Textura y Bordes", subtitle: "Textura, Líneas y Asfalto" },
-            { id: "heights", num: "4", title: "Elevación", subtitle: "Alturas y Peralte" },
-            { id: "transform", num: "5", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" },
-            { id: "city", num: "6", title: "Crear calles de ciudad", subtitle: "Cuadrículas, diagonales y rotondas" },
-            { id: "checkpoints", num: "7", title: "Puntos de control", subtitle: "Distribución automática y manual" },
-            { id: "loops", num: "8", title: "Loops 360°", subtitle: "Pincel y transiciones verticales" },
-            { id: "jumps", num: "9", title: "Cortes y saltos", subtitle: "Rampas de salida y recepción" }
+            { id: "draw", icon: "edit", title: "Trazado", subtitle: "Mano alzada y Formas" },
+            { id: "size", icon: "moveHorizontal", title: "Dimensiones", subtitle: "Ancho y Escala" },
+            { id: "curves", icon: "palette", title: "Textura y Bordes", subtitle: "Textura, Líneas y Asfalto" },
+            { id: "heights", icon: "ascent", title: "Elevación", subtitle: "Alturas y Peralte" },
+            { id: "transform", icon: "move", title: "Posición y rotación", subtitle: "Ejes X, Y, Z · H o clic derecho" },
+            { id: "city", icon: "map", title: "Crear calles de ciudad", subtitle: "Cuadrículas, diagonales y rotondas" },
+            { id: "checkpoints", icon: "flag", title: "Puntos de control", subtitle: "Distribución automática y manual" },
+            { id: "loops", icon: "refresh", title: "Loops 360°", subtitle: "Pincel y transiciones verticales" },
+            { id: "jumps", icon: "bolt", title: "Cortes y saltos", subtitle: "Rampas de salida y recepción" }
         ];
 
-        this.tabButtons = new Map();
-        tabDefs.forEach(def => {
-            const btn = document.createElement("div");
-            btn.style.cssText = `
-                display: flex;
-                align-items: center;
-                gap: 10px;
-                padding: 8px 10px;
-                background: ${this.activeTab === def.id ? "rgba(255, 255, 255, 0.15)" : "rgba(255, 255, 255, 0.04)"};
-                border: 1px solid ${this.activeTab === def.id ? "#666" : "rgba(255, 255, 255, 0.08)"};
-                border-radius: 6px;
-                cursor: pointer;
-                transition: all 0.15s;
-            `;
-
-            const badge = document.createElement("span");
-            badge.style.cssText = `
-                width: 20px;
-                height: 20px;
-                border-radius: 50%;
-                background: ${this.activeTab === def.id ? "#ffffff" : "#333"};
-                color: ${this.activeTab === def.id ? "#000" : "#cbd5e1"};
-                font-size: 10.5px;
-                font-weight: 700;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                flex-shrink: 0;
-            `;
-            badge.textContent = def.num;
-
-            const textCol = document.createElement("div");
-            textCol.style.cssText = "display: flex; flex-direction: column; gap: 1px;";
-            textCol.innerHTML = `
-                <span style="font-size: 12.5px; font-weight: 600; color: #f8fafc;">${def.title}</span>
-                <span style="font-size: 10.5px; color: #888;">${def.subtitle}</span>
-            `;
-
-            btn.appendChild(badge);
-            btn.appendChild(textCol);
-
-            btn.onclick = () => {
+        this.tabs = createVpTabs({
+            className: "road-tabs",
+            items: tabDefs.map(({ id, icon, title }) => ({ id, icon, label: title })),
+            activeId: this.activeTab,
+            onChange: id => {
                 this.finishTransformGesture(false);
                 this.cityEditor.cancel();
                 this.showPathMessage("");
                 const prior = this.editorFrame();
-                this.activeTab = def.id;
+                this.activeTab = id;
                 this.transferRoadView(prior);
                 this.updateSidebarContent();
                 this.draw2D();
                 this.drawProfile();
-                if (def.id === "loops" || def.id === "jumps") this.tabContentArea.scrollIntoView({ block: "nearest" });
-            };
-
-            this.tabButtons.set(def.id, { btn, badge, title: def.title });
-            tabsContainer.appendChild(btn);
+                this.tabContentArea.scrollTop = 0;
+            },
         });
-
-        sidebar.appendChild(tabsContainer);
+        this.tabs.element.querySelectorAll<HTMLButtonElement>('[role="tab"]').forEach((btn, index) => {
+            const { id, title, subtitle } = tabDefs[index];
+            btn.title = subtitle;
+            this.tabButtons.set(id, { btn, title });
+        });
+        sidebar.append(this.tabs.element);
 
         // Dynamic Tab Content Container
         this.tabContentArea = document.createElement("div");
         this.tabContentArea.setAttribute("role", "region");
-        this.tabContentArea.style.cssText = `
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            margin-top: 8px;
-            padding-top: 12px;
-            border-top: 1px solid rgba(255, 255, 255, 0.08);
-        `;
+        this.tabContentArea.classList.add("road-fields");
         sidebar.appendChild(this.tabContentArea);
 
         this.updateSidebarContent();
@@ -600,13 +419,9 @@ export class RoadTrackEditor {
 
     private updateSidebarContent() {
         this.updateTestButton?.();
+        this.tabs.setActive(this.activeTab);
         this.tabButtons.forEach((val, id) => {
-            val.btn.style.display = this.settings.city && id !== "city" && id !== "transform" ? "none" : "flex";
-            const isActive = this.activeTab === id;
-            val.btn.style.background = isActive ? "rgba(255, 255, 255, 0.15)" : "rgba(255, 255, 255, 0.04)";
-            val.btn.style.borderColor = isActive ? "#666" : "rgba(255, 255, 255, 0.08)";
-            val.badge.style.background = isActive ? "#ffffff" : "#333";
-            val.badge.style.color = isActive ? "#000" : "#cbd5e1";
+            val.btn.hidden = !!this.settings.city && id !== "city" && id !== "transform";
         });
 
         if (this.profileContainer) this.profileContainer.style.display = this.cityView ? "none" : "flex";
@@ -625,10 +440,10 @@ export class RoadTrackEditor {
         const cutting = this.jumpPanel?.brush;
         const jumpSide = this.jumpPanel?.side;
         if (this.profileCanvas) {
-            if (this.activeTab === "jumps" && !this.normalProfileHeight) {
+            if (this.activeTab === "jumps" && this.normalProfileHeight === undefined) {
                 this.normalProfileHeight = this.profileCanvas.style.height;
                 this.profileCanvas.style.height = Math.max(126,this.profileCanvas.clientHeight)+"px";
-            } else if (this.activeTab !== "jumps" && this.normalProfileHeight) {
+            } else if (this.activeTab !== "jumps" && this.normalProfileHeight !== undefined) {
                 this.profileCanvas.style.height = this.normalProfileHeight;
                 this.normalProfileHeight = undefined;
             }
@@ -686,6 +501,10 @@ export class RoadTrackEditor {
             this.jumpPanel.side = jumpSide ?? "launch";
             this.jumpPanel.render(this.tabContentArea);
             this.playheadNorm = this.jumpPanel.cursor ?? this.playheadNorm;
+        } else if (!this.currentRoad && (this.activeTab === "loops" || this.activeTab === "checkpoints")) {
+            this.tabContentArea.textContent = this.activeTab === "loops"
+                ? "Dibuja una pista para añadir loops."
+                : "Dibuja una pista para añadir puntos de control.";
         } else if (this.activeTab === "loops" && this.currentRoad) {
             const refresh = id => {
                 this.selectedLoop = id;
@@ -735,43 +554,21 @@ export class RoadTrackEditor {
         // Mode Switcher (Draw freehand vs Point editing)
         const modeLabel = document.createElement("div");
         modeLabel.textContent = "MODO DE EDICIÓN";
-        modeLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        modeLabel.classList.add("road-heading");
         container.appendChild(modeLabel);
 
         const modeRow = document.createElement("div");
-        modeRow.style.cssText = "display: flex; gap: 8px;";
+        modeRow.classList.add("road-row");
 
-        const btnDraw = document.createElement("button");
-        btnDraw.innerHTML = "✏️ Mano Alzada";
-        btnDraw.style.cssText = `
-            flex: 1;
-            padding: 7px;
-            background: ${this.activeMode === "draw" ? "rgba(255, 255, 255, 0.18)" : "rgba(255, 255, 255, 0.05)"};
-            border: 1px solid ${this.activeMode === "draw" ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.12)"};
-            color: #fff;
-            border-radius: 4px;
-            font-size: 11.5px;
-            font-weight: 600;
-            cursor: pointer;
-        `;
+        const btnDraw = createVpButton({ label: "Mano alzada", icon: "edit", size: "sm" });
+        btnDraw.setAttribute("aria-pressed", String(this.activeMode === "draw"));
         btnDraw.onclick = () => {
             this.activeMode = "draw";
             this.updateSidebarContent();
         };
 
-        const btnPoints = document.createElement("button");
-        btnPoints.innerHTML = "📍 Puntos";
-        btnPoints.style.cssText = `
-            flex: 1;
-            padding: 7px;
-            background: ${this.activeMode === "points" ? "rgba(255, 255, 255, 0.18)" : "rgba(255, 255, 255, 0.05)"};
-            border: 1px solid ${this.activeMode === "points" ? "rgba(255, 255, 255, 0.35)" : "rgba(255, 255, 255, 0.12)"};
-            color: #fff;
-            border-radius: 4px;
-            font-size: 11.5px;
-            font-weight: 600;
-            cursor: pointer;
-        `;
+        const btnPoints = createVpButton({ label: "Puntos", icon: "mapPin", size: "sm" });
+        btnPoints.setAttribute("aria-pressed", String(this.activeMode === "points"));
         btnPoints.onclick = () => {
             this.activeMode = "points";
             this.updateSidebarContent();
@@ -784,38 +581,25 @@ export class RoadTrackEditor {
         // Shape Presets
         const shapeLabel = document.createElement("div");
         shapeLabel.textContent = "FORMAS PREDEFINIDAS";
-        shapeLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 4px;";
+        shapeLabel.classList.add("road-heading");
         container.appendChild(shapeLabel);
 
         const shapesGrid = document.createElement("div");
-        shapesGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 6px;";
+        shapesGrid.classList.add("road-two");
 
         const presets = [
-            { id: "gp", label: "🏎️ Circuito GP" },
-            { id: "oval", label: "🔄 Óvalo" },
-            { id: "figure8", label: "♾️ Figura en 8" },
-            { id: "rounded_rect", label: "📐 Rectángulo" },
-            { id: "s_curve", label: "〰️ Curva S" },
-            { id: "circle", label: "🟢 Círculo" },
-            { id: "straight", label: "🛣️ Recta / Calle" }
+            { id: "gp", label: "Circuito GP" },
+            { id: "oval", label: "Óvalo" },
+            { id: "figure8", label: "Figura en 8" },
+            { id: "rounded_rect", label: "Rectángulo" },
+            { id: "s_curve", label: "Curva S" },
+            { id: "circle", label: "Círculo" },
+            { id: "straight", label: "Recta / Calle" }
         ];
 
         presets.forEach(p => {
-            const btn = document.createElement("button");
+            const btn = createVpButton({ variant: "secondary", size: "xs" });
             btn.textContent = p.label;
-            btn.style.cssText = `
-                padding: 6px 8px;
-                background: #282828;
-                border: 1px solid #444;
-                color: #ddd;
-                border-radius: 4px;
-                font-size: 11px;
-                cursor: pointer;
-                text-align: left;
-                transition: all 0.15s;
-            `;
-            btn.onmouseenter = () => btn.style.background = "#383838";
-            btn.onmouseleave = () => btn.style.background = "#282828";
             btn.onclick = () => {
                 this.pushHistory();
                 this.settings.points = createPresetShape(p.id);
@@ -837,7 +621,7 @@ export class RoadTrackEditor {
         // Circuit Settings Options
         const optLabel = document.createElement("div");
         optLabel.textContent = "OPCIONES DE TRAZADO";
-        optLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 6px;";
+        optLabel.classList.add("road-heading");
         container.appendChild(optLabel);
 
         // Closed Circuit Checkbox
@@ -867,16 +651,7 @@ export class RoadTrackEditor {
 
         if (this.settings.closed) {
             const closeSubPanel = document.createElement("div");
-            closeSubPanel.style.cssText = `
-                margin-left: 10px;
-                padding: 8px 10px;
-                background: rgba(255, 255, 255, 0.03);
-                border-left: 2px solid #22c55e;
-                border-radius: 0 6px 6px 0;
-                display: flex;
-                flex-direction: column;
-                gap: 6px;
-            `;
+            closeSubPanel.classList.add("road-panel");
             const autoCloseRow = this.createCheckbox(
                 "Auto-cerrar aunque esté lejos del origen",
                 Boolean(this.settings.autoCloseLoop),
@@ -895,14 +670,14 @@ export class RoadTrackEditor {
             closeSubPanel.appendChild(autoCloseRow);
 
             const autoCloseHint = document.createElement("div");
-            autoCloseHint.style.cssText = "font-size: 10.5px; color: #94a3b8; line-height: 1.35;";
+            autoCloseHint.classList.add("road-help");
             autoCloseHint.textContent = "Completa con lógica el tramo faltante si sueltas lejos del inicio.";
             closeSubPanel.appendChild(autoCloseHint);
             container.appendChild(closeSubPanel);
         }
 
         const smoothingHint = document.createElement("div");
-        smoothingHint.style.cssText = "color:#b8d7ca;font-size:12px;line-height:1.5;";
+        smoothingHint.classList.add("road-help");
         smoothingHint.textContent = "Suavizado automático y enderezado si el trazo tiembla o zigzaguea. En cada cruce, el tramo dibujado después pasa por arriba.";
         container.appendChild(smoothingHint);
     }
@@ -910,7 +685,7 @@ export class RoadTrackEditor {
     private renderSizeTab(container: HTMLElement) {
         const title = document.createElement("div");
         title.textContent = "ANCHO Y ESCALA";
-        title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        title.classList.add("road-heading");
         container.appendChild(title);
 
         // Road Width
@@ -948,11 +723,11 @@ export class RoadTrackEditor {
         // Scale Quick Buttons
         const scaleLabel = document.createElement("div");
         scaleLabel.textContent = "ESCALA GLOBAL";
-        scaleLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 6px;";
+        scaleLabel.classList.add("road-heading");
         container.appendChild(scaleLabel);
 
         const scaleRow = document.createElement("div");
-        scaleRow.style.cssText = "display: flex; gap: 6px;";
+        scaleRow.classList.add("road-row");
 
         const scaleFactors = [
             { label: "-20%", f: 0.8 },
@@ -962,14 +737,8 @@ export class RoadTrackEditor {
         ];
 
         scaleFactors.forEach(sf => {
-            const btn = document.createElement("button");
+            const btn = createVpButton({ variant: "secondary", size: "xs" });
             btn.textContent = sf.label;
-            btn.style.cssText = `
-                flex: 1; padding: 6px;
-                background: #282828;
-                border: 1px solid #444;
-                color: #ddd; border-radius: 4px; font-size: 11px; cursor: pointer;
-            `;
             btn.onclick = () => {
                 this.pushHistory();
                 const center = calculatePointsCenter(this.settings.points);
@@ -1038,14 +807,14 @@ export class RoadTrackEditor {
     private renderStructuresPanel(container: HTMLElement) {
         const panel = document.createElement("details");
         panel.open = Boolean(this.settings.structures);
-        panel.style.cssText = "padding:10px;background:#222;border:1px solid #444;border-radius:6px;font-size:12px;";
+        panel.classList.add("road-panel");
         const title = document.createElement("summary");
         title.textContent = "Pasos a desnivel y túneles";
         panel.appendChild(title);
         container.appendChild(panel);
 
         const measurement = document.createElement("div");
-        measurement.style.cssText = "margin-top:8px;color:#b9c8c8;";
+        measurement.classList.add("road-help");
         const showMeasurements = () => {
             const samples = this.currentRoad?.userData.roadGroundProfile || [];
             const heights = samples.flatMap(sample => [sample.left, sample.right]).filter(value => value !== null);
@@ -1065,10 +834,10 @@ export class RoadTrackEditor {
         };
         const select = (label, options, value, onChange) => {
             const row = document.createElement("label");
-            row.style.cssText = "display:grid;gap:3px;margin:8px 0;";
+            row.classList.add("road-stack");
             row.append(document.createTextNode(label));
             const input = document.createElement("select");
-            input.style.cssText = "background:#292929;color:white;padding:5px;min-width:0;width:100%;";
+            input.classList.add("vp-select");
             for (const [key, text] of options) input.add(new Option(text, key));
             input.value = value || "";
             input.onchange = () => onChange(input.value);
@@ -1077,19 +846,17 @@ export class RoadTrackEditor {
             return input;
         };
         const settings = { ...defaultRoadStructures, ...this.settings.structures };
-        const automatic = document.createElement("button");
+        const automatic = createVpButton({ variant: "secondary", size: "xs" });
         automatic.type = "button";
         automatic.textContent = "Agregar paso a desnivel automático";
-        automatic.style.cssText = "margin-top:8px;background:#343434;color:white;border:1px solid #555;border-radius:4px;padding:6px;cursor:pointer;";
         automatic.onclick = () => {
             update({ support: "round", approach: "fill", deck: "bent", tunnel: "arch", barriers: true });
             this.updateSidebarContent();
         };
         panel.appendChild(automatic);
         if (this.game?.proceduralTerrain?.settings.enabled) {
-            const lift = document.createElement("button");
+            const lift = createVpButton({ variant: "secondary", size: "xs" });
             lift.type = "button";
-            lift.style.cssText = automatic.style.cssText;
             lift.textContent = "Elevar pista a 1 m sobre el relieve";
             lift.title = "Sube toda la pista conservando sus pendientes. Mide el centro y los bordes.";
             lift.onclick = () => {
@@ -1145,7 +912,6 @@ export class RoadTrackEditor {
             file.type = "file";
             file.accept = "image/*";
             file.setAttribute("aria-label", "Subir textura para " + label.toLowerCase());
-            file.style.cssText = "display:block;width:100%;font-size:11px;";
             const status = document.createElement("span");
             status.setAttribute("role", "status");
             file.onchange = async () => {
@@ -1177,32 +943,29 @@ export class RoadTrackEditor {
     private renderCurvesTab(container: HTMLElement) {
         const title = document.createElement("div");
         title.textContent = "TEXTURAS Y ACABADOS";
-        title.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px;";
+        title.classList.add("road-heading");
         container.appendChild(title);
         this.renderStructuresPanel(container);
 
         // 1. Base Color of Road (CALZADA)
         const colorLabel = document.createElement("div");
         colorLabel.textContent = "COLOR BASE DE CALZADA";
-        colorLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 4px;";
+        colorLabel.classList.add("road-heading");
         container.appendChild(colorLabel);
 
         const colorRow = document.createElement("div");
-        colorRow.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;";
+        colorRow.classList.add("road-row");
 
         const hasBase = Boolean(this.settings.asphaltColor && this.settings.asphaltColor !== "none" && this.settings.asphaltColor.trim() !== "");
 
         const colorPicker = document.createElement("input");
         colorPicker.type = "color";
         colorPicker.value = hasBase ? this.settings.asphaltColor! : "#1c1d22";
-        colorPicker.style.cssText = `
-            width: 38px; height: 32px; border: 1px solid #444; border-radius: 4px;
-            background: transparent; cursor: pointer; padding: 0;
-        `;
+        colorPicker.classList.add("vp-color");
 
         const colorHex = document.createElement("span");
         colorHex.textContent = hasBase ? this.settings.asphaltColor!.toUpperCase() : "SIN COLOR";
-        colorHex.style.cssText = "font-size: 11.5px; color: #cbd5e1; font-family: monospace; min-width: 60px;";
+        colorHex.classList.add("road-help");
 
         const applyColor = (hex: string | null) => {
             this.settings.asphaltColor = hex;
@@ -1230,43 +993,21 @@ export class RoadTrackEditor {
         colorRow.appendChild(colorHex);
 
         // "Sin color base" Button
-        const btnNoColor = document.createElement("button");
-        btnNoColor.textContent = "✕ Sin color base";
+        const btnNoColor = createVpButton({ label: "Sin color base", icon: "close", size: "xs" });
         btnNoColor.title = "Desactiva el tinte: muestra la textura en sus colores originales o asfalto estándar neutro";
-        btnNoColor.style.cssText = `
-            padding: 5px 9px;
-            font-size: 10.5px;
-            font-weight: 600;
-            cursor: pointer;
-            border-radius: 4px;
-            background: ${!hasBase ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.05)"};
-            border: 1px solid ${!hasBase ? "#ffffff" : "rgba(255, 255, 255, 0.15)"};
-            color: ${!hasBase ? "#ffffff" : "#cbd5e1"};
-            transition: all 0.15s;
-        `;
-        btnNoColor.onmouseenter = () => {
-            if (hasBase) btnNoColor.style.background = "rgba(255, 255, 255, 0.12)";
-        };
-        btnNoColor.onmouseleave = () => {
-            if (hasBase) btnNoColor.style.background = "rgba(255, 255, 255, 0.05)";
-        };
+        btnNoColor.setAttribute("aria-pressed", String(!hasBase));
         btnNoColor.onclick = () => applyColor(null);
         colorRow.appendChild(btnNoColor);
 
         // Quick Swatches
         const swatchesContainer = document.createElement("div");
-        swatchesContainer.style.cssText = "display: flex; gap: 4px; align-items: center; width: 100%; margin-top: 4px;";
+        swatchesContainer.classList.add("road-swatches");
         const palette = ["#1b1c20", "#2c303b", "#475569", "#dc2626", "#d97706", "#16a34a", "#2563eb", "#ffffff"];
         palette.forEach(hex => {
-            const swatch = document.createElement("div");
+            const swatch = createVpButton({ variant: "secondary", size: "xs", className: "road-swatch" });
             swatch.title = hex;
-            swatch.style.cssText = `
-                width: 18px; height: 18px; border-radius: 3px; background: ${hex};
-                border: 1px solid ${this.settings.asphaltColor === hex ? "#fff" : "#555"};
-                cursor: pointer; transition: transform 0.1s;
-            `;
-            swatch.onmouseenter = () => swatch.style.transform = "scale(1.2)";
-            swatch.onmouseleave = () => swatch.style.transform = "scale(1.0)";
+            swatch.style.background = hex;
+            swatch.setAttribute("aria-pressed", String(this.settings.asphaltColor === hex));
             swatch.onclick = () => applyColor(hex);
             swatchesContainer.appendChild(swatch);
         });
@@ -1276,11 +1017,11 @@ export class RoadTrackEditor {
         // 2. Preset Textures Grid
         const texLabel = document.createElement("div");
         texLabel.textContent = "TEXTURAS";
-        texLabel.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; margin-top: 10px;";
+        texLabel.classList.add("road-heading");
         container.appendChild(texLabel);
 
         const texGrid = document.createElement("div");
-        texGrid.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px;";
+        texGrid.classList.add("road-three");
 
         const builtInTextures = [
             { name: "Ninguna", path: null, color: this.settings.asphaltColor || "#1c1d22" },
@@ -1291,30 +1032,18 @@ export class RoadTrackEditor {
         ];
 
         builtInTextures.forEach(tex => {
-            const t = document.createElement("div");
+            const t = createVpButton({ variant: "secondary", size: "xs", className: "road-texture" });
             t.title = tex.name;
             const isSelected = (!this.settings.texturePath && !tex.path) || (this.settings.texturePath === tex.path);
-            t.style.cssText = `
-                aspect-ratio: 1; border: ${isSelected ? "2px solid #ffffff" : "1px solid #444"};
-                cursor: pointer; border-radius: 4px;
-                background-color: ${tex.color || "#222"};
-                background-size: cover; background-position: center;
-                box-shadow: ${isSelected ? "0 0 8px rgba(255, 255, 255, 0.4)" : "none"};
-                transition: all 0.15s;
-                position: relative;
-                display: flex; align-items: flex-end; justify-content: center;
-            `;
+            t.style.backgroundColor = tex.color || "transparent";
+            t.setAttribute("aria-pressed", String(isSelected));
             if (tex.path) {
                 t.style.backgroundImage = `url(${tex.path})`;
             }
 
             const labelTag = document.createElement("div");
             labelTag.textContent = tex.name;
-            labelTag.style.cssText = `
-                font-size: 9.5px; color: #eee; background: rgba(0,0,0,0.65);
-                width: 100%; text-align: center; padding: 2px 0; border-radius: 0 0 3px 3px;
-                backdrop-filter: blur(2px);
-            `;
+            labelTag.classList.add("road-caption");
             t.appendChild(labelTag);
 
             t.onclick = () => {
@@ -1333,31 +1062,25 @@ export class RoadTrackEditor {
         // 3. Uploaded Textures Grid
         const uploadedLabel = document.createElement("div");
         uploadedLabel.textContent = "Texturas subidas";
-        uploadedLabel.style.cssText = "font-size: 11px; color: #999; margin: 8px 0 4px;";
+        uploadedLabel.classList.add("road-heading");
         container.appendChild(uploadedLabel);
 
         const customGrid = document.createElement("div");
-        customGrid.style.cssText = "display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; min-height: 32px;";
+        customGrid.classList.add("road-three");
 
         const customAssets = this.customTextureAssets || this.game?.objectInspector?.customTextureAssets || [];
         if (!customAssets.length) {
             const empty = document.createElement("div");
             empty.textContent = "Sin texturas subidas.";
-            empty.style.cssText = "grid-column: 1 / -1; color: #777; font-size: 11px; padding: 6px 0;";
+            empty.classList.add("road-empty");
             customGrid.appendChild(empty);
         } else {
             customAssets.forEach(asset => {
-                const t = document.createElement("div");
+                const t = createVpButton({ variant: "secondary", size: "xs", className: "road-texture" });
                 t.title = asset.name || "Textura subida";
                 const isSelected = (this.settings.texturePath === asset.fileUrl);
-                t.style.cssText = `
-                    aspect-ratio: 1; border: ${isSelected ? "2px solid #ffffff" : "1px solid #444"};
-                    cursor: pointer; border-radius: 4px;
-                    background-image: url(${asset.fileUrl});
-                    background-size: cover; background-position: center; image-rendering: pixelated;
-                    box-shadow: ${isSelected ? "0 0 8px rgba(255, 255, 255, 0.4)" : "none"};
-                    transition: all 0.15s;
-                `;
+                t.style.backgroundImage = `url("${asset.fileUrl}")`;
+                t.setAttribute("aria-pressed", String(isSelected));
                 t.onclick = () => {
                     this.settings.texturePath = asset.fileUrl;
                     this.settings.textureAssetId = asset.id;
@@ -1373,15 +1096,8 @@ export class RoadTrackEditor {
         container.appendChild(customGrid);
 
         // 4. "Cargar Textura..." Button
-        const uploadBtn = document.createElement("button");
+        const uploadBtn = createVpButton({ variant: "secondary", size: "xs" });
         uploadBtn.textContent = "Cargar Textura...";
-        uploadBtn.style.cssText = `
-            width: 100%; padding: 7px; cursor: pointer; background: #333; color: white;
-            border: 1px solid #555; border-radius: 4px; font-size: 11.5px; font-weight: 600;
-            transition: all 0.15s;
-        `;
-        uploadBtn.onmouseenter = () => uploadBtn.style.background = "#444";
-        uploadBtn.onmouseleave = () => uploadBtn.style.background = "#333";
 
         const fileInput = document.createElement("input");
         fileInput.type = "file";
@@ -1430,20 +1146,16 @@ export class RoadTrackEditor {
         // 5. Full Settings Panel (Matching screenshot media_1794443611776_4d933a01.png)
         const texSettings = normalizeTextureSettings(this.settings.textureSettings);
         const settingsPanel = document.createElement("div");
-        settingsPanel.style.cssText = `
-            display: flex; flex-direction: column; gap: 8px; margin-top: 10px;
-            background: rgba(255, 255, 255, 0.04); border: 1px solid #333;
-            border-radius: 6px; padding: 8px;
-        `;
+        settingsPanel.classList.add("road-panel");
 
         // Modo dropdown
         const modeRow = document.createElement("div");
-        modeRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px;";
+        modeRow.classList.add("road-row");
         const modeLabel = document.createElement("span");
         modeLabel.textContent = "Modo";
-        modeLabel.style.cssText = "font-size: 11px; color: #aaa;";
+        modeLabel.classList.add("road-help");
         const modeSelect = document.createElement("select");
-        modeSelect.style.cssText = "width: 140px; background: #222; color: white; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 11px;";
+        modeSelect.classList.add("vp-select");
         modeSelect.innerHTML = `
             <option value="auto">Repetir por tamaño</option>
             <option value="stretch">Estirar por cara</option>
@@ -1456,16 +1168,16 @@ export class RoadTrackEditor {
 
         // Grid 2 columns for numeric fields
         const settingsGrid = document.createElement("div");
-        settingsGrid.style.cssText = "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;";
+        settingsGrid.classList.add("road-two");
 
         const makeTextureInput = (key: string, label: string, step: number, min: number | null = null) => {
             const wrap = document.createElement("label");
-            wrap.style.cssText = "display: flex; flex-direction: column; gap: 3px; color: #aaa; font-size: 10px;";
+            wrap.classList.add("road-stack");
             const input = document.createElement("input");
             input.type = "number";
             input.step = String(step);
             if (min !== null) input.min = String(min);
-            input.style.cssText = "width: 100%; box-sizing: border-box; background: #222; color: white; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 11px;";
+            input.classList.add("vp-input");
             input.value = String((texSettings as any)[key] ?? 0);
             input.onchange = (e: any) => {
                 const val = parseFloat(e.target.value);
@@ -1487,11 +1199,12 @@ export class RoadTrackEditor {
 
         // Variar patrón por bloque checkbox
         const patternRow = document.createElement("label");
-        patternRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #ddd; font-size: 11px; cursor: pointer;";
+        patternRow.classList.add("road-row");
         const patternText = document.createElement("span");
         patternText.textContent = "Variar patrón por bloque";
         const patternChk = document.createElement("input");
         patternChk.type = "checkbox";
+        patternChk.className = "vp-check";
         patternChk.checked = Boolean(texSettings.patternVariation);
         patternChk.onchange = (e: any) => this.updateTextureSetting("patternVariation", e.target.checked);
         patternRow.appendChild(patternText);
@@ -1503,7 +1216,7 @@ export class RoadTrackEditor {
         // 6. White Border Lines, Center Line & Finish Line Section
         const linesTitle = document.createElement("div");
         linesTitle.textContent = "LÍNEAS, BORDES Y META";
-        linesTitle.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 12px;";
+        linesTitle.classList.add("road-heading");
         container.appendChild(linesTitle);
 
         const lwRow = this.createSlider(
@@ -1550,16 +1263,7 @@ export class RoadTrackEditor {
         // Sub-controls if center line is active
         if (this.settings.hasCenterLine) {
             const centerSubPanel = document.createElement("div");
-            centerSubPanel.style.cssText = `
-                margin-left: 10px;
-                padding: 8px 10px;
-                background: rgba(255, 255, 255, 0.03);
-                border-left: 2px solid #3b82f6;
-                border-radius: 0 6px 6px 0;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            `;
+            centerSubPanel.classList.add("road-panel");
 
             // Dash Length
             const dashRow = this.createSlider(
@@ -1610,16 +1314,16 @@ export class RoadTrackEditor {
             // Center Line Color
             const clColorLabel = document.createElement("div");
             clColorLabel.textContent = "Color de Línea Central";
-            clColorLabel.style.cssText = "font-size: 10.5px; color: #888; font-weight: 600;";
+            clColorLabel.classList.add("road-heading");
             centerSubPanel.appendChild(clColorLabel);
 
             const clColorRow = document.createElement("div");
-            clColorRow.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;";
+            clColorRow.classList.add("road-row");
 
             const clColorPicker = document.createElement("input");
             clColorPicker.type = "color";
             clColorPicker.value = this.settings.centerLineColor || "#f4f6fa";
-            clColorPicker.style.cssText = "width: 32px; height: 26px; border: 1px solid #444; border-radius: 4px; background: transparent; cursor: pointer; padding: 0;";
+            clColorPicker.classList.add("vp-color");
 
             const clApplyColor = (c: string) => {
                 this.settings.centerLineColor = c;
@@ -1634,11 +1338,10 @@ export class RoadTrackEditor {
 
             const clSwatches = ["#f4f6fa", "#eab308", "#f97316", "#38bdf8", "#a855f7"];
             clSwatches.forEach(sw => {
-                const s = document.createElement("div");
+                const s = createVpButton({ variant: "secondary", size: "xs", className: "road-swatch" });
                 s.title = sw;
-                s.style.cssText = `width: 18px; height: 18px; border-radius: 3px; background: ${sw}; border: 1px solid ${this.settings.centerLineColor === sw ? '#fff' : '#555'}; cursor: pointer; transition: transform 0.1s;`;
-                s.onmouseenter = () => s.style.transform = "scale(1.15)";
-                s.onmouseleave = () => s.style.transform = "scale(1.0)";
+                s.style.background = sw;
+                s.setAttribute("aria-pressed", String(this.settings.centerLineColor === sw));
                 s.onclick = () => clApplyColor(sw);
                 clColorRow.appendChild(s);
             });
@@ -1649,7 +1352,7 @@ export class RoadTrackEditor {
 
         // Finish Line Checkbox
         const finishLineRow = this.createCheckbox(
-            "🏁 Línea de Meta (Ajedrezada)",
+            "Línea de meta (ajedrezada)",
             Boolean(this.settings.hasFinishLine),
             (val) => {
                 this.settings.hasFinishLine = val;
@@ -1658,21 +1361,13 @@ export class RoadTrackEditor {
                 this.updateSidebarContent();
             }
         );
+        finishLineRow.lastChild.before(createVpIcon("flag"));
         container.appendChild(finishLineRow);
 
         // Sub-controls if finish line is active
         if (this.settings.hasFinishLine) {
             const finishSubPanel = document.createElement("div");
-            finishSubPanel.style.cssText = `
-                margin-left: 10px;
-                padding: 8px 10px;
-                background: rgba(255, 255, 255, 0.03);
-                border-left: 2px solid #22c55e;
-                border-radius: 0 6px 6px 0;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            `;
+            finishSubPanel.classList.add("road-panel");
 
             const finishWidthRow = this.createSlider(
                 "Ancho de Franja de Meta",
@@ -1710,39 +1405,35 @@ export class RoadTrackEditor {
 
     private renderTransformTab(container: HTMLElement) {
         const hint = document.createElement("p");
-        hint.style.cssText = "margin:0;color:#bfc6cc;font-size:12px;line-height:1.45;";
+        hint.classList.add("road-help");
         hint.textContent = "Arrastra la calzada o la cruz azul para moverla. Arrastra el círculo amarillo para girarla.";
         container.append(hint);
 
         // ── 1. POSICIÓN Section (matching ObjectInspector dark aesthetic) ────
         const posSection = document.createElement("div");
-        posSection.style.cssText = `
-            border: 1px solid #33363f;
-            padding: 10px 12px;
-            border-radius: 8px;
-            background: rgba(255, 255, 255, 0.04);
-            margin-bottom: 12px;
-        `;
+        posSection.classList.add("road-panel");
         const posTitle = document.createElement("div");
         posTitle.textContent = "POSICIÓN";
-        posTitle.style.cssText = "font-size: 11.5px; color: #a1a1aa; margin-bottom: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;";
+        posTitle.classList.add("road-heading");
         posSection.appendChild(posTitle);
 
         const posGrid = document.createElement("div");
-        posGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px;";
+        posGrid.classList.add("road-three");
 
         const createAxisPosCol = (axis: 'x' | 'y' | 'z', label: string, color: string) => {
             const col = document.createElement("div");
-            col.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+            col.classList.add("road-stack");
 
             // Header with colored tag
             const hdr = document.createElement("div");
-            hdr.style.cssText = "display: flex; align-items: center; gap: 4px; margin-bottom: 2px;";
+            hdr.classList.add("road-row");
             const tag = document.createElement("span");
-            tag.style.cssText = `width: 3px; height: 12px; background: ${color}; border-radius: 1px; display: inline-block;`;
+            tag.className = "road-axis-tag";
+            tag.style.color = color;
             const lbl = document.createElement("span");
             lbl.textContent = label;
-            lbl.style.cssText = `font-size: 11px; font-weight: 700; color: ${color};`;
+            lbl.className = "road-axis-lbl";
+            lbl.style.color = color;
             hdr.appendChild(tag);
             hdr.appendChild(lbl);
 
@@ -1750,18 +1441,7 @@ export class RoadTrackEditor {
             const input = document.createElement("input");
             input.type = "number";
             input.step = "0.5";
-            input.style.cssText = `
-                width: 100%;
-                box-sizing: border-box;
-                background: #1c1d22;
-                border: 1px solid #3a3b40;
-                border-radius: 4px;
-                padding: 4px 6px;
-                font-size: 11.5px;
-                color: #ffffff;
-                font-weight: 600;
-                outline: none;
-            `;
+            input.classList.add("vp-input");
             input.onchange = () => {
                 const val = parseFloat(input.value);
                 if (!isNaN(val)) this.updatePositionFromUI(axis, val);
@@ -1773,44 +1453,16 @@ export class RoadTrackEditor {
 
             // Colored underline accent
             const underline = document.createElement("div");
-            underline.style.cssText = `height: 2px; width: 100%; background: ${color}; border-radius: 1px; margin: 3px 0 5px 0;`;
+            underline.className = "road-axis-underline";
+            underline.style.color = color;
 
             // Nudge buttons (+ and -)
-            const btnPlus = document.createElement("button");
+            const btnPlus = createVpButton({ variant: "secondary", size: "xs" });
             btnPlus.textContent = `+${label}`;
-            btnPlus.style.cssText = `
-                background: #2b2d33;
-                color: #e4e4e7;
-                border: 1px solid #3d4048;
-                border-radius: 4px;
-                padding: 4px 0;
-                font-size: 10.5px;
-                font-weight: 600;
-                cursor: pointer;
-                text-align: center;
-                transition: background 0.15s;
-                margin-bottom: 3px;
-            `;
-            btnPlus.onmouseenter = () => btnPlus.style.background = "#373a42";
-            btnPlus.onmouseleave = () => btnPlus.style.background = "#2b2d33";
             btnPlus.onclick = () => this.nudgePosition(axis, 0.5);
 
-            const btnMinus = document.createElement("button");
+            const btnMinus = createVpButton({ variant: "secondary", size: "xs" });
             btnMinus.textContent = `-${label}`;
-            btnMinus.style.cssText = `
-                background: #2b2d33;
-                color: #e4e4e7;
-                border: 1px solid #3d4048;
-                border-radius: 4px;
-                padding: 4px 0;
-                font-size: 10.5px;
-                font-weight: 600;
-                cursor: pointer;
-                text-align: center;
-                transition: background 0.15s;
-            `;
-            btnMinus.onmouseenter = () => btnMinus.style.background = "#373a42";
-            btnMinus.onmouseleave = () => btnMinus.style.background = "#2b2d33";
             btnMinus.onclick = () => this.nudgePosition(axis, -0.5);
 
             col.appendChild(hdr);
@@ -1829,50 +1481,35 @@ export class RoadTrackEditor {
 
         // ── 2. ROTACIÓN (GRADOS) Section ─────────────────────────────────────
         const rotSection = document.createElement("div");
-        rotSection.style.cssText = `
-            border: 1px solid #33363f;
-            padding: 10px 12px;
-            border-radius: 8px;
-            background: rgba(255, 255, 255, 0.04);
-            margin-bottom: 12px;
-        `;
+        rotSection.classList.add("road-panel");
         const rotTitle = document.createElement("div");
         rotTitle.textContent = "ROTACIÓN (GRADOS)";
-        rotTitle.style.cssText = "font-size: 11.5px; color: #a1a1aa; margin-bottom: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;";
+        rotTitle.classList.add("road-heading");
         rotSection.appendChild(rotTitle);
 
         const rotGrid = document.createElement("div");
-        rotGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px;";
+        rotGrid.classList.add("road-three");
 
         const createAxisRotCol = (axis: 'x' | 'y' | 'z', label: string, color: string) => {
             const col = document.createElement("div");
-            col.style.cssText = "display: flex; flex-direction: column; gap: 3px;";
+            col.classList.add("road-stack");
 
             const hdr = document.createElement("div");
-            hdr.style.cssText = "display: flex; align-items: center; gap: 4px; margin-bottom: 2px;";
+            hdr.classList.add("road-row");
             const tag = document.createElement("span");
-            tag.style.cssText = `width: 3px; height: 12px; background: ${color}; border-radius: 1px; display: inline-block;`;
+            tag.className = "road-axis-tag";
+            tag.style.color = color;
             const lbl = document.createElement("span");
             lbl.textContent = label;
-            lbl.style.cssText = `font-size: 11px; font-weight: 700; color: ${color};`;
+            lbl.className = "road-axis-lbl";
+            lbl.style.color = color;
             hdr.appendChild(tag);
             hdr.appendChild(lbl);
 
             const input = document.createElement("input");
             input.type = "number";
             input.step = "15";
-            input.style.cssText = `
-                width: 100%;
-                box-sizing: border-box;
-                background: #1c1d22;
-                border: 1px solid #3a3b40;
-                border-radius: 4px;
-                padding: 4px 6px;
-                font-size: 11.5px;
-                color: #ffffff;
-                font-weight: 600;
-                outline: none;
-            `;
+            input.classList.add("vp-input");
             input.onchange = () => {
                 const val = parseFloat(input.value);
                 if (!isNaN(val)) this.updateRotationFromUI(axis, val);
@@ -1883,43 +1520,15 @@ export class RoadTrackEditor {
             if (axis === 'z') this.inputRotZ = input;
 
             const underline = document.createElement("div");
-            underline.style.cssText = `height: 2px; width: 100%; background: ${color}; border-radius: 1px; margin: 3px 0 5px 0;`;
+            underline.className = "road-axis-underline";
+            underline.style.color = color;
 
-            const btnPlus = document.createElement("button");
+            const btnPlus = createVpButton({ variant: "secondary", size: "xs" });
             btnPlus.textContent = "+90°";
-            btnPlus.style.cssText = `
-                background: #2b2d33;
-                color: #e4e4e7;
-                border: 1px solid #3d4048;
-                border-radius: 4px;
-                padding: 4px 0;
-                font-size: 10.5px;
-                font-weight: 600;
-                cursor: pointer;
-                text-align: center;
-                transition: background 0.15s;
-                margin-bottom: 3px;
-            `;
-            btnPlus.onmouseenter = () => btnPlus.style.background = "#373a42";
-            btnPlus.onmouseleave = () => btnPlus.style.background = "#2b2d33";
             btnPlus.onclick = () => this.nudgeRotation(axis, 90);
 
-            const btnMinus = document.createElement("button");
+            const btnMinus = createVpButton({ variant: "secondary", size: "xs" });
             btnMinus.textContent = "-90°";
-            btnMinus.style.cssText = `
-                background: #2b2d33;
-                color: #e4e4e7;
-                border: 1px solid #3d4048;
-                border-radius: 4px;
-                padding: 4px 0;
-                font-size: 10.5px;
-                font-weight: 600;
-                cursor: pointer;
-                text-align: center;
-                transition: background 0.15s;
-            `;
-            btnMinus.onmouseenter = () => btnMinus.style.background = "#373a42";
-            btnMinus.onmouseleave = () => btnMinus.style.background = "#2b2d33";
             btnMinus.onclick = () => this.nudgeRotation(axis, -90);
 
             col.appendChild(hdr);
@@ -1942,7 +1551,7 @@ export class RoadTrackEditor {
         // ── 3. Base Elevation & Global Banking Sliders ─────────────────────────
         const titleElev = document.createElement("div");
         titleElev.textContent = "ELEVACIÓN Y PERALTE";
-        titleElev.style.cssText = "font-size: 10.5px; font-weight: 700; color: #888; letter-spacing: 0.5px; margin-top: 4px;";
+        titleElev.classList.add("road-heading");
         container.appendChild(titleElev);
 
         const currentElev = this.currentRoad ? this.currentRoad.position.y : (this.settings.worldPosition?.y ?? (this.settings.elevation ?? 0.25));
@@ -2006,17 +1615,8 @@ export class RoadTrackEditor {
 
         // ── 4. Profile Hint ──────────────────────────────────────────────────
         const hint = document.createElement("div");
-        hint.style.cssText = `
-            font-size: 11px;
-            color: #ccc;
-            line-height: 1.45;
-            background: rgba(255, 255, 255, 0.04);
-            padding: 8px 10px;
-            border-radius: 4px;
-            border-left: 3px solid rgba(255, 255, 255, 0.4);
-            margin-top: 8px;
-        `;
-        hint.innerHTML = "💡 <b>Perfil de Alturas:</b> Arrastra los nodos en el panel inferior para crear desniveles, pendientes y puentes a lo largo del recorrido.";
+        hint.classList.add("road-help");
+        hint.innerHTML = "<b>Perfil de Alturas:</b> Arrastra los nodos en el panel inferior para crear desniveles, pendientes y puentes a lo largo del recorrido.";
         container.appendChild(hint);
 
         // Sync inputs with current values
@@ -2043,6 +1643,7 @@ export class RoadTrackEditor {
 
         if (this.elevSliderInput) {
             this.elevSliderInput.value = posY.toString();
+            syncVpRange(this.elevSliderInput);
         }
         if (this.elevValSpan) {
             this.elevValSpan.textContent = `${posY.toFixed(2)} m`;
@@ -2095,44 +1696,30 @@ export class RoadTrackEditor {
 
     private buildCanvasToolbar(): HTMLElement {
         const toolbar = document.createElement("div");
-        toolbar.style.cssText = `
-            position: absolute;
-            bottom: calc(var(--road-profile-height, 156px) + 10px);
-            left: 50%;
-            transform: translateX(-50%);
-            background: rgba(18, 18, 18, 0.92);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 6px;
-            padding: 5px 12px;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
-            z-index: 10;
-        `;
+        toolbar.classList.add("road-toolbar");
 
         // Zoom Controls
-        const btnZoomOut = this.createToolbarBtn("−", () => this.adjustZoom(0.8));
+        const btnZoomOut = this.createToolbarBtn("zoomOut", "Alejar", () => this.adjustZoom(0.8));
         this.zoomReadout = document.createElement("span");
-        this.zoomReadout.style.cssText = "font-size: 11px; font-weight: 600; color: #aaa; min-width: 40px; text-align: center;";
+        this.zoomReadout.classList.add("road-zoom");
         this.zoomReadout.textContent = "100%";
-        const btnZoomIn = this.createToolbarBtn("+", () => this.adjustZoom(1.25));
+        const btnZoomIn = this.createToolbarBtn("zoomIn", "Acercar", () => this.adjustZoom(1.25));
 
-        const btnCenterZero = this.createToolbarBtn("🎯 Centro (0,0)", () => {
+        const btnCenterZero = this.createToolbarBtn("target", "Centro (0,0)", () => {
             this.panX = 0;
             this.panZ = 0;
             this.draw2D();
         });
 
-        const btnFit = this.createToolbarBtn("⛶ Ajustar", () => this.fitViewToTrack());
+        const btnFit = this.createToolbarBtn("maximize", "Ajustar", () => this.fitViewToTrack());
 
         const sep1 = this.createToolbarSeparator();
 
         // Track Operations
-        const btnUndo = this.createToolbarBtn("↩ Deshacer", () => this.undo());
-        const btnRedo = this.createToolbarBtn("↪ Rehacer", () => this.redo());
-        const btnInvert = this.createToolbarBtn("🔄 Invertir", () => this.invertDirection());
-        const btnClear = this.createToolbarBtn("🗑️ Borrar", () => this.clearTrack());
+        const btnUndo = this.createToolbarBtn("undo", "Deshacer", () => this.undo());
+        const btnRedo = this.createToolbarBtn("redo", "Rehacer", () => this.redo());
+        const btnInvert = this.createToolbarBtn("refresh", "Invertir", () => this.invertDirection());
+        const btnClear = this.createToolbarBtn("delete", "Borrar", () => this.clearTrack());
 
         toolbar.appendChild(btnZoomOut);
         toolbar.appendChild(this.zoomReadout);
@@ -2163,28 +1750,26 @@ export class RoadTrackEditor {
         const panel = document.createElement("section");
         this.structurePanel = panel;
         panel.hidden = this.activeTab !== "curves";
-        panel.style.cssText = "flex:0 0 auto;min-width:0;";
         this.structureBody = document.createElement("div");
-        this.structureBody.style.cssText = "height:82px;overflow-y:auto;";
+        this.structureBody.classList.add("road-structure");
         panel.setAttribute("aria-label", "Estructuras por tramo");
         const header = document.createElement("div");
-        header.style.cssText = "display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:4px;";
+        header.classList.add("road-row");
         const title = document.createElement("strong");
         title.textContent = "Estructuras por tramo";
-        const add = document.createElement("button");
-        add.type = "button";
-        add.textContent = "+ Agregar tramo";
-        add.onclick = () => this.editStructureSection();
+        const add = createVpButton({
+            label: "Agregar tramo", icon: "add", size: "xs", onClick: () => this.editStructureSection(),
+        });
         this.structureList = document.createElement("select");
         this.structureList.setAttribute("aria-label", "Tramos guardados");
-        this.structureList.style.cssText = "margin-left:auto;margin-right:6px;max-width:45%;font-size:11px;color:white;background:#242830;";
+        this.structureList.classList.add("vp-select");
         this.structureList.onchange = () => {
             if (this.structureList.value) this.editStructureSection(this.structureList.value);
         };
         header.append(title, this.structureList, add);
         this.structureTimeline = document.createElement("div");
         // The endpoints align with the horizontal scale of the height profile.
-        this.structureTimeline.style.cssText = "display:grid;gap:2px;position:relative;margin:0 22px 0 38px;";
+        this.structureTimeline.classList.add("road-timeline");
         this.structureForm = document.createElement("div");
         this.structureForm.hidden = true;
         this.structureBody.append(header, this.structureTimeline);
@@ -2223,10 +1808,10 @@ export class RoadTrackEditor {
             const row = document.createElement("div");
             row.setAttribute("role", "group");
             row.setAttribute("aria-label", lane.label);
-            row.style.cssText = "display:flex;height:17px;min-width:0;position:relative;";
+            row.classList.add("road-lane");
             const label = document.createElement("span");
             label.textContent = lane.label;
-            label.style.cssText = "position:absolute;right:100%;padding-right:4px;font-size:8px;line-height:17px;color:#acb5c5;";
+            label.classList.add("road-lane-label");
             row.appendChild(label);
             const merged = [];
             for (const span of spans) {
@@ -2241,14 +1826,16 @@ export class RoadTrackEditor {
                 else merged.push({ start: span.start, end: span.end, id, name, color: lane.color(span) });
             }
             for (const segment of merged) {
-                const button = document.createElement("button");
+                const button = createVpButton({ variant: "secondary", size: "xs" });
                 button.type = "button";
-                button.style.cssText = `flex:0 0 ${(segment.end - segment.start) * 100}%;box-sizing:border-box;min-width:0;padding:0 2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:1px solid #141416;border-radius:3px;background:${segment.color};color:#fff;font:10px system-ui;`;
+                button.classList.add("road-segment");
+                button.style.flexBasis = `${(segment.end - segment.start) * 100}%`;
+                button.style.background = segment.color;
                 button.textContent = segment.name;
                 button.disabled = !!segment.gap;
                 button.title = `${segment.name} · ${(segment.start * length).toFixed(1)}–${(segment.end * length).toFixed(1)} m`;
                 button.setAttribute("aria-label", button.title);
-                if (segment.id && segment.id === this.structureEditingId) button.style.outline = "1px solid #b5e3ff";
+                if (segment.id && segment.id === this.structureEditingId) button.setAttribute("aria-pressed", "true");
                 button.onclick = () => {
                     this.playheadNorm = (segment.start + segment.end) / 2;
                     this.editStructureSection(segment.id, segment.start, segment.end);
@@ -2270,7 +1857,7 @@ export class RoadTrackEditor {
         grip.setAttribute("aria-orientation", "horizontal");
         grip.tabIndex = 0;
         grip.title = label;
-        grip.style.cssText = "height:8px;flex:none;cursor:ns-resize;touch-action:none;background:linear-gradient(transparent 38%,#5a6271 38%,#5a6271 63%,transparent 63%);";
+        grip.classList.add("road-resize");
         const resize = (height: number) => {
             const available = this.profileContainer.parentElement?.clientHeight || 600;
             const limit = Math.max(minimum, Math.min(maximum, available * 0.55 - 28));
@@ -2295,7 +1882,7 @@ export class RoadTrackEditor {
 
     private addStructureRangeHandles(section, length: number) {
         const overlay = document.createElement("div");
-        overlay.style.cssText = "position:absolute;top:0;bottom:0;pointer-events:none;border:1px solid #9edbff;background:#64b5ff20;box-sizing:border-box;z-index:2;";
+        overlay.classList.add("road-selection");
         const paint = (from, to) => {
             overlay.style.left = `${from * 100}%`;
             overlay.style.width = `${(to - from) * 100}%`;
@@ -2303,12 +1890,13 @@ export class RoadTrackEditor {
         paint(section.start, section.end);
         const minimum = Math.min(1, 0.25 / length);
         for (const edge of ["start", "end"]) {
-            const grip = document.createElement("button");
+            const grip = createVpButton({ variant: "secondary", size: "xs" });
             grip.type = "button";
             const label = edge === "start" ? "Arrastrar inicio del tramo" : "Arrastrar fin del tramo";
             grip.setAttribute("aria-label", label);
             grip.title = label;
-            grip.style.cssText = `position:absolute;${edge === "start" ? "left" : "right"}:-5px;top:0;bottom:0;width:11px;padding:0;border:1px solid #bdeaff;border-radius:3px;background:#376681;color:white;pointer-events:auto;cursor:ew-resize;touch-action:none;`;
+            grip.classList.add("road-grip");
+            grip.dataset.edge = edge;
             grip.textContent = "⋮";
             const adjust = value => edge === "start"
                 ? THREE.MathUtils.clamp(value, 0, section.end - minimum)
@@ -2369,13 +1957,13 @@ export class RoadTrackEditor {
         this.structureEditingId = section?.id || null;
         this.structureForm.hidden = false;
         const form = document.createElement("form");
-        form.style.cssText = "display:flex;align-items:end;gap:6px;flex-wrap:wrap;background:#262931;padding:5px;border-radius:4px;font:11px system-ui;";
+        form.classList.add("road-form");
         const field = (name, input) => {
             const label = document.createElement("label");
-            label.style.cssText = "display:grid;gap:2px;min-width:0;";
+            label.classList.add("road-stack");
             label.append(name, input);
             input.setAttribute("aria-label", name);
-            input.style.cssText = "background:#15171b;color:white;border:1px solid #4b515d;border-radius:3px;padding:2px;";
+            input.classList.add(input.tagName === "SELECT" ? "vp-select" : "vp-input");
             form.appendChild(label);
             return input;
         };
@@ -2400,7 +1988,7 @@ export class RoadTrackEditor {
         const barriers = choice("Pretiles", { yes: "Con pretiles", no: "Sin pretiles" },
             section?.barriers === undefined ? "" : section.barriers ? "yes" : "no");
         const button = (text, action?) => {
-            const element = document.createElement("button");
+            const element = createVpButton({ variant: "secondary", size: "xs" });
             element.type = action ? "button" : "submit";
             element.textContent = text;
             if (action) element.onclick = action;
@@ -2420,7 +2008,7 @@ export class RoadTrackEditor {
         };
         const error = document.createElement("span");
         error.setAttribute("role", "status");
-        error.style.color = "#fcb3a7";
+        error.className = "road-error";
         form.onsubmit = event => {
             event.preventDefault();
             const from = Number(start.value), to = Number(end.value);
@@ -2453,38 +2041,21 @@ export class RoadTrackEditor {
 
     private buildProfileDrawer(): HTMLElement {
         const drawer = document.createElement("div");
-        drawer.style.cssText = `
-            max-height: 55%;
-            overflow-y: auto;
-            background: rgba(15, 15, 15, 0.96);
-            border-top: 1px solid rgba(255, 255, 255, 0.12);
-            display: flex;
-            flex-direction: column;
-            padding: 6px 14px 8px 14px;
-            gap: 5px;
-            flex-shrink: 0;
-            box-sizing: border-box;
-            position: relative;
-        `;
+        drawer.classList.add("road-profile");
 
         // Profile Header Bar
         const topRow = document.createElement("div");
-        topRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap;";
+        topRow.classList.add("road-row");
 
         const tabBox = document.createElement("div");
-        tabBox.style.cssText = "display: flex; align-items: center; gap: 8px; min-width: 0;";
+        tabBox.classList.add("road-row");
 
         const tabAlturas = document.createElement("span");
         tabAlturas.textContent = "Perfil de Alturas";
-        tabAlturas.style.cssText = `
-            font-size: 11.5px;
-            font-weight: 700;
-            color: #eee;
-            white-space: nowrap;
-        `;
+        tabAlturas.classList.add("road-heading");
 
         this.profileStatsSpan = document.createElement("span");
-        this.profileStatsSpan.style.cssText = "font-size: 10.5px; color: #8b95a5; white-space: nowrap; overflow:hidden; text-overflow:ellipsis;";
+        this.profileStatsSpan.classList.add("road-help");
         this.profileStatsSpan.textContent = "Doble clic en la curva o usa el punto móvil azul";
 
         tabBox.appendChild(tabAlturas);
@@ -2493,38 +2064,17 @@ export class RoadTrackEditor {
 
         // Video-Editor Playhead & Quick Height Controls
         const controlsBox = document.createElement("div");
-        controlsBox.style.cssText = "display: flex; align-items: center; gap: 5px; flex-shrink: 0;";
+        controlsBox.classList.add("road-row");
 
         this.profileCursorInfo = document.createElement("span");
-        this.profileCursorInfo.style.cssText = `
-            font-size: 10.5px;
-            font-weight: 600;
-            color: #93c5fd;
-            background: rgba(59, 130, 246, 0.14);
-            border: 1px solid rgba(59, 130, 246, 0.35);
-            padding: 2px 7px;
-            border-radius: 4px;
-            white-space: nowrap;
-        `;
-        this.profileCursorInfo.textContent = "📍 0m · +0.0%";
+        this.profileCursorInfo.classList.add("road-help");
+        this.profileCursorInfo.classList.add("road-readout");
+        this.profileCursorInfo.append(createVpIcon("mapPin"), document.createTextNode("0 m · +0.0%"));
 
         const makeStepBtn = (label: string, delta: number) => {
-            const b = document.createElement("button");
+            const b = createVpButton({ variant: "secondary", size: "xs" });
             b.textContent = label;
             b.title = `Ajustar altura ${delta > 0 ? "+" : ""}${delta}m en el punto móvil`;
-            b.style.cssText = `
-                background: #23252b;
-                border: 1px solid #3c3f49;
-                color: #e2e8f0;
-                padding: 2px 6px;
-                border-radius: 4px;
-                font-size: 10.5px;
-                font-weight: 600;
-                cursor: pointer;
-                transition: background 0.12s;
-            `;
-            b.onmouseenter = () => b.style.background = "#32353e";
-            b.onmouseleave = () => b.style.background = "#23252b";
             b.onclick = () => this.nudgeHeightAtPlayhead(delta);
             return b;
         };
@@ -2536,18 +2086,7 @@ export class RoadTrackEditor {
         this.profileHeightInput.max = "120";
         this.profileHeightInput.value = "0.0";
         this.profileHeightInput.title = "Altura exacta en metros (+ sube, - baja bajo tierra)";
-        this.profileHeightInput.style.cssText = `
-            width: 54px;
-            background: #1b1d22;
-            border: 1px solid #3b82f6;
-            color: #ffffff;
-            border-radius: 4px;
-            padding: 2px 5px;
-            font-size: 11px;
-            font-weight: 700;
-            text-align: center;
-            outline: none;
-        `;
+        this.profileHeightInput.classList.add("vp-input");
         this.profileHeightInput.onchange = () => {
             const v = parseFloat(this.profileHeightInput!.value);
             if (Number.isFinite(v)) {
@@ -2555,36 +2094,12 @@ export class RoadTrackEditor {
             }
         };
 
-        const btnAddPt = this.profileAddBtn = document.createElement("button");
-        btnAddPt.textContent = "+ Punto";
+        const btnAddPt = this.profileAddBtn = createVpButton({ icon: "add", label: "Punto", size: "xs" });
         btnAddPt.title = "Agregar punto de altura en la posición actual del punto azul";
-        btnAddPt.style.cssText = `
-            background: rgba(59, 130, 246, 0.22);
-            border: 1px solid rgba(59, 130, 246, 0.55);
-            color: #bfdbfe;
-            padding: 2px 7px;
-            border-radius: 4px;
-            font-size: 10.5px;
-            font-weight: 600;
-            cursor: pointer;
-            white-space: nowrap;
-        `;
         btnAddPt.onclick = () => this.jumpPanel ? this.selectJumpTip("launch") : this.ensureHeightPointAtPlayhead();
 
-        this.profileDeleteBtn = document.createElement("button");
-        this.profileDeleteBtn.textContent = "✕ Quitar";
+        this.profileDeleteBtn = createVpButton({ icon: "remove", label: "Quitar", size: "xs" });
         this.profileDeleteBtn.title = "Eliminar el punto seleccionado";
-        this.profileDeleteBtn.style.cssText = `
-            background: rgba(239, 68, 68, 0.14);
-            border: 1px solid rgba(239, 68, 68, 0.38);
-            color: #fca5a5;
-            padding: 2px 7px;
-            border-radius: 4px;
-            font-size: 10.5px;
-            font-weight: 600;
-            cursor: pointer;
-            white-space: nowrap;
-        `;
         this.profileDeleteBtn.onclick = () => this.jumpPanel ? this.selectJumpTip("landing") : this.deleteSelectedHeightPoint();
 
         controlsBox.appendChild(this.profileCursorInfo);
@@ -2601,19 +2116,11 @@ export class RoadTrackEditor {
 
         // Profile Canvas
         this.profileCanvas = document.createElement("canvas");
-        this.profileCanvas.style.cssText = `
-            width: 100%;
-            flex: 0 0 auto;
-            height: 62px;
-            cursor: crosshair;
-            display: block;
-            background: #141416;
-            border-radius: 4px;
-        `;
+        this.profileCanvas.classList.add("road-profile-canvas");
         drawer.appendChild(this.profileCanvas);
         this.bankTimeline = document.createElement("div");
         this.bankTimeline.hidden = true;
-        this.bankTimeline.style.cssText = "margin:0 22px 0 38px;flex:none;min-width:0";
+        this.bankTimeline.classList.add("road-timeline");
         drawer.append(this.bankTimeline);
         this.profileCtx = this.profileCanvas.getContext("2d")!;
         const timeline = this.buildStructureTimeline();
@@ -2626,29 +2133,17 @@ export class RoadTrackEditor {
         return drawer;
     }
 
-    private createToolbarBtn(label: string, onClick: () => void): HTMLElement {
-        const btn = document.createElement("button");
-        btn.textContent = label;
-        btn.style.cssText = `
-            background: #282828;
-            border: 1px solid #444;
-            color: #ddd;
-            padding: 4px 8px;
-            border-radius: 4px;
-            font-size: 11px;
-            cursor: pointer;
-            transition: all 0.15s;
-            white-space: nowrap;
-        `;
-        btn.onmouseenter = () => btn.style.background = "#383838";
-        btn.onmouseleave = () => btn.style.background = "#282828";
-        btn.onclick = onClick;
-        return btn;
+    private createToolbarBtn(icon: string, label: string, onClick: () => void): HTMLElement {
+        const zoom = icon === "zoomIn" || icon === "zoomOut";
+        return createVpButton({
+            icon, label: zoom ? undefined : label, title: label, ariaLabel: label,
+            size: "xs", variant: icon === "delete" ? "danger" : "secondary", onClick,
+        });
     }
 
     private createToolbarSeparator(): HTMLElement {
         const sep = document.createElement("div");
-        sep.style.cssText = "width: 1px; height: 16px; background: rgba(255, 255, 255, 0.15); margin: 0 4px;";
+        sep.classList.add("road-separator");
         return sep;
     }
 
@@ -2662,16 +2157,15 @@ export class RoadTrackEditor {
         unit: string = ""
     ): HTMLElement {
         const container = document.createElement("div");
-        container.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+        container.classList.add("road-stack");
 
         const top = document.createElement("div");
-        top.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: #ccc;";
+        top.classList.add("road-row");
 
         const title = document.createElement("span");
         title.textContent = label;
 
         const valSpan = document.createElement("span");
-        valSpan.style.cssText = "color: #fff; font-weight: 600;";
         const formatValue = (num: number) => {
             if (label.includes("Gap") && num === 0) return "0 (Continua)";
             return `${num} ${unit}`.trim();
@@ -2688,13 +2182,11 @@ export class RoadTrackEditor {
         slider.max = String(max);
         slider.step = String(step);
         slider.value = String(value);
-        slider.style.cssText = `
-            width: 100%;
-            height: 4px;
-            accent-color: #ffffff;
-            cursor: pointer;
-        `;
+        slider.classList.add("vp-range");
+        slider.setAttribute("aria-label", label);
+        syncVpRange(slider);
         slider.oninput = () => {
+            syncVpRange(slider);
             const num = parseFloat(slider.value);
             valSpan.textContent = formatValue(num);
             onChange(num);
@@ -2707,12 +2199,12 @@ export class RoadTrackEditor {
 
     private createCheckbox(label: string, checked: boolean, onChange: (val: boolean) => void): HTMLElement {
         const lbl = document.createElement("label");
-        lbl.style.cssText = "display: flex; align-items: center; gap: 8px; color: #ccc; font-size: 11.5px; cursor: pointer;";
+        lbl.classList.add("vp-check-row");
 
         const chk = document.createElement("input");
         chk.type = "checkbox";
         chk.checked = checked;
-        chk.style.cssText = "cursor: pointer; accent-color: #ffffff; width: 14px; height: 14px;";
+        chk.classList.add("vp-check");
         chk.onchange = () => onChange(chk.checked);
 
         lbl.appendChild(chk);
@@ -2732,7 +2224,31 @@ export class RoadTrackEditor {
         this.isVisible = true;
         if (this.structureForm) this.structureForm.hidden = true;
         this.structureEditingId = null;
-        this.container.style.display = "flex";
+        if (!this.modal) {
+            const previousFocus = document.activeElement;
+            this.modal = createVpModal({
+                title: "Editor de calles y pistas",
+                className: "vp-road-editor",
+                zIndex: 10050,
+                closeOnBackdrop: false,
+                headerActions: this.header,
+                content: this.container,
+                onClose: () => {
+                    this.finishTransformGesture(false);
+                    this.isVisible = false;
+                    this.modal = null;
+                    this.dismissTestMenu = undefined;
+                    previousFocus?.focus();
+                    this.game.interaction?.sync();
+
+                },
+            });
+            this.modal.overlay.id = "road-track-editor";
+            this.modal.dialog.setAttribute("aria-label", "Editor de calles y pistas");
+            document.body.append(this.modal.overlay);
+            this.modal.dialog.tabIndex = -1;
+            this.modal.dialog.focus();
+        }
 
         const targetRoad = roadObject || (this.game?.editableMapObjects?.find(
             (o: any) => o.userData && o.userData.mapObjectType === "road_track"
@@ -2782,9 +2298,7 @@ export class RoadTrackEditor {
     }
 
     public close() {
-        this.finishTransformGesture(false);
-        this.isVisible = false;
-        this.container.style.display = "none";
+        this.modal?.close();
     }
 
     // ── Coordinate Conversions ───────────────────────────────────────────────
@@ -2842,10 +2356,7 @@ export class RoadTrackEditor {
         this.roadViewButton.setAttribute("aria-label", label);
         this.roadViewButton.setAttribute("aria-pressed", String(this.showRoadContext));
         this.roadViewButton.title = label;
-        const eye = this.showRoadContext
-            ? '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>'
-            : '<path d="M3 9c2.8 3 5.8 4.5 9 4.5s6.2-1.5 9-4.5M5 12l-1.5 2.5M9 13.5l-.5 3M15 13.5l.5 3M19 12l1.5 2.5"/>';
-        this.roadViewButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${eye}</svg>`;
+        this.roadViewButton.replaceChildren(createVpIcon(this.showRoadContext ? "eye" : "eyeOff", { size: 18 }));
     }
 
     private cityConnectionPoints() {
@@ -2981,7 +2492,7 @@ export class RoadTrackEditor {
         ctx.lineTo(spin.x, spin.y);
         ctx.stroke();
         ctx.fillStyle = "#18262d";
-        for (const [point, color, icon] of [[center, "#85d5ff", "✥"], [spin, "#ffd36f", "⟳"]]) {
+        for (const [point, color, icon] of [[center, "#85d5ff", "move"], [spin, "#ffd36f", "rotateRight"]]) {
             ctx.strokeStyle = color;
             ctx.fillStyle = "#18262d";
             ctx.beginPath();
@@ -2992,7 +2503,7 @@ export class RoadTrackEditor {
             ctx.font = "16px sans-serif";
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.fillText(icon, point.x, point.y);
+            drawVpCanvasIcon(ctx, icon, point.x, point.y, 16);
         }
         ctx.restore();
     }
@@ -3307,21 +2818,22 @@ export class RoadTrackEditor {
         ctx.save();
         // Map Info HUD Badge (Top-Left of Cartesian Canvas)
         const baseY = this.currentRoad ? this.currentRoad.position.y : (this.settings.worldPosition?.y ?? this.settings.elevation ?? 0.25);
-        const badgeText = `🗺️ ${info.label} · Base Y = ${baseY.toFixed(2)} m`;
+        const badgeText = `${info.label} · Base Y = ${baseY.toFixed(2)} m`;
         ctx.font = "600 11px sans-serif";
         const textW = ctx.measureText(badgeText).width;
         ctx.fillStyle = "rgba(15, 17, 22, 0.85)";
         ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(12, 12, textW + 16, 24, 5);
+        ctx.roundRect(12, 12, textW + 35, 24, 5);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = "#e2e8f0";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(badgeText, 20, 24);
+        drawVpCanvasIcon(ctx, "map", 26, 24, 14);
+        ctx.fillText(badgeText, 39, 24);
         ctx.restore();
     }
 
@@ -3396,8 +2908,8 @@ export class RoadTrackEditor {
         ctx.fillText("(0, 0, 0)", origin.x + 6, origin.y - 6);
 
         // Coordinate labels along axes
-        ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
-        ctx.font = "9px sans-serif";
+        ctx.fillStyle = getComputedStyle(this.canvas).color;
+        ctx.font = "10px sans-serif";
         for (let x = Math.floor(topLeft.x / majorStepMeters) * majorStepMeters; x <= endX; x += majorStepMeters) {
             if (x === 0) continue;
             const pt = this.worldToCanvas(x, 0);
@@ -3639,7 +3151,8 @@ export class RoadTrackEditor {
 
         ctx.font = "bold 10px sans-serif";
         ctx.fillStyle = "#ffffff";
-        ctx.fillText("🏁 Origen", start.x + 10, start.y - 8);
+        drawVpCanvasIcon(ctx, "flag", start.x + 15, start.y - 12, 14);
+        ctx.fillText("Origen", start.x + 25, start.y - 8);
         ctx.restore();
 
         // 3. Dashed line to origin if closed is active!
@@ -3674,7 +3187,8 @@ export class RoadTrackEditor {
                 : { x: (lastPt.x + start.x) / 2, y: (lastPt.y + start.y) / 2 };
             ctx.font = "10px sans-serif";
             ctx.fillStyle = logicalPreview.length > 0 ? "rgba(134, 239, 172, 0.95)" : "rgba(255, 255, 255, 0.85)";
-            ctx.fillText(logicalPreview.length > 0 ? "⤹ Auto-cierre lógico" : "⤹ Cierre", midSample.x + 8, midSample.y - 6);
+            drawVpCanvasIcon(ctx, "undo", midSample.x + 13, midSample.y - 10, 12);
+            ctx.fillText(logicalPreview.length > 0 ? "Auto-cierre lógico" : "Cierre", midSample.x + 22, midSample.y - 6);
             ctx.restore();
         }
     }
@@ -3693,15 +3207,11 @@ export class RoadTrackEditor {
 
             ctx.beginPath();
             ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
-            ctx.fillStyle = isSelected
-                ? "#ffffff"
-                : (isHovered ? "rgba(255, 255, 255, 0.35)" : "#222225");
+            ctx.fillStyle = isSelected ? "#ffffff" : "#222225";
             ctx.fill();
 
-            ctx.strokeStyle = isSelected
-                ? "rgba(255, 255, 255, 0.6)"
-                : (isHovered ? "#ffffff" : "rgba(255, 255, 255, 0.25)");
-            ctx.lineWidth = isSelected ? 2.5 : 1.2;
+            ctx.strokeStyle = isSelected ? "#222225" : "#ffffff";
+            ctx.lineWidth = isSelected || isHovered ? 2.5 : 1.5;
             ctx.stroke();
 
             // Number inside
@@ -3899,7 +3409,7 @@ export class RoadTrackEditor {
         const distLabel = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(2)} km` : `${distMeters} m`;
 
         if (this.profileCursorInfo) {
-            this.profileCursorInfo.textContent = `📍 ${distLabel} · ${gradePct >= 0 ? "+" : ""}${gradePct.toFixed(1)}%`;
+            this.profileCursorInfo.lastChild.textContent = `${distLabel} · ${gradePct >= 0 ? "+" : ""}${gradePct.toFixed(1)}%`;
         }
         if (this.profileHeightInput && document.activeElement !== this.profileHeightInput) {
             this.profileHeightInput.value = evalRes.height.toFixed(1);
@@ -3907,30 +3417,28 @@ export class RoadTrackEditor {
         if (this.profileAddBtn && this.profileDeleteBtn) {
             const cutting = !!this.jumpPanel;
             this.profileAddBtn.parentElement.style.display = cutting && !this.jumpPanel.current ? "none" : "flex";
-            this.profileAddBtn.textContent = cutting ? "Salida" : "+ Punto";
-            this.profileDeleteBtn.textContent = cutting ? "Recepción" : "✕ Quitar";
+            if (cutting !== this.profileAddBtn.classList.contains("road-launch")) {
+                this.profileAddBtn.replaceChildren(createVpIcon(cutting ? "ascent" : "add"), cutting ? "Salida" : "Punto");
+                this.profileDeleteBtn.replaceChildren(createVpIcon(cutting ? "descent" : "remove"), cutting ? "Recepción" : "Quitar");
+            }
+            this.profileAddBtn.classList.toggle("road-launch", cutting);
+            this.profileDeleteBtn.classList.toggle("road-landing", cutting);
             if (cutting) {
+                this.profileAddBtn.setAttribute("aria-pressed", String(this.jumpPanel.side === "launch"));
+                this.profileDeleteBtn.setAttribute("aria-pressed", String(this.jumpPanel.side === "landing"));
                 this.profileAddBtn.title = "Editar altura de salida";
                 this.profileDeleteBtn.title = "Editar altura de recepción";
-                this.profileAddBtn.style.color = "#ffb64b";
-                this.profileDeleteBtn.style.color = "#56e4d3";
-                this.profileAddBtn.style.opacity = this.jumpPanel.side==="launch" ? "1" : "0.65";
-                this.profileDeleteBtn.style.opacity = this.jumpPanel.side==="landing" ? "1" : "0.65";
                 this.profileDeleteBtn.disabled = false;
-                this.profileDeleteBtn.style.cursor = "pointer";
                 return;
             }
-            this.profileAddBtn.style.opacity = "1";
-            this.profileAddBtn.style.color = "#bfdbfe";
-            this.profileDeleteBtn.style.color = "#fca5a5";
+            this.profileAddBtn.removeAttribute("aria-pressed");
+            this.profileDeleteBtn.removeAttribute("aria-pressed");
             this.profileAddBtn.title = "Crear un punto de altura";
             this.profileDeleteBtn.title = "Eliminar el punto seleccionado";
             const keypoints = this.settings.heightPoints || [];
             const nearIdx = this.selectedHeightPointIndex >= 0 ? this.selectedHeightPointIndex : this.findHeightPointNear(this.playheadNorm);
             const canDelete = nearIdx > 0 && nearIdx < keypoints.length - 1 && keypoints.length > 2;
             this.profileDeleteBtn.disabled = !canDelete;
-            this.profileDeleteBtn.style.opacity = canDelete ? "1" : "0.45";
-            this.profileDeleteBtn.style.cursor = canDelete ? "pointer" : "not-allowed";
         }
     }
 
@@ -4070,7 +3578,8 @@ export class RoadTrackEditor {
         }
 
         // Horizontal reference lines (minH, 0m, maxH and intermediate grid)
-        ctx.font = "9px sans-serif";
+        const axisColor = getComputedStyle(this.profileCanvas).color;
+        ctx.font = "10px sans-serif";
         ctx.textAlign = "right";
         ctx.textBaseline = "middle";
         const refHeights = [minH, 0, maxH];
@@ -4084,7 +3593,7 @@ export class RoadTrackEditor {
             ctx.moveTo(padLeft, ry);
             ctx.lineTo(w - padRight, ry);
             ctx.stroke();
-            ctx.fillStyle = rh === 0 ? "#cbd5e1" : "#64748b";
+            ctx.fillStyle = axisColor;
             ctx.fillText(`${rh > 0 ? "+" : ""}${rh}m`, padLeft - 5, ry);
         }
         ctx.textAlign = "start";
@@ -4226,8 +3735,8 @@ export class RoadTrackEditor {
 
             const distMeters = Math.round(kp.distanceNorm * totalLen);
             const label = distMeters >= 1000 ? `${(distMeters / 1000).toFixed(1)}km` : `${distMeters}m`;
-            ctx.fillStyle = isSelected ? "#fbbf24" : "#778190";
-            ctx.font = "9px sans-serif";
+            ctx.fillStyle = isSelected ? "#fbbf24" : axisColor;
+            ctx.font = "10px sans-serif";
             ctx.textAlign = "center";
             ctx.fillText(label, x, bottomAxisY + 12);
         });
@@ -4286,7 +3795,9 @@ export class RoadTrackEditor {
                 (span.loop.entry + span.loop.exit) * plotW / profileLength, plotH);
             ctx.fillStyle = "#ffc278";
             ctx.textAlign = "center";
-            ctx.fillText("↻ " + (i + 1) + " · R " + span.loop.radius + " m", x, padTop + 12);
+            const caption = (i + 1) + " · R " + span.loop.radius + " m";
+            drawVpCanvasIcon(ctx, "rotateRight", x - ctx.measureText(caption).width / 2 - 8, padTop + 9, 12);
+            ctx.fillText(caption, x, padTop + 12);
         }
         ctx.restore();
         for (const j of jumps) for (const u of [j.start,j.end]) {

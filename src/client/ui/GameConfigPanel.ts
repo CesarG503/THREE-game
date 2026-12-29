@@ -1,5 +1,7 @@
 // @ts-nocheck
 
+import { createVpButton, createVpIcon, createVpTabs } from "@viper/ui-components"
+import { injectConfigPanelStyles } from "./configPanelStyles"
 import { UIPositionSelector } from "./UIPositionSelector"
 import { ExperienceModeEditor } from "./ExperienceModeEditor"
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types"
@@ -66,137 +68,107 @@ export class GameConfigPanel {
         }
     }
     createUI(parentContainer) {
+        injectConfigPanelStyles()
         this.container = document.createElement('div')
-        this.container.style.cssText = `
-            width: 100%; height: 100%;
-            display: flex; flex-direction: column; gap: 10px;
-            position: relative;
-        `
-
-        // Inject Styles for Scrollbar
-        const style = document.createElement('style')
-        style.innerHTML = `
-            .game-config-scroll::-webkit-scrollbar { width: 8px; }
-            .game-config-scroll::-webkit-scrollbar-track { background: #111; border-radius: 4px; }
-            .game-config-scroll::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
-            .game-config-scroll::-webkit-scrollbar-thumb:hover { background: #666; }
-            .active-logic-block { 
-                border: 2px solid #00FFFF !important; 
-                box-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
-                transition: all 0.2s;
-            }
-        `
-        this.container.appendChild(style)
+        this.container.className = 'vp-config-root'
 
         // Header
         const header = document.createElement('div')
-        header.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 10px;"
+        header.className = 'vp-config-header'
 
         const title = document.createElement('h3')
+        title.className = 'vp-config-title'
         title.textContent = "Configuración de Partida"
-        title.style.margin = "0"
         header.appendChild(title)
 
         // Clear Button
-        const clearBtn = document.createElement('button')
-        clearBtn.textContent = "Limpiar Todo"
-        clearBtn.style.cssText = "background: #622; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;"
-        clearBtn.onclick = () => {
-            if (confirm("¿Borrar toda la configuración de la partida?")) {
-                this.logicSystem.gameConfig.sequences = []
-                this.syncConfig()
-                this.render()
+        const clearBtn = createVpButton({
+            label: "Limpiar Todo",
+            icon: "delete",
+            variant: "danger",
+            size: "xs",
+            onClick: () => {
+                if (confirm("¿Borrar toda la configuración de la partida?")) {
+                    this.logicSystem.gameConfig.sequences = []
+                    this.syncConfig()
+                    this.render()
+                }
             }
-        }
+        })
         header.appendChild(clearBtn)
         this.container.appendChild(header)
 
-        // Tabs
-        const tabContainer = document.createElement('div')
-        tabContainer.style.cssText = "display: flex; gap: 20px; border-bottom: 2px solid #444; margin-bottom: 10px; padding-bottom: 5px; margin-top: 5px;"
-        
-        const tabSeq = document.createElement('button')
-        tabSeq.textContent = "Secuencias Lógicas"
-        tabSeq.style.cssText = "background: none; border: none; color: white; font-weight: bold; font-size: 16px; cursor: pointer; border-bottom: 2px solid white; padding: 5px;"
-        
-        const tabServer = document.createElement('button')
-        tabServer.textContent = "Ajustes de Servidor"
-        tabServer.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
+        // Tabs bar (unified `.vp-tabs` + right-aligned Emote Studio shortcut)
+        const tabBar = document.createElement('div')
+        tabBar.className = 'vp-config-tabbar'
 
-        const tabModes = document.createElement('button')
-        tabModes.textContent = "Modos y Muerte"
-        tabModes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
-        
-        tabContainer.appendChild(tabSeq)
-        tabContainer.appendChild(tabServer)
-        tabContainer.appendChild(tabModes)
+        const switchTab = (id) => {
+            this.contentSequences.style.display = id === 'sequences' ? "flex" : "none"
+            this.contentServerSettings.style.display = id === 'server' ? "flex" : "none"
+            this.contentModes.style.display = id === 'modes' ? "flex" : "none"
+            this.container.classList.toggle("vp-config-modes-open", id === "modes")
+            if (id === 'server') this.renderServerSettings()
+            if (id === 'modes') this.renderExperienceModes()
+        }
+
+        const tabs = createVpTabs({
+            activeId: 'sequences',
+            items: [
+                { id: 'sequences', label: 'Secuencias Lógicas' },
+                { id: 'server', label: 'Ajustes de Servidor' },
+                { id: 'modes', label: 'Modos y Muerte' },
+            ],
+            onChange: switchTab,
+        })
+        tabBar.appendChild(tabs.element)
 
         // Emote studio: full-screen editor for this map's emotes and dances (loaded on first use).
-        const tabEmotes = document.createElement('button')
-        tabEmotes.textContent = "Emotes ✨"
-        tabEmotes.title = "Crea bailes y emotes para este mapa"
-        tabEmotes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
-        tabEmotes.onclick = () => {
-            import('./emotes/EmoteStudio')
-                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
-                .catch((err) => console.error('[EmoteStudio] Error al abrir el estudio de emotes:', err))
-        }
-        tabContainer.appendChild(tabEmotes)
-        this.container.appendChild(tabContainer)
+        const tabEmotes = createVpButton({
+            label: "Emotes",
+            icon: "sparkles",
+            variant: "accent",
+            size: "xs",
+            title: "Crea bailes y emotes para este mapa",
+            onClick: () => {
+                import('./emotes/EmoteStudio')
+                    .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+                    .catch((err) => console.error('[EmoteStudio] Error al abrir el estudio de emotes:', err))
+            },
+        })
+        tabEmotes.style.background = "var(--vp-accent-muted)"
+        tabEmotes.style.color = "var(--vp-accent)"
+        tabEmotes.style.borderColor = "var(--vp-accent-border)"
+        tabEmotes.style.boxShadow = "none"
+        tabBar.appendChild(tabEmotes)
+        this.container.appendChild(tabBar)
 
         // Content Containers
         this.contentSequences = document.createElement('div')
-        this.contentSequences.style.cssText = "display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0;"
+        this.contentSequences.style.cssText = "display: flex; flex-direction: column; gap: var(--vp-space-2); flex: 1; min-height: 0;"
 
         this.contentServerSettings = document.createElement('div')
-        this.contentServerSettings.style.cssText = "display: none; flex-direction: column; gap: 15px; flex: 1; overflow-y: auto; padding: 10px; background: #1a1a1a; border-radius: 8px; border: 1px solid #333;"
+        this.contentServerSettings.className = 'vp-config-pane vp-config-scroll'
+        this.contentServerSettings.style.display = "none"
 
         this.contentModes = document.createElement('div')
-        this.contentModes.style.cssText = "display: none; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow-y: auto;"
-        
+        this.contentModes.className = 'vp-config-scroll'
+        this.contentModes.style.cssText = "display: none; flex-direction: column; gap: var(--vp-space-2); flex: 1; min-height: 0; overflow-y: auto;"
+
         this.container.appendChild(this.contentSequences)
         this.container.appendChild(this.contentServerSettings)
         this.container.appendChild(this.contentModes)
 
-        // Tab Switching Logic
-        tabSeq.onclick = () => {
-            tabSeq.style.color = "white"; tabSeq.style.fontWeight = "bold"; tabSeq.style.borderBottom = "2px solid white";
-            tabServer.style.color = "#888"; tabServer.style.fontWeight = "normal"; tabServer.style.borderBottom = "none";
-            tabModes.style.color = "#888"; tabModes.style.fontWeight = "normal"; tabModes.style.borderBottom = "none";
-            this.contentSequences.style.display = "flex";
-            this.contentServerSettings.style.display = "none";
-            this.contentModes.style.display = "none";
-        }
-        tabServer.onclick = () => {
-            tabServer.style.color = "white"; tabServer.style.fontWeight = "bold"; tabServer.style.borderBottom = "2px solid white";
-            tabSeq.style.color = "#888"; tabSeq.style.fontWeight = "normal"; tabSeq.style.borderBottom = "none";
-            tabModes.style.color = "#888"; tabModes.style.fontWeight = "normal"; tabModes.style.borderBottom = "none";
-            this.contentSequences.style.display = "none";
-            this.contentServerSettings.style.display = "flex";
-            this.contentModes.style.display = "none";
-            this.renderServerSettings();
-        }
-        tabModes.onclick = () => {
-            tabModes.style.color = "white"; tabModes.style.fontWeight = "bold"; tabModes.style.borderBottom = "2px solid white";
-            tabSeq.style.color = "#888"; tabSeq.style.fontWeight = "normal"; tabSeq.style.borderBottom = "none";
-            tabServer.style.color = "#888"; tabServer.style.fontWeight = "normal"; tabServer.style.borderBottom = "none";
-            this.contentSequences.style.display = "none";
-            this.contentServerSettings.style.display = "none";
-            this.contentModes.style.display = "flex";
-            this.renderExperienceModes();
-        }
-
         // Toolbar (Add Blocks)
         const toolbar = document.createElement('div')
-        toolbar.style.cssText = "display: flex; gap: 10px; flex-wrap: wrap;"
+        toolbar.className = "vp-config-block-actions"
 
-        this.createAddBtn(toolbar, "+ Señal", "#00aa00", () => this.addBlock('emit_signal'))
-        this.createAddBtn(toolbar, "+ Tiempo", "#4444ff", () => this.addBlock('time_wait'))
+        this.createAddBtn(toolbar, "Señal", "bolt", "var(--vp-success)", () => this.addBlock('emit_signal'))
+        this.createAddBtn(toolbar, "Tiempo", "clock", "var(--vp-indigo)", () => this.addBlock('time_wait'))
         // Loop and End are still useful structure blocks
-        this.createAddBtn(toolbar, "+ Fin Partida", "#aa0000", () => this.addBlock('end_game'))
-        this.createAddBtn(toolbar, "+ Trampa Mortal", "#cc2222", () => this.addBlock('kill_player'))
-        this.createAddBtn(toolbar, "+ Checkpoint", "#0088cc", () => this.addBlock('checkpoint'))
-        this.createAddBtn(toolbar, "+ Loop (Reiniciar)", "#880088", () => this.addBlock('loop_game'))
+        this.createAddBtn(toolbar, "Fin Partida", "flag", "var(--vp-danger)", () => this.addBlock('end_game'))
+        this.createAddBtn(toolbar, "Trampa Mortal", "warning", "var(--vp-magenta)", () => this.addBlock('kill_player'))
+        this.createAddBtn(toolbar, "Checkpoint", "mapPin", "var(--vp-cyan)", () => this.addBlock('checkpoint'))
+        this.createAddBtn(toolbar, "Loop (Reiniciar)", "restart", "var(--vp-purple)", () => this.addBlock('loop_game'))
 
         this.contentSequences.appendChild(toolbar)
 
@@ -205,17 +177,13 @@ export class GameConfigPanel {
 
         // Sequence List Area
         this.sequenceList = document.createElement('div')
-        this.sequenceList.className = "game-config-scroll" // Apply scroll class
-        this.sequenceList.style.cssText = `
-            flex: 1; overflow-y: auto; 
-            background: #1a1a1a; border: 1px solid #333; border-radius: 8px;
-            padding: 10px; display: flex; flex-direction: column; gap: 5px;
-        `
+        this.sequenceList.className = "vp-config-pane vp-config-scroll game-config-scroll"
+        this.sequenceList.style.gap = "6px"
         this.contentSequences.appendChild(this.sequenceList)
 
         parentContainer.appendChild(this.container)
         this.render()
-        
+
         // Build the Server Settings UI initially
         this.buildServerSettingsUI()
     }
@@ -225,18 +193,29 @@ export class GameConfigPanel {
         const container = this.contentServerSettings
         const settings = this.logicSystem.gameConfig.serverSettings
 
-        const title = document.createElement('h4')
-        title.textContent = "Ajustes del Servidor"
-        title.style.margin = "0 0 10px 0"
-        title.style.color = "#0ff"
-        title.style.borderBottom = "1px solid #333"
-        title.style.paddingBottom = "5px"
-        container.appendChild(title)
+        const makeGroup = (titleText, iconName, accentCss) => {
+            const group = document.createElement('div')
+            group.className = 'vp-config-group'
+            group.style.setProperty('--vp-item-accent', accentCss)
+            const head = document.createElement('div')
+            head.className = 'vp-config-group-head'
+            const iconBox = document.createElement('span')
+            iconBox.className = 'vp-config-group-icon'
+            iconBox.appendChild(createVpIcon(iconName, { size: 15 }))
+            head.append(iconBox, titleText)
+            group.appendChild(head)
+            container.appendChild(group)
+            return group
+        }
+
+        const statsGroup = makeGroup("Estadísticas del Mapa", "layers", "var(--vp-green)")
+        const matchGroup = makeGroup("Identidad y Sala", "users", "var(--vp-cyan)")
+        const spawnGroup = makeGroup("Aparición y Física", "mapPin", "var(--vp-amber)")
 
         // Live Stats Panel (Auto-Updating)
         this.statsPanel = document.createElement('div')
-        this.statsPanel.style.cssText = "font-size: 13px; margin-bottom: 10px; color: #ddd;"
-        container.appendChild(this.statsPanel)
+        this.statsPanel.style.cssText = "display:flex; flex-wrap:wrap; gap:10px; font-size:var(--vp-text-md); color:var(--vp-text);"
+        statsGroup.appendChild(this.statsPanel)
 
         // Auto-update stats every 1s if visible
         setInterval(() => {
@@ -246,34 +225,32 @@ export class GameConfigPanel {
         }, 1000)
 
         // Settings Fields
-        this.createSettingInput(container, settings, 'matchName', "Nombre de la Partida", "text")
-        
-        this.renderMaxPlayersConfig(container, settings)
-
-        this.createSettingInput(container, settings, 'lobbyMode', "Modo Sala (Esperar que se llene)", "boolean")
-        this.createSettingInput(container, settings, 'allowLateJoin', "Permitir unión iniciada la partida (Late Join)", "boolean")
+        this.createSettingInput(matchGroup, settings, 'matchName', "Nombre de la Partida", "text")
+        this.renderMaxPlayersConfig(matchGroup, settings)
+        this.createSettingInput(matchGroup, settings, 'lobbyMode', "Modo Sala (Esperar que se llene)", "boolean")
+        this.createSettingInput(matchGroup, settings, 'allowLateJoin', "Permitir unión iniciada la partida (Late Join)", "boolean")
         
         // Default Spawn Custom Logic
-        this.renderDefaultSpawnConfig(container, settings)
-        
-        this.createSettingInput(container, settings, 'globalGravity', "Gravedad Global", "number", { step: 0.1 })
+        this.renderDefaultSpawnConfig(spawnGroup, settings)
+        this.createSettingInput(spawnGroup, settings, 'globalGravity', "Gravedad Global", "number", { step: 0.1 })
     }
 
     renderDefaultSpawnConfig(container, settings) {
         const row = document.createElement('div')
-        row.style.cssText = "display: flex; flex-direction: column; gap: 5px; background: #222; padding: 8px 12px; border-radius: 6px; border: 1px solid #444;"
+        row.className = 'vp-config-row'
+        row.style.cssText = "flex-direction: column; align-items: stretch; gap: 10px;"
 
         const topRow = document.createElement('div')
-        topRow.style.cssText = "display: flex; justify-content: space-between; align-items: center;"
+        topRow.style.cssText = "display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;"
 
         const label = document.createElement('label')
+        label.className = 'vp-field-label'
         label.textContent = "Punto de Aparición Default (si no hay Spawns)"
-        label.style.color = "#ccc"
-        label.style.fontSize = "14px"
-        label.style.flex = "1"
+        label.style.flex = "1 1 200px"
 
         const modeSelect = document.createElement('select')
-        modeSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 5px; border-radius: 4px; min-width: 150px; max-width: 250px;"
+        modeSelect.className = 'vp-select'
+        modeSelect.style.cssText = "flex: 0 1 280px; min-width: 190px;"
         
         const modes = [
             { id: "auto", text: "Automático en cualquier parte del suelo" },
@@ -299,11 +276,15 @@ export class GameConfigPanel {
 
         // Custom config button (only for personalizado)
         const customContainer = document.createElement('div')
-        customContainer.style.cssText = "display: flex; justify-content: center; align-items: center; margin-top: 5px; padding-top: 5px; border-top: 1px dashed #555;"
+        customContainer.style.cssText = "display: flex; justify-content: center; align-items: center; padding-top: 8px; border-top: 2px dashed color-mix(in srgb, var(--vp-item-accent) 45%, transparent);"
         
-        const spawnBtn = document.createElement('button')
-        spawnBtn.textContent = "+ Colocar Objeto Spawnpoint Default"
-        spawnBtn.style.cssText = "background: #33a; border: 1px solid #55f; color: white; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 13px; width: 100%; font-weight: bold;"
+        const spawnBtn = createVpButton({
+            label: "Colocar Objeto Spawnpoint Default",
+            icon: "add",
+            variant: "accent",
+            size: "sm",
+        })
+        spawnBtn.style.cssText = "width: 100%; background: var(--vp-item-accent); color: var(--vp-ink);"
         
         spawnBtn.onclick = () => {
             if (this.game && this.game.sceneManager && this.game.constructionMenu && this.game.constructionMenu.logicItems) {
@@ -397,19 +378,20 @@ export class GameConfigPanel {
 
     renderMaxPlayersConfig(container, settings) {
         const row = document.createElement('div')
-        row.style.cssText = "display: flex; flex-direction: column; gap: 5px; background: #222; padding: 8px 12px; border-radius: 6px; border: 1px solid #444;"
+        row.className = 'vp-config-row'
+        row.style.cssText = "flex-direction: column; align-items: stretch; gap: 10px;"
 
         const topRow = document.createElement('div')
-        topRow.style.cssText = "display: flex; justify-content: space-between; align-items: center;"
+        topRow.style.cssText = "display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;"
 
         const label = document.createElement('label')
+        label.className = 'vp-field-label'
         label.textContent = "Límite de Jugadores"
-        label.style.color = "#ccc"
-        label.style.fontSize = "14px"
-        label.style.flex = "1"
+        label.style.flex = "1 1 180px"
 
         const modeSelect = document.createElement('select')
-        modeSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 5px; border-radius: 4px; min-width: 150px;"
+        modeSelect.className = 'vp-select'
+        modeSelect.style.cssText = "flex: 0 1 220px; min-width: 160px;"
         
         const modes = [
             { id: "unlimited", text: "Sin límite" },
@@ -434,18 +416,18 @@ export class GameConfigPanel {
 
         // Options sub-container for manual mode
         const manualContainer = document.createElement('div')
-        manualContainer.style.cssText = "display: flex; justify-content: space-between; align-items: center; margin-top: 5px; padding-top: 5px; border-top: 1px dashed #555;"
+        manualContainer.style.cssText = "display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 2px dashed color-mix(in srgb, var(--vp-item-accent) 45%, transparent);"
         
         const manualLabel = document.createElement('label')
+        manualLabel.className = 'vp-field-hint'
         manualLabel.textContent = "Cantidad Máxima:"
-        manualLabel.style.color = "#aaa"
-        manualLabel.style.fontSize = "12px"
         
         const manualInput = document.createElement('input')
+        manualInput.className = 'vp-input'
         manualInput.type = "number"
         manualInput.min = 1
         manualInput.value = settings.maxPlayersManualValue
-        manualInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 3px; border-radius: 4px; width: 60px; text-align: center;"
+        manualInput.style.cssText = "width: 90px; padding: 6px 10px; text-align: center;"
         
         manualContainer.appendChild(manualLabel)
         manualContainer.appendChild(manualInput)
@@ -486,27 +468,33 @@ export class GameConfigPanel {
 
     createSettingInput(container, settingsObj, key, labelText, type, extraOptions = {}) {
         const row = document.createElement('div')
-        row.style.cssText = "display: flex; justify-content: space-between; align-items: center; background: #222; padding: 8px 12px; border-radius: 6px; border: 1px solid #444;"
+        row.className = type === 'boolean' ? 'vp-check-row' : 'vp-config-row'
+        if (type !== 'boolean') {
+            row.style.cssText = "flex-wrap: wrap; gap: 10px;"
+        }
 
+        const inputId = `vp-game-setting-${key}`
         const label = document.createElement('label')
+        label.className = 'vp-field-label'
+        label.htmlFor = inputId
         label.textContent = labelText
-        label.style.color = "#ccc"
-        label.style.fontSize = "14px"
-        label.style.flex = "1"
-
-        row.appendChild(label)
+        label.style.flex = "1 1 180px"
 
         let input
         if (type === 'boolean') {
             input = document.createElement('input')
+            input.id = inputId
             input.type = "checkbox"
+            input.className = 'vp-check'
             input.checked = settingsObj[key]
-            input.style.transform = "scale(1.2)"
-            input.style.cursor = "pointer"
             input.onchange = (e) => { settingsObj[key] = e.target.checked; this.syncConfig() }
+            row.appendChild(input)
+            row.appendChild(label)
         } else if (type === 'select') {
             input = document.createElement('select')
-            input.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 5px; border-radius: 4px; min-width: 120px;"
+            input.id = inputId
+            input.className = 'vp-select'
+            input.style.cssText = "flex: 0 1 200px; min-width: 140px;"
             extraOptions.forEach(opt => {
                 const optEl = document.createElement('option')
                 optEl.value = opt
@@ -515,11 +503,15 @@ export class GameConfigPanel {
                 input.appendChild(optEl)
             })
             input.onchange = (e) => { settingsObj[key] = e.target.value; this.syncConfig() }
+            row.appendChild(label)
+            row.appendChild(input)
         } else {
             input = document.createElement('input')
+            input.id = inputId
             input.type = type
+            input.className = 'vp-input'
             input.value = settingsObj[key]
-            input.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 5px; border-radius: 4px; width: 150px;"
+            input.style.cssText = type === 'number' ? "width: 120px; padding: 6px 10px; text-align: center;" : "flex: 0 1 240px; min-width: 160px; padding: 7px 10px;"
             if (extraOptions.min !== undefined) input.min = extraOptions.min
             if (extraOptions.max !== undefined) input.max = extraOptions.max
             if (extraOptions.step !== undefined) input.step = extraOptions.step
@@ -532,9 +524,10 @@ export class GameConfigPanel {
                 }
                 this.syncConfig()
             }
+            row.appendChild(label)
+            row.appendChild(input)
         }
 
-        row.appendChild(input)
         container.appendChild(row)
         this.serverSettingsControls[key] = input
     }
@@ -565,62 +558,56 @@ export class GameConfigPanel {
         }
 
         this.statsPanel.innerHTML = `
-            <strong style="color: #fff;">Estadísticas del Mapa:</strong><br/>
-            <span style="color:#0f0; margin-left: 5px;">• Puntos de Aparición (Spawn):</span> ${spawnCount} (Capacidad total: ${totalSpawnCapacity})<br/>
-            <span style="color:#fa0; margin-left: 5px;">• Objetos Inteligentes/Colisiones:</span> ${interactiveCount}
+            <span class="vp-badge vp-badge--success">Spawns: ${spawnCount} (cap. ${totalSpawnCapacity})</span>
+            <span class="vp-badge vp-badge--warning">Objetos inteligentes: ${interactiveCount}</span>
         `
     }
 
     createSimulationControls(container) {
         const simCtn = document.createElement('div')
-        simCtn.style.cssText = "display: flex; gap: 5px; background: #222; padding: 8px; border-radius: 6px; align-items: center; border: 1px solid #444;"
+        simCtn.className = 'vp-config-simbar'
 
         const label = document.createElement('span')
         label.textContent = "Simulación:"
-        label.style.cssText = "font-size: 11px; color: #aaa; margin-right: 5px;"
+        label.style.cssText = "font-size: var(--vp-text-sm); color: var(--vp-muted); margin-right: 4px; font-weight: 700;"
         simCtn.appendChild(label)
 
         // Helper
-        const createCtrlBtn = (icon, title, color, onClick) => {
-            const btn = document.createElement('button')
-            btn.innerHTML = icon
-            btn.title = title
-            btn.style.cssText = `
-                background: #333; color: ${color}; border: 1px solid #555; 
-                width: 30px; height: 30px; border-radius: 4px; cursor: pointer;
-                display: flex; align-items: center; justify-content: center; font-size: 14px;
-            `
-            btn.onclick = onClick
-            btn.onmouseenter = () => { if (btn.dataset.active !== "true") btn.style.background = "#444" }
-            btn.onmouseleave = () => { if (btn.dataset.active !== "true") btn.style.background = "#333" }
+        const createCtrlBtn = (iconName, title, color, onClick) => {
+            const btn = createVpButton({
+                icon: iconName,
+                variant: "icon",
+                size: "xs",
+                title,
+                ariaLabel: title,
+                onClick,
+            })
+            btn.style.color = color
             simCtn.appendChild(btn)
             return btn
         }
 
-        this.playBtn = createCtrlBtn("▶", "Iniciar Simulación", "#0f0", () => this.logicSystem.playConfig())
-        this.pauseBtn = createCtrlBtn("⏸", "Pausar", "#fa0", () => this.logicSystem.pauseConfig())
-        const stopBtn = createCtrlBtn("⏹", "Detener / Reiniciar", "#f44", () => this.logicSystem.stopConfig())
+        this.playBtn = createCtrlBtn("play", "Iniciar Simulación", "var(--vp-success)", () => this.logicSystem.playConfig())
+        this.pauseBtn = createCtrlBtn("pause", "Pausar", "var(--vp-warning)", () => this.logicSystem.pauseConfig())
+        const stopBtn = createCtrlBtn("stop", "Detener / Reiniciar", "var(--vp-danger)", () => this.logicSystem.stopConfig())
 
         // Separator
         const sep = document.createElement('div')
-        sep.style.cssText = "width: 1px; height: 20px; background: #555; margin: 0 5px;"
+        sep.style.cssText = "width: 1px; height: 20px; background: var(--vp-border-strong); margin: 0 4px;"
         simCtn.appendChild(sep)
 
-        createCtrlBtn("⏮", "Bloque Anterior", "#fff", () => this.logicSystem.stepConfig(-1))
-        createCtrlBtn("⏭", "Bloque Siguiente", "#fff", () => this.logicSystem.stepConfig(1))
+        createCtrlBtn("prev", "Bloque Anterior", "var(--vp-text)", () => this.logicSystem.stepConfig(-1))
+        createCtrlBtn("next", "Bloque Siguiente", "var(--vp-text)", () => this.logicSystem.stepConfig(1))
 
         // Time Display
         const timeContainer = document.createElement('div')
         timeContainer.style.cssText = "margin-left: auto; display: flex; align-items: center; gap: 5px;"
 
-        const timeIcon = document.createElement('span')
-        timeIcon.textContent = "⏱"
-        timeIcon.style.fontSize = "12px"
-        timeContainer.appendChild(timeIcon)
+        timeContainer.appendChild(createVpIcon("clock", { size: 14, color: "var(--vp-accent)" }))
 
         this.timeDisplay = document.createElement('span')
+        this.timeDisplay.className = 'vp-config-time'
         this.timeDisplay.textContent = "00:00"
-        this.timeDisplay.style.cssText = "font-family: monospace; font-size: 14px; color: #0ff;"
         timeContainer.appendChild(this.timeDisplay)
 
         simCtn.appendChild(timeContainer)
@@ -632,20 +619,26 @@ export class GameConfigPanel {
         if (!this.playBtn || !this.pauseBtn) return
 
         if (isPlaying && !isPaused) {
-            this.playBtn.style.background = "#050" // Active Green
+            this.playBtn.style.background = "var(--vp-success-bg)"
+            this.playBtn.style.borderColor = "var(--vp-success)"
             this.playBtn.dataset.active = "true"
-            this.pauseBtn.style.background = "#333"
+            this.pauseBtn.style.background = ""
+            this.pauseBtn.style.borderColor = ""
             this.pauseBtn.dataset.active = "false"
         } else if (isPaused) {
-            this.playBtn.style.background = "#333"
+            this.playBtn.style.background = ""
+            this.playBtn.style.borderColor = ""
             this.playBtn.dataset.active = "false"
-            this.pauseBtn.style.background = "#530" // Active Orange
+            this.pauseBtn.style.background = "var(--vp-warning-bg)"
+            this.pauseBtn.style.borderColor = "var(--vp-warning)"
             this.pauseBtn.dataset.active = "true"
         } else {
             // Stopped
-            this.playBtn.style.background = "#333"
+            this.playBtn.style.background = ""
+            this.playBtn.style.borderColor = ""
             this.playBtn.dataset.active = "false"
-            this.pauseBtn.style.background = "#333"
+            this.pauseBtn.style.background = ""
+            this.pauseBtn.style.borderColor = ""
             this.pauseBtn.dataset.active = "false"
         }
     }
@@ -683,15 +676,15 @@ export class GameConfigPanel {
         this.lastHighlightedIndex = index
     }
 
-    createAddBtn(container, text, color, onClick) {
-        const btn = document.createElement('button')
-        btn.textContent = text
-        btn.style.cssText = `
-            background: ${color}; color: white; border: none; padding: 8px 12px; 
-            border-radius: 4px; cursor: pointer; font-weight: bold; flex: 1; min-width: 100px;
-        `
-        btn.onclick = onClick
-        container.appendChild(btn)
+    createAddBtn(container, text, iconName, color, onClick) {
+        container.appendChild(createVpButton({
+            label: text,
+            icon: iconName,
+            variant: "tinted",
+            accent: color,
+            size: "sm",
+            onClick,
+        }))
     }
 
     addBlock(type) {
@@ -733,30 +726,31 @@ export class GameConfigPanel {
         const seq = this.logicSystem.gameConfig.sequences
 
         if (seq.length === 0) {
-            this.sequenceList.innerHTML = "<div style='color:#666; text-align:center; padding:20px;'>No hay bloques de lógica. Agrega uno arriba.</div>"
+            this.sequenceList.innerHTML = "<div class='vp-empty' style='text-align:center; padding:24px;'>No hay bloques de lógica. Agrega uno arriba.</div>"
             return
         }
 
         seq.forEach((block, idx) => {
             const item = document.createElement('div')
-            item.className = 'game-config-block'
-            item.style.cssText = `
-                background: #333; padding: 10px; border-radius: 6px; 
-                display: flex; align-items: center; gap: 10px; position: relative;
-                border-left: 5px solid #555;
+            item.className = 'game-config-block vp-accent-tinted'
+            let blockAccent = "var(--vp-muted)"
+            if (block.type === 'start_signal' || block.type === 'emit_signal') blockAccent = "var(--vp-success)"
+            if (block.type === 'time_wait') blockAccent = "var(--vp-indigo)"
+            if (block.type === 'end_game') blockAccent = "var(--vp-danger)"
+            if (block.type === 'kill_player') blockAccent = "var(--vp-magenta)"
+            if (block.type === 'checkpoint') blockAccent = "var(--vp-cyan)"
+            if (block.type === 'loop_game') blockAccent = "var(--vp-purple)"
+            item.style.setProperty('--vp-item-accent', blockAccent)
+            item.style.cssText += `
+                padding: 10px 12px; border-radius: var(--vp-radius-md);
+                display: flex; align-items: center; gap: 12px; position: relative;
+                border-left: 6px solid var(--vp-item-accent);
             `
-
-            // Color Coding
-            if (block.type === 'start_signal' || block.type === 'emit_signal') item.style.borderLeftColor = "#00aa00"
-            if (block.type === 'time_wait') item.style.borderLeftColor = "#4444ff"
-            if (block.type === 'end_game') item.style.borderLeftColor = "#aa0000"
-            if (block.type === 'loop_game') item.style.borderLeftColor = "#880088"
 
             // Index
             const idxSpan = document.createElement('span')
+            idxSpan.className = 'vp-badge vp-badge--sm vp-badge--accent'
             idxSpan.textContent = `#${idx + 1}`
-            idxSpan.style.color = "#888"
-            idxSpan.style.width = "30px"
             item.appendChild(idxSpan)
 
             // Content based on Type
@@ -805,7 +799,8 @@ export class GameConfigPanel {
                     const lbl = document.createElement('span')
                     lbl.textContent = label
                     lbl.style.fontSize = "10px"
-                    lbl.style.color = "#888"
+                    lbl.style.fontWeight = "700"
+                    lbl.style.color = "var(--vp-muted)"
 
                     wrapper.appendChild(input)
                     wrapper.appendChild(lbl)
@@ -826,37 +821,30 @@ export class GameConfigPanel {
                 content.appendChild(timeRow)
 
                 // --- Signal Config Button ---
-                const signalBtn = document.createElement('button')
-                signalBtn.innerHTML = "Editar Señales"
-                signalBtn.style.cssText = `
-                    margin-top: 5px; width: 100%; background: #333; color: #ddd; 
-                    border: 1px dashed #555; padding: 4px; border-radius: 4px; 
-                    cursor: pointer; font-size: 11px;
-                `
-                signalBtn.onmouseenter = () => signalBtn.style.background = "#444"
-                signalBtn.onmouseleave = () => signalBtn.style.background = "#333"
-                signalBtn.onclick = () => this.openSignalConfig(block)
+                const signalBtn = createVpButton({
+                    label: "Editar Señales",
+                    icon: "bolt",
+                    variant: "secondary",
+                    size: "xs",
+                    onClick: () => this.openSignalConfig(block),
+                })
+                signalBtn.style.cssText = "margin-top: 6px; width: 100%;"
 
                 content.appendChild(signalBtn)
 
                 // --- Row 2: HUD Options ---
                 const optionsRow = document.createElement('div')
-                optionsRow.style.display = "flex"
-                optionsRow.style.gap = "15px"
-                optionsRow.style.alignItems = "center"
-                optionsRow.style.marginTop = "5px"
+                optionsRow.style.cssText = "display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px;"
 
                 // Checkbox
                 const chkLabel = document.createElement('label')
-                chkLabel.style.display = "flex"
-                chkLabel.style.alignItems = "center"
-                chkLabel.style.gap = "5px"
-                chkLabel.style.fontSize = "12px"
-                chkLabel.style.color = "#ddd"
-                chkLabel.style.cursor = "pointer"
+                chkLabel.className = 'vp-check-row'
+                chkLabel.style.cssText = "padding: 5px 10px; font-size: var(--vp-text-sm);"
 
                 const chk = document.createElement('input')
                 chk.type = "checkbox"
+                chk.className = 'vp-check'
+                chk.style.cssText = "width: 18px; height: 18px;"
                 chk.checked = block.showTimer || false
                 chk.onchange = (e) => {
                     block.showTimer = e.target.checked
@@ -870,20 +858,13 @@ export class GameConfigPanel {
                 // Style Select (Only if checked)
                 if (block.showTimer) {
                     const selLabel = document.createElement('label')
-                    selLabel.style.display = "flex"
-                    selLabel.style.alignItems = "center"
-                    selLabel.style.gap = "5px"
-                    selLabel.style.fontSize = "12px"
-                    selLabel.style.color = "#ddd"
+                    selLabel.style.cssText = "display: flex; align-items: center; gap: 6px; font-size: var(--vp-text-sm); font-weight: 700; color: var(--vp-text);"
 
                     selLabel.appendChild(document.createTextNode("Estilo:"))
 
                     const sel = document.createElement('select')
-                    sel.style.background = "#222"
-                    sel.style.color = "white"
-                    sel.style.border = "1px solid #555"
-                    sel.style.fontSize = "11px"
-                    sel.style.padding = "2px"
+                    sel.className = 'vp-select'
+                    sel.style.cssText = "width: auto; min-width: 138px; padding: 4px 32px 4px 10px; font-size: var(--vp-text-sm);"
 
                     const styles = [
                         { id: 'style1', name: 'Digital Neon' },
@@ -904,28 +885,29 @@ export class GameConfigPanel {
                     optionsRow.appendChild(selLabel)
 
                     // Position Button
-                    const posBtn = document.createElement('button')
-                    posBtn.textContent = `Posición: ${this.getReadablePosition(block.timerPosition)}`
-                    posBtn.style.cssText = "background: #444; color: #fff; border: 1px dashed #777; padding: 2px 8px; font-size: 11px; cursor: pointer; border-radius: 4px;"
-                    posBtn.onclick = () => {
-                        this.positionSelector.open(block.timerPosition, (newPos) => {
-                            block.timerPosition = newPos
-                            this.syncConfig()
-                            this.render()
-                        })
-                    }
+                    const posBtn = createVpButton({
+                        label: `Posición: ${this.getReadablePosition(block.timerPosition)}`,
+                        icon: "mapPin",
+                        variant: "ghost",
+                        size: "xs",
+                        onClick: () => {
+                            this.positionSelector.open(block.timerPosition, (newPos) => {
+                                block.timerPosition = newPos
+                                this.syncConfig()
+                                this.render()
+                            })
+                        },
+                    })
                     optionsRow.appendChild(posBtn)
                 }
 
                 content.appendChild(optionsRow)
 
             } else if (block.type === 'kill_player') {
-                item.style.borderLeftColor = "#cc2222";
                 content.innerHTML = "<strong>Eliminar Jugador (Trampa/Lógica):</strong> ";
                 const input = this.createTextInput(block.message || "Eliminado por trampa", (val) => { block.message = val; this.syncConfig(); });
                 content.appendChild(input);
             } else if (block.type === 'checkpoint') {
-                item.style.borderLeftColor = "#0088cc";
                 content.innerHTML = "<strong>Guardar Checkpoint en Posición Actual</strong>";
             } else if (block.type === 'end_game') {
                 content.innerHTML = `<strong>Fin de Partida</strong>`
@@ -983,28 +965,29 @@ export class GameConfigPanel {
     }
 
     styleActionBtn(btn, isDelete = false) {
-        btn.style.cssText = `
-            background: ${isDelete ? '#622' : '#333'}; color: white; border: 1px solid #555; padding: 2px 6px;
-            cursor: pointer; border-radius: 4px; font-size: 12px;
-        `
+        btn.type = 'button'
+        btn.className = isDelete ? 'vp-btn vp-btn--danger vp-btn--xs' : 'vp-btn vp-btn--ghost vp-btn--xs'
+        btn.style.padding = "0 8px"
     }
 
     createTextInput(val, onChange) {
         const input = document.createElement('input')
         input.type = 'text'
+        input.className = 'vp-input'
         input.value = val
-        input.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 2px 5px; width: 120px;"
+        input.style.cssText = "padding: 4px 8px; width: 130px; font-size: var(--vp-text-md);"
         input.onchange = (e) => { onChange(e.target.value); this.syncConfig(); }
         return input
     }
 
-    createNumberInput(val, onChange, placeholder, width = 60) {
+    createNumberInput(val, onChange, placeholder, width = 64) {
         const input = document.createElement('input')
         input.type = 'number'
+        input.className = 'vp-input'
         input.value = val
         input.min = 0
         input.placeholder = placeholder
-        input.style.cssText = `background: #222; border: 1px solid #555; color: white; padding: 2px 5px; width: ${width}px; text-align: center;`
+        input.style.cssText = `padding: 4px 6px; width: ${width}px; text-align: center; font-size: var(--vp-text-md);`
         input.onchange = (e) => { onChange(parseFloat(e.target.value) || 0); this.syncConfig(); }
         return input
     }
@@ -1025,11 +1008,12 @@ export class GameConfigPanel {
 
         const createInput = (val, setVal, placeholder) => {
             const inp = document.createElement('input')
+            inp.className = 'vp-input'
             inp.type = 'number'
             inp.value = val
             inp.min = 0
             inp.placeholder = placeholder
-            inp.style.cssText = "background: #222; border: 1px solid #555; color: white; width: 40px; text-align: center; padding: 2px;"
+            inp.style.cssText = "width: 48px; text-align: center; padding: 4px; font-size: var(--vp-text-sm);"
             inp.onchange = (e) => {
                 setVal(parseFloat(e.target.value) || 0)
                 updateTime()
@@ -1051,28 +1035,21 @@ export class GameConfigPanel {
         const isSelectionMode = !!onSelectCallback
         // UI Overlay
         const overlay = document.createElement('div')
-        overlay.style.cssText = `
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0, 0, 0, 0.85); z-index: 6000;
-            display: flex; align-items: center; justify-content: center;
-        `
+        overlay.className = 'vp-overlay'
+        overlay.style.zIndex = '6000'
 
         const panel = document.createElement('div')
-        panel.style.cssText = `
-            background: #222; border: 1px solid #444; border-radius: 12px;
-            width: 700px; max-height: 80vh; padding: 25px; display: flex; flex-direction: column; gap: 15px;
-            box-shadow: 0 0 40px rgba(0,0,0,0.6); font-family: sans-serif;
-        `
+        panel.className = 'vp-modal'
+        panel.style.cssText = "width: min(700px, 100%); max-height: 82vh; padding: 20px; gap: 14px;"
         overlay.appendChild(panel)
 
         // Header & Info
         const header = document.createElement('div')
-        header.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #555; padding-bottom: 10px;"
+        header.className = 'vp-config-header'
 
         const title = document.createElement('h3')
+        title.className = 'vp-config-title'
         title.textContent = isSelectionMode ? "Bloque de secuencias de la partida" : "Editor de Señales Cronológico"
-        title.style.margin = "0"
-        title.style.color = "#fff"
 
         // Duration Info
         const totalSeconds = block.duration || 0
@@ -1080,7 +1057,7 @@ export class GameConfigPanel {
         const m = Math.floor((totalSeconds % 3600) / 60)
         const s = Math.floor(totalSeconds % 60)
         const durationInfo = document.createElement('div')
-        durationInfo.innerHTML = `<span style="color:#aaa;">Duración del Bloque:</span> <span style="color:#0ff; font-family:monospace; font-size:14px;">${h}h ${m}m ${s}s</span>`
+        durationInfo.innerHTML = `<span style="color:var(--vp-muted); font-size:var(--vp-text-sm);">Duración:</span> <span class="vp-badge vp-badge--sm vp-badge--accent" style="font-family:var(--vp-font-mono);">${h}h ${m}m ${s}s</span>`
 
         header.appendChild(title)
         header.appendChild(durationInfo)
@@ -1089,35 +1066,36 @@ export class GameConfigPanel {
 
         // --- Signal Timeline Container ---
         const timeline = document.createElement('div')
-        timeline.className = "game-config-scroll"
-        timeline.style.cssText = `
-            flex: 1; overflow-y: auto; background: #181818; 
-            border: 1px solid #333; border-radius: 8px; padding: 10px;
-            display: flex; flex-direction: column; gap: 10px;
-        `
+        timeline.className = "vp-config-pane game-config-scroll"
+        timeline.style.cssText += "gap: 10px;"
 
         // Helper: Signal Action Button (Select or Edit)
         const createActionBtn = (signalName) => {
             if (!isSelectionMode) return null
-            const btn = document.createElement('button')
-            btn.innerHTML = "✔"
-            btn.title = "Seleccionar esta señal"
-            btn.style.cssText = "background: #2a2; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-weight: bold;"
-            btn.onclick = () => {
-                onSelectCallback(signalName)
-                document.body.removeChild(overlay)
-            }
+            const btn = createVpButton({
+                icon: "check",
+                variant: "accent",
+                size: "xs",
+                title: "Seleccionar esta señal",
+                onClick: () => {
+                    onSelectCallback(signalName)
+                    document.body.removeChild(overlay)
+                },
+            })
+            btn.style.background = "var(--vp-success)"
             return btn
         }
 
         // 1. Start Signal (Fixed Top)
         const rowStart = document.createElement('div')
-        rowStart.style.cssText = "background: #113311; padding: 10px; border-radius: 6px; border-left: 4px solid #0f0; display: flex; align-items: center; gap: 10px;"
+        rowStart.className = 'vp-accent-tinted'
+        rowStart.style.setProperty('--vp-item-accent', 'var(--vp-success)')
+        rowStart.style.cssText += "padding: 10px 12px; border-radius: var(--vp-radius); border-left: 6px solid var(--vp-success); display: flex; align-items: center; gap: 10px;"
 
-        rowStart.innerHTML = `<strong style="color:#0f0; width: 60px;">T: 0s</strong>`
+        rowStart.innerHTML = `<span class="vp-badge vp-badge--sm vp-badge--success">T: 0s</span>`
         const lblStart = document.createElement('span')
         lblStart.textContent = "INICIO DEL BLOQUE"
-        lblStart.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
+        lblStart.style.cssText = "flex:1; color: var(--vp-muted); font-size: var(--vp-text-sm); font-weight: 700;"
 
         const inputStart = this.createTextInput(block.signalStart || "", (val) => block.signalStart = val)
         inputStart.placeholder = "Nombre señal inicio..."
@@ -1152,10 +1130,11 @@ export class GameConfigPanel {
 
                 // Validation
                 const isOutOfRange = intSig.time > (block.duration || 0)
-                const borderColor = isOutOfRange ? "#cc0" : "#aaa"
-                const bgColor = isOutOfRange ? "#332" : "#2a2a2a"
+                const accentVar = isOutOfRange ? "var(--vp-warning)" : "var(--vp-indigo)"
 
-                row.style.cssText = `background: ${bgColor}; padding: 8px; border-radius: 6px; border-left: 4px solid ${borderColor}; display: flex; align-items: center; gap: 10px;`
+                row.className = 'vp-accent-tinted'
+                row.style.setProperty('--vp-item-accent', accentVar)
+                row.style.cssText += `padding: 8px 10px; border-radius: var(--vp-radius); border-left: 6px solid ${accentVar}; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;`
 
                 // Time Group
                 const timeGroup = this.createTimeInputGroup(intSig.time, (newTime) => {
@@ -1170,7 +1149,8 @@ export class GameConfigPanel {
 
                 // Mode Selector
                 const modeSel = document.createElement('select')
-                modeSel.style.cssText = `background: #222; color: ${isOutOfRange ? '#cc0' : '#ddd'}; border: 1px solid #555; font-size: 11px; width: 130px;`
+                modeSel.className = 'vp-select'
+                modeSel.style.cssText = `font-size: var(--vp-text-sm); width: 175px; padding: 5px 32px 5px 10px; color: ${isOutOfRange ? 'var(--vp-warning)' : 'var(--vp-text)'};`
                 const modes = ["Activar al transcurrir", "Activar en el momento"]
                 modes.forEach(m => {
                     const opt = document.createElement('option')
@@ -1186,26 +1166,26 @@ export class GameConfigPanel {
                 const sIn = this.createTextInput(intSig.signal, (v) => intSig.signal = v)
                 sIn.placeholder = "Nombre señal..."
                 sIn.style.flex = "1"
-                if (isOutOfRange) sIn.style.color = "#cc0"
+                if (isOutOfRange) sIn.style.color = "var(--vp-warning)"
                 if (isSelectionMode) sIn.disabled = true;
 
                 // Delete
-                const del = document.createElement('button')
-                del.textContent = "🗑"
-                del.style.cssText = "background: #422; color: #fcc; border: none; padding: 5px; border-radius: 4px; cursor: pointer;"
-                del.onclick = () => {
-                    block.intervalSignals.splice(idx, 1)
-                    this.syncConfig()
-                    renderIntervals()
-                }
+                const del = createVpButton({
+                    icon: "delete",
+                    variant: "danger",
+                    size: "xs",
+                    title: "Eliminar señal",
+                    onClick: () => {
+                        block.intervalSignals.splice(idx, 1)
+                        this.syncConfig()
+                        renderIntervals()
+                    },
+                })
                 if (isSelectionMode) del.style.display = "none"
 
                 // Range Warning Icon
                 if (isOutOfRange) {
-                    const warn = document.createElement('span')
-                    warn.textContent = "⚠"
-                    warn.title = "Fuera del rango de duración"
-                    warn.style.cssText = "color: #cc0; cursor: help; font-size:14px;"
+                    const warn = createVpIcon("warning", { size: 16, color: "var(--vp-warning)", title: "Fuera del rango de duración" })
                     row.appendChild(warn)
                 }
 
@@ -1230,30 +1210,33 @@ export class GameConfigPanel {
         // Add Button Row
         const createAddButtonRow = () => {
             const row = document.createElement('div')
-            row.style.textAlign = "center"
-            row.style.padding = "10px"
-            const btn = document.createElement('button')
-            btn.innerHTML = "+ Agregar Señal Intermedia"
-            btn.style.cssText = "background: #333; color: white; border: 1px dashed #666; width: 100%; padding: 8px; cursor: pointer;"
-            btn.onmouseenter = () => btn.style.background = "#444"
-            btn.onmouseleave = () => btn.style.background = "#333"
-            btn.onclick = () => {
-                block.intervalSignals.push({ time: Math.floor((block.duration || 0) / 2), signal: "signal_event", mode: "Activar al transcurrir" })
-                this.syncConfig()
-                renderIntervals()
-            }
+            row.style.padding = "4px 0"
+            const btn = createVpButton({
+                label: "Agregar Señal Intermedia",
+                icon: "add",
+                variant: "secondary",
+                size: "sm",
+                onClick: () => {
+                    block.intervalSignals.push({ time: Math.floor((block.duration || 0) / 2), signal: "signal_event", mode: "Activar al transcurrir" })
+                    this.syncConfig()
+                    renderIntervals()
+                },
+            })
+            btn.style.width = "100%"
             row.appendChild(btn)
             return row
         }
 
         // 3. End Signal (Fixed Bottom)
         const rowEnd = document.createElement('div')
-        rowEnd.style.cssText = "background: #331111; padding: 10px; border-radius: 6px; border-left: 4px solid #f44; display: flex; align-items: center; gap: 10px;"
+        rowEnd.className = 'vp-accent-tinted'
+        rowEnd.style.setProperty('--vp-item-accent', 'var(--vp-danger)')
+        rowEnd.style.cssText += "padding: 10px 12px; border-radius: var(--vp-radius); border-left: 6px solid var(--vp-danger); display: flex; align-items: center; gap: 10px;"
 
-        rowEnd.innerHTML = `<strong style="color:#f44; width: 60px;">T: FIN</strong>`
+        rowEnd.innerHTML = `<span class="vp-badge vp-badge--sm vp-badge--danger">T: FIN</span>`
         const lblEnd = document.createElement('span')
         lblEnd.textContent = "FINAL DEL BLOQUE"
-        lblEnd.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
+        lblEnd.style.cssText = "flex:1; color: var(--vp-muted); font-size: var(--vp-text-sm); font-weight: 700;"
 
         const inputEnd = this.createTextInput(block.signalEnd || "", (val) => block.signalEnd = val)
         inputEnd.placeholder = "Nombre señal final..."
@@ -1274,15 +1257,16 @@ export class GameConfigPanel {
 
         // Footer
         const footer = document.createElement('div')
-        footer.style.textAlign = "right"
-        const closeBtn = document.createElement('button')
-        // Changes text if selecting or editing
-        closeBtn.textContent = isSelectionMode ? "Cancelar / Cerrar" : "Guardar y Cerrar"
-        closeBtn.style.cssText = "background: #44f; color: white; border: none; padding: 10px 20px; font-size: 14px; border-radius: 4px; cursor: pointer;"
-        closeBtn.onclick = () => {
-            document.body.removeChild(overlay)
-            if (!isSelectionMode) this.render()
-        }
+        footer.style.cssText = "display: flex; justify-content: flex-end;"
+        const closeBtn = createVpButton({
+            label: isSelectionMode ? "Cancelar / Cerrar" : "Guardar y Cerrar",
+            icon: isSelectionMode ? "close" : "check",
+            variant: "primary",
+            onClick: () => {
+                document.body.removeChild(overlay)
+                if (!isSelectionMode) this.render()
+            },
+        })
         footer.appendChild(closeBtn)
         panel.appendChild(footer)
 

@@ -34,11 +34,11 @@ export function renderLandscapePicker(value: string | undefined, onPick: (id: st
 		b.style.cssText = [
 			"position:relative;height:42px;border-radius:5px;cursor:pointer;overflow:hidden;padding:0;",
 			`border:${selected ? `2px solid ${StudioTokens.colors.accent}` : `1px solid ${StudioTokens.colors.borderNormal}`};`,
-			thumb ? `background:#0b0f16 url("${thumb}") center/cover no-repeat;` : `background:repeating-linear-gradient(135deg,${StudioTokens.colors.surface1} 0 6px,${StudioTokens.colors.surface2} 6px 12px);`,
+			thumb ? `background:var(--vp-bg) url("${thumb}") center/cover no-repeat;` : `background:repeating-linear-gradient(135deg,${StudioTokens.colors.surface1} 0 6px,${StudioTokens.colors.surface2} 6px 12px);`,
 		].join("");
 		const name = document.createElement("span");
 		name.textContent = label;
-		name.style.cssText = "position:absolute;left:0;right:0;bottom:0;padding:2px 4px;font-size:8.5px;font-weight:700;line-height:1.2;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,.78));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+		name.style.cssText = "position:absolute;left:0;right:0;bottom:0;padding:2px 4px;font-size:8.5px;font-weight:700;line-height:1.2;color:var(--vp-text);text-align:left;background:linear-gradient(transparent,color-mix(in srgb, var(--vp-ink) 78%, transparent));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
 		b.appendChild(name);
 		b.onclick = () => onPick(id);
 		return b;

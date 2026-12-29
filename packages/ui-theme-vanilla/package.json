@@ -1,0 +1,15 @@
+{
+  "name": "@viper/ui-theme-vanilla",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Default vanilla HUD/UI theme pack implementing all @viper/ui-engine component contracts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./install": "./src/install.ts",
+    "./system": "./src/system.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

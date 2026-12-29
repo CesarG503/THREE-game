@@ -2,6 +2,7 @@
  * «Ventanas» menu of the Studio: show/hide windows, switch, save and manage workspaces, and recover
  * lost windows. Built with DOM APIs only (textContent), no innerHTML.
  */
+import { injectVpSystemStyles } from "@viper/ui-components";
 import { STUDIO_WINDOWS } from "./studioWindowCatalog";
 import type { StudioDock } from "./StudioDock";
 
@@ -13,39 +14,9 @@ export interface StudioWindowsMenuOptions {
 	onClose?(): void;
 }
 
-const MENU_CSS = `
-.viper-windows-menu { position: fixed; z-index: 2500; width: 320px; max-height: min(640px, calc(100vh - 80px)); overflow: auto;
-	background: #0f1217; border: 1px solid #1c222d; border-radius: 10px; box-shadow: 0 18px 48px rgba(0,0,0,.6);
-	color: #f1f5f9; font-size: 12px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-.viper-windows-menu h3 { margin: 8px 8px 4px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: #64748b; font-weight: 700; }
-.viper-windows-menu .vwm-row { display: flex; align-items: center; gap: 4px; }
-.viper-windows-menu button { font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
-.viper-windows-menu .vwm-item { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; min-height: 28px; }
-.viper-windows-menu .vwm-item:hover, .viper-windows-menu .vwm-item:focus-visible { background: #161a22; outline: none; border-color: #2a3240; }
-.viper-windows-menu .vwm-mark { width: 14px; color: #00d2ff; font-weight: 800; text-align: center; }
-.viper-windows-menu .vwm-sub { color: #64748b; font-size: 11px; }
-.viper-windows-menu .vwm-mini { padding: 3px 6px; color: #94a3b8; font-size: 11px; }
-.viper-windows-menu .vwm-mini:hover, .viper-windows-menu .vwm-mini:focus-visible { color: #f1f5f9; background: #161a22; outline: none; }
-.viper-windows-menu .vwm-mini.danger:hover { color: #fca5a5; }
-.viper-windows-menu input { flex: 1; min-width: 0; background: #090b0e; color: #f1f5f9; border: 1px solid #2a3240; border-radius: 6px; padding: 5px 7px; font: inherit; }
-.viper-windows-menu input:focus { outline: 2px solid #00d2ff; outline-offset: -1px; }
-.viper-windows-menu .vwm-primary { background: #00d2ff; color: #031018; font-weight: 700; padding: 5px 10px; }
-.viper-windows-menu hr { border: none; border-top: 1px solid #1c222d; margin: 4px 2px; }
-`;
-
-let styleInjected = false;
-function injectStyle(): void {
-	if (styleInjected || typeof document === "undefined") return;
-	const style = document.createElement("style");
-	style.dataset.viperWindowsMenu = "1";
-	style.textContent = MENU_CSS;
-	document.head.appendChild(style);
-	styleInjected = true;
-}
-
 /** Opens the menu next to its anchor. Returns a function that closes it. */
 export function openStudioWindowsMenu(options: StudioWindowsMenuOptions): () => void {
-	injectStyle();
+	injectVpSystemStyles();
 	const { dock, anchor } = options;
 	const menu = document.createElement("div");
 	menu.className = "viper-windows-menu";
@@ -101,10 +72,11 @@ export function openStudioWindowsMenu(options: StudioWindowsMenuOptions): () => 
 		btn.setAttribute("role", role);
 		btn.setAttribute("aria-checked", String(checked));
 		const mark = document.createElement("span");
-		mark.className = "vwm-mark";
-		mark.textContent = checked ? (role === "menuitemradio" ? "●" : "✓") : "";
+		mark.setAttribute("aria-hidden", "true");
+		mark.className = role === "menuitemradio" ? "vp-radio" : "vwm-mark";
+		if (role !== "menuitemradio" && checked) mark.textContent = "✓";
 		const text = document.createElement("span");
-		text.style.cssText = "display:flex; flex-direction:column; min-width:0;";
+		text.className = "vwm-text";
 		const main = document.createElement("span");
 		main.textContent = label;
 		text.appendChild(main);
@@ -135,8 +107,7 @@ export function openStudioWindowsMenu(options: StudioWindowsMenuOptions): () => 
 	};
 	const nameForm = (initial: string, submitLabel: string, onSubmit: (name: string) => void) => {
 		const row = document.createElement("div");
-		row.className = "vwm-row";
-		row.style.padding = "4px 6px";
+		row.className = "vwm-row vwm-form-row";
 		const input = document.createElement("input");
 		input.type = "text";
 		input.maxLength = 40;

@@ -1,9 +1,11 @@
+import { createVpButton } from "@viper/ui-components";
+import { environmentGroup } from "./environmentMenu";
 import { TerrainWorldEditor } from '../terrain/TerrainWorldEditor';
 import { DEFAULT_TERRAIN, TERRAIN_PRESETS, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
 import type { TerrainSettings, TerrainTool } from '../terrain/TerrainSettings';
 import { TerrainField, smooth } from '../terrain/TerrainField';
 
-const controlStyle = 'background:#172329;color:#e5f1ee;border:1px solid #456059;border-radius:5px;padding:6px;min-width:0;';
+const controlStyle = 'min-width:0;';
 export class TerrainPanel {
   readonly element = document.createElement('section');
   private controls = new Map<keyof TerrainSettings, HTMLInputElement | HTMLSelectElement>();
@@ -29,12 +31,12 @@ export class TerrainPanel {
   readonly worldEditor: TerrainWorldEditor;
   constructor(private game: any) {
     this.element.setAttribute('aria-label', 'Terreno procedural'); this.element.setAttribute('role', 'region');
-    this.element.style.cssText = 'margin-top:14px;padding:14px;background:#152420;border:1px solid #416456;border-radius:9px;display:grid;gap:10px;';
     const title = document.createElement('h3'); title.textContent = 'Montañas y terreno procedural'; title.style.margin = '0'; this.element.append(title);
+    environmentGroup(this.element, title, "layers", "var(--vp-green)");
     this.text(this.element, 'Ruido Perlin fractal con colisiones, biomas y edición manual. La semilla reproduce el mismo paisaje.');
     this.boolean(this.element, 'enabled', 'Activar terreno procedural');
     const presets = document.createElement('div'); presets.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
-    const preset = document.createElement('select'); preset.style.cssText = controlStyle; preset.setAttribute('aria-label', 'Paisaje predefinido');
+    const preset = document.createElement('select'); preset.className = 'vp-select'; preset.style.cssText = controlStyle; preset.setAttribute('aria-label', 'Paisaje predefinido');
     Object.keys(TERRAIN_PRESETS).forEach(name => preset.add(new Option(name, name))); presets.append(preset);
     this.button(presets, 'Aplicar paisaje', () => this.commit({ ...DEFAULT_TERRAIN, ...TERRAIN_PRESETS[preset.value], enabled: true, mode: this.settings.mode, width: this.settings.width, depth: this.settings.depth, centerX: this.settings.centerX, centerZ: this.settings.centerZ, seed: this.settings.seed, strokes: this.settings.strokes }));
     this.element.append(presets);
@@ -111,7 +113,7 @@ export class TerrainPanel {
     const editor = this.section('Editar terreno a mano');
     editor.parentElement!.addEventListener('toggle', () => this.draw());
     this.text(editor, 'Arrastra sobre el mapa para pintar. Cada trazo se aplica al soltar. Las coordenadas son X horizontal y Z vertical. Puedes deshacer hasta 50 cambios de esta sesión.');
-    const tool = document.createElement('select'); tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
+    const tool = document.createElement('select'); tool.className = 'vp-select'; tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
     const tools: [TerrainTool, string][] = [['mountain','Crear montaña'],['lake','Crear lago'],['rect_flatten','Aplanar rectángulo'],['ramp','Rampa rectangular'],['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
     tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.value=this.tool; tool.onchange = () => this.tool = tool.value as TerrainTool; this.row(editor, 'Pincel de terreno', tool);
     const radiusInput=this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => this.radius = n);
@@ -121,10 +123,10 @@ export class TerrainPanel {
     const endInput=this.localNumber(editor, 'Altura final de la rampa', this.endHeight, -2000, 2000, n=>this.endHeight=n);
     this.button(editor,'Tomar altura del centro de vista',()=>{this.target=new TerrainField(this.settings).height(this.viewX,this.viewZ);targetInput.value=this.target.toFixed(2);});
     this.text(editor,'Montaña usa la fuerza como altura añadida. Lago excava esa profundidad bajo el nivel de agua. Rectángulo aplana todo el interior a la altura elegida y suaviza una franja exterior. Rampa conecta la altura inicial y final siguiendo el arrastre. La selección admite hasta 2.000 m por eje.');
-    const mode=document.createElement('select');mode.style.cssText=controlStyle;
+    const mode=document.createElement('select'); mode.className = 'vp-select';mode.style.cssText=controlStyle;
     for(const [value,label] of [['relief','Relieve sombreado'],['height','Colores por altura'],['biome','Biomas']])mode.add(new Option(label,value));
     mode.onchange=()=>{this.mapMode=mode.value;this.draw();};this.row(editor,'Vista del mapa',mode);
-    const contours=document.createElement('input');contours.type='checkbox';contours.checked=true;contours.onchange=()=>{this.contours=contours.checked;this.draw();};this.row(editor,'Curvas de nivel cada 5 m',contours);
+    const contours=document.createElement('input');contours.type='checkbox'; contours.classList.add("vp-check");contours.checked=true;contours.onchange=()=>{this.contours=contours.checked;this.draw();};this.row(editor,'Curvas de nivel cada 5 m',contours);
     this.button(editor,'Acercar mapa',()=>{this.span=Math.max(10,this.span/1.5);this.syncView();this.draw();});
     this.button(editor,'Alejar mapa',()=>{this.span=Math.min(100000,this.span*1.5);this.syncView();this.draw();});
     this.worldEditor=new TerrainWorldEditor(this.game,{
@@ -150,7 +152,7 @@ export class TerrainPanel {
     });
     this.canvas.width = this.canvas.height = 256;
     this.canvas.setAttribute('aria-label', 'Mapa para esculpir terreno');
-    this.canvas.style.cssText = 'width:100%;max-width:420px;aspect-ratio:1;display:block;touch-action:none;cursor:crosshair;border:1px solid #557063;border-radius:6px;'; editor.append(this.canvas);
+    this.canvas.style.cssText = 'width:100%;max-width:420px;aspect-ratio:1;display:block;touch-action:none;cursor:crosshair;border:1px solid var(--vp-muted);border-radius:6px;'; editor.append(this.canvas);
     this.canvas.onpointerdown = event => {
       if (event.button !== 0 || !this.settings.enabled) return;
       event.preventDefault(); this.canvas.setPointerCapture(event.pointerId);
@@ -164,7 +166,7 @@ export class TerrainPanel {
       this.endStroke();
     };
     this.canvas.onpointercancel = () => { this.pending = null; this.rectangleStart=null; this.draw(); };
-    this.readout.style.cssText='font-size:12px;color:#cce5d8;margin:0';editor.append(this.readout);
+    this.readout.style.cssText='font-size:12px;color:var(--vp-text);margin:0';editor.append(this.readout);
     const history = document.createElement('div'); history.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;'; editor.append(history);
     this.undoButton = this.button(history, 'Deshacer terreno', () => this.travel(this.undo, this.redo));
     this.redoButton = this.button(history, 'Rehacer terreno', () => this.travel(this.redo, this.undo));
@@ -177,12 +179,12 @@ export class TerrainPanel {
       if (child === this.canvas || child === history || child === this.readout) preview.append(child); else brushControls.append(child);
     }
     workspace.append(brushControls,preview); editor.append(workspace);
-    this.element.append(this.status); this.status.style.cssText = 'font-size:12px;color:#b4cfc1;margin:0;'; this.status.setAttribute('role','status');
+    this.element.append(this.status); this.status.style.cssText = 'font-size:12px;color:var(--vp-text);margin:0;'; this.status.setAttribute('role','status');
     this.refresh(); this.fit();
   }
-  private text(parent: HTMLElement, text: string) { const p = document.createElement('p'); p.textContent = text; p.style.cssText = 'font-size:12px;line-height:1.5;color:#b4cfc1;margin:3px 0;'; parent.append(p); }
+  private text(parent: HTMLElement, text: string) { const p = document.createElement('p'); p.textContent = text; p.style.cssText = 'font-size:12px;line-height:1.5;color:var(--vp-text);margin:3px 0;'; parent.append(p); }
   private section(name: string, open = false) {
-    const details = document.createElement('details'); details.open = open; details.style.cssText = 'border-top:1px solid #345144;padding-top:8px;';
+    const details = document.createElement('details'); details.open = open; details.style.cssText = 'border-top:1px solid var(--vp-ink);padding-top:8px;';
     const summary = document.createElement('summary'); summary.textContent = name; summary.style.cssText = 'cursor:pointer;font-weight:600;margin-bottom:8px;';
     const body = document.createElement('div'); body.style.cssText = 'display:grid;gap:8px;'; details.append(summary, body); this.element.append(details); return body;
   }
@@ -191,11 +193,11 @@ export class TerrainPanel {
     const text = document.createElement('span'); text.textContent = name; row.append(text, control); parent.append(row); control.setAttribute('aria-label',name);
   }
   private button(parent: HTMLElement, name: string, click: () => void) {
-    const button = document.createElement('button'); button.type = 'button'; button.textContent = name; button.style.cssText = controlStyle + 'cursor:pointer;';
+    const button = createVpButton({ label: name, size: 'sm' });
     button.onclick = click; parent.append(button); return button;
   }
   private localNumber(parent: HTMLElement, name: string, value: number, min: number, max: number, change: (n: number) => void, step = 1) {
-    const input = document.createElement('input'); input.type = 'number'; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
+    const input = document.createElement('input'); input.type = 'number'; input.classList.add("vp-input"); input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
     input.style.cssText = controlStyle + 'width:100px;'; input.onchange = () => {
       const parsed = Number(input.value); const n = Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : value;
       input.value = String(n); change(n);
@@ -205,14 +207,14 @@ export class TerrainPanel {
     this.controls.set(key,this.localNumber(parent,name,Number(DEFAULT_TERRAIN[key]),min,max,n => this.patch({[key]:n}),step));
   }
   private boolean(parent: HTMLElement, key: keyof TerrainSettings, name: string) {
-    const input = document.createElement('input'); input.type = 'checkbox'; input.onchange = () => this.patch({[key]:input.checked}); this.controls.set(key,input); this.row(parent,name,input);
+    const input = document.createElement('input'); input.type = 'checkbox'; input.classList.add("vp-check"); input.onchange = () => this.patch({[key]:input.checked}); this.controls.set(key,input); this.row(parent,name,input);
   }
   private select(parent: HTMLElement, key: keyof TerrainSettings, name: string, options: [string,string][]) {
-    const input = document.createElement('select'); input.style.cssText = controlStyle + 'max-width:60%;'; options.forEach(([v,l]) => input.add(new Option(l,v)));
+    const input = document.createElement('select'); input.className = 'vp-select'; input.style.cssText = controlStyle + 'max-width:60%;'; options.forEach(([v,l]) => input.add(new Option(l,v)));
     input.onchange = () => this.patch({[key]:typeof DEFAULT_TERRAIN[key] === 'number' ? Number(input.value) : input.value}); this.controls.set(key,input); this.row(parent,name,input);
   }
   private color(parent: HTMLElement, key: keyof TerrainSettings, name: string) {
-    const input = document.createElement('input'); input.type = 'color'; input.onchange = () => this.patch({[key]:input.value}); this.controls.set(key,input); this.row(parent,name,input);
+    const input = document.createElement('input'); input.type = 'color'; input.classList.add("vp-color"); input.onchange = () => this.patch({[key]:input.value}); this.controls.set(key,input); this.row(parent,name,input);
   }
   private patch(patch: Partial<TerrainSettings>) { this.commit({...this.settings,...patch}); }
   private commit(value: TerrainSettings) {

@@ -4,6 +4,7 @@ test("volver de Studio sin editar no marca la composición como modificada", asy
 	await page.route("**/studio-clean-return-check", (route) => route.fulfill({
 		contentType: "text/html",
 		body: `<!doctype html><html><body style="margin:0"><script type="module">
+			import "/packages/ui-theme-vanilla/src/install.ts";
 			import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 			import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 			const mode = createDefaultExperienceModes().modes[0];
@@ -30,6 +31,7 @@ test("editar texto en Studio conserva las pistas de una composición Motion v1 i
 	await page.route("**/studio-v1-tracks-check", (route) => route.fulfill({
 		contentType: "text/html",
 		body: `<!doctype html><html><body style="margin:0"><script type="module">
+			import "/packages/ui-theme-vanilla/src/install.ts";
 			import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 			import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 			import motion from "/src/client/ui/studio/presets/punto-final.json";

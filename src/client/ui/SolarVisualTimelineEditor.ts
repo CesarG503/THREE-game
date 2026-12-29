@@ -1,5 +1,5 @@
-import "iconify-icon";
-import { createIcon } from "./platform/dom";
+import { createVpButton } from "@viper/ui-components";
+
 import { calculateSolarCyclePosition } from "../platform/timelineDefaults";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints, solarPointTime, formatSolarPointTime, type CelestialBody, type SolarVisualPoint, type SolarVisualTimeline } from "../platform/solarVisualTimeline";
 
@@ -27,16 +27,7 @@ export class SolarVisualTimelineEditor {
     const toolbar = document.createElement("div");
     toolbar.style.cssText = "display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
     const button = (label: string, icon: string, action: () => void) => {
-      const el = document.createElement("button");
-      el.type = "button";
-      el.title = label;
-      el.setAttribute("aria-label", label);
-      el.style.cssText = "display:flex;align-items:center;justify-content:center;gap:5px;min-width:30px;height:30px;border:1px solid #555;border-radius:4px;background:#252525;color:#eee;cursor:pointer;";
-      const symbol = createIcon(`lucide:${icon}`);
-      symbol.style.cssText = "width:16px;height:16px;font-size:16px;";
-      el.append(symbol);
-      el.onclick = action;
-      return el;
+      return createVpButton({ icon, size: "sm", title: label, ariaLabel: label, onClick: action });
     };
     for (const body of ["sun", "moon"] as const) {
       const el = button(body === "sun" ? "Sol" : "Luna", body, () => {
@@ -49,11 +40,12 @@ export class SolarVisualTimelineEditor {
       toolbar.append(el);
     }
     this.pointSelect.setAttribute("aria-label", "Punto de la trayectoria");
-    this.pointSelect.style.cssText = "flex:1;min-width:100px;height:30px;background:#252525;color:#fff;border:1px solid #555;border-radius:4px;";
+    this.pointSelect.className = "vp-select";
+    this.pointSelect.style.flex = "1 1 100px";
     this.pointSelect.onchange = () => this.selectPoint(this.pointSelect.value);
     toolbar.append(this.pointSelect);
-    this.addButton = button("Añadir punto", "plus", () => this.addPoint());
-    this.deleteButton = button("Eliminar punto", "trash-2", () => this.deletePoint());
+    this.addButton = button("Añadir punto", "add", () => this.addPoint());
+    this.deleteButton = button("Eliminar punto", "delete", () => this.deletePoint());
     toolbar.append(this.addButton, this.deleteButton);
     this.element.append(toolbar);
 
@@ -61,14 +53,14 @@ export class SolarVisualTimelineEditor {
     grid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;";
     const field = (label: string, input: HTMLElement) => {
       const wrap = document.createElement("label");
-      wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0;color:#ddd;";
+      wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0;color:var(--vp-text);";
       wrap.append(document.createTextNode(label), input);
       grid.append(wrap);
     };
     this.timeInput.type = "time";
     this.timeInput.step = "60";
     this.timeInput.required = true;
-    this.timeInput.style.cssText = "width:100%;box-sizing:border-box;min-width:0;background:#252525;color:white;border:1px solid #555;border-radius:4px;height:28px;";
+    this.timeInput.className = "vp-input";
     this.timeInput.onchange = () => {
       if (!this.timeInput.value) return this.refresh();
       const [hours, minutes] = this.timeInput.value.split(":").map(Number);
@@ -79,24 +71,24 @@ export class SolarVisualTimelineEditor {
     };
     this.timeInput.oninput = () => this.timeInput.setCustomValidity("");
     field("Hora del punto", this.timeInput);
-    this.colorInput.type = "color";
-    this.colorInput.style.cssText = "height:28px;width:100%;padding:0;border:1px solid #555;background:none;";
+    this.colorInput.type = "color"; this.colorInput.classList.add("vp-color");
+    this.colorInput.style.width = "100%";
     this.colorInput.oninput = () => this.updatePoint({ color: this.colorInput.value });
     field("Color", this.colorInput);
     for (const [key, label, min, max] of [
       ["size", "Tamaño", 0.2, 3.5], ["glowIntensity", "Brillo del halo", 0, 4], ["glowSize", "Extensión del halo", 0.2, 4]
     ] as const) {
       const input = document.createElement("input");
-      input.type = "range"; input.min = String(min); input.max = String(max); input.step = "0.05";
+      input.type = "range"; input.classList.add("vp-range"); input.min = String(min); input.max = String(max); input.step = "0.05";
       input.setAttribute("aria-label", label);
       input.style.cssText = "width:100%;min-width:0;margin:0;";
       const wrap = document.createElement("div");
       wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0;";
       if (key === "glowSize") wrap.style.gridColumn = "1 / -1";
       const header = document.createElement("div");
-      header.style.cssText = "display:flex;justify-content:space-between;gap:8px;color:#ddd;";
+      header.style.cssText = "display:flex;justify-content:space-between;gap:8px;color:var(--vp-text);";
       const value = document.createElement("span");
-      value.style.cssText = "color:#fbbf24;font-family:monospace;white-space:nowrap;";
+      value.style.cssText = "color:var(--vp-amber);font-family:monospace;white-space:nowrap;";
       header.append(document.createTextNode(label), value);
       wrap.append(header, input); grid.append(wrap);
       input.oninput = () => this.updatePoint({ [key]: Number(input.value) });
@@ -137,7 +129,9 @@ export class SolarVisualTimelineEditor {
     });
     this.bodyButtons.forEach((button, body) => {
       button.setAttribute("aria-pressed", String(body === this.body));
-      button.style.borderColor = body === this.body ? "#fbbf24" : "#555";
+      button.classList.toggle("vp-btn--accent", body === this.body);
+      button.classList.toggle("vp-btn--secondary", body !== this.body);
+      button.setAttribute("aria-pressed", String(body === this.body));
     });
     this.deleteButton.disabled = points.length <= 1;
     this.deleteButton.style.opacity = this.deleteButton.disabled ? "0.4" : "1";

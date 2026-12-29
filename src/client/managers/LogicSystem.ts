@@ -1,3 +1,4 @@
+import { createVpBadge, createVpIcon } from "@viper/ui-components";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
@@ -793,13 +794,8 @@ export class LogicSystem {
 
 		// Header
 		const header = document.createElement("div");
-		header.textContent = `Editando: ${this.getHumanReadableName(object.userData.mapObjectType)}`;
-		header.style.cssText = `
-			font-weight: bold;
-			border-bottom: 1px solid #555;
-			padding-bottom: 5px;
-			margin-bottom: 10px;
-		`;
+		header.append(createVpIcon("sliders"), this.getHumanReadableName(object.userData.mapObjectType));
+		header.className = "vp-logic-heading";
 		container.appendChild(header);
 
 		// Ensure logic props exist
@@ -947,7 +943,7 @@ export class LogicSystem {
 				if (key === "enableDamage" || key === "enableKnockback") {
 					this.renderPanel(container, object, refreshCallback);
 				}
-			});
+			}, object.userData.mapObjectType !== "damage_controller");
 		}
 	}
 
@@ -958,7 +954,7 @@ export class LogicSystem {
 
 		const info = document.createElement("div");
 		info.textContent = `UUID: ${object.userData.uuid.substring(0, 8)}...`;
-		info.style.cssText = "font-size:10px; color:#aaa; margin-top:10px;";
+		info.className = "vp-logic-note";
 			container.appendChild(info);
 		}
 
@@ -985,7 +981,7 @@ export class LogicSystem {
 
 			const previewBtn = document.createElement("button");
 			previewBtn.textContent = "Ver Preview";
-			previewBtn.style.cssText = "width:100%; background:#064f9e; color:white; border:none; border-radius:4px; padding:7px; cursor:pointer; margin-top:8px;";
+			previewBtn.className = "vp-btn vp-btn--accent vp-btn--sm";
 			previewBtn.onclick = () => this.game?.logicCameraSystem?.showCameraPreview?.(object);
 			container.appendChild(previewBtn);
 
@@ -1009,33 +1005,33 @@ export class LogicSystem {
 
 			const info = document.createElement("div");
 			info.textContent = "Al estar cerca, presiona F para abrir este panel y cambiar de camara.";
-			info.style.cssText = "font-size:11px; color:#aaa; margin-top:8px; line-height:1.35;";
+			info.className = "vp-logic-note";
 			container.appendChild(info);
 		}
 
 		renderCameraListSelector(container: HTMLElement, object: any, props: any) {
 			const row = document.createElement("div");
-			row.style.cssText = "display:flex; flex-direction:column; gap:6px; margin-top:8px;";
+			row.className = "vp-logic-stack";
 			const label = document.createElement("label");
 			label.textContent = "Camaras disponibles";
-			label.style.cssText = "color:#aaa; font-size:14px;";
 			row.appendChild(label);
 
 			const list = document.createElement("div");
-			list.style.cssText = "display:flex; flex-direction:column; gap:6px; background:#111; border:1px solid #444; border-radius:4px; padding:8px;";
+			list.className = "vp-logic-stack";
 			const cameras = this.game?.logicCameraSystem?.getLogicCameras?.() || [];
 
 			if (cameras.length === 0) {
 				const empty = document.createElement("div");
 				empty.textContent = "No hay camaras en el mapa.";
-				empty.style.cssText = "font-size:11px; color:#888;";
+				empty.className = "vp-logic-note";
 				list.appendChild(empty);
 			} else {
 				cameras.forEach((cameraObject: any, index: number) => {
 					const option = document.createElement("label");
-					option.style.cssText = "display:flex; align-items:center; gap:8px; color:#ddd; font-size:12px;";
+					option.className = "vp-check-row";
 					const checkbox = document.createElement("input");
 					checkbox.type = "checkbox";
+					checkbox.className = "vp-check";
 					checkbox.checked = props.cameraIds.includes(cameraObject.userData.uuid);
 					checkbox.onchange = () => {
 						const ids = new Set(props.cameraIds);
@@ -1080,23 +1076,22 @@ export class LogicSystem {
 			if (props.ovalDensity === undefined) props.ovalDensity = 14;
 
 			const neonSection = document.createElement("div");
-			neonSection.style.cssText = "margin-top: 12px; padding-top: 10px; border-top: 1px solid #333; display: flex; flex-direction: column; gap: 8px;";
+			neonSection.className = "vp-logic-stack";
 
 			const title = document.createElement("span");
-			title.textContent = "⚡ Configuración Visual Neón";
-			title.style.cssText = "color: #ffaa00; font-size: 12px; font-weight: bold;";
+			title.append(createVpIcon("bolt"), "Configuración visual neón");
+			title.className = "vp-logic-heading";
 			neonSection.appendChild(title);
 
 			// 1. Arrow distribution dropdown
 			const colRow = document.createElement("div");
-			colRow.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+			colRow.className = "vp-logic-stack";
 			const colLabel = document.createElement("span");
 			colLabel.textContent = "Distribución de Flechas:";
-			colLabel.style.cssText = "color: #ccc; font-size: 12px;";
 			colRow.appendChild(colLabel);
 
 			const colSelect = document.createElement("select");
-			colSelect.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 5px; border-radius: 4px; width: 100%; cursor: pointer;";
+			colSelect.className = "vp-select";
 
 			const options = [
 				{ value: "auto", label: "Automático (según ancho)" },
@@ -1119,33 +1114,30 @@ export class LogicSystem {
 
 			// 2. Custom number input (visible if custom)
 			const customRow = document.createElement("div");
-			customRow.style.cssText = props.arrowColumnsMode === "custom" 
-				? "display: flex; align-items: center; justify-content: space-between; gap: 8px;" 
-				: "display: none; align-items: center; justify-content: space-between; gap: 8px;";
+			customRow.className = "vp-logic-field";
+			customRow.style.display = props.arrowColumnsMode === "custom" ? "flex" : "none";
 			const customLabel = document.createElement("span");
 			customLabel.textContent = "Cantidad de Flechas:";
-			customLabel.style.cssText = "color: #aaa; font-size: 12px;";
 			const customInput = document.createElement("input");
 			customInput.type = "number";
 			customInput.min = "1";
 			customInput.max = "12";
 			customInput.step = "1";
 			customInput.value = props.arrowColumns || 2;
-			customInput.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 60px; text-align: right;";
+			customInput.className = "vp-input";
 			customRow.appendChild(customLabel);
 			customRow.appendChild(customInput);
 			neonSection.appendChild(customRow);
 
 			// 3. Arrow Span Mode (Proporcional vs Expandir)
 			const spanRow = document.createElement("div");
-			spanRow.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+			spanRow.className = "vp-logic-stack";
 			const spanLabel = document.createElement("span");
 			spanLabel.textContent = "Proporción de Flecha:";
-			spanLabel.style.cssText = "color: #ccc; font-size: 12px;";
 			spanRow.appendChild(spanLabel);
 
 			const spanSelect = document.createElement("select");
-			spanSelect.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 5px; border-radius: 4px; width: 100%; cursor: pointer;";
+			spanSelect.className = "vp-select";
 			const spanOpts = [
 				{ value: "clamped", label: "Proporcional Nítida (Recomendado)" },
 				{ value: "full", label: "Expandir a todo el carril" }
@@ -1162,24 +1154,23 @@ export class LogicSystem {
 
 			// 4. Oval Density input
 			const densRow = document.createElement("div");
-			densRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px;";
+			densRow.className = "vp-logic-field";
 			const densLabel = document.createElement("span");
 			densLabel.textContent = "Densidad Óvalos Delgados:";
-			densLabel.style.cssText = "color: #ccc; font-size: 12px;";
 			const densInput = document.createElement("input");
 			densInput.type = "number";
 			densInput.min = "6";
 			densInput.max = "30";
 			densInput.step = "1";
 			densInput.value = props.ovalDensity || 14;
-			densInput.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 60px; text-align: right;";
+			densInput.className = "vp-input";
 			densRow.appendChild(densLabel);
 			densRow.appendChild(densInput);
 			neonSection.appendChild(densRow);
 
 			// Informative description
 			const info = document.createElement("div");
-			info.style.cssText = "font-size:11px; color:#ffaa00; line-height:1.35; padding: 6px; background: rgba(255, 170, 0, 0.1); border-radius: 4px; border: 1px solid rgba(255, 170, 0, 0.25);";
+			info.className = "vp-logic-note";
 			info.textContent = "Al ensanchar el pad se crean más óvalos delgados automáticamente sin formar círculos gruesos. Puedes configurar múltiples flechas o mantener 1 sola flecha centrada y nítida.";
 			neonSection.appendChild(info);
 
@@ -1221,15 +1212,16 @@ export class LogicSystem {
 			if (props.showImage === undefined) props.showImage = true;
 
 			const imgSection = document.createElement("div");
-			imgSection.style.cssText = "margin-top: 12px; padding-top: 10px; border-top: 1px solid #333; display: flex; flex-direction: column; gap: 6px;";
+			imgSection.className = "vp-logic-stack";
 
 			// Checkbox: Mostrar Imagen / Flecha
 			const checkRow = document.createElement("label");
-			checkRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; cursor: pointer; color: #ddd; font-size: 13px;";
+			checkRow.className = "vp-check-row";
 			const checkText = document.createElement("span");
 			checkText.textContent = "Mostrar Imagen / Flecha";
 			const checkbox = document.createElement("input");
 			checkbox.type = "checkbox";
+			checkbox.className = "vp-check";
 			checkbox.checked = props.showImage !== false;
 			checkRow.appendChild(checkText);
 			checkRow.appendChild(checkbox);
@@ -1237,17 +1229,17 @@ export class LogicSystem {
 
 			// Container for image source selector (visible only when showImage is checked)
 			const sourceContainer = document.createElement("div");
-			sourceContainer.style.cssText = checkbox.checked ? "display: flex; flex-direction: column; gap: 6px; margin-top: 4px;" : "display: none;";
+			sourceContainer.className = "vp-logic-stack";
+			sourceContainer.style.display = checkbox.checked ? "flex" : "none";
 
 			const defaultTexturePath = isJump ? "/assets/textures/salto.png" : "/assets/textures/impulso.png";
 
 			const sourceLabel = document.createElement("span");
 			sourceLabel.textContent = "Imagen / Textura:";
-			sourceLabel.style.cssText = "color: #aaa; font-size: 12px;";
 			sourceContainer.appendChild(sourceLabel);
 
 			const select = document.createElement("select");
-			select.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 5px; border-radius: 4px; width: 100%; cursor: pointer;";
+			select.className = "vp-select";
 
 			const optDefault = document.createElement("option");
 			optDefault.value = "default";
@@ -1265,18 +1257,19 @@ export class LogicSystem {
 
 			// Custom input and gallery thumbnails container
 			const customContainer = document.createElement("div");
-			customContainer.style.cssText = isCustom ? "display: flex; flex-direction: column; gap: 6px;" : "display: none; flex-direction: column; gap: 6px;";
+			customContainer.className = "vp-logic-stack";
+			customContainer.style.display = isCustom ? "flex" : "none";
 
 			const customInput = document.createElement("input");
 			customInput.type = "text";
 			customInput.placeholder = "URL de imagen (PNG) o ruta...";
 			customInput.value = props.customImage || "";
-			customInput.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 5px; border-radius: 4px; width: 100%; box-sizing: border-box; font-size: 12px;";
+			customInput.className = "vp-input";
 			customContainer.appendChild(customInput);
 
 			// Gallery grid container
 			const galleryGrid = document.createElement("div");
-			galleryGrid.style.cssText = "display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; max-height: 120px; overflow-y: auto; padding: 2px;";
+			galleryGrid.className = "vp-logic-gallery";
 			customContainer.appendChild(galleryGrid);
 
 			// Load user textures from platform API
@@ -1286,14 +1279,16 @@ export class LogicSystem {
 					if (!assets || !assets.length) {
 						const noAssets = document.createElement("div");
 						noAssets.textContent = "Sin texturas en galería.";
-						noAssets.style.cssText = "grid-column: 1 / -1; color: #666; font-size: 11px; padding: 4px 0;";
+						noAssets.className = "vp-logic-note";
 						galleryGrid.appendChild(noAssets);
 						return;
 					}
 					assets.forEach((asset: any) => {
 						const thumb = document.createElement("div");
 						thumb.title = asset.name || "Textura";
-						thumb.style.cssText = `aspect-ratio: 1; border: 1px solid ${props.customImage === asset.fileUrl ? '#ffaa00' : '#444'}; border-radius: 4px; background: url('${asset.fileUrl}') center/cover no-repeat; cursor: pointer;`;
+						thumb.className = "vp-logic-thumb";
+						thumb.classList.toggle("is-selected", props.customImage === asset.fileUrl);
+						thumb.style.backgroundImage = `url("${asset.fileUrl}")`;
 						thumb.onclick = () => {
 							props.customImage = asset.fileUrl;
 							customInput.value = asset.fileUrl;
@@ -1344,7 +1339,7 @@ export class LogicSystem {
 		hint.textContent = props.padKind === "lateral"
 			? "La rotación Y del objeto controla la dirección del empuje."
 			: "Impulsa al jugador hacia arriba al entrar en el pad.";
-		hint.style.cssText = "font-size:11px; color:#aaa; margin-top:8px; line-height:1.35;";
+		hint.className = "vp-logic-note";
 		container.appendChild(hint);
 	}
 
@@ -1362,7 +1357,7 @@ export class LogicSystem {
 
 		const hint = document.createElement("div");
 		hint.textContent = "Al entrar, cambia la atracción del jugador. Arriba hace que el techo sea el nuevo suelo.";
-		hint.style.cssText = "font-size:11px; color:#aaa; margin-top:8px; line-height:1.35;";
+		hint.className = "vp-logic-note";
 		container.appendChild(hint);
 	}
 
@@ -1385,7 +1380,7 @@ export class LogicSystem {
 
 	createGroupSelector(container: HTMLElement, object: any, props: any) {
 		const row = document.createElement("div");
-		row.style.cssText = "display: flex; flex-direction: column; gap: 4px; margin-top: 8px; margin-bottom: 5px;";
+		row.className = "vp-logic-stack";
 
 		const existingGroups = new Set<string>();
 		if (this.game) {
@@ -1402,20 +1397,18 @@ export class LogicSystem {
 
 		const groupsArray = Array.from(existingGroups);
 		const selectContainer = document.createElement("div");
-		selectContainer.style.cssText = "display: flex; flex-direction: column; gap: 5px; width: 100%;";
+		selectContainer.className = "vp-logic-stack";
 
 		if (groupsArray.length === 0) {
 			const label = document.createElement("label");
 			label.textContent = "Grupo de Conexión";
-			label.style.color = "#aaa";
-			label.style.fontSize = "14px";
 			row.appendChild(label);
 
 			const input = document.createElement("input");
 			input.type = "text";
 			input.value = props.groupId || "Grupo 1";
 			input.placeholder = "Escribe el nombre del grupo";
-			input.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 100%; box-sizing: border-box;";
+			input.className = "vp-input";
 			input.addEventListener("input", (e: any) => {
 				props.groupId = e.target.value;
 				if (this.game && this.game.hud) {
@@ -1426,28 +1419,26 @@ export class LogicSystem {
 
 			const info = document.createElement("div");
 			info.textContent = "No hay otros grupos creados. Escribe un nombre para este grupo.";
-			info.style.cssText = "font-size: 10px; color: #888; margin-top: 2px; line-height: 1.2;";
+			info.className = "vp-logic-note";
 			selectContainer.appendChild(info);
 		} else {
 			const labelRow = document.createElement("div");
-			labelRow.style.cssText = "display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 4px;";
+			labelRow.className = "vp-logic-line";
 
 			const titleSpan = document.createElement("span");
 			titleSpan.textContent = "Grupo de Conexión";
-			titleSpan.style.color = "#aaa";
-			titleSpan.style.fontSize = "14px";
 			labelRow.appendChild(titleSpan);
 
 			const modeTabs = document.createElement("div");
-			modeTabs.style.cssText = "display: flex; gap: 2px; background: #222; border-radius: 4px; padding: 2px;";
+			modeTabs.className = "vp-tabs";
 
 			const tabSelect = document.createElement("button");
 			tabSelect.textContent = "Elegir";
-			tabSelect.style.cssText = "background: #333; border: none; color: white; padding: 2px 8px; font-size: 10px; border-radius: 3px; cursor: pointer; font-weight: bold;";
+			tabSelect.className = "vp-tab";
 
 			const tabCreate = document.createElement("button");
 			tabCreate.textContent = "Crear";
-			tabCreate.style.cssText = "background: transparent; border: none; color: #aaa; padding: 2px 8px; font-size: 10px; border-radius: 3px; cursor: pointer;";
+			tabCreate.className = "vp-tab";
 
 			modeTabs.appendChild(tabSelect);
 			modeTabs.appendChild(tabCreate);
@@ -1455,7 +1446,7 @@ export class LogicSystem {
 			row.appendChild(labelRow);
 
 			const select = document.createElement("select");
-			select.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 100%; cursor: pointer; box-sizing: border-box;";
+			select.className = "vp-select";
 
 			groupsArray.forEach(g => {
 				const opt = document.createElement("option");
@@ -1466,28 +1457,24 @@ export class LogicSystem {
 			});
 
 			const inputContainer = document.createElement("div");
-			inputContainer.style.cssText = "display: none; flex-direction: column; gap: 4px; width: 100%;";
+			inputContainer.className = "vp-logic-stack";
 
 			const input = document.createElement("input");
 			input.type = "text";
 			input.placeholder = "Nombre del nuevo grupo";
-			input.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 100%; box-sizing: border-box;";
+			input.className = "vp-input";
 
 			inputContainer.appendChild(input);
 
 			const isExisting = groupsArray.includes(props.groupId);
 			if (isExisting) {
-				tabSelect.style.background = "#333";
-				tabSelect.style.color = "white";
-				tabCreate.style.background = "transparent";
-				tabCreate.style.color = "#aaa";
+				tabSelect.classList.toggle("is-active", true);
+				tabCreate.classList.toggle("is-active", false);
 				select.style.display = "block";
 				inputContainer.style.display = "none";
 			} else {
-				tabSelect.style.background = "transparent";
-				tabSelect.style.color = "#aaa";
-				tabCreate.style.background = "#333";
-				tabCreate.style.color = "white";
+				tabSelect.classList.toggle("is-active", false);
+				tabCreate.classList.toggle("is-active", true);
 				select.style.display = "none";
 				inputContainer.style.display = "flex";
 				input.value = props.groupId;
@@ -1496,10 +1483,8 @@ export class LogicSystem {
 			// Events
 			tabSelect.onclick = (e) => {
 				e.preventDefault();
-				tabSelect.style.background = "#333";
-				tabSelect.style.color = "white";
-				tabCreate.style.background = "transparent";
-				tabCreate.style.color = "#aaa";
+				tabSelect.classList.toggle("is-active", true);
+				tabCreate.classList.toggle("is-active", false);
 				select.style.display = "block";
 				inputContainer.style.display = "none";
 				props.groupId = select.value;
@@ -1510,10 +1495,8 @@ export class LogicSystem {
 
 			tabCreate.onclick = (e) => {
 				e.preventDefault();
-				tabSelect.style.background = "transparent";
-				tabSelect.style.color = "#aaa";
-				tabCreate.style.background = "#333";
-				tabCreate.style.color = "white";
+				tabSelect.classList.toggle("is-active", false);
+				tabCreate.classList.toggle("is-active", true);
 				select.style.display = "none";
 				inputContainer.style.display = "flex";
 				props.groupId = input.value.trim() || "Grupo 1";
@@ -1546,16 +1529,14 @@ export class LogicSystem {
 
 	createTextureSelector(container: HTMLElement, object: any, props: any) {
 		const row = document.createElement("div");
-		row.style.cssText = "display: flex; flex-direction: column; gap: 4px; margin-top: 8px; margin-bottom: 5px;";
+		row.className = "vp-logic-stack";
 
 		const label = document.createElement("label");
 		label.textContent = "Textura del Item";
-		label.style.color = "#aaa";
-		label.style.fontSize = "14px";
 		row.appendChild(label);
 
 		const select = document.createElement("select");
-		select.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 100%; cursor: pointer;";
+		select.className = "vp-select";
 
 		const options = [
 			{ name: "Fuego", val: "/assets/textures/fuego.png" },
@@ -1582,13 +1563,14 @@ export class LogicSystem {
 		row.appendChild(select);
 
 		const customInputRow = document.createElement("div");
-		customInputRow.style.cssText = isCustomTexture ? "display: flex; gap: 5px; margin-top: 5px;" : "display: none; gap: 5px; margin-top: 5px;";
+		customInputRow.className = "vp-logic-stack";
+		customInputRow.style.display = isCustomTexture ? "flex" : "none";
 
 		const customInput = document.createElement("input");
 		customInput.type = "text";
 		customInput.placeholder = "Ruta o URL (PNG)";
 		customInput.value = isCustomTexture ? (props.itemTexture || "") : "";
-		customInput.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; flex: 1;";
+		customInput.className = "vp-input";
 
 		customInputRow.appendChild(customInput);
 		row.appendChild(customInputRow);
@@ -1622,10 +1604,9 @@ export class LogicSystem {
 
 	renderSpawnUI(container: HTMLElement, object: any, props: any) {
 		if (props.isDefault) {
-			const tag = document.createElement("div");
-			tag.textContent = "Punto de Aparición Default";
-			tag.style.cssText = "color: #ffcc00; font-size: 11px; padding: 5px; background: #332200; border: 1px solid #aa8800; border-radius: 4px; text-align: center; margin-bottom: 8px; font-weight: bold;";
-			container.appendChild(tag);
+			container.append(createVpBadge({
+				text: "Aparición predeterminada", icon: "mapPin", tone: "warning", size: "compact",
+			}));
 		}
 		this.createInput(container, object, "team", props.team || 1, "number", "Equipo");
 		this.createInput(container, object, "capacity", props.capacity || 1, "number", "Capacidad");
@@ -1639,20 +1620,14 @@ export class LogicSystem {
 		const mainSeq = sequences[0];
 
 		const mvHeader = document.createElement("div");
-		mvHeader.innerHTML = `<span style="color:#00FFFF"> Animación (Rápida)</span>`;
-		mvHeader.style.cssText = `
-			margin-top: 15px; margin-bottom: 10px; 
-			font-weight: bold; border-top: 1px solid #444; padding-top: 10px;
-		`;
+		mvHeader.textContent = "Animación rápida";
+		mvHeader.className = "vp-logic-heading";
 		container.appendChild(mvHeader);
 
 		// --- Edit on Map Button (Quick) ---
 		const editMapBtn = document.createElement("button");
 		editMapBtn.textContent = "Editar en Mapa 3D";
-		editMapBtn.style.cssText = `
-			width: 100%; background: #0066cc; color: white; border: none; 
-			padding: 8px; cursor: pointer; border-radius: 4px; margin-bottom: 10px; font-weight: bold;
-		`;
+		editMapBtn.className = "vp-btn vp-btn--accent vp-btn--sm";
 		editMapBtn.onclick = () => this.startMapEdit(object, 0);
 		container.appendChild(editMapBtn);
 
@@ -1664,16 +1639,13 @@ export class LogicSystem {
 		// --- Quick Waypoints List ---
 		const wpHeader = document.createElement("div");
 		wpHeader.textContent = `Puntos (Secuencia Principal): ${mainSeq.waypoints.length}`;
-		wpHeader.style.cssText = "margin-top: 5px; font-size: 11px; color: #aaa;";
+		wpHeader.className = "vp-logic-note";
 		container.appendChild(wpHeader);
 
 		// Capture Button
 		const captureBtn = document.createElement("button");
 		captureBtn.textContent = "+ Capturar Posición Actual";
-		captureBtn.style.cssText = `
-			width: 100%; background: #222; color: #aaa; border: 1px dashed #555; 
-			padding: 4px; cursor: pointer; border-radius: 4px; margin-top: 5px; font-size:10px;
-		`;
+		captureBtn.className = "vp-btn vp-btn--secondary vp-btn--sm";
 		captureBtn.onclick = () => {
 			const wp = this.createWaypointFromObject(object);
 			mainSeq.waypoints.push(wp);
@@ -1685,7 +1657,7 @@ export class LogicSystem {
 		container.appendChild(captureBtn);
 
 		const wpList = document.createElement("div");
-		wpList.style.cssText = "display:flex; flex-direction:column; gap:5px; margin-top:8px; margin-bottom:12px;";
+		wpList.className = "vp-logic-stack";
 		mainSeq.waypoints.forEach((wp: MovementWaypoint, wpIdx: number) => {
 			if (wp.type === "wait_signal") return;
 			normalizeMovementWaypoint(wp, object);
@@ -1694,35 +1666,36 @@ export class LogicSystem {
 			const scale = getWaypointScale(wp, object);
 			const turns = describeRotationTurns(wp.rotationTurns);
 			const row = document.createElement("div");
-			row.style.cssText = "background:#1c1c1c; border:1px solid #333; border-radius:4px; padding:6px; font-size:10px; color:#ddd;";
+			row.className = "vp-logic-card";
 			row.innerHTML = `
 				<div style="display:flex; justify-content:space-between; gap:6px; align-items:center;">
 					<strong>Punto #${wpIdx + 1}</strong>
-					<span style="color:#aaa;">rot Y ${radiansToDegrees(rot.y).toFixed(0)}°</span>
+					<span style="color:var(--vp-muted);">rot Y ${radiansToDegrees(rot.y).toFixed(0)}°</span>
 				</div>
-				<div style="font-family:monospace; color:#aaa; margin-top:3px;">pos ${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}</div>
-				<div style="font-family:monospace; color:#aaa;">tam ${scale.x.toFixed(1)}, ${scale.y.toFixed(1)}, ${scale.z.toFixed(1)}</div>
-				<div style="color:#88ccff;">vueltas: ${turns}</div>
+				<div style="font-family:monospace; color:var(--vp-muted); margin-top:3px;">pos ${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}</div>
+				<div style="font-family:monospace; color:var(--vp-muted);">tam ${scale.x.toFixed(1)}, ${scale.y.toFixed(1)}, ${scale.z.toFixed(1)}</div>
+				<div style="color:var(--vp-cyan);">vueltas: ${turns}</div>
 			`;
 
 			const tools = document.createElement("div");
-			tools.style.cssText = "display:flex; gap:4px; margin-top:5px;";
+			tools.className = "vp-logic-line";
 
 			const editBtn = document.createElement("button");
 			editBtn.textContent = "Gizmo";
-			editBtn.style.cssText = "flex:1; background:#064f9e; color:white; border:none; border-radius:3px; padding:3px; cursor:pointer; font-size:10px;";
+			editBtn.className = "vp-btn vp-btn--accent vp-btn--xs";
 			editBtn.onclick = () => this.selectWaypoint(object, 0, wpIdx, "translate");
 			tools.appendChild(editBtn);
 
 			const captureCurrentBtn = document.createElement("button");
 			captureCurrentBtn.textContent = "Actualizar";
-			captureCurrentBtn.style.cssText = "flex:1; background:#333; color:white; border:1px solid #555; border-radius:3px; padding:3px; cursor:pointer; font-size:10px;";
+			captureCurrentBtn.className = "vp-btn vp-btn--secondary vp-btn--xs";
 			captureCurrentBtn.onclick = () => this.updateWaypointFromObject(object, 0, wpIdx);
 			tools.appendChild(captureCurrentBtn);
 
 			const delBtn = document.createElement("button");
-			delBtn.textContent = "X";
-			delBtn.style.cssText = "width:26px; background:#622; color:white; border:none; border-radius:3px; padding:3px; cursor:pointer; font-size:10px;";
+			delBtn.append(createVpIcon("delete"));
+			delBtn.setAttribute("aria-label", "Eliminar");
+			delBtn.className = "vp-btn vp-btn--danger vp-btn--xs";
 			delBtn.onclick = () => {
 				mainSeq.waypoints.splice(wpIdx, 1);
 				this.waypointGizmo.detach();
@@ -1741,42 +1714,41 @@ export class LogicSystem {
 		// --- ADVANCED SEQUENCES SECION ---
 		const advHeader = document.createElement("div");
 		advHeader.textContent = "Gestión Avanzada de Secuencias";
-		advHeader.style.cssText = "font-size:11px; font-weight:bold; color:#888; margin-bottom:5px;";
+		advHeader.className = "vp-logic-heading";
 		container.appendChild(advHeader);
 
 		// List all sequences
 		const seqList = document.createElement("div");
-		seqList.style.cssText = "display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px;";
+		seqList.className = "vp-logic-stack";
 
 		props.sequences.forEach((seq: any, idx: number) => {
 			const seqRow = document.createElement("div");
-			seqRow.style.cssText = `
-				background: #222; padding: 4px; border-radius: 4px; border: 1px solid #444;
-			`;
+			seqRow.className = "vp-logic-card";
 			const topRow = document.createElement("div");
-			topRow.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+			topRow.className = "vp-logic-line";
 
 			const nameSpan = document.createElement("span");
 			const dispName = seq.name;
 			nameSpan.textContent = (idx === 0 ? "★ " : "") + dispName;
-			nameSpan.style.cssText = "font-size:11px; color:#ddd;";
 
 			topRow.appendChild(nameSpan);
 
 			const toolsDiv = document.createElement("div");
+			toolsDiv.className = "vp-logic-line";
 
 			// Edit Visual
 			const editBtn = document.createElement("button");
 			editBtn.textContent = "Editor Visual";
-			editBtn.style.cssText = "background: #0066cc; color: white; border: none; padding: 2px 5px; font-size: 9px; cursor: pointer; border-radius: 3px; margin-right:5px;";
+			editBtn.className = "vp-btn vp-btn--accent vp-btn--xs";
 			editBtn.onclick = () => this.openSequenceEditor(object, idx);
 			toolsDiv.appendChild(editBtn);
 
 			// Delete
 			if (idx > 0) {
 				const delBtn = document.createElement("button");
-				delBtn.textContent = "🗑";
-				delBtn.style.cssText = "background:none; border:none; color:#f44; cursor:pointer;";
+				delBtn.append(createVpIcon("delete"));
+				delBtn.setAttribute("aria-label", "Eliminar");
+				delBtn.className = "vp-btn vp-btn--danger vp-btn--xs";
 				delBtn.onclick = () => {
 					if (confirm("¿Eliminar?")) {
 						props.sequences.splice(idx, 1);
@@ -1799,7 +1771,6 @@ export class LogicSystem {
 		// Add
 		const addSeqBtn = document.createElement("button");
 		addSeqBtn.textContent = "+ Nueva Secuencia";
-		addSeqBtn.style.cssText = "width: 100%; background: #333; color: white; border: 1px solid #555; padding: 4px; border-radius: 4px; font-size:10px;";
 		addSeqBtn.onclick = () => {
 			const name = prompt("Nombre:", "Nueva Secuencia");
 			if (name) {
@@ -2082,16 +2053,14 @@ export class LogicSystem {
 	// --- UTILS ---
 
 	createInput(container: HTMLElement, object: any, key: string, val: any, type: string, labelText: string) {
-		const row = document.createElement("div");
-		row.style.cssText = "display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom:5px;";
+		const row = document.createElement("label");
+		row.className = "vp-logic-field";
 
-		const label = document.createElement("label");
+		const label = document.createElement("span");
 		label.textContent = labelText || key;
-		label.style.color = "#aaa";
-		label.style.fontSize = "14px";
 
 		const input = document.createElement("input");
-		input.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 60%;";
+		input.className = "vp-input";
 
 		if (type === "number") {
 			input.type = "number";
@@ -2103,8 +2072,9 @@ export class LogicSystem {
 			};
 		} else if (type === "boolean") {
 			input.type = "checkbox";
+			input.className = "vp-check";
+			row.classList.add("vp-check-row");
 			input.checked = val;
-			input.style.width = "auto";
 			input.onchange = (e: any) => {
 				if (object?.userData?.logicProperties) object.userData.logicProperties[key] = e.target.checked;
 				else object[key] = e.target.checked;
@@ -2124,16 +2094,14 @@ export class LogicSystem {
 	}
 
 	createSelectInput(container: HTMLElement, object: any, key: string, val: any, options: Array<{ value: string; label: string }>, labelText: string) {
-		const row = document.createElement("div");
-		row.style.cssText = "display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom:5px;";
+		const row = document.createElement("label");
+		row.className = "vp-logic-field";
 
-		const label = document.createElement("label");
+		const label = document.createElement("span");
 		label.textContent = labelText || key;
-		label.style.color = "#aaa";
-		label.style.fontSize = "14px";
 
 		const select = document.createElement("select");
-		select.style.cssText = "background: #111; border: 1px solid #444; color: white; padding: 4px; border-radius: 4px; width: 60%;";
+		select.className = "vp-select";
 		options.forEach((option) => {
 			const opt = document.createElement("option");
 			opt.value = option.value;
@@ -2153,19 +2121,11 @@ export class LogicSystem {
 
 	renderRoadTrackUI(container: HTMLElement, object: any, props: any, refreshCallback: any) {
 		const trackCard = document.createElement("div");
-		trackCard.style.cssText = `
-			background: rgba(18, 22, 31, 0.75);
-			border: 1px solid rgba(0, 240, 255, 0.25);
-			border-radius: 8px;
-			padding: 12px;
-			display: flex;
-			flex-direction: column;
-			gap: 10px;
-			margin-top: 8px;
-		`;
+		trackCard.className = "vp-logic-card";
 
 		const title = document.createElement("div");
-		title.innerHTML = `<span style="font-size:16px;">🛣️</span> <b style="color:#00f0ff; font-size:13px;">Carretera / Pista 3D</b>`;
+		title.className = "vp-logic-heading";
+		title.append(createVpIcon("mapPin"), "Carretera / Pista 3D");
 		trackCard.appendChild(title);
 
 		const settings = object.userData.roadSettings || props || {};
@@ -2174,7 +2134,7 @@ export class LogicSystem {
 		const closed = settings.closed ? "Circuito cerrado" : "Calle abierta";
 
 		const stats = document.createElement("div");
-		stats.style.cssText = "font-size: 11.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 4px;";
+		stats.className = "vp-logic-stack";
 		stats.innerHTML = `
 			<div>• <b>Ancho:</b> ${width} metros</div>
 			<div>• <b>Puntos de curva:</b> ${pointsCount}</div>
@@ -2183,22 +2143,8 @@ export class LogicSystem {
 		trackCard.appendChild(stats);
 
 		const btnEdit = document.createElement("button");
-		btnEdit.innerHTML = "🛣️ Editar con panel";
-		btnEdit.style.cssText = `
-			width: 100%;
-			background: linear-gradient(135deg, #0284c7, #00f0ff);
-			color: #000;
-			border: none;
-			font-weight: 700;
-			padding: 9px;
-			border-radius: 6px;
-			cursor: pointer;
-			font-size: 12px;
-			box-shadow: 0 2px 10px rgba(0, 240, 255, 0.25);
-			transition: all 0.15s;
-		`;
-		btnEdit.onmouseenter = () => btnEdit.style.filter = "brightness(1.1)";
-		btnEdit.onmouseleave = () => btnEdit.style.filter = "brightness(1.0)";
+		btnEdit.textContent = "Editar con panel";
+		btnEdit.className = "vp-btn vp-btn--accent vp-btn--sm";
 		btnEdit.onclick = () => {
 			const editor = this.game.roadTrackEditor || this.game.constructionMenu?.roadTrackEditor;
 			if (editor) {

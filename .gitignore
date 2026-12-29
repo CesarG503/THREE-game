@@ -29,3 +29,19 @@ scratch/
 # Videos pesados de evidencias: nunca en Git
 videos-viper-motion-finales/
 *.webm
+
+# Keep the UI migration guides and regression suite reviewable.
+!docs/
+docs/*
+!docs/architecture/
+docs/architecture/*
+!docs/architecture/UI_COMPONENT_ENGINE_PLAN*.md
+!docs/architecture/VP_DESIGN_SYSTEM_PLAN*.md
+!docs/architecture/CREATING_UI_COMPONENTS.md
+!docs/architecture/UI_PACK_SECURITY.md
+!/tests/systemThemes.test.mjs
+!/tests/vpDesignTokens.test.mjs
+!/tests/uiComponentEngine.test.mjs
+!/tests/uiPackCompiler.test.mjs
+!/tests/uiPackOwnership.test.mjs
+!/tests/hudPersistenceWheel.test.mjs

@@ -152,147 +152,179 @@
     </div>
 
     <!-- Settings Panel -->
-    <div id="overlay"></div>
-    <div id="settings-panel">
-        <h2>Configuracion</h2>
-
-        <div class="tabs">
-            <div class="tab-btn active" data-tab="fp-settings">Primera Persona</div>
-            <div class="tab-btn" data-tab="tp-settings">Tercera Persona</div>
-            <div class="tab-btn" data-tab="ch-settings">Puntero</div>
-            <div class="tab-btn" data-tab="graphics-settings">Graficos</div>
-            <div class="tab-btn" data-tab="char-settings">Personaje</div>
+    <div id="overlay" class="vp-overlay"></div>
+    <div id="settings-panel" class="vp-modal vp-settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-panel-title">
+        <div class="vp-modal-header">
+            <div class="vp-settings-title-wrap">
+                <span class="vp-config-group-icon vp-settings-title-icon" data-vp-icon="settings" aria-hidden="true"></span>
+                <h2 id="settings-panel-title" class="vp-modal-title">Configuración</h2>
+            </div>
+            <button type="button" id="settings-close-btn" class="vp-btn vp-btn--secondary vp-btn--icon vp-btn--sm" aria-label="Cerrar configuración" title="Cerrar (Esc)"></button>
         </div>
 
-        <div class="settings-content active" id="fp-settings">
-            <h3>Configuracion Primera Persona</h3>
-            <div class="setting-row">
-                <span class="setting-label">Invertir eje X</span>
-                <label class="toggle-switch">
-                    <input type="checkbox" id="fp-invert-x" checked>
-                    <span class="toggle-slider"></span>
-                </label>
-            </div>
-            <div class="setting-row">
-                <span class="setting-label">Invertir eje Y</span>
-                <label class="toggle-switch">
-                    <input type="checkbox" id="fp-invert-y" checked>
-                    <span class="toggle-slider"></span>
-                </label>
-            </div>
+        <div class="vp-tabs vp-settings-tabs" role="tablist" aria-label="Secciones de configuración">
+            <button type="button" class="vp-tab is-active" role="tab" aria-selected="true" aria-controls="fp-settings" data-tab="fp-settings" data-accent="cyan" data-vp-tab-icon="eye">Primera Persona</button>
+            <button type="button" class="vp-tab" role="tab" aria-selected="false" aria-controls="tp-settings" data-tab="tp-settings" data-accent="indigo" data-vp-tab-icon="camera">Tercera Persona</button>
+            <button type="button" class="vp-tab" role="tab" aria-selected="false" aria-controls="ch-settings" data-tab="ch-settings" data-accent="magenta" data-vp-tab-icon="target">Puntero</button>
+            <button type="button" class="vp-tab" role="tab" aria-selected="false" aria-controls="graphics-settings" data-tab="graphics-settings" data-accent="amber" data-vp-tab-icon="sparkles">Gráficos</button>
+            <button type="button" class="vp-tab" role="tab" aria-selected="false" aria-controls="char-settings" data-tab="char-settings" data-accent="purple" data-vp-tab-icon="user">Personaje</button>
         </div>
 
-        <div class="settings-content" id="tp-settings">
-            <h3>Configuracion Tercera Persona</h3>
-            <div class="setting-row">
-                <span class="setting-label">Desvio Dinamico de Camara</span>
-                <label class="toggle-switch">
-                    <input type="checkbox" id="tp-dynamic-offset">
-                    <span class="toggle-slider"></span>
+        <div class="vp-modal-body vp-settings-body">
+            <section class="vp-config-group vp-settings-pane is-active" id="fp-settings" data-accent="cyan" data-vp-group-icon="eye" role="tabpanel">
+                <h3 class="vp-config-group-head">Primera Persona</h3>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="fp-invert-x">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="moveHorizontal" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Invertir eje X</span>
+                    </span>
+                    <input type="checkbox" id="fp-invert-x" class="vp-check" checked>
                 </label>
-            </div>
-            <div class="setting-row">
-                <span class="setting-label">Invertir eje X</span>
-                <label class="toggle-switch">
-                    <input type="checkbox" id="tp-invert-x" checked>
-                    <span class="toggle-slider"></span>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="fp-invert-y">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="moveVertical" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Invertir eje Y</span>
+                    </span>
+                    <input type="checkbox" id="fp-invert-y" class="vp-check" checked>
                 </label>
-            </div>
-            <div class="setting-row">
-                <span class="setting-label">Invertir eje Y</span>
-                <label class="toggle-switch">
-                    <input type="checkbox" id="tp-invert-y" checked>
-                    <span class="toggle-slider"></span>
+            </section>
+
+            <section class="vp-config-group vp-settings-pane" id="tp-settings" data-accent="indigo" data-vp-group-icon="camera" role="tabpanel" hidden>
+                <h3 class="vp-config-group-head">Tercera Persona</h3>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="tp-dynamic-offset">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="shuffle" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Desvío dinámico de cámara</span>
+                    </span>
+                    <input type="checkbox" id="tp-dynamic-offset" class="vp-check">
                 </label>
-            </div>
-            <div class="setting-row">
-                <div class="setting-item">
-                    <label for="tp-tracking">
-                        <input type="checkbox" id="tp-tracking" checked>
-                        Seguimiento Automatico del puntero
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="tp-invert-x">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="moveHorizontal" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Invertir eje X</span>
+                    </span>
+                    <input type="checkbox" id="tp-invert-x" class="vp-check" checked>
+                </label>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="tp-invert-y">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="moveVertical" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Invertir eje Y</span>
+                    </span>
+                    <input type="checkbox" id="tp-invert-y" class="vp-check" checked>
+                </label>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="tp-tracking">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="target" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Seguimiento automático del puntero</span>
+                    </span>
+                    <input type="checkbox" id="tp-tracking" class="vp-check" checked>
+                </label>
+                <div class="vp-config-row">
+                    <label class="vp-settings-label-wrap" for="cam-horizontal-offset">
+                        <span class="vp-settings-row-icon" data-vp-icon="sliders" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Desplazamiento horizontal</span>
                     </label>
-                </div>
-            </div>
-            <div class="setting-row">
-                <div class="setting-item">
-                    <label>Desplazamiento Horizontal</label>
-                    <div class="slider-container">
-                        <input type="range" id="cam-horizontal-offset" min="-0.4" max="0.4" step="0.01" value="0.4">
-                        <span id="cam-horizontal-offset-val">0.40</span>
+                    <div class="vp-settings-range-wrap">
+                        <input type="range" id="cam-horizontal-offset" class="vp-range" min="-0.4" max="0.4" step="0.01" value="0.4">
+                        <span id="cam-horizontal-offset-val" class="vp-settings-range-val">0.40</span>
                     </div>
                 </div>
-            </div>
-        </div>
+            </section>
 
-        <div class="settings-content" id="ch-settings">
-            <h3>Configuracion Puntero</h3>
-            <div class="setting-row">
-                <span class="setting-label">Color Dinamico</span>
-                <label class="toggle-switch">
-                    <input type="checkbox" id="ch-dynamic">
-                    <span class="toggle-slider"></span>
+            <section class="vp-config-group vp-settings-pane" id="ch-settings" data-accent="magenta" data-vp-group-icon="target" role="tabpanel" hidden>
+                <h3 class="vp-config-group-head">Puntero</h3>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="ch-dynamic">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="palette" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Color dinámico</span>
+                    </span>
+                    <input type="checkbox" id="ch-dynamic" class="vp-check">
                 </label>
-            </div>
-            <div class="setting-row">
-                <span class="setting-label">Tipo</span>
-                <select id="ch-type" class="settings-select">
-                    <option value="image">Imagen</option>
-                    <option value="dot">Punto</option>
-                    <option value="plus">Cruz</option>
-                </select>
-            </div>
-            <div class="setting-row">
-                <span class="setting-label">Tamano</span>
-                <div class="slider-container">
-                    <input type="range" id="ch-size" min="10" max="100" value="40">
-                    <span id="ch-size-val">40px</span>
+                <div class="vp-config-row">
+                    <label class="vp-settings-label-wrap" for="ch-type">
+                        <span class="vp-settings-row-icon" data-vp-icon="cursor" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Tipo</span>
+                    </label>
+                    <select id="ch-type" class="vp-select vp-settings-select">
+                        <option value="image">Imagen</option>
+                        <option value="dot">Punto</option>
+                        <option value="plus">Cruz</option>
+                    </select>
                 </div>
-            </div>
-        </div>
-
-        <div class="settings-content" id="graphics-settings">
-            <h3>Configuracion de Graficos</h3>
-            <div class="setting-row">
-                <div class="setting-item">
-                    <label>Distancia de Renderizado</label>
-                    <div class="slider-container">
-                        <input type="range" id="graphics-render-distance" min="10" max="1000" step="10" value="50">
-                        <span id="graphics-render-distance-val">50</span>
+                <div class="vp-config-row">
+                    <label class="vp-settings-label-wrap" for="ch-size">
+                        <span class="vp-settings-row-icon" data-vp-icon="zoomIn" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Tamaño</span>
+                    </label>
+                    <div class="vp-settings-range-wrap">
+                        <input type="range" id="ch-size" class="vp-range" min="10" max="100" value="40">
+                        <span id="ch-size-val" class="vp-settings-range-val">40px</span>
                     </div>
                 </div>
-            </div>
+            </section>
+
+            <section class="vp-config-group vp-settings-pane" id="graphics-settings" data-accent="amber" data-vp-group-icon="sparkles" role="tabpanel" hidden>
+                <h3 class="vp-config-group-head">Gráficos</h3>
+                <div class="vp-config-row">
+                    <label class="vp-settings-label-wrap" for="graphics-render-distance">
+                        <span class="vp-settings-row-icon" data-vp-icon="mountains" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Distancia de renderizado</span>
+                    </label>
+                    <div class="vp-settings-range-wrap">
+                        <input type="range" id="graphics-render-distance" class="vp-range" min="10" max="1000" step="10" value="50">
+                        <span id="graphics-render-distance-val" class="vp-settings-range-val">50</span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="vp-config-group vp-settings-pane" id="char-settings" data-accent="purple" data-vp-group-icon="user" role="tabpanel" hidden>
+                <h3 class="vp-config-group-head">Personaje</h3>
+                <div class="vp-config-row">
+                    <label class="vp-settings-label-wrap" for="char-model-type">
+                        <span class="vp-settings-row-icon" data-vp-icon="package" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Tipo de modelo</span>
+                    </label>
+                    <select id="char-model-type" class="vp-select vp-settings-select">
+                        <option value="glb">Modelo (GLB)</option>
+                        <option value="polygon">Polígonos</option>
+                        <option value="skin">Polígono Skin</option>
+                    </select>
+                </div>
+            </section>
+
+            <section class="vp-config-group" data-accent="green" data-vp-group-icon="sliders">
+                <h3 class="vp-config-group-head">General</h3>
+                <div class="vp-config-row">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="camera" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Modo de cámara</span>
+                    </span>
+                    <span class="vp-badge vp-badge--success" id="camera-mode-text">Tercera persona</span>
+                </div>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="show-names">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="users" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Mostrar nombres</span>
+                    </span>
+                    <input type="checkbox" id="show-names" class="vp-check" checked>
+                </label>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="debug-collisions">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="shield" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Mostrar colliders</span>
+                    </span>
+                    <input type="checkbox" id="debug-collisions" class="vp-check">
+                </label>
+            </section>
         </div>
 
-        <div class="settings-content" id="char-settings">
-            <h3>Configuracion Personaje</h3>
-            <div class="setting-row">
-                <span class="setting-label">Tipo de Modelo</span>
-                <select id="char-model-type" class="settings-select">
-                    <option value="glb">Modelo (GLB)</option>
-                    <option value="polygon">Poligonos</option>
-                    <option value="skin">Poligono Skin</option>
-                </select>
+        <div class="vp-modal-footer vp-settings-footer">
+            <button type="button" id="resume-btn" class="vp-btn vp-btn--primary vp-settings-resume">Reanudar</button>
+            <div class="vp-settings-hint">
+                <span class="vp-settings-hint-item"><kbd>Esc</kbd> Alternar menú</span>
+                <span class="vp-settings-hint-item"><kbd>Tab</kbd> Cambiar cámara</span>
+                <span class="vp-settings-hint-item"><kbd>Click der.</kbd> Rotar vista</span>
             </div>
-        </div>
-
-        <div class="settings-section">
-            <div class="setting-row">
-                <span class="setting-label">Modo de camara</span>
-                <span class="camera-mode-display" id="camera-mode-text">Tercera Persona</span>
-            </div>
-            <label class="mp-checkbox">
-                <input type="checkbox" id="show-names" checked>
-                <span>Mostrar nombres</span>
-            </label>
-            <label class="mp-checkbox">
-                <input type="checkbox" id="debug-collisions"> Mostrar Colliders
-            </label>
-        </div>
-
-        <button id="resume-btn">Configurar</button>
-
-        <div class="controls-hint">
-            Presiona ESC para alternar el menu | TAB para cambiar la camara | Click derecho para rotar
         </div>
     </div>
 

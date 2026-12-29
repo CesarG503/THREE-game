@@ -1,3 +1,5 @@
+import { drawVpCanvasIcon, type VpIconName } from "@viper/ui-engine/core";
+import { createVpButton } from "@viper/ui-components";
 import { canEditMarkPath, initialMarkPath, insertMarkPoint, markPointRadius,
     markPointToLocal, markPointToWorld, validMarkPath } from './CityMarkingPath';
 import { changeMarkLength, changeMarkRadius, markHandles, transformMark, type MarkHandle } from './CityMarkingControls';
@@ -6,7 +8,6 @@ import { cityCurveRadius, cityTransitions, curveStreet, eraseCityArea, recoverCi
 import { changeCityMarking, markingPieces, pointInMarkOutline, removeCityStreets, type CityDetour, type CityCurvePoint, type CityMarking, type CityMarkingKind } from './CityStreetNetwork';
 import { addCityStreets, addRoundabout, cityGrid, cityMarkings, cityDimensions, cityOuterRadius, resizeCityPart, setCityDefaults, streetReplacement, type CityHit, distance, emptyCity, nearestCityStreet,
     type CityPoint, type CityStreet, type CityStreetNetwork } from './CityStreetNetwork';
-import './CityStreetEditor.css';
 
 export const cityMarkingDragType = 'application/x-city-marking';
 const markKinds: Record<CityMarkingKind, string> = {
@@ -494,7 +495,7 @@ export class CityStreetEditor {
         buttons.className = 'city-street-tools';
         body.append(buttons);
         for (const [id, [title]] of Object.entries(tools)) {
-            const button = document.createElement('button');
+            const button = createVpButton({ variant: "secondary", size: "xs" });
             button.textContent = title;
             button.setAttribute('aria-pressed', String(id === this.tool));
             button.onclick = () => {
@@ -516,7 +517,7 @@ export class CityStreetEditor {
         const field = (title: string, value: number, min: number, max: number, step: number, apply: (n: number) => void) => {
             const label = document.createElement('label'), input = document.createElement('input');
             label.append(title, input);
-            input.type = 'number'; input.min = String(min); input.max = String(max);
+            input.type = 'number'; input.className = "vp-input"; input.min = String(min); input.max = String(max);
             input.step = Number.isInteger(step) ? String(step) : "any"; input.value = String(value);
             input.onchange = () => {
                 if (!Number.isFinite(input.valueAsNumber) || !input.checkValidity()) {
@@ -534,7 +535,7 @@ export class CityStreetEditor {
             fields.append(label);
         };
         const action = (title: string, run: () => void) => {
-            const button = document.createElement('button');
+            const button = createVpButton({ variant: "secondary", size: "xs" });
             button.textContent = title;
             button.onclick = run;
             buttons.append(button);
@@ -543,7 +544,7 @@ export class CityStreetEditor {
             const palette = document.createElement('div');
             palette.className = 'city-mark-palette city-street-tools';
             for (const [id, title] of Object.entries(markKinds)) {
-                const tile = document.createElement('button');
+                const tile = createVpButton({ variant: "secondary", size: "xs" });
                 tile.textContent = title;
                 tile.draggable = true;
                 tile.setAttribute('aria-pressed', String(this.placing === id));
@@ -566,7 +567,7 @@ export class CityStreetEditor {
                 ? 'Haz clic en la calzada para colocar ' + markKinds[this.placing].toLowerCase() + '.'
                 : 'Arrastra una marca del panel a la calzada. También puedes pulsarla y hacer clic en el plano.';
             const auto = document.createElement('label'), toggle = document.createElement('input');
-            toggle.type = 'checkbox';
+            toggle.type = 'checkbox'; toggle.className = "vp-check";
             toggle.checked = this.city.automaticMarkings !== false;
             toggle.onchange = () => { this.commit({ ...this.city, automaticMarkings: toggle.checked }); this.refreshPanel(); };
             auto.append(toggle, ' Generar marcas automáticas');
@@ -579,22 +580,21 @@ export class CityStreetEditor {
             const modifiers = document.createElement('div');
             modifiers.className = 'city-street-tools city-mark-modifiers';
             body.insertBefore(modifiers, fields);
-            const adjust = (title: string, mode: MarkHandle, along: number, across: number) => {
-                const button = document.createElement('button');
-                button.textContent = title;
+            const adjust = (icon: VpIconName, title: string, mode: MarkHandle, along: number, across: number) => {
+                const button = createVpButton({ icon, label: title, size: "xs" });
                 button.onclick = () => this.editSelected(item => transformMark(item, mode, along, across));
                 modifiers.append(button);
             };
-            adjust('↔ Alargar', 'length', 0.5, 0);
-            adjust('↔ Acortar', 'length', -0.5, 0);
-            adjust('↕ Ensanchar', 'width', 0, 0.15);
-            adjust('↕ Estrechar', 'width', 0, -0.15);
+            adjust('moveHorizontal', 'Alargar', 'length', 0.5, 0);
+            adjust('moveHorizontal', 'Acortar', 'length', -0.5, 0);
+            adjust('moveVertical', 'Ensanchar', 'width', 0, 0.15);
+            adjust('moveVertical', 'Estrechar', 'width', 0, -0.15);
             if (!mark.path) {
-                adjust('↶ Curvar a la izquierda', 'curve', 0, 0.35);
-                adjust('↷ Curvar a la derecha', 'curve', 0, -0.35);
+                adjust('undo', 'Curvar a la izquierda', 'curve', 0, 0.35);
+                adjust('redo', 'Curvar a la derecha', 'curve', 0, -0.35);
             }
-            adjust('⟲ Girar 15°', 'rotate', -Math.PI / 12, 0);
-            adjust('⟳ Girar 15°', 'rotate', Math.PI / 12, 0);
+            adjust('rotateLeft', 'Girar −15°', 'rotate', -Math.PI / 12, 0);
+            adjust('rotateRight', 'Girar +15°', 'rotate', Math.PI / 12, 0);
             if (this.markIds.size === 1 && canEditMarkPath(mark)) {
                 action(this.editingMarkPoints ? 'Terminar edición de puntos' : 'Editar puntos de línea', () => {
                     if (this.editingMarkPoints) this.clearMarkPoints();
@@ -626,7 +626,7 @@ export class CityStreetEditor {
             selectedType.onchange = () => this.saveMark({ ...mark, kind: selectedType.value as CityMarkingKind });
             fields.append(selectedType);
             const color = document.createElement('input');
-            color.type = 'color'; color.value = mark.color;
+            color.type = 'color'; color.className = "vp-color"; color.value = mark.color;
             color.setAttribute('aria-label', 'Color de marca');
             color.onchange = () => this.saveMark({ ...mark, color: color.value });
             fields.append(color);
@@ -706,14 +706,14 @@ export class CityStreetEditor {
             field('Acera nueva por lado (m)', this.city.sidewalk, 0, 8, 0.5, sidewalk => this.commit(setCityDefaults(this.city, { sidewalk })));
         }
         const label = document.createElement('label'), checkbox = document.createElement('input');
-        checkbox.type = 'checkbox'; checkbox.checked = this.snap;
+        checkbox.type = 'checkbox'; checkbox.className = "vp-check"; checkbox.checked = this.snap;
         checkbox.onchange = () => { this.snap = checkbox.checked; this.redraw(); };
         label.append(checkbox, ' Ajustar a la cuadrícula');
         body.append(label);
     }
 
     private drawMarkHandles(ctx: CanvasRenderingContext2D, mark: CityMarking, zoom: number) {
-        const icons = { length: '↔', width: '↕', curve: '⌒', rotate: '⟳' };
+        const icons: Record<MarkHandle, VpIconName> = { length: 'moveHorizontal', width: 'moveVertical', curve: 'undo', rotate: 'rotateRight' };
         const size = 7 / zoom;
         ctx.save();
         ctx.font = (11 / zoom) + 'px sans-serif';
@@ -724,7 +724,7 @@ export class CityStreetEditor {
             ctx.fillStyle = mode === 'curve' ? '#ffd36f' : '#70dcca';
             ctx.fillRect(handle.x - size, handle.z - size, 2 * size, 2 * size);
             ctx.fillStyle = '#152123';
-            ctx.fillText(icons[mode as MarkHandle], handle.x, handle.z);
+            drawVpCanvasIcon(ctx, icons[mode as MarkHandle], handle.x, handle.z, 12 / zoom, 'dark');
         }
         ctx.restore();
     }

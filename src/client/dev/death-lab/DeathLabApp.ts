@@ -14,6 +14,7 @@ import {
   createV16ViperSignaturePreset,
   createMashupAPreset,
   createMashupBPreset,
+  type AnimationTrack,
   type DeathExperience,
   type ModuleRegistry,
 } from "./studio";

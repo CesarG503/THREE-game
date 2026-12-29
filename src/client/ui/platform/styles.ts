@@ -1,30 +1,14 @@
+import { injectVpSystemStyles } from "@viper/ui-components";
+
 const STYLE_ID = "viperio-platform-styles";
 
 export function injectPlatformStyles() {
+	injectVpSystemStyles();
 	if (document.getElementById(STYLE_ID)) return;
 
 	const style = document.createElement("style");
 	style.id = STYLE_ID;
 	style.textContent = `
-		:root {
-			--vp-bg: #05070d;
-			--vp-panel: #11131b;
-			--vp-panel-2: #151821;
-			--vp-panel-3: #0b0e15;
-			--vp-border: rgba(255, 255, 255, 0.09);
-			--vp-border-strong: rgba(255, 255, 255, 0.15);
-			--vp-text: #f8fafc;
-			--vp-muted: #9aa3b2;
-			--vp-subtle: #687081;
-			--vp-cyan: #08d9ff;
-			--vp-green: #00d38a;
-			--vp-purple: #8b5cf6;
-			--vp-magenta: #ec4899;
-			--vp-red: #ff415d;
-			--vp-radius: 8px;
-			--vp-font: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-		}
-
 		.vp-shell,
 		.vp-shell * {
 			box-sizing: border-box;
@@ -36,9 +20,11 @@ export function injectPlatformStyles() {
 			display: grid;
 			grid-template-columns: 260px minmax(0, 1fr);
 			background:
-				radial-gradient(circle at 82% 12%, rgba(139, 92, 246, 0.18), transparent 34%),
-				radial-gradient(circle at 12% 78%, rgba(8, 217, 255, 0.12), transparent 28%),
+				radial-gradient(circle, rgba(255, 255, 255, 0.06) 1.5px, transparent 1.5px),
+				radial-gradient(circle at 84% 12%, color-mix(in srgb, var(--vp-magenta) 26%, transparent), transparent 36%),
+				radial-gradient(circle at 12% 82%, color-mix(in srgb, var(--vp-cyan) 22%, transparent), transparent 32%),
 				var(--vp-bg);
+			background-size: 26px 26px, 100% 100%, 100% 100%, 100% 100%;
 			color: var(--vp-text);
 			font-family: var(--vp-font);
 			z-index: 3000;
@@ -46,8 +32,9 @@ export function injectPlatformStyles() {
 		}
 
 		.vp-sidebar {
-			border-right: 1px solid var(--vp-border);
-			background: rgba(8, 11, 18, 0.92);
+			border-right: 3px solid var(--vp-ink, #101429);
+			background: var(--vp-panel);
+			box-shadow: 4px 0 0 rgba(16, 20, 41, 0.28);
 			padding: 24px 16px;
 			display: flex;
 			flex-direction: column;
@@ -59,12 +46,13 @@ export function injectPlatformStyles() {
 
 		.vp-sidebar::-webkit-scrollbar,
 		.vp-content::-webkit-scrollbar {
-			width: 8px;
+			width: 10px;
 		}
 
 		.vp-sidebar::-webkit-scrollbar-thumb,
 		.vp-content::-webkit-scrollbar-thumb {
-			background: rgba(255, 255, 255, 0.16);
+			background: var(--vp-surface-hover);
+			border: 2px solid var(--vp-ink, #101429);
 			border-radius: 999px;
 		}
 
@@ -72,28 +60,31 @@ export function injectPlatformStyles() {
 			display: flex;
 			align-items: center;
 			gap: 12px;
+			font-family: var(--vp-font-display);
 			font-size: 28px;
 			font-weight: 900;
-			letter-spacing: 0;
+			letter-spacing: 0.01em;
+			text-shadow: 0 3px 0 var(--vp-ink, #101429);
 			margin: 0 10px 32px;
 			flex: 0 0 auto;
 		}
 
 		.vp-brand-mark {
-			width: 36px;
-			height: 28px;
+			width: 40px;
+			height: 32px;
 			border-radius: 999px;
 			display: inline-grid;
 			place-items: center;
-			background: var(--vp-cyan);
-			box-shadow: 0 0 28px rgba(8, 217, 255, 0.55);
-			color: #041018;
+			background: linear-gradient(180deg, var(--vp-accent-hover), var(--vp-cyan));
+			border: 2.5px solid var(--vp-ink, #101429);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55), 0 3px 0 var(--vp-ink, #101429);
+			color: var(--vp-ink, #101429);
 			flex: 0 0 auto;
 		}
 
-		.vp-icon,
-		.vp-nav-icon,
-		.vp-brand-icon {
+		.vp-shell .vp-icon,
+		.vp-shell .vp-nav-icon,
+		.vp-shell .vp-brand-icon {
 			display: inline-block;
 			width: 1.15em;
 			height: 1.15em;
@@ -120,8 +111,8 @@ export function injectPlatformStyles() {
 
 		.vp-nav-btn {
 			width: 100%;
-			height: 40px;
-			border: 1px solid transparent;
+			height: 44px;
+			border: 2.5px solid transparent;
 			background: transparent;
 			color: var(--vp-muted);
 			border-radius: var(--vp-radius);
@@ -129,23 +120,38 @@ export function injectPlatformStyles() {
 			display: flex;
 			align-items: center;
 			gap: 10px;
-			font-size: 14px;
+			font-family: var(--vp-font-display);
+			font-size: 14.5px;
 			font-weight: 800;
 			cursor: pointer;
 			text-align: left;
+			transition: transform var(--vp-dur-fast) var(--vp-ease),
+						background var(--vp-dur-fast) var(--vp-ease),
+						border-color var(--vp-dur-fast) var(--vp-ease),
+						box-shadow var(--vp-dur-fast) var(--vp-ease);
 		}
 
-		.vp-nav-btn:hover,
-		.vp-nav-btn.is-active {
-			background: rgba(139, 92, 246, 0.18);
-			border-color: rgba(139, 92, 246, 0.24);
+		.vp-nav-btn:hover {
+			background: var(--vp-panel-2);
+			border-color: var(--vp-ink, #101429);
+			box-shadow: 0 3px 0 var(--vp-ink, #101429);
+			transform: translateY(-1px);
 			color: var(--vp-text);
 		}
 
+		.vp-nav-btn.is-active {
+			background: linear-gradient(180deg, color-mix(in srgb, var(--vp-purple) 88%, #fff), var(--vp-purple));
+			border-color: var(--vp-ink, #101429);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 3px 0 var(--vp-ink, #101429);
+			color: var(--vp-text);
+			text-shadow: 0 1.5px 0 var(--vp-ink, #101429);
+		}
+
 		.vp-nav-btn.is-create {
-			background: rgba(8, 217, 255, 0.11);
-			border-color: rgba(8, 217, 255, 0.22);
-			color: var(--vp-cyan);
+			background: linear-gradient(180deg, var(--vp-accent-hover), var(--vp-cyan));
+			border-color: var(--vp-ink, #101429);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.48), 0 3px 0 var(--vp-ink, #101429);
+			color: var(--vp-ink, #101429);
 		}
 
 		.vp-nav-icon {
@@ -163,25 +169,32 @@ export function injectPlatformStyles() {
 		}
 
 		.vp-topbar {
-			border-bottom: 1px solid var(--vp-border);
+			border-bottom: 3px solid var(--vp-ink, #101429);
 			display: flex;
 			align-items: center;
 			gap: 18px;
 			padding: 0 32px;
-			background: rgba(5, 7, 13, 0.78);
-			backdrop-filter: blur(12px);
+			background: color-mix(in srgb, var(--vp-panel) 95%, transparent);
+			box-shadow: 0 4px 0 rgba(16, 20, 41, 0.24);
 		}
 
 		.vp-search {
 			width: min(520px, 48vw);
-			height: 36px;
-			border: 1px solid var(--vp-border);
-			background: rgba(255, 255, 255, 0.045);
+			height: 40px;
+			border: 2.5px solid var(--vp-ink, #101429);
+			background: var(--vp-panel-3);
+			box-shadow: inset 0 3px 0 rgba(16, 20, 41, 0.45);
 			color: var(--vp-text);
 			border-radius: 999px;
 			outline: none;
 			padding: 0 18px;
+			font-family: var(--vp-font);
 			font-size: 14px;
+			font-weight: 600;
+		}
+
+		.vp-search:focus {
+			border-color: var(--vp-amber);
 		}
 
 		.vp-top-actions {
@@ -191,65 +204,34 @@ export function injectPlatformStyles() {
 			gap: 12px;
 		}
 
-		.vp-primary-btn,
-		.vp-secondary-btn,
-		.vp-danger-btn,
-		.vp-ghost-btn {
-			border: 0;
-			border-radius: var(--vp-radius);
-			height: 40px;
-			padding: 0 16px;
-			color: var(--vp-text);
-			font-weight: 900;
-			cursor: pointer;
-		}
-
-		.vp-primary-btn {
-			background: var(--vp-purple);
-			box-shadow: 0 0 26px rgba(139, 92, 246, 0.42);
-		}
-
-		.vp-secondary-btn {
-			background: rgba(255, 255, 255, 0.1);
-			border: 1px solid var(--vp-border);
-		}
-
-		.vp-danger-btn {
-			background: rgba(255, 65, 93, 0.16);
-			border: 1px solid rgba(255, 65, 93, 0.28);
-			color: #fecdd3;
-		}
-
-		.vp-ghost-btn {
-			background: transparent;
-			border: 1px solid var(--vp-border);
-			color: var(--vp-muted);
-		}
-
 		.vp-status-pill {
-			height: 32px;
+			height: 34px;
 			display: inline-flex;
 			align-items: center;
 			gap: 8px;
-			padding: 0 12px;
-			border: 1px solid rgba(0, 211, 138, 0.22);
-			background: rgba(0, 211, 138, 0.08);
+			padding: 0 14px;
+			border: 2.5px solid var(--vp-ink, #101429);
+			background: var(--vp-green);
 			border-radius: 999px;
-			color: var(--vp-green);
-			font-size: 12px;
+			color: var(--vp-ink, #101429);
+			font-family: var(--vp-font-display);
+			font-size: 12.5px;
 			font-weight: 900;
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.42), 0 3px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-avatar {
-			width: 38px;
-			height: 38px;
+			width: 40px;
+			height: 40px;
 			border-radius: 50%;
 			display: grid;
 			place-items: center;
-			background: linear-gradient(135deg, var(--vp-cyan), var(--vp-magenta));
-			color: #fff;
+			background: linear-gradient(135deg, var(--vp-amber), var(--vp-magenta));
+			color: var(--vp-ink, #101429);
+			font-family: var(--vp-font-display);
 			font-weight: 900;
-			border: 2px solid rgba(255, 255, 255, 0.14);
+			border: 2.5px solid var(--vp-ink, #101429);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45), 0 3px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-content {
@@ -280,25 +262,27 @@ export function injectPlatformStyles() {
 
 		.vp-section-title {
 			margin: 0 0 16px;
-			font-size: 24px;
+			font-family: var(--vp-font-display);
+			font-size: 26px;
 			line-height: 1.15;
-			font-weight: 950;
+			font-weight: 900;
+			text-shadow: 0 3px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-hero {
 			position: relative;
 			min-height: 360px;
-			border: 1px solid var(--vp-border);
-			border-radius: var(--vp-radius);
+			border: 3px solid var(--vp-ink, #101429);
+			border-radius: var(--vp-radius-lg);
 			overflow: hidden;
 			background:
-				linear-gradient(90deg, rgba(5, 7, 13, 0.92), rgba(5, 7, 13, 0.46)),
+				linear-gradient(100deg, rgba(27, 33, 64, 0.94), rgba(40, 48, 89, 0.56)),
 				url("/assets/textures/obj/concrete.png");
 			background-size: auto, 320px 320px;
 			display: flex;
 			align-items: flex-end;
 			padding: 36px 40px;
-			box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+			box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.16), 0 8px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-hero::after {
@@ -306,8 +290,9 @@ export function injectPlatformStyles() {
 			position: absolute;
 			inset: 0;
 			background:
-				linear-gradient(120deg, transparent 0 55%, rgba(8, 217, 255, 0.16) 56% 57%, transparent 58%),
-				linear-gradient(150deg, transparent 0 68%, rgba(139, 92, 246, 0.16) 69% 70%, transparent 71%);
+				radial-gradient(circle at 86% 24%, color-mix(in srgb, var(--vp-amber) 24%, transparent), transparent 28%),
+				linear-gradient(125deg, transparent 0 56%, rgba(51, 214, 255, 0.16) 57% 61%, transparent 62%),
+				linear-gradient(145deg, transparent 0 70%, rgba(255, 110, 180, 0.18) 71% 75%, transparent 76%);
 			pointer-events: none;
 		}
 
@@ -324,31 +309,16 @@ export function injectPlatformStyles() {
 			margin-bottom: 22px;
 		}
 
-		.vp-badge {
-			display: inline-flex;
-			align-items: center;
-			gap: 7px;
-			height: 32px;
-			padding: 0 12px;
-			background: rgba(255, 255, 255, 0.92);
-			border-radius: var(--vp-radius);
-			color: #080b12;
-			font-size: 12px;
-			font-weight: 950;
-		}
-
-		.vp-badge.dark {
-			background: rgba(0, 0, 0, 0.58);
-			color: var(--vp-text);
-			border: 1px solid var(--vp-border);
-		}
-
 		.vp-hero-title {
 			margin: 0;
+			font-family: var(--vp-font-display);
 			font-size: clamp(34px, 4vw, 52px);
-			line-height: 0.98;
-			font-weight: 950;
-			letter-spacing: 0;
+			line-height: 1;
+			font-weight: 900;
+			letter-spacing: 0.01em;
+			paint-order: stroke fill;
+			-webkit-text-stroke: 5px var(--vp-ink, #101429);
+			filter: drop-shadow(0 4px 0 var(--vp-ink, #101429));
 		}
 
 		.vp-hero-copy {
@@ -370,14 +340,6 @@ export function injectPlatformStyles() {
 		}
 
 		.vp-meta-item,
-		.vp-icon-btn {
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			gap: 8px;
-			min-width: 0;
-		}
-
 		.vp-actions {
 			display: flex;
 			gap: 12px;
@@ -391,12 +353,20 @@ export function injectPlatformStyles() {
 		}
 
 		.vp-map-card,
-		.vp-panel,
 		.vp-session-card {
-			border: 1px solid var(--vp-border);
-			background: rgba(17, 19, 27, 0.86);
-			border-radius: var(--vp-radius);
+			border: 3px solid var(--vp-ink, #101429);
+			background: var(--vp-panel);
+			border-radius: var(--vp-radius-lg);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.12), 0 6px 0 var(--vp-ink, #101429);
 			overflow: hidden;
+			transition: transform var(--vp-dur-fast) var(--vp-ease),
+						box-shadow var(--vp-dur-fast) var(--vp-ease);
+		}
+
+		.vp-map-card:hover,
+		.vp-session-card:hover {
+			transform: translateY(-3px);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.18), 0 9px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-map-card {
@@ -442,10 +412,13 @@ export function injectPlatformStyles() {
 			right: 14px;
 			bottom: 14px;
 			z-index: 1;
-			background: rgba(0, 0, 0, 0.62);
-			border: 1px solid var(--vp-border);
-			border-radius: var(--vp-radius);
-			padding: 6px 10px;
+			background: var(--vp-amber);
+			color: var(--vp-ink, #101429);
+			border: 2.5px solid var(--vp-ink, #101429);
+			border-radius: var(--vp-radius-pill);
+			box-shadow: 0 2.5px 0 var(--vp-ink, #101429);
+			padding: 5px 11px;
+			font-family: var(--vp-font-display);
 			font-size: 12px;
 			font-weight: 900;
 		}
@@ -460,9 +433,11 @@ export function injectPlatformStyles() {
 
 		.vp-map-title {
 			margin: 0;
-			font-size: 18px;
+			font-family: var(--vp-font-display);
+			font-size: 19px;
 			line-height: 1.2;
-			font-weight: 950;
+			font-weight: 900;
+			text-shadow: 0 2px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-map-copy,
@@ -488,25 +463,19 @@ export function injectPlatformStyles() {
 			margin-top: 8px;
 		}
 
-		.vp-panel {
+		.vp-shell .vp-panel {
 			padding: 20px;
 		}
 
-		.vp-panel-title {
-			margin: 0 0 14px;
-			font-size: 16px;
-			font-weight: 950;
-		}
-
-		.vp-activity-list,
-		.vp-rank-list {
+		.vp-shell .vp-activity-list,
+		.vp-shell .vp-rank-list {
 			display: flex;
 			flex-direction: column;
 			gap: 14px;
 		}
 
-		.vp-activity-item,
-		.vp-rank-item {
+		.vp-shell .vp-activity-item,
+		.vp-shell .vp-rank-item {
 			display: grid;
 			grid-template-columns: 34px minmax(0, 1fr);
 			gap: 12px;
@@ -514,14 +483,17 @@ export function injectPlatformStyles() {
 		}
 
 		.vp-dot-avatar {
-			width: 34px;
-			height: 34px;
+			width: 36px;
+			height: 36px;
 			border-radius: 50%;
 			display: grid;
 			place-items: center;
-			background: #1f2430;
+			background: var(--vp-panel-2);
+			border: 2.5px solid var(--vp-ink, #101429);
+			box-shadow: 0 2.5px 0 var(--vp-ink, #101429);
 			color: var(--vp-cyan);
-			font-weight: 950;
+			font-family: var(--vp-font-display);
+			font-weight: 900;
 		}
 
 		.vp-form {
@@ -545,59 +517,11 @@ export function injectPlatformStyles() {
 			font-weight: 900;
 		}
 
-		.vp-input,
-		.vp-textarea {
-			width: 100%;
-			border: 1px solid var(--vp-border);
-			background: rgba(255, 255, 255, 0.055);
-			color: var(--vp-text);
-			border-radius: var(--vp-radius);
-			padding: 12px 14px;
-			font: inherit;
-			outline: none;
-		}
-
-		.vp-textarea {
-			min-height: 110px;
-			resize: vertical;
-		}
-
-		.vp-toggle-row {
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			gap: 16px;
-			border: 1px solid var(--vp-border);
-			border-radius: var(--vp-radius);
-			padding: 14px;
-			background: rgba(255, 255, 255, 0.035);
-		}
-
-		.vp-toggle-row input {
-			width: 18px;
-			height: 18px;
-			accent-color: var(--vp-purple);
-		}
-
-		.vp-empty {
-			border: 1px dashed var(--vp-border-strong);
-			border-radius: var(--vp-radius);
-			padding: 28px;
-			color: var(--vp-muted);
-			background: rgba(255, 255, 255, 0.03);
-		}
-
-		.vp-toast {
-			min-height: 20px;
-			color: #fde68a;
-			font-size: 13px;
-			font-weight: 800;
-		}
-
 		.vp-profile-header {
-			border: 1px solid var(--vp-border);
-			background: rgba(17, 19, 27, 0.72);
-			border-radius: var(--vp-radius);
+			border: 3px solid var(--vp-ink, #101429);
+			background: var(--vp-panel);
+			border-radius: var(--vp-radius-lg);
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 6px 0 var(--vp-ink, #101429);
 			padding: 18px 20px;
 			display: flex;
 			align-items: center;
@@ -625,12 +549,12 @@ export function injectPlatformStyles() {
 			position: relative;
 			min-height: 310px;
 			flex: 1;
-			border: 1px solid var(--vp-border);
-			border-radius: var(--vp-radius);
+			border: 3px solid var(--vp-ink, #101429);
+			border-radius: var(--vp-radius-lg);
 			background:
-				linear-gradient(180deg, rgba(8, 217, 255, 0.08), rgba(139, 92, 246, 0.08)),
-				radial-gradient(circle at 50% 48%, rgba(8, 217, 255, 0.18), transparent 46%),
-				#0b0e15;
+				radial-gradient(circle at 50% 48%, color-mix(in srgb, var(--vp-cyan) 26%, transparent), transparent 52%),
+				var(--vp-panel-3);
+			box-shadow: inset 0 4px 0 rgba(16, 20, 41, 0.45);
 			overflow: hidden;
 		}
 
@@ -673,18 +597,21 @@ export function injectPlatformStyles() {
 		.vp-skin-tile {
 			position: relative;
 			aspect-ratio: 1;
-			border: 1px solid var(--vp-border);
-			background: rgba(255, 255, 255, 0.045);
+			border: 2.5px solid var(--vp-ink, #101429);
+			background: var(--vp-panel-3);
 			border-radius: var(--vp-radius);
+			box-shadow: 0 3px 0 var(--vp-ink, #101429);
 			cursor: pointer;
 			overflow: hidden;
 			padding: 8px;
+			transition: transform var(--vp-dur-fast) var(--vp-ease), border-color var(--vp-dur-fast) var(--vp-ease);
 		}
 
 		.vp-skin-tile:hover,
 		.vp-skin-tile.is-active {
-			border-color: rgba(8, 217, 255, 0.82);
-			box-shadow: 0 0 0 1px rgba(8, 217, 255, 0.26), 0 0 24px rgba(8, 217, 255, 0.14);
+			border-color: var(--vp-amber);
+			transform: translateY(-2px);
+			box-shadow: 0 0 0 2px var(--vp-ink, #101429), 0 5px 0 var(--vp-ink, #101429);
 		}
 
 		.vp-skin-tile-preview {

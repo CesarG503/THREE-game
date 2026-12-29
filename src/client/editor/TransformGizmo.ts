@@ -177,7 +177,8 @@ export class TransformGizmo {
 		if (!this.target || !this.controls || !this.helper.visible) return false;
 		if (this.controls.dragging || this.dragState || this.originPointer !== null) return true;
 		if (mouse && typeof this.controls.pointerHover === "function") {
-			this.controls.pointerHover(mouse);
+			// Three.js TransformControls.pointerHover acepta Vector2 en runtime, aunque @types/three lo tipa como PointerEvent | null
+			this.controls.pointerHover(mouse as unknown as PointerEvent);
 			return this.controls.axis !== null;
 		}
 		return this.controls.axis !== null;

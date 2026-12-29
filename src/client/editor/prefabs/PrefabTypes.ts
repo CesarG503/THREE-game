@@ -36,6 +36,7 @@ export interface PlatformPrefabDto {
 	name: string;
 	description?: string | null;
 	category: string;
+	tags?: string[];
 	isPublished: boolean;
 	ownerId?: string | null;
 	owner?: {

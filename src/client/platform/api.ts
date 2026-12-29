@@ -293,6 +293,41 @@ export async function getAssetFileBlob(assetId: string, signal?: AbortSignal): P
 	return response.blob();
 }
 
+export interface RemoteUiPackRecord {
+	id: string;
+	slug: string;
+	name: string;
+	description?: string | null;
+	version: string;
+	versionNumber: number;
+	ownerId: string;
+	pack: unknown;
+	updatedAt: string;
+}
+
+export async function listMyUiPacksApi() {
+	return apiFetch<{ uiPacks: RemoteUiPackRecord[] }>("/ui-packs");
+}
+
+export async function saveUiPackApi(pack: unknown, notes?: string) {
+	return apiFetch<RemoteUiPackRecord & { updated: boolean }>("/ui-packs", {
+		method: "POST",
+		body: JSON.stringify({ pack, notes }),
+	});
+}
+
+export async function deleteUiPackApi(idOrSlug: string) {
+	return apiFetch<{ ok: boolean }>(`/ui-packs/${encodeURIComponent(idOrSlug)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function fetchMapUiPacksApi(mapIdOrSlug: string) {
+	return apiFetch<{
+		uiPacks: Array<{ slug: string; name: string; version: string; pack: unknown }>;
+	}>(`/maps/${encodeURIComponent(mapIdOrSlug)}/ui-packs`);
+}
+
 export async function apiFetch<T>(
 	path: string,
 	options: RequestInit & { auth?: boolean } = {},

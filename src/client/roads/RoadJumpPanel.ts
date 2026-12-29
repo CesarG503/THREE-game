@@ -1,3 +1,5 @@
+import { createVpIcon } from "@viper/ui-engine/core";
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 import { MathUtils } from "three";
 import { RoadSectionBrush } from "./RoadSectionBrush";
 import { checkJumps, newJump, type RoadJump, type RampTip } from "./RoadJumps";
@@ -8,8 +10,6 @@ type Metrics = { xForNorm(u: number): number; yForHeight(h: number): number; hei
 const sides = ["launch", "landing"] as const;
 const edge = (side: Side) => (side === "launch" ? "start" : "end");
 const colors = { launch: "#ffb64b", landing: "#56e4d3" };
-const style =
-    "background:#24303b;color:#edf4ff;border:1px solid #475867;border-radius:6px;min-width:0;padding:7px;font:12px system-ui";
 
 export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
     side: Side = "launch";
@@ -196,14 +196,10 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
     }
     render(panel: HTMLElement) {
         const box = document.createElement("div");
-        box.style.cssText = "display:grid;gap:9px;color:#c6d5de;font:12px/1.5 system-ui";
+        box.className = "road-stack";
         panel.append(box);
         const button = (parent: HTMLElement, label: string, run: () => void) => {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.style.cssText = style + ";cursor:pointer";
-            b.textContent = label;
-            b.onclick = run;
+            const b = createVpButton({ label, size: "xs", onClick: run });
             parent.append(b);
             return b;
         };
@@ -214,7 +210,7 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
         });
         const paint = () => {
             brush.setAttribute("aria-pressed", String(this.brush));
-            brush.style.background = this.brush ? "#905219" : "#24303b";
+
             brush.textContent = this.brush ? "Pincel de cortes · Activo" : "Pincel de cortes";
         };
         paint();
@@ -225,7 +221,7 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
         if (!item) return;
         this.selected = item.id;
         const list = document.createElement("div");
-        list.style.cssText = "display:grid;gap:4px;max-height:116px;overflow:auto";
+        list.className = "road-scroll";
         box.append(list);
         for (const [i, j] of this.sections.entries()) {
             const label =
@@ -241,8 +237,7 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
             if (item === j) b.style.borderColor = colors.launch;
         }
         this.estimate = document.createElement("div");
-        this.estimate.style.cssText =
-            "font-weight:600;border-left:3px solid #66d2e5;padding:5px 9px;background:#1c303a";
+        this.estimate.className = "road-panel";
         box.append(this.estimate);
         const field = (
             parent: HTMLElement,
@@ -254,15 +249,14 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
             slider = false,
         ) => {
             const row = document.createElement("label");
-            row.style.cssText = "display:grid;grid-template-columns:1fr 78px;gap:3px;align-items:center";
+            row.className = "road-field";
             row.append(label);
             const input = document.createElement("input"),
                 range = document.createElement("input");
             for (const el of slider ? [input, range] : [input]) {
                 el.type = el === input ? "number" : "range";
                 el.setAttribute("aria-label", (el === input ? "" : "Ajustar ") + label);
-                el.style.cssText =
-                    el === input ? style : "grid-column:1/-1;width:100%;color:inherit;accent-color:currentColor";
+                el.className = el === input ? "vp-input" : "vp-range";
                 el.step = "0.1";
                 el.min = String(min);
                 el.max = String(max);
@@ -270,6 +264,7 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
                 el.oninput = () => {
                     if (!Number.isFinite(el.valueAsNumber) || el.valueAsNumber < min || el.valueAsNumber > max) return;
                     (el === input ? range : input).value = el.value;
+                    if (slider) syncVpRange(range);
                     const draft = patch(el.valueAsNumber);
                     if (draft.end > draft.start) {
                         this.preview = draft;
@@ -286,6 +281,7 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
                 };
                 row.append(el);
             }
+            if (slider) syncVpRange(range);
             parent.append(row);
         };
         field(box, "Inicio del corte (m)", item.start * this.length, 0, this.length, (n) => ({
@@ -301,10 +297,11 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
             const tip = item[side],
                 u = item[edge(side)];
             const group = document.createElement("div");
-            group.style.cssText =
-                "display:grid;gap:6px;padding:9px;border-radius:8px;background:#151f28;color:" + colors[side];
+            group.className = "road-panel";
+            group.style.color = colors[side];
             const title = document.createElement("strong");
-            title.textContent = side === "launch" ? "↗ Salida" : "↘ Recepción";
+            title.className = "road-readout";
+            title.append(createVpIcon(side === "launch" ? "ascent" : "descent"), side === "launch" ? "Salida" : "Recepción");
             group.append(title);
             box.append(group);
             const edit = (key: keyof RampTip, n: number) => {
@@ -321,6 +318,6 @@ export class RoadJumpPanel extends RoadSectionBrush<RoadJump> {
         );
         button(box, "Eliminar corte y restaurar pista", () =>
             this.commit(this.sections.filter((j) => j !== item)),
-        ).style.color = "#ffaba4";
+        ).classList.add("road-error");
     }
 }

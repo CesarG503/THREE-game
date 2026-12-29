@@ -1,4 +1,14 @@
+import { createVpIcon, syncVpRange } from '@viper/ui-components';
 import { normalizeFuelZone } from '../../fuel/FuelZoneSettings';
+
+function styleFuelInput(input: HTMLInputElement) {
+  input.className = input.type === 'checkbox' ? 'vp-check'
+    : input.type === 'range' ? 'vp-range' : input.type === 'color' ? 'vp-color' : 'vp-input';
+  if (input.type === 'range') {
+    syncVpRange(input);
+    input.addEventListener('input', () => syncVpRange(input));
+  }
+}
 
 export function renderFuelZoneBorder(container: HTMLElement, props: any, update: (key: string, value: any) => void) {
   const settings = normalizeFuelZone(props);
@@ -9,11 +19,12 @@ export function renderFuelZoneBorder(container: HTMLElement, props: any, update:
     ['fuelBorderThickness', 'Grosor del borde (m)', 'number'],
   ]) {
     const label = document.createElement('label'); label.textContent = text;
-    label.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;color:#ccc;font-size:12px';
+    label.className = type === 'checkbox' ? 'vp-check-row' : 'vp-logic-field';
     const input = document.createElement('input'); input.type = type; input.setAttribute('aria-label', text);
-    input.style.maxWidth = '100px'; input.checked = settings[key]; input.value = String(settings[key]);
+    input.checked = settings[key]; input.value = String(settings[key]);
     if (type === 'range') { input.min = '0'; input.max = '1'; input.step = '.05'; }
     if (type === 'number') { input.min = '.005'; input.max = '.5'; input.step = '.005'; }
+    styleFuelInput(input);
     input.oninput = () => {
       const value = type === 'checkbox' ? input.checked : (type === 'range' || type === 'number') ? input.valueAsNumber : input.value;
       update(key, normalizeFuelZone({...props, [key]: value})[key]);
@@ -34,8 +45,9 @@ export class FuelZoneLogic {
       for (const key of ['fuelCapacity', 'fuelRemaining']) controls.get(key)!.disabled = !controls.get('fuelLimited')!.checked;
     };
     const modeLabel = document.createElement('label'); modeLabel.textContent = 'Activación de la recarga';
-    modeLabel.style.cssText = 'display:flex;flex-direction:column;gap:5px;color:#ddd;font-size:12px';
+    modeLabel.className = 'vp-logic-stack';
     const mode = document.createElement('select');
+    mode.className = 'vp-select';
     for (const [value, text] of [['automatic', 'Automática por contacto'], ['interact', 'Pulsar o mantener F para iniciar']]) {
       const option = document.createElement('option'); option.value = value; option.textContent = text; mode.appendChild(option);
     }
@@ -44,12 +56,12 @@ export class FuelZoneLogic {
     modeLabel.appendChild(mode); container.appendChild(modeLabel);
     const makeSectionHeader = (title: string, icon: string) => {
       const header = document.createElement('div');
-      header.style.cssText = 'margin:14px 0 8px 0;padding:6px 8px;background:#142c28;border-left:3px solid #42ffd2;color:#9affde;font-size:12px;font-weight:bold;border-radius:2px;display:flex;align-items:center;gap:6px';
-      header.textContent = `${icon} ${title}`;
+      header.className = 'vp-logic-heading';
+      header.append(createVpIcon(icon), title);
       container.appendChild(header);
     };
 
-    makeSectionHeader('Configuración General y Activación', '⚡');
+    makeSectionHeader('Configuración General y Activación', 'bolt');
 
     const fieldsGeneral = [
       ['name', 'Nombre', 'text'], ['fuelEnabled', 'Activar estación', 'checkbox'],
@@ -60,12 +72,12 @@ export class FuelZoneLogic {
     ];
     for (const [key, labelText, type] of fieldsGeneral) {
       const label = document.createElement('label');
-      label.style.cssText = `display:flex;${type === 'checkbox' ? 'align-items:center' : 'flex-direction:column'};gap:6px;margin:9px 0;color:#ddd;font-size:12px;width:100%`;
+      label.className = type === 'checkbox' ? 'vp-check-row' : 'vp-logic-field';
       const input = document.createElement('input'); input.type = type; input.setAttribute('aria-label', labelText);
-      input.style.cssText = 'box-sizing:border-box;max-width:100%;background:#182626;color:white;border:1px solid #42635f;border-radius:4px;padding:5px';
       if (type === 'checkbox') input.checked = settings[key];
       else input.value = String(settings[key]);
       if (type === 'number') { input.min = '0'; input.max = key === 'fuelRate' ? '10000' : key === 'fuelHoldSeconds' ? '60' : '10000000'; input.step = '0.1'; }
+      styleFuelInput(input);
       input.onchange = () => {
         const value = type === 'checkbox' ? input.checked : type === 'number' ? input.valueAsNumber : input.value;
         const normalized = normalizeFuelZone({ ...props, [key]: value });
@@ -79,19 +91,19 @@ export class FuelZoneLogic {
     }
 
     const fill = document.createElement('button'); fill.textContent = 'Rellenar reserva de la estación';
-    fill.style.cssText = 'background:#194d42;color:#a3ffea;border:1px solid #42ffd2;padding:6px;border-radius:4px;cursor:pointer;font-size:12px;margin:6px 0;width:100%';
+    fill.className = 'vp-btn vp-btn--secondary vp-btn--sm';
     fill.onclick = () => { update('fuelRemaining', normalizeFuelZone(props).fuelCapacity); controls.get('fuelRemaining')!.value = String(props.fuelRemaining); };
     container.appendChild(fill);
 
     // Reserve Bar Section
-    makeSectionHeader('Barra de Reserva (Orientación, Colores y Posición 3D)', '⛽');
+    makeSectionHeader('Barra de Reserva (Orientación, Colores y Posición 3D)', 'sliders');
 
     // Direction dropdown
     const dirLabel = document.createElement('label');
     dirLabel.textContent = 'Orientación / Dirección de llenado';
-    dirLabel.style.cssText = 'display:flex;flex-direction:column;gap:5px;color:#ddd;font-size:12px;margin:8px 0;width:100%';
+    dirLabel.className = 'vp-logic-stack';
     const dirSelect = document.createElement('select');
-    dirSelect.style.cssText = 'box-sizing:border-box;max-width:100%;background:#182626;color:white;border:1px solid #42635f;border-radius:4px;padding:5px';
+    dirSelect.className = 'vp-select';
     for (const [val, txt] of [
       ['horizontal', 'Horizontal: Izquierda a Derecha'],
       ['horizontal-rl', 'Horizontal: Derecha a Izquierda'],
@@ -131,14 +143,12 @@ export class FuelZoneLogic {
 
     for (const [key, labelText, type, min, max, step] of fieldsBar) {
       const label = document.createElement('label');
-      label.style.cssText = `display:flex;${type === 'checkbox' ? 'align-items:center' : 'flex-direction:column'};gap:6px;margin:8px 0;color:#ddd;font-size:12px;width:100%`;
+      label.className = type === 'checkbox' ? 'vp-check-row' : 'vp-logic-field';
       const input = document.createElement('input'); input.type = type; input.setAttribute('aria-label', labelText);
-      input.style.cssText = type === 'color'
-        ? 'width:40px;height:26px;border:none;background:transparent;cursor:pointer'
-        : 'box-sizing:border-box;max-width:100%;background:#182626;color:white;border:1px solid #42635f;border-radius:4px;padding:5px';
       if (type === 'checkbox') input.checked = settings[key];
       else input.value = String(settings[key]);
       if (type === 'number' || type === 'range') { input.min = String(min); input.max = String(max); input.step = String(step); }
+      styleFuelInput(input);
       input.onchange = () => {
         const value = type === 'checkbox' ? input.checked : (type === 'number' || type === 'range') ? input.valueAsNumber : input.value;
         const normalized = normalizeFuelZone({ ...props, [key]: value });
@@ -151,7 +161,7 @@ export class FuelZoneLogic {
 
     const resetBarBtn = document.createElement('button');
     resetBarBtn.textContent = '↺ Restablecer barra por defecto';
-    resetBarBtn.style.cssText = 'background:#1a3130;color:#98d6cb;border:1px solid #365b55;padding:5px;border-radius:4px;cursor:pointer;font-size:11px;margin:4px 0 10px 0;width:100%';
+    resetBarBtn.className = 'vp-btn vp-btn--secondary vp-btn--sm';
     resetBarBtn.onclick = () => {
       const defaults = {
         fuelBarWidth: 1.8,
@@ -184,15 +194,15 @@ export class FuelZoneLogic {
     container.appendChild(resetBarBtn);
 
     // Floating Indicator Section
-    makeSectionHeader('Indicador del Cartel (Flotante o Fijo en Superficie)', '💬');
+    makeSectionHeader('Indicador del Cartel (Flotante o Fijo en Superficie)', 'mapPin');
 
     // Mode selector dropdown
     const indicatorModeLabel = document.createElement('label');
-    indicatorModeLabel.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin:8px 0;color:#ddd;font-size:12px;width:100%';
+    indicatorModeLabel.className = 'vp-logic-stack';
     indicatorModeLabel.append('Modo de orientación del cartel:');
     const indicatorModeSelect = document.createElement('select');
     indicatorModeSelect.setAttribute('aria-label', 'Modo del cartel');
-    indicatorModeSelect.style.cssText = 'box-sizing:border-box;max-width:100%;background:#182626;color:white;border:1px solid #42635f;border-radius:4px;padding:5px';
+    indicatorModeSelect.className = 'vp-select';
     const optBillboard = document.createElement('option');
     optBillboard.value = 'billboard';
     optBillboard.textContent = 'Flotante (Mira siempre a la cámara)';
@@ -226,12 +236,12 @@ export class FuelZoneLogic {
 
     for (const [key, labelText, type, min, max, step] of fieldsIndicator) {
       const label = document.createElement('label');
-      label.style.cssText = `display:flex;${type === 'checkbox' ? 'align-items:center' : 'flex-direction:column'};gap:6px;margin:8px 0;color:#ddd;font-size:12px;width:100%`;
+      label.className = type === 'checkbox' ? 'vp-check-row' : 'vp-logic-field';
       const input = document.createElement('input'); input.type = type; input.setAttribute('aria-label', labelText);
-      input.style.cssText = 'box-sizing:border-box;max-width:100%;background:#182626;color:white;border:1px solid #42635f;border-radius:4px;padding:5px';
       if (type === 'checkbox') input.checked = settings[key];
       else input.value = String(settings[key]);
       if (type === 'number') { input.min = String(min); input.max = String(max); input.step = String(step); }
+      styleFuelInput(input);
       input.onchange = () => {
         const value = type === 'checkbox' ? input.checked : type === 'number' ? input.valueAsNumber : input.value;
         const normalized = normalizeFuelZone({ ...props, [key]: value });
@@ -244,7 +254,7 @@ export class FuelZoneLogic {
 
     const resetIndicatorBtn = document.createElement('button');
     resetIndicatorBtn.textContent = '↺ Restablecer cartel por defecto';
-    resetIndicatorBtn.style.cssText = 'background:#1a3130;color:#98d6cb;border:1px solid #365b55;padding:5px;border-radius:4px;cursor:pointer;font-size:11px;margin:4px 0 10px 0;width:100%';
+    resetIndicatorBtn.className = 'vp-btn vp-btn--secondary vp-btn--sm';
     resetIndicatorBtn.onclick = () => {
       const defaults = {
         fuelIndicatorMode: 'billboard',
@@ -267,11 +277,11 @@ export class FuelZoneLogic {
     };
     container.appendChild(resetIndicatorBtn);
 
-    makeSectionHeader('Borde Visual 3D de la Zona', '🔲');
+    makeSectionHeader('Borde Visual 3D de la Zona', 'layers');
     renderFuelZoneBorder(container, props, update);
 
     const hint = document.createElement('p');
-    hint.style.cssText = 'font-size:12px;color:#9acfc5;line-height:1.5;margin-top:12px';
+    hint.className = 'vp-logic-note';
     hint.textContent = 'Puedes modificar la posición, tamaño, largo y rotación de la barra de reserva y del indicador flotante de forma individual. Todo se guarda automáticamente con el mapa. En el Inspector de Objetos puedes además seleccionar la barra o el cartel para moverlos y escalarlos directamente con el Gizmo 3D.';
     container.appendChild(hint); refresh();
   }

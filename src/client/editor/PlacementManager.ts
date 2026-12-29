@@ -49,6 +49,7 @@ export class PlacementManager {
     ghostTubeGroup: THREE.Group | null;
     ghostConeMesh: THREE.Mesh | null;
     ghostSpikedFloorGroup: THREE.Group | null;
+    cameraGhostFrustum: THREE.LineSegments | null = null;
     ghostRampLastKey: string | null;
     ghostStairsLastKey: string | null;
     ghostLadderLastKey: string | null;

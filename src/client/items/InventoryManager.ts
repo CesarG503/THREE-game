@@ -9,6 +9,7 @@ export class InventoryManager {
   slots: Array<ItemLike | null>;
   currentSlotIndex: number;
   onItemChange: ((item: ItemLike | null) => void) | null;
+  onDropCallback: ((index: number) => void) | null;
   game: any;
 
   constructor(containerId: string) {
@@ -21,6 +22,7 @@ export class InventoryManager {
     this.currentSlotIndex = 0;
 
     this.onItemChange = null;
+    this.onDropCallback = null;
     this.game = null;
 
     this.uiSlots.forEach((slot: Element, index: number) => {
@@ -52,6 +54,10 @@ export class InventoryManager {
     });
 
     document.addEventListener("wheel", (e: WheelEvent) => {
+      const canvas = this.game?.sceneManager?.renderer?.domElement;
+      const interaction = this.game?.interaction;
+      if (!canvas || e.target !== canvas || e.defaultPrevented || e.ctrlKey) return;
+      if (interaction?.blocksGameplayActions || interaction?.isHandled(e)) return;
       const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
       if (profile?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
@@ -67,6 +73,7 @@ export class InventoryManager {
   }
 
   enableDragAndDrop(onDropCallback: ((index: number) => void) | null) {
+    this.onDropCallback = onDropCallback;
     this.uiSlots.forEach((slot: Element, index: number) => {
       slot.addEventListener("dragover", (e: DragEvent) => {
         e.preventDefault();
@@ -78,9 +85,13 @@ export class InventoryManager {
       slot.addEventListener("drop", (e: DragEvent) => {
         e.preventDefault();
         (slot as HTMLElement).style.borderColor = "";
-        if (onDropCallback) onDropCallback(index);
+        this.handleDrop(index);
       });
     });
+  }
+
+  handleDrop(index: number) {
+    if (this.onDropCallback) this.onDropCallback(index);
   }
 
   setItem(index: number, item: ItemLike | null) {
@@ -200,6 +211,7 @@ export class InventoryManager {
     });
 
     this.updateFuelBars();
+    this.game?.hud?.syncInventory?.(this.slots, this.currentSlotIndex);
   }
 
   updateFuelBars() {

@@ -1,3 +1,5 @@
+import { createVpButton } from "@viper/ui-components";
+import { environmentGroup } from "./environmentMenu";
 /**
  * "Paisaje 3D" section of the construction menu's settings: edits
  * `environmentConfig.landscape3d` with a live preview in the world, then
@@ -47,15 +49,16 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 	let draft: MapLandscapeConfig = { ...(saved() ?? DEFAULT_MAP_LANDSCAPE) };
 	let dirty = false;
 
-	const root = h("div", "display:flex; flex-direction:column; gap:10px; margin-top:15px; border-top:1px solid #444; padding-top:15px;");
-	root.appendChild(h("label", "font-size:18px; color:#aaa;", "Paisaje 3D del horizonte"));
+	const root = h("div");
+	const title = h("h3", "", "Paisaje 3D del horizonte");
+	environmentGroup(root, title, "mountains", "var(--vp-green)");
+	root.appendChild(title);
 	root.appendChild(
-		h("div", "font-size:12px; color:#94a3b8;", "Montañas, ciudad neón, islas… generadas por código alrededor del mapa. No tienen colisión ni se pueden seleccionar."),
+		h("div", "font-size:12px; color:var(--vp-muted);", "Montañas, ciudad neón, islas… generadas por código alrededor del mapa. No tienen colisión ni se pueden seleccionar."),
 	);
 
-	const body = h("div", "display:flex; flex-direction:column; gap:8px; padding:12px; background:rgba(24,28,38,0.85); border:1px solid #334155; border-radius:8px;");
-	const rowStyle = "display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; color:#e2e8f0;";
-	const inputStyle = "background:#111827; color:#f3f4f6; border:1px solid #4b5563; border-radius:4px; padding:4px 6px;";
+	const body = h("div", "display:flex; flex-direction:column; gap:8px; padding:12px; background:var(--vp-panel-3); border:1px solid var(--vp-ink); border-radius:8px;");
+	const rowStyle = "display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; color:var(--vp-text);";
 	const controls: Array<() => void> = []; // sync functions: draft → inputs
 
 	const row = (label: string, ...nodes: HTMLElement[]) => {
@@ -68,10 +71,10 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 		return r;
 	};
 
-	const status = h("span", "font-size:12px; color:#94a3b8;");
+	const status = h("span", "font-size:12px; color:var(--vp-muted);");
 	const setStatus = () => {
 		status.textContent = dirty ? "Vista previa (sin aplicar)" : enabled ? "Aplicado al mapa" : "Sin paisaje 3D";
-		status.style.color = dirty ? "#facc15" : "#94a3b8";
+		status.style.color = dirty ? "var(--vp-amber)" : "var(--vp-muted)";
 	};
 	const preview = () => {
 		dirty = true;
@@ -81,8 +84,8 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 
 	// Enable
 	const enable = h("input");
-	enable.type = "checkbox";
-	enable.style.transform = "scale(1.3)";
+	enable.type = "checkbox"; enable.classList.add("vp-check");
+
 	enable.addEventListener("change", () => {
 		enabled = enable.checked;
 		body.style.opacity = enabled ? "1" : "0.45";
@@ -97,7 +100,8 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 	root.appendChild(enableRow);
 
 	const select = <T extends string>(options: Array<[T, string]>, key: keyof MapLandscapeConfig) => {
-		const s = h("select", inputStyle);
+		const s = h("select");
+		s.className = "vp-select";
 		for (const [value, text] of options) s.add(new Option(text, value));
 		s.addEventListener("change", () => {
 			(draft as unknown as Record<string, unknown>)[key] = s.value;
@@ -108,7 +112,7 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 	};
 	const slider = (key: keyof MapLandscapeConfig, min: number, max: number, step: number, unit = "") => {
 		const r = h("input", "width:140px;");
-		r.type = "range";
+		r.type = "range"; r.classList.add("vp-range");
 		r.min = String(min);
 		r.max = String(max);
 		r.step = String(step);
@@ -129,16 +133,15 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 	row("Paisaje", select(LANDSCAPE_KINDS.map((k) => [k.id, k.name] as [string, string]), "kind"));
 	row("Modo", select(MODES, "mode"));
 
-	const seed = h("input", `${inputStyle} width:80px;`);
-	seed.type = "number";
+	const seed = h("input");
+	seed.type = "number"; seed.classList.add("vp-input");
 	seed.min = "1";
 	seed.max = "99999";
 	seed.addEventListener("change", () => {
 		draft.seed = Math.max(1, Math.min(99999, Math.round(Number(seed.value) || 1)));
 		preview();
 	});
-	const dice = h("button", `${inputStyle} cursor:pointer;`, "🎲");
-	dice.type = "button";
+	const dice = createVpButton({ icon: "shuffle", ariaLabel: "Semilla aleatoria", size: "sm" });
 	dice.title = "Nueva semilla";
 	dice.addEventListener("click", () => {
 		draft.seed = Math.floor(Math.random() * 99999) + 1;
@@ -158,11 +161,11 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 
 	// Colours: "" means the landscape's own palette.
 	const ownColors = h("input");
-	ownColors.type = "checkbox";
-	const colorIn = h("input", "width:36px; height:24px; border:none; background:none;");
-	colorIn.type = "color";
-	const accentIn = h("input", "width:36px; height:24px; border:none; background:none;");
-	accentIn.type = "color";
+	ownColors.type = "checkbox"; ownColors.classList.add("vp-check");
+	const colorIn = h("input");
+	colorIn.type = "color"; colorIn.classList.add("vp-color");
+	const accentIn = h("input");
+	accentIn.type = "color"; accentIn.classList.add("vp-color");
 	const syncColorInputs = () => {
 		colorIn.disabled = accentIn.disabled = !ownColors.checked;
 	};
@@ -191,10 +194,8 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 
 	// Apply / discard
 	const actions = h("div", "display:flex; align-items:center; gap:8px; flex-wrap:wrap;");
-	const apply = h("button", "padding:6px 14px; background:#2563eb; color:#fff; border:none; border-radius:6px; font-weight:bold; cursor:pointer;", "Aplicar");
-	apply.type = "button";
-	const discard = h("button", "padding:6px 12px; background:#374151; color:#f3f4f6; border:1px solid #4b5563; border-radius:6px; cursor:pointer;", "Descartar");
-	discard.type = "button";
+	const apply = createVpButton({ label: "Aplicar", icon: "check", variant: "success", size: "sm" });
+	const discard = createVpButton({ label: "Descartar", icon: "undo", size: "sm" });
 	actions.append(apply, discard, status);
 	root.appendChild(actions);
 

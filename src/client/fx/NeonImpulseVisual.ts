@@ -133,10 +133,7 @@ export class NeonImpulseVisual {
       },
       vertexShader: NEON_VERTEX_SHADER,
       fragmentShader: NEON_FRAGMENT_SHADER,
-      side: THREE.DoubleSide,
-      extensions: {
-        derivatives: true
-      }
+      side: THREE.DoubleSide
     });
 
     this.material.onBeforeRender = () => {

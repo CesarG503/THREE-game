@@ -79,7 +79,7 @@ export class DeathProPanel {
 			test.className = "studio-pro-test";
 			test.textContent = "▶ Probar";
 			test.title = "Reproduce la experiencia en el mundo, en tu personaje";
-			test.style.cssText = `flex:0 0 auto;padding:6px 10px;border-radius:5px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-weight:800;font-size:10px;cursor:pointer;`;
+			test.style.cssText = `flex:0 0 auto;padding:6px 10px;border-radius:5px;border:none;background:${StudioTokens.colors.accent};color:var(--vp-ink);font-weight:800;font-size:10px;cursor:pointer;`;
 			test.onclick = () => this.host.test?.();
 			head.appendChild(test);
 		}

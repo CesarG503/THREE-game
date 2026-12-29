@@ -12,8 +12,8 @@ import {
 	normalizeExperienceModesConfig,
 } from "../types/experienceMode.types";
 import type { DeathScreenEditor } from "./DeathScreenEditor";
-import { renderStudioIcon } from "./studio/StudioIcons";
-import { StudioTokens } from "./studio/StudioTokens";
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core";
+import { createVpBadge, createVpButton, createVpTabs, syncVpRange } from "@viper/ui-components";
 import type { MotionComposition } from "./studio/ViperMotion";
 import { resolveTrackStart, validateMotionJson } from "./studio/ViperMotion";
 import { StudioBackgroundManager } from "./studio/StudioBackgroundManager";
@@ -206,49 +206,14 @@ export class ExperienceModeEditor {
 
 	private updateUnsavedIndicator(): void {
 		const btn = this.unsavedSaveBtn;
-		if (!btn) return; // styled before it joins the DOM too, so a fresh render shows the right state
-
-		if (this.isPersistingMap) {
-			btn.style.display = "inline-flex";
-			btn.disabled = true;
-			btn.textContent = "Guardando…";
-			btn.style.background = StudioTokens.colors.accentMuted;
-			btn.style.borderColor = StudioTokens.colors.accentBorder;
-			btn.style.color = StudioTokens.colors.accent;
-			btn.style.cursor = "wait";
-			return;
-		}
-
-		if (this.unsavedStatusText) {
-			btn.style.display = "inline-flex";
-			btn.disabled = this.unsavedStatusTone === "success";
-			btn.textContent = this.unsavedStatusText;
-			if (this.unsavedStatusTone === "success") {
-				btn.style.background = StudioTokens.colors.successBg;
-				btn.style.borderColor = "rgba(16, 185, 129, 0.45)";
-				btn.style.color = StudioTokens.colors.success;
-				btn.style.cursor = "default";
-			} else {
-				btn.style.background = StudioTokens.colors.dangerBg;
-				btn.style.borderColor = "rgba(244, 63, 94, 0.5)";
-				btn.style.color = StudioTokens.colors.danger;
-				btn.style.cursor = "pointer";
-			}
-			return;
-		}
-
-		if (this.hasUnsavedChanges) {
-			btn.style.display = "inline-flex";
-			btn.disabled = false;
-			btn.textContent = "Cambios sin guardar · Guardar en el mapa";
-			btn.style.background = StudioTokens.colors.warningBg;
-			btn.style.borderColor = "rgba(245, 158, 11, 0.5)";
-			btn.style.color = StudioTokens.colors.warning;
-			btn.style.cursor = "pointer";
-			return;
-		}
-
-		btn.style.display = "none";
+		if (!btn) return;
+		const state = this.isPersistingMap ? "busy" : this.unsavedStatusText ? this.unsavedStatusTone : "warning";
+		btn.hidden = !this.isPersistingMap && !this.unsavedStatusText && !this.hasUnsavedChanges;
+		btn.dataset.state = state;
+		btn.disabled = state === "busy" || state === "success";
+		const icons = { busy: "refresh", success: "checkCircle", warning: "upload", error: "warning" } as const;
+		const text = this.isPersistingMap ? "Guardando…" : this.unsavedStatusText || "Cambios sin guardar · Guardar en el mapa";
+		btn.replaceChildren(createVpIcon(icons[state]), text);
 	}
 
 	private async saveUnsavedFromBar(): Promise<void> {
@@ -318,23 +283,6 @@ export class ExperienceModeEditor {
 
 		const wrapper = document.createElement("div");
 		wrapper.className = "game-config-scroll viper-em-panel";
-		wrapper.style.cssText = `
-			display: flex;
-			flex-direction: column;
-			gap: 12px;
-			padding: 12px;
-			background: #18191f;
-			border: 1px solid #333;
-			border-radius: 8px;
-			color: #eee;
-			font-family: inherit;
-			font-size: 13px;
-			overflow-y: auto;
-			max-height: 100%;
-			box-sizing: border-box;
-		`;
-
-		wrapper.appendChild(this.createPanelStyles());
 
 		// 1. Compact mode bar + segmented view switch (Pantallas / Reglas de partida)
 		wrapper.appendChild(this.createModeSelectorBar(modesData, currentMode));
@@ -356,115 +304,23 @@ export class ExperienceModeEditor {
 		}
 	}
 
-	private createPanelStyles(): HTMLStyleElement {
-		const style = document.createElement("style");
-		style.textContent = `
-			.viper-em-panel button:focus-visible,
-			.viper-em-panel select:focus-visible,
-			.viper-em-panel input:focus-visible,
-			.viper-em-panel summary:focus-visible,
-			.viper-em-panel [tabindex]:focus-visible {
-				outline: 2px solid #00d2ff !important;
-				outline-offset: 2px !important;
-			}
-			.viper-em-cards-grid {
-				display: grid;
-				grid-template-columns: repeat(4, minmax(0, 1fr));
-				gap: 12px;
-				align-items: stretch;
-			}
-			@media (max-width: 1180px) {
-				.viper-em-cards-grid {
-					grid-template-columns: repeat(2, minmax(0, 1fr));
-				}
-			}
-			@media (max-width: 640px) {
-				.viper-em-cards-grid {
-					grid-template-columns: 1fr;
-				}
-			}
-			.viper-em-card:hover {
-				border-color: #3d495d !important;
-			}
-			.viper-em-card button:not(:disabled):hover {
-				filter: brightness(1.1);
-			}
-			.viper-em-mode-menu-item:not(:disabled):hover {
-				background: #242c3c !important;
-			}
-			.viper-em-details {
-				background: #1e2027;
-				border: 1px solid #2d303b;
-				border-radius: 8px;
-				overflow: hidden;
-			}
-			.viper-em-details > summary {
-				list-style: none;
-				display: flex;
-				align-items: center;
-				justify-content: space-between;
-				gap: 12px;
-				padding: 10px 14px;
-				cursor: pointer;
-				user-select: none;
-				background: #22242c;
-			}
-			.viper-em-details > summary::-webkit-details-marker {
-				display: none;
-			}
-			.viper-em-details > summary:hover {
-				background: #272a34;
-			}
-			.viper-em-details[open] > summary {
-				border-bottom: 1px solid #2d303b;
-			}
-			.viper-em-details .viper-em-chevron {
-				transition: transform 0.16s ease;
-				flex-shrink: 0;
-			}
-			.viper-em-details[open] .viper-em-chevron {
-				transform: rotate(90deg);
-			}
-			.viper-em-details-body {
-				padding: 12px 14px;
-				display: flex;
-				flex-direction: column;
-				gap: 10px;
-			}
-		`;
-		return style;
-	}
-
 	private createModeSelectorBar(modesData: ExperienceModesData, currentMode: ExperienceModeProfile): HTMLElement {
 		const bar = document.createElement("div");
 		bar.className = "viper-em-topbar";
-		bar.style.cssText = `
-			display: flex;
-			flex-wrap: wrap;
-			align-items: center;
-			justify-content: space-between;
-			gap: 10px;
-			background: #22242c;
-			padding: 8px 12px;
-			border-radius: 8px;
-			border: 1px solid #3a3d4a;
-			flex-shrink: 0;
-		`;
 
 		// Left side: Mode selector + "Activo" badge + "⋯" menu
 		const left = document.createElement("div");
-		left.style.cssText = "display: flex; align-items: center; gap: 8px; flex: 1 1 320px; min-width: 0; position: relative;";
+		left.classList.add("viper-em-selector");
 
 		const label = document.createElement("label");
 		const selectId = `viper-em-mode-select-${this.renderGeneration}`;
 		label.htmlFor = selectId;
 		label.textContent = "Modo:";
-		label.style.cssText = "font-weight: 700; color: #f1f5f9; white-space: nowrap; font-size: 12.5px;";
 
 		const select = document.createElement("select");
+		select.classList.add("vp-select");
 		select.id = selectId;
 		select.setAttribute("aria-label", "Modo a editar");
-		select.style.cssText = "background: #111; color: #fff; border: 1px solid #555; padding: 5px 10px; border-radius: 5px; flex: 0 1 280px; min-width: 150px; max-width: 100%; font-size: 12.5px;";
 		modesData.modes.forEach((mode) => {
 			const opt = document.createElement("option");
 			opt.value = mode.id;
@@ -479,52 +335,40 @@ export class ExperienceModeEditor {
 		this.modeSelectEl = select;
 
 		const isActive = currentMode.id === modesData.activeModeId;
-		const activeBadge = document.createElement("span");
-		activeBadge.className = "viper-em-active-badge";
-		activeBadge.textContent = isActive ? "Activo" : "Inactivo";
-		activeBadge.style.cssText = isActive
-			? "display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(42, 157, 143, 0.22); color: #38e5c5; border: 1px solid rgba(42, 157, 143, 0.55); white-space: nowrap;"
-			: "display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #181a22; color: #94a3b8; border: 1px solid #35394a; white-space: nowrap;";
+		const activeBadge = createVpBadge({
+			text: isActive ? "Activo" : "Inactivo", tone: isActive ? "success" : "muted",
+			size: "compact", className: "viper-em-active-badge",
+		});
 
 		// Compact "⋯" menu button
 		const menuWrap = document.createElement("div");
-		menuWrap.style.cssText = "position: relative; display: inline-flex;";
+		menuWrap.classList.add("viper-em-menu-wrap");
 
-		const menuBtn = document.createElement("button");
-		menuBtn.type = "button";
-		menuBtn.className = "viper-em-mode-menu-btn";
-		menuBtn.setAttribute("aria-label", "Acciones del modo");
+		const menuBtn = createVpButton({
+			icon: "menu", variant: "icon", size: "sm", className: "viper-em-mode-menu-btn",
+			ariaLabel: "Acciones del modo",
+		});
 		menuBtn.setAttribute("aria-haspopup", "menu");
 		menuBtn.setAttribute("aria-expanded", "false");
 		menuBtn.title = "Acciones del modo (Nuevo, Duplicar, Hacer activo, Eliminar)";
-		menuBtn.innerHTML = renderStudioIcon("more-horizontal", 15, "#f1f5f9");
-		menuBtn.style.cssText = `
-			display: inline-flex; align-items: center; justify-content: center;
-			width: 30px; height: 28px; border-radius: 5px; cursor: pointer;
-			background: #2b2f3c; border: 1px solid #454b5e; color: #f1f5f9;
-		`;
 
 		const menuPopup = document.createElement("div");
 		menuPopup.setAttribute("role", "menu");
 		menuPopup.setAttribute("aria-label", "Acciones del modo");
-		menuPopup.style.cssText = `
-			display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
-			min-width: 175px; padding: 5px; border-radius: 7px;
-			background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderStrong};
-			box-shadow: ${StudioTokens.shadows.dropdown}; flex-direction: column; gap: 2px;
-		`;
+		menuPopup.className = "viper-em-menu";
+		menuPopup.hidden = true;
 
 		let menuOpen = false;
 		const closeMenu = (restoreFocus = false) => {
 			if (!menuOpen) return;
 			menuOpen = false;
-			menuPopup.style.display = "none";
+			menuPopup.hidden = true;
 			menuBtn.setAttribute("aria-expanded", "false");
 			if (restoreFocus && menuBtn.isConnected) menuBtn.focus();
 		};
 		const openMenu = () => {
 			menuOpen = true;
-			menuPopup.style.display = "flex";
+			menuPopup.hidden = false;
 			menuBtn.setAttribute("aria-expanded", "true");
 			const firstItem = menuPopup.querySelector<HTMLButtonElement>("button:not([disabled])");
 			firstItem?.focus();
@@ -532,24 +376,15 @@ export class ExperienceModeEditor {
 
 		const addMenuItem = (
 			labelText: string,
-			icon: "plus" | "copy" | "star" | "trash",
+			icon: VpIconName,
 			onClick: () => void,
 			opts: { disabled?: boolean; danger?: boolean } = {},
 		) => {
-			const item = document.createElement("button");
-			item.type = "button";
+			const item = createVpButton({
+				label: labelText, icon, variant: opts.danger ? "danger" : "ghost", size: "sm",
+				disabled: opts.disabled, className: "viper-em-mode-menu-item",
+			});
 			item.setAttribute("role", "menuitem");
-			item.className = "viper-em-mode-menu-item";
-			item.disabled = Boolean(opts.disabled);
-			const color = opts.danger ? "#f87171" : "#f1f5f9";
-			item.innerHTML = `${renderStudioIcon(icon, 13, color)} <span>${labelText}</span>`;
-			item.style.cssText = `
-				display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-				padding: 7px 9px; border: none; border-radius: 5px; background: transparent;
-				color: ${color}; font-size: 12px; font-weight: 600;
-				cursor: ${opts.disabled ? "not-allowed" : "pointer"};
-				opacity: ${opts.disabled ? "0.42" : "1"};
-			`;
 			if (!opts.disabled) {
 				item.onclick = () => {
 					closeMenu(false);
@@ -559,7 +394,7 @@ export class ExperienceModeEditor {
 			menuPopup.appendChild(item);
 		};
 
-		addMenuItem("Nuevo modo", "plus", () => {
+		addMenuItem("Nuevo modo", "add", () => {
 			const newId = `mode_${Date.now()}`;
 			const newMode: ExperienceModeProfile = {
 				id: newId,
@@ -610,7 +445,7 @@ export class ExperienceModeEditor {
 
 		addMenuItem(
 			"Eliminar",
-			"trash",
+			"delete",
 			() => {
 				if (confirm(`¿Eliminar el modo "${currentMode.name}"?`)) {
 					const idx = this.gameConfig.experienceModes.findIndex((m: any) => m.id === currentMode.id);
@@ -656,63 +491,32 @@ export class ExperienceModeEditor {
 
 		// Right side: Unsaved changes indicator + Segmented control ("Pantallas" | "Reglas de partida")
 		const rightGroup = document.createElement("div");
-		rightGroup.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0;";
+		rightGroup.classList.add("viper-em-toolbar-actions");
 
-		const unsavedBtn = document.createElement("button");
-		unsavedBtn.type = "button";
-		unsavedBtn.className = "viper-em-unsaved-btn";
+		const unsavedBtn = createVpButton({ size: "sm", className: "viper-em-unsaved-btn" });
 		unsavedBtn.dataset.action = "save-map";
-		unsavedBtn.setAttribute("role", "status");
 		unsavedBtn.setAttribute("aria-live", "polite");
-		unsavedBtn.style.cssText = `
-			display: none; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px;
-			border: 1px solid rgba(245, 158, 11, 0.5); background: ${StudioTokens.colors.warningBg};
-			color: ${StudioTokens.colors.warning}; font-size: 11.5px; font-weight: 700;
-			cursor: pointer; white-space: nowrap; max-width: 340px; overflow: hidden; text-overflow: ellipsis;
-		`;
 		unsavedBtn.onclick = () => {
 			void this.saveUnsavedFromBar();
 		};
 		this.unsavedSaveBtn = unsavedBtn;
 		this.updateUnsavedIndicator();
 
-		const segmented = document.createElement("div");
-		segmented.className = "viper-em-segmented";
-		segmented.setAttribute("role", "tablist");
-		segmented.setAttribute("aria-label", "Secciones de Modos y Muerte");
-		segmented.style.cssText = `
-			display: inline-flex; align-items: center; gap: 3px; padding: 3px;
-			border-radius: 7px; background: #14161d; border: 1px solid #35394a; flex-shrink: 0;
-		`;
-
-		const makeSegBtn = (view: PanelView, text: string) => {
-			const active = this.activeView === view;
-			const btn = document.createElement("button");
-			btn.type = "button";
-			btn.setAttribute("role", "tab");
-			btn.setAttribute("aria-selected", active ? "true" : "false");
-			btn.dataset.view = view;
-			btn.textContent = text;
-			btn.style.cssText = `
-				padding: 5px 12px; border-radius: 5px; border: 1px solid ${active ? "#00d2ff66" : "transparent"};
-				background: ${active ? "#162636" : "transparent"};
-				color: ${active ? "#00d2ff" : "#b8c0d0"};
-				font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
-			`;
-			btn.onclick = () => {
-				if (this.activeView === view) return;
-				this.activeView = view;
+		const tabs = createVpTabs({
+			className: "viper-em-segmented",
+			activeId: this.activeView,
+			items: [
+				{ id: "screens", label: "Pantallas", icon: "layers" },
+				{ id: "rules", label: "Reglas de partida", icon: "sliders" },
+			],
+			onChange: view => {
+				this.activeView = view as PanelView;
 				if (this.container) this.render(this.container);
-			};
-			return btn;
-		};
-
-		segmented.append(
-			makeSegBtn("screens", "Pantallas"),
-			makeSegBtn("rules", "Reglas de partida"),
-		);
-
-		rightGroup.append(unsavedBtn, segmented);
+				this.container?.querySelector<HTMLElement>('.viper-em-segmented [aria-selected="true"]')?.focus({ preventScroll: true });
+			},
+		});
+		tabs.element.setAttribute("aria-label", "Secciones de Modos y Muerte");
+		rightGroup.append(unsavedBtn, tabs.element);
 		bar.append(left, rightGroup);
 		return bar;
 	}
@@ -1366,8 +1170,6 @@ export class ExperienceModeEditor {
 			entry.card.nameEl.textContent = meta.name;
 			entry.card.nameEl.title = meta.name;
 			entry.card.playBtn.disabled = !presetId;
-			entry.card.playBtn.style.opacity = presetId ? "1" : "0.42";
-			entry.card.playBtn.style.cursor = presetId ? "pointer" : "not-allowed";
 		}
 	}
 
@@ -1376,7 +1178,6 @@ export class ExperienceModeEditor {
 	private createRulesView(modesData: ExperienceModesData, mode: ExperienceModeProfile): HTMLElement {
 		const container = document.createElement("div");
 		container.className = "viper-em-rules-view";
-		container.style.cssText = "display: flex; flex-direction: column; gap: 10px;";
 
 		// 1. Identificación del modo (open by default)
 		const identityGroup = this.createRuleDetailsGroup(
@@ -1437,21 +1238,20 @@ export class ExperienceModeEditor {
 
 		const summary = document.createElement("summary");
 		const left = document.createElement("div");
-		left.style.cssText = "display: flex; align-items: center; gap: 8px; min-width: 0;";
+		left.classList.add("viper-em-summary-title");
 
-		const chevron = document.createElement("span");
-		chevron.className = "viper-em-chevron";
-		chevron.innerHTML = renderStudioIcon("chevron-right", 14, "#00d2ff");
+		const chevron = createVpIcon("arrowRight", { size: 15, className: "viper-em-chevron" });
+		const icons: Record<string, VpIconName> = {
+			identity: "edit", death_actions: "gamepad", causes: "bolt", respawn: "heart", roles: "users",
+		};
 
 		const titleEl = document.createElement("strong");
 		titleEl.textContent = title;
-		titleEl.style.cssText = "color: #f1f5f9; font-size: 13px; white-space: nowrap;";
 
-		left.append(chevron, titleEl);
+		left.append(chevron, createVpIcon(icons[id] ?? "users"), titleEl);
 
 		const summaryText = document.createElement("span");
 		summaryText.className = "viper-em-details-summary-text";
-		summaryText.style.cssText = "color: #94a3b8; font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;";
 
 		const updateSummary = () => {
 			summaryText.textContent = getSummary();
@@ -1554,18 +1354,17 @@ export class ExperienceModeEditor {
 
 	private createBasicInfoSection(mode: ExperienceModeProfile, onSummaryChange?: () => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 10px;";
+		wrap.classList.add("viper-em-stack");
 
 		const row1 = document.createElement("div");
-		row1.style.cssText = "display: flex; gap: 10px; align-items: center;";
+		row1.classList.add("viper-em-identity");
 		const nameLabel = document.createElement("label");
 		nameLabel.textContent = "Nombre:";
-		nameLabel.style.width = "84px";
 		const nameInput = document.createElement("input");
 		nameInput.type = "text";
+		nameInput.classList.add("vp-input");
 		nameInput.value = mode.name;
 		nameInput.setAttribute("aria-label", "Nombre del modo");
-		nameInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px 8px; border-radius: 4px; flex: 1;";
 		nameInput.oninput = () => {
 			mode.name = nameInput.value.trim() || "Modo Sin Nombre";
 			const opt = this.modeSelectEl?.querySelector<HTMLOptionElement>(`option[value="${CSS.escape(mode.id)}"]`);
@@ -1581,16 +1380,15 @@ export class ExperienceModeEditor {
 		row1.append(nameLabel, nameInput);
 
 		const row2 = document.createElement("div");
-		row2.style.cssText = "display: flex; gap: 10px; align-items: center;";
+		row2.classList.add("viper-em-identity");
 		const descLabel = document.createElement("label");
 		descLabel.textContent = "Descripción:";
-		descLabel.style.width = "84px";
 		const descInput = document.createElement("input");
 		descInput.type = "text";
+		descInput.classList.add("vp-input");
 		descInput.value = mode.description || "";
 		descInput.placeholder = "Breve explicación de las reglas de este modo...";
 		descInput.setAttribute("aria-label", "Descripción del modo");
-		descInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px 8px; border-radius: 4px; flex: 1;";
 		descInput.oninput = () => {
 			mode.description = descInput.value.trim();
 			onSummaryChange?.();
@@ -1608,14 +1406,15 @@ export class ExperienceModeEditor {
 
 	private createDeathScreenSection(mode: ExperienceModeProfile, onSummaryChange?: () => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 10px;";
+		wrap.classList.add("viper-em-stack");
 		const screen = mode.deathScreen;
 
 		// Enabled toggle ("Mostrar pantalla de muerte")
 		const toggleRow = document.createElement("label");
-		toggleRow.style.cssText = "display: flex; align-items: center; gap: 8px; cursor: pointer;";
+		toggleRow.classList.add("vp-check-row");
 		const enableCb = document.createElement("input");
 		enableCb.type = "checkbox";
+		enableCb.classList.add("vp-check");
 		enableCb.checked = screen.enabled !== false;
 		enableCb.onchange = () => {
 			screen.enabled = enableCb.checked;
@@ -1625,27 +1424,23 @@ export class ExperienceModeEditor {
 		};
 		const toggleText = document.createElement("span");
 		toggleText.textContent = "Mostrar pantalla de muerte";
-		toggleText.style.fontWeight = "700";
 		toggleRow.append(enableCb, toggleText);
 		wrap.appendChild(toggleRow);
 
 		if (!screen.enabled) {
 			const disabledNotice = document.createElement("div");
 			disabledNotice.textContent = "La pantalla de muerte está desactivada. El jugador reaparecerá directamente según la política.";
-			disabledNotice.style.cssText = "color: #94a3b8; font-style: italic; font-size: 12px;";
+			disabledNotice.classList.add("viper-em-hint");
 			wrap.appendChild(disabledNotice);
 			return wrap;
 		}
 
 		// Action buttons list
 		const btnHeader = document.createElement("div");
-		btnHeader.style.cssText = "display: flex; justify-content: space-between; align-items: center; margin-top: 2px;";
+		btnHeader.classList.add("viper-em-row");
 		const btnTitle = document.createElement("strong");
 		btnTitle.textContent = "Botones de acción en pantalla";
-		const addBtn = document.createElement("button");
-		addBtn.type = "button";
-		addBtn.textContent = "+ Añadir Botón";
-		addBtn.style.cssText = "background: #2a9d8f; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600;";
+		const addBtn = createVpButton({ label: "Añadir botón", icon: "add", variant: "success", size: "sm" });
 		addBtn.onclick = () => {
 			if (screen.buttons.length >= 3) {
 				alert("Máximo 3 botones permitidos");
@@ -1668,17 +1463,17 @@ export class ExperienceModeEditor {
 		wrap.appendChild(btnHeader);
 
 		const btnList = document.createElement("div");
-		btnList.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		btnList.classList.add("viper-em-stack");
 
 		screen.buttons.forEach((b: DeathScreenActionButton, bIdx: number) => {
 			const bRow = document.createElement("div");
-			bRow.style.cssText = "display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #22242c; padding: 6px 10px; border-radius: 5px; border: 1px solid #333;";
+			bRow.classList.add("viper-em-action");
 
 			const lInput = document.createElement("input");
 			lInput.type = "text";
+			lInput.classList.add("vp-input");
 			lInput.value = b.label;
 			lInput.setAttribute("aria-label", `Texto del botón ${bIdx + 1}`);
-			lInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 5px 7px; border-radius: 4px; width: 140px;";
 			lInput.onchange = () => {
 				b.label = lInput.value.trim() || "Aceptar";
 				const element = screen.elements?.find((item) => item.id === b.id) || screen.elements?.filter((item) => item.type === "action_button")[bIdx];
@@ -1689,8 +1484,8 @@ export class ExperienceModeEditor {
 			};
 
 			const aSelect = document.createElement("select");
+			aSelect.classList.add("vp-select");
 			aSelect.setAttribute("aria-label", `Acción del botón ${bIdx + 1}`);
-			aSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 5px 7px; border-radius: 4px; flex: 1; min-width: 180px;";
 			const actions: Array<{ v: DeathActionButtonType; t: string }> = [
 				{ v: "respawn", t: "Acción: Reaparecer" },
 				{ v: "spectate", t: "Acción: Observar (Espectador)" },
@@ -1717,9 +1512,10 @@ export class ExperienceModeEditor {
 			};
 
 			const pLabel = document.createElement("label");
-			pLabel.style.cssText = "display: flex; align-items: center; gap: 4px; font-size: 11.5px; cursor: pointer;";
+			pLabel.classList.add("vp-check-row");
 			const pCb = document.createElement("input");
 			pCb.type = "checkbox";
+			pCb.classList.add("vp-check");
 			pCb.checked = Boolean(b.isPrimary);
 			pCb.onchange = () => {
 				screen.buttons.forEach((other) => (other.isPrimary = false));
@@ -1733,16 +1529,11 @@ export class ExperienceModeEditor {
 			};
 			pLabel.append(pCb, document.createTextNode("Primario"));
 
-			const delBtn = document.createElement("button");
-			delBtn.type = "button";
-			delBtn.textContent = "✕";
-			delBtn.title = "Eliminar botón";
-			delBtn.setAttribute("aria-label", `Eliminar botón ${b.label}`);
-			delBtn.style.cssText = "background: #8b0000; color: white; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer;";
+			const delBtn = createVpButton({
+				icon: "delete", variant: "danger", size: "xs", title: "Eliminar botón", ariaLabel: `Eliminar botón ${b.label}`,
+			});
 			if (screen.buttons.length <= 1) {
 				delBtn.disabled = true;
-				delBtn.style.opacity = "0.4";
-				delBtn.style.cursor = "not-allowed";
 			} else {
 				delBtn.onclick = () => {
 					screen.buttons.splice(bIdx, 1);
@@ -1764,7 +1555,7 @@ export class ExperienceModeEditor {
 
 	private createCausesSection(mode: ExperienceModeProfile, onSummaryChange?: () => void): HTMLElement {
 		const grid = document.createElement("div");
-		grid.style.cssText = "display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;";
+		grid.classList.add("viper-em-causes");
 
 		const causes: Array<{ key: "damage" | "fall" | "logic"; label: string; desc: string }> = [
 			{ key: "damage", label: "Daño por Ataques / Armas", desc: "El jugador muere al llegar su vida a 0" },
@@ -1774,12 +1565,12 @@ export class ExperienceModeEditor {
 
 		causes.forEach(({ key, label, desc }) => {
 			const item = document.createElement("label");
-			item.style.cssText = "display: flex; align-items: flex-start; gap: 8px; cursor: pointer; background: #22242c; padding: 8px; border-radius: 6px; border: 1px solid #333;";
+			item.classList.add("vp-check-row");
 
 			const cb = document.createElement("input");
 			cb.type = "checkbox";
+			cb.classList.add("vp-check");
 			cb.checked = mode.enabledCauses[key];
-			cb.style.marginTop = "2px";
 			cb.onchange = () => {
 				mode.enabledCauses[key] = cb.checked;
 				this.sync();
@@ -1789,11 +1580,10 @@ export class ExperienceModeEditor {
 			const textWrap = document.createElement("div");
 			const title = document.createElement("div");
 			title.textContent = label;
-			title.style.fontWeight = "600";
+			title.classList.add("viper-em-heading");
 			const subtitle = document.createElement("div");
 			subtitle.textContent = desc;
-			subtitle.style.fontSize = "11px";
-			subtitle.style.color = "#888";
+			subtitle.classList.add("viper-em-hint");
 
 			textWrap.append(title, subtitle);
 			item.append(cb, textWrap);
@@ -1805,20 +1595,21 @@ export class ExperienceModeEditor {
 
 	private createRespawnRulesSection(mode: ExperienceModeProfile, onSummaryChange?: () => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 10px;";
+		wrap.classList.add("viper-em-stack");
 
 		const grid = document.createElement("div");
-		grid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 14px;";
+		grid.classList.add("viper-em-columns");
 
 		// Policy
 		const policyCol = document.createElement("div");
-		policyCol.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
+		policyCol.classList.add("viper-em-stack");
 		const policyLabel = document.createElement("label");
 		policyLabel.textContent = "Política de Reaparición:";
-		policyLabel.style.fontWeight = "bold";
+		policyLabel.classList.add("viper-em-heading");
 
 		const policySelect = document.createElement("select");
-		policySelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px;";
+		policySelect.classList.add("vp-select");
+		policySelect.setAttribute("aria-label", "Política de reaparición");
 		const policies: Array<{ v: string; t: string }> = [
 			{ v: "start", t: "Punto de Inicio (Spawn original)" },
 			{ v: "checkpoint", t: "Último Punto de Control (Checkpoint)" },
@@ -1841,16 +1632,17 @@ export class ExperienceModeEditor {
 
 		// Lives (respawns)
 		const livesCol = document.createElement("div");
-		livesCol.style.cssText = "display: flex; flex-direction: column; gap: 6px;";
+		livesCol.classList.add("viper-em-stack");
 		const livesLabel = document.createElement("label");
 		livesLabel.textContent = "Número de Vidas:";
-		livesLabel.style.fontWeight = "bold";
+		livesLabel.classList.add("viper-em-heading");
 
 		const livesRow = document.createElement("div");
-		livesRow.style.cssText = "display: flex; gap: 8px; align-items: center;";
+		livesRow.classList.add("viper-em-row");
 
 		const livesSelect = document.createElement("select");
-		livesSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px; flex: 1;";
+		livesSelect.classList.add("vp-select");
+		livesSelect.setAttribute("aria-label", "Vidas");
 		const livesOpts = [
 			{ v: "inherit", t: "Heredar del perfil del jugador" },
 			{ v: "-1", t: "Infinitas" },
@@ -1863,10 +1655,12 @@ export class ExperienceModeEditor {
 
 		const customLivesInput = document.createElement("input");
 		customLivesInput.type = "number";
+		customLivesInput.classList.add("vp-input");
 		customLivesInput.min = "0";
 		const currentLivesVal = (typeof mode.respawns === "number") ? mode.respawns : 3;
 		customLivesInput.value = String(currentLivesVal > 0 ? currentLivesVal : 10);
-		customLivesInput.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px; width: 70px; display: none;";
+		customLivesInput.setAttribute("aria-label", "Vidas personalizadas");
+		customLivesInput.hidden = true;
 
 		let selectedLivesVal = "inherit";
 		if (mode.respawns === null || mode.respawns === undefined) {
@@ -1875,7 +1669,7 @@ export class ExperienceModeEditor {
 			selectedLivesVal = String(mode.respawns);
 		} else {
 			selectedLivesVal = "custom";
-			customLivesInput.style.display = "block";
+			customLivesInput.hidden = false;
 		}
 
 		livesOpts.forEach((lo) => {
@@ -1888,13 +1682,13 @@ export class ExperienceModeEditor {
 
 		livesSelect.onchange = () => {
 			if (livesSelect.value === "inherit") {
-				customLivesInput.style.display = "none";
+				customLivesInput.hidden = true;
 				mode.respawns = null;
 			} else if (livesSelect.value === "custom") {
-				customLivesInput.style.display = "block";
+				customLivesInput.hidden = false;
 				mode.respawns = parseInt(customLivesInput.value, 10) || 10;
 			} else {
-				customLivesInput.style.display = "none";
+				customLivesInput.hidden = true;
 				mode.respawns = parseInt(livesSelect.value, 10);
 			}
 			this.sync();
@@ -1912,26 +1706,27 @@ export class ExperienceModeEditor {
 
 		// Delay
 		const delayCol = document.createElement("div");
-		delayCol.style.cssText = "display: flex; flex-direction: column; gap: 6px; grid-column: span 2;";
+		delayCol.classList.add("viper-em-wide");
 		const delayRow = document.createElement("div");
-		delayRow.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+		delayRow.classList.add("viper-em-row");
 		const delayLabel = document.createElement("label");
 		delayLabel.textContent = "Demora de Reaparición:";
-		delayLabel.style.fontWeight = "bold";
+		delayLabel.classList.add("viper-em-heading");
 
 		const delayVal = document.createElement("span");
 		const isDelayInherited = mode.respawnDelay === null || mode.respawnDelay === undefined;
 		delayVal.textContent = isDelayInherited
 			? "(Heredado del perfil del jugador)"
 			: `${Number(mode.respawnDelay).toFixed(1)} segundos ${mode.respawnDelay === 0 ? "(Inmediata)" : ""}`;
-		delayVal.style.color = "#3a86ff";
+		delayVal.classList.add("viper-em-value");
 		delayRow.append(delayLabel, delayVal);
 
 		const delayControlsRow = document.createElement("div");
-		delayControlsRow.style.cssText = "display: flex; gap: 10px; align-items: center;";
+		delayControlsRow.classList.add("viper-em-row");
 
 		const delaySelect = document.createElement("select");
-		delaySelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px; width: 220px;";
+		delaySelect.classList.add("vp-select");
+		delaySelect.setAttribute("aria-label", "Tiempo de reaparición");
 		const delayOpts = [
 			{ v: "inherit", t: "Heredar del perfil del jugador" },
 			{ v: "custom", t: "Personalizada por este modo" },
@@ -1948,13 +1743,17 @@ export class ExperienceModeEditor {
 
 		const delaySlider = document.createElement("input");
 		delaySlider.type = "range";
+		delaySlider.classList.add("vp-range");
 		delaySlider.min = "0";
 		delaySlider.max = "10";
 		delaySlider.step = "0.1";
 		delaySlider.value = String(typeof mode.respawnDelay === "number" ? mode.respawnDelay : 2.0);
-		delaySlider.style.cssText = `flex: 1; cursor: pointer; display: ${isDelayInherited ? "none" : "block"};`;
+		delaySlider.setAttribute("aria-label", "Tiempo de reaparición en segundos");
+		delaySlider.hidden = isDelayInherited;
+		syncVpRange(delaySlider);
 
 		delaySlider.oninput = () => {
+			syncVpRange(delaySlider);
 			const v = parseFloat(delaySlider.value);
 			mode.respawnDelay = v;
 			delayVal.textContent = `${v.toFixed(1)} segundos ${v === 0 ? "(Inmediata)" : ""}`;
@@ -1965,12 +1764,12 @@ export class ExperienceModeEditor {
 		delaySelect.onchange = () => {
 			if (delaySelect.value === "inherit") {
 				mode.respawnDelay = null;
-				delaySlider.style.display = "none";
+				delaySlider.hidden = true;
 				delayVal.textContent = "(Heredado del perfil del jugador)";
 			} else {
-				const v = parseFloat(delaySlider.value) || 2.0;
+				const v = delaySlider.valueAsNumber;
 				mode.respawnDelay = v;
-				delaySlider.style.display = "block";
+				delaySlider.hidden = false;
 				delayVal.textContent = `${v.toFixed(1)} segundos ${v === 0 ? "(Inmediata)" : ""}`;
 			}
 			this.sync();
@@ -1981,13 +1780,13 @@ export class ExperienceModeEditor {
 
 		// Behavior & skip controls
 		const delayExtraRow = document.createElement("div");
-		delayExtraRow.style.cssText = "display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 6px;";
+		delayExtraRow.classList.add("viper-em-row");
 
 		const behaviorLabel = document.createElement("label");
-		behaviorLabel.style.cssText = "display: flex; gap: 6px; align-items: center; color: #ddd; font-size: 12px;";
+		behaviorLabel.classList.add("viper-em-row");
 		behaviorLabel.textContent = "Al llegar a cero:";
 		const behaviorSelect = document.createElement("select");
-		behaviorSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 4px 8px; border-radius: 4px; font-size: 12px;";
+		behaviorSelect.classList.add("vp-select");
 		[
 			["auto", "Reaparecer automáticamente"],
 			["button", "Habilitar botón de reaparición"],
@@ -2005,9 +1804,10 @@ export class ExperienceModeEditor {
 		behaviorLabel.appendChild(behaviorSelect);
 
 		const skipLabel = document.createElement("label");
-		skipLabel.style.cssText = "display: flex; gap: 6px; align-items: center; color: #ddd; font-size: 12px; cursor: pointer;";
+		skipLabel.classList.add("vp-check-row");
 		const skipCheckbox = document.createElement("input");
 		skipCheckbox.type = "checkbox";
+		skipCheckbox.classList.add("vp-check");
 		skipCheckbox.checked = mode.allowSkipRespawnDelay === true;
 		skipCheckbox.onchange = () => {
 			mode.allowSkipRespawnDelay = skipCheckbox.checked;
@@ -2020,13 +1820,14 @@ export class ExperienceModeEditor {
 
 		// Explode
 		const explodeCol = document.createElement("div");
-		explodeCol.style.cssText = "display: flex; flex-direction: column; gap: 6px; grid-column: span 2;";
+		explodeCol.classList.add("viper-em-wide");
 		const explodeLabel = document.createElement("label");
 		explodeLabel.textContent = "Explosión de Partes del Cuerpo:";
-		explodeLabel.style.fontWeight = "bold";
+		explodeLabel.classList.add("viper-em-heading");
 
 		const explodeSelect = document.createElement("select");
-		explodeSelect.style.cssText = "background: #111; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px;";
+		explodeSelect.classList.add("vp-select");
+		explodeSelect.setAttribute("aria-label", "Explosión al morir");
 		const explodeOpts = [
 			{ v: "inherit", t: "Heredar del perfil del jugador" },
 			{ v: "true", t: "Activado explícitamente (Siempre explotar partes)" },
@@ -2068,17 +1869,18 @@ export class ExperienceModeEditor {
 			showVisual: true,
 		};
 		const protectionBox = document.createElement("div");
-		protectionBox.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-top:4px;padding:12px;background:#20242f;border:1px solid #353c4e;border-radius:8px;min-width:0;";
+		protectionBox.classList.add("viper-em-protection");
 		const protectionTitle = document.createElement("strong");
 		protectionTitle.textContent = "Protección después de reaparecer";
-		protectionTitle.style.color = "#68d9ff";
+		protectionTitle.classList.add("viper-em-heading");
 		const protectionHint = document.createElement("small");
 		protectionHint.textContent = "Es independiente del tiempo de espera previo. La protección se aplica al daño recibido después del respawn.";
-		protectionHint.style.cssText = "color:#aeb6c8;line-height:1.4;";
+		protectionHint.classList.add("viper-em-hint");
 		const protectionEnabled = document.createElement("label");
-		protectionEnabled.style.cssText = "display:flex;gap:8px;align-items:center;color:#eee;cursor:pointer;";
+		protectionEnabled.classList.add("vp-check-row");
 		const protectionCheckbox = document.createElement("input");
 		protectionCheckbox.type = "checkbox";
+		protectionCheckbox.classList.add("vp-check");
 		protectionCheckbox.checked = protection.enabled === true;
 		protectionCheckbox.onchange = () => {
 			protection.enabled = protectionCheckbox.checked;
@@ -2088,12 +1890,12 @@ export class ExperienceModeEditor {
 		protectionEnabled.append(protectionCheckbox, document.createTextNode("Activar protección temporal"));
 
 		const protectionFields = document.createElement("div");
-		protectionFields.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;min-width:0;";
+		protectionFields.classList.add("viper-em-columns");
 		const protectionModeLabel = document.createElement("label");
-		protectionModeLabel.style.cssText = "display:flex;flex-direction:column;gap:5px;color:#ddd;min-width:0;";
+		protectionModeLabel.classList.add("viper-em-stack");
 		protectionModeLabel.appendChild(document.createTextNode("Tipo de protección"));
 		const protectionMode = document.createElement("select");
-		protectionMode.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:7px;border-radius:5px;max-width:100%;";
+		protectionMode.classList.add("vp-select");
 		[
 			["invulnerability", "Invulnerabilidad"],
 			["shield", "Escudo que absorbe daño"],
@@ -2108,15 +1910,15 @@ export class ExperienceModeEditor {
 		protectionModeLabel.appendChild(protectionMode);
 
 		const durationLabel = document.createElement("label");
-		durationLabel.style.cssText = "display:flex;flex-direction:column;gap:5px;color:#ddd;min-width:0;";
+		durationLabel.classList.add("viper-em-stack");
 		durationLabel.appendChild(document.createTextNode("Duración de la protección (segundos)"));
 		const durationInput = document.createElement("input");
 		durationInput.type = "number";
+		durationInput.classList.add("vp-input");
 		durationInput.min = "0";
 		durationInput.max = "30";
 		durationInput.step = "0.5";
 		durationInput.value = String(protection.duration ?? 3);
-		durationInput.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:7px;border-radius:5px;max-width:100%;box-sizing:border-box;";
 		durationInput.onchange = () => {
 			protection.duration = Math.min(30, Math.max(0, Number(durationInput.value) || 0));
 			durationInput.value = String(protection.duration);
@@ -2125,15 +1927,15 @@ export class ExperienceModeEditor {
 		durationLabel.appendChild(durationInput);
 
 		const shieldLabel = document.createElement("label");
-		shieldLabel.style.cssText = "display:flex;flex-direction:column;gap:5px;color:#ddd;min-width:0;";
+		shieldLabel.classList.add("viper-em-stack");
 		shieldLabel.appendChild(document.createTextNode("Puntos que absorbe el escudo"));
 		const shieldInput = document.createElement("input");
 		shieldInput.type = "number";
+		shieldInput.classList.add("vp-input");
 		shieldInput.min = "1";
 		shieldInput.max = "10000";
 		shieldInput.step = "5";
 		shieldInput.value = String(protection.shieldPoints ?? 50);
-		shieldInput.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:7px;border-radius:5px;max-width:100%;box-sizing:border-box;";
 		shieldInput.onchange = () => {
 			protection.shieldPoints = Math.min(10000, Math.max(1, Number(shieldInput.value) || 1));
 			shieldInput.value = String(protection.shieldPoints);
@@ -2142,15 +1944,18 @@ export class ExperienceModeEditor {
 		shieldLabel.appendChild(shieldInput);
 
 		const reductionLabel = document.createElement("label");
-		reductionLabel.style.cssText = "display:flex;flex-direction:column;gap:5px;color:#ddd;min-width:0;";
+		reductionLabel.classList.add("viper-em-stack");
 		const reductionTitle = document.createElement("span");
 		const reductionInput = document.createElement("input");
 		reductionInput.type = "range";
+		reductionInput.classList.add("vp-range");
 		reductionInput.min = "0";
 		reductionInput.max = "100";
 		reductionInput.step = "5";
 		reductionInput.value = String(Math.round((protection.damageMultiplier ?? 0.25) * 100));
+		syncVpRange(reductionInput);
 		reductionInput.oninput = () => {
+			syncVpRange(reductionInput);
 			const receivedPercent = Number(reductionInput.value);
 			reductionTitle.textContent = `Daño recibido durante la protección: ${receivedPercent}%`;
 			protection.damageMultiplier = receivedPercent / 100;
@@ -2160,30 +1965,32 @@ export class ExperienceModeEditor {
 		reductionLabel.append(reductionTitle, reductionInput);
 
 		const visualLabel = document.createElement("label");
-		visualLabel.style.cssText = "display:flex;gap:8px;align-items:center;color:#ddd;cursor:pointer;";
+		visualLabel.classList.add("vp-check-row");
 		const visualCheckbox = document.createElement("input");
 		visualCheckbox.type = "checkbox";
+		visualCheckbox.classList.add("vp-check");
 		visualCheckbox.checked = protection.showVisual !== false;
 		visualCheckbox.onchange = () => { protection.showVisual = visualCheckbox.checked; this.sync(); };
 		visualLabel.append(visualCheckbox, document.createTextNode("Mostrar barrera visual mientras dure"));
 
 		const cancelAttackLabel = document.createElement("label");
-		cancelAttackLabel.style.cssText = "display:flex;gap:8px;align-items:center;color:#ddd;cursor:pointer;";
+		cancelAttackLabel.classList.add("vp-check-row");
 		const cancelAttackCheckbox = document.createElement("input");
 		cancelAttackCheckbox.type = "checkbox";
+		cancelAttackCheckbox.classList.add("vp-check");
 		cancelAttackCheckbox.checked = protection.cancelOnAttack === true;
 		cancelAttackCheckbox.onchange = () => { protection.cancelOnAttack = cancelAttackCheckbox.checked; this.sync(); };
 		cancelAttackLabel.append(cancelAttackCheckbox, document.createTextNode("Cancelar protección al disparar/atacar"));
 
 		const updateProtectionFields = () => {
 			const active = protection.enabled === true;
-			protectionFields.style.opacity = active ? "1" : "0.5";
+			protectionFields.classList.toggle("is-disabled", !active);
 			protectionMode.disabled = !active;
 			durationInput.disabled = !active;
 			visualCheckbox.disabled = !active;
 			cancelAttackCheckbox.disabled = !active;
-			shieldLabel.style.display = active && protectionMode.value === "shield" ? "flex" : "none";
-			reductionLabel.style.display = active && protectionMode.value === "damage_reduction" ? "flex" : "none";
+			shieldLabel.hidden = !(active && protectionMode.value === "shield");
+			reductionLabel.hidden = !(active && protectionMode.value === "damage_reduction");
 		};
 		protectionCheckbox.addEventListener("change", updateProtectionFields);
 		protectionMode.onchange = () => {
@@ -2195,7 +2002,7 @@ export class ExperienceModeEditor {
 		updateProtectionFields();
 
 		const protectionNotice = document.createElement("div");
-		protectionNotice.style.cssText = "font-size: 11px; color: #8899aa; background: #181c25; padding: 6px 10px; border-radius: 4px; border-left: 3px solid #68d9ff; line-height: 1.4;";
+		protectionNotice.classList.add("viper-em-hint");
 		protectionNotice.textContent = "La protección se activa únicamente al revivir en el mundo y cubre daños de proyectiles, trampas y vehículos. Las caídas al abismo fuera del mapa eliminan inmediatamente.";
 
 		protectionBox.append(protectionTitle, protectionHint, protectionEnabled, protectionFields, protectionNotice);
@@ -2205,30 +2012,30 @@ export class ExperienceModeEditor {
 
 	private createRoleAndSpectatorSection(data: ExperienceModesData, mode: ExperienceModeProfile, onSummaryChange?: () => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+		wrap.classList.add("viper-em-stack");
 		mode.roleModeAssignments ||= {};
 		mode.spectator ||= { enabled: true, allowFollow: true, allowedRoleIds: [], quality: "balanced" };
 		const roles: any[] = this.game?.playerConfigManager?.profiles || [];
 
 		const intro = document.createElement("p");
 		intro.textContent = "Asigna a cada rol otro perfil de muerte; los roles sin asignación usan este modo. El perfil elegido incluye sus propias vidas, reaparición y pantalla.";
-		intro.style.cssText = "margin:0 0 4px;color:#aaa;font-size:11.5px;";
+		intro.classList.add("viper-em-hint");
 		wrap.appendChild(intro);
 
 		if (!roles.length) {
 			const empty = document.createElement("div");
 			empty.textContent = "Todavía no hay roles/perfiles de jugador definidos.";
-			empty.style.color = "#888";
+			empty.classList.add("viper-em-hint");
 			wrap.appendChild(empty);
 		} else {
 			roles.forEach((role) => {
 				const row = document.createElement("div");
-				row.style.cssText = "display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:2px 0;min-width:0;";
+				row.classList.add("viper-em-row");
 				const label = document.createElement("label");
 				label.textContent = role.name || role.id;
-				label.style.cssText = "flex:1 1 120px;color:#ddd;min-width:0;";
+				label.classList.add("viper-em-role-name");
 				const select = document.createElement("select");
-				select.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:6px;border-radius:4px;flex:1 1 170px;min-width:min(170px, 100%);max-width:100%;";
+				select.classList.add("vp-select");
 				const inherit = document.createElement("option");
 				inherit.value = "";
 				inherit.textContent = "Usar modo seleccionado";
@@ -2252,7 +2059,7 @@ export class ExperienceModeEditor {
 		}
 
 		const options = document.createElement("div");
-		options.style.cssText = "display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:6px;padding-top:10px;border-top:1px solid #383b45;";
+		options.classList.add("viper-em-options");
 		const enabledLabel = this.createInlineCheckbox("Permitir modo observador", mode.spectator.enabled !== false, (value) => {
 			mode.spectator!.enabled = value;
 			this.sync();
@@ -2264,9 +2071,9 @@ export class ExperienceModeEditor {
 		});
 
 		const perspectiveSelect = document.createElement("select");
+		perspectiveSelect.classList.add("vp-select");
 		perspectiveSelect.title = "Perspectiva del observador";
 		perspectiveSelect.setAttribute("aria-label", "Perspectiva del observador");
-		perspectiveSelect.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:6px;border-radius:4px;";
 		[
 			["third_person", "Tercera persona"],
 			["first_person", "Primera persona"],
@@ -2285,9 +2092,9 @@ export class ExperienceModeEditor {
 		};
 
 		const quality = document.createElement("select");
+		quality.classList.add("vp-select");
 		quality.title = "Rendimiento del modo observador";
 		quality.setAttribute("aria-label", "Rendimiento del modo observador");
-		quality.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:6px;border-radius:4px;";
 		[["full", "Calidad completa"], ["balanced", "Equilibrado"], ["low", "Máximo rendimiento"]].forEach(([value, label]) => {
 			const option = document.createElement("option");
 			option.value = value;
@@ -2302,9 +2109,9 @@ export class ExperienceModeEditor {
 		};
 
 		const transitionSelect = document.createElement("select");
+		transitionSelect.classList.add("vp-select");
 		transitionSelect.title = "Transición de cámara al cambiar objetivo";
 		transitionSelect.setAttribute("aria-label", "Transición de cámara al cambiar objetivo");
-		transitionSelect.style.cssText = "background:#111;color:#fff;border:1px solid #555;padding:6px;border-radius:4px;";
 		[
 			["smooth", "Cámara suave (500ms)"],
 			["cinematic", "Cámara cinemática (850ms)"],
@@ -2329,10 +2136,10 @@ export class ExperienceModeEditor {
 		if (roles.length) {
 			const filterTitle = document.createElement("div");
 			filterTitle.textContent = "Roles que se pueden observar (vacío = todos):";
-			filterTitle.style.cssText = "margin-top:6px;color:#bbb;font-weight:600;";
+			filterTitle.classList.add("viper-em-heading");
 			wrap.appendChild(filterTitle);
 			const roleFilters = document.createElement("div");
-			roleFilters.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;";
+			roleFilters.classList.add("viper-em-row");
 			roles.forEach((role) => {
 				const allowed = mode.spectator!.allowedRoleIds || [];
 				roleFilters.appendChild(this.createInlineCheckbox(role.name || role.id, allowed.includes(role.id), (checked) => {
@@ -2348,16 +2155,17 @@ export class ExperienceModeEditor {
 
 		const hint = document.createElement("small");
 		hint.textContent = "En equilibrado y máximo rendimiento se omiten animaciones detalladas de jugadores lejanos; la interpolación y el jugador observado se mantienen.";
-		hint.style.cssText = "display:block;margin-top:4px;color:#888;";
+		hint.classList.add("viper-em-hint");
 		wrap.appendChild(hint);
 		return wrap;
 	}
 
 	private createInlineCheckbox(text: string, checked: boolean, onChange: (value: boolean) => void): HTMLLabelElement {
 		const label = document.createElement("label");
-		label.style.cssText = "display:flex;gap:6px;align-items:center;color:#ddd;cursor:pointer;";
+		label.classList.add("vp-check-row");
 		const checkbox = document.createElement("input");
 		checkbox.type = "checkbox";
+		checkbox.classList.add("vp-check");
 		checkbox.checked = checked;
 		checkbox.onchange = () => onChange(checkbox.checked);
 		label.append(checkbox, document.createTextNode(text));
@@ -2421,8 +2229,6 @@ export class ExperienceModeEditor {
 		applyBadgeStyle(entry.card.badgeEl, meta.badge, meta.tone);
 		entry.card.playBtn.disabled = !presetId;
 		entry.card.playBtn.title = presetId ? "" : "Elige una pantalla primero";
-		entry.card.playBtn.style.opacity = presetId ? "1" : "0.42";
-		entry.card.playBtn.style.cursor = presetId ? "pointer" : "not-allowed";
 		if (!presetId) {
 			entry.card.element.dataset.presetRequest = `${++this.slotHydrateSeq}:`;
 			this.slotHydrateRequests.delete(key);
@@ -2536,14 +2342,9 @@ export class ExperienceModeEditor {
 			});
 			this.activeScreenPreview = player;
 
-			const closeBtn = document.createElement("button");
-			closeBtn.type = "button";
-			closeBtn.textContent = "✕ Cerrar prueba";
-			closeBtn.style.cssText = `
-				position:fixed;top:18px;right:18px;z-index:10060;
-				padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);
-				background:rgba(9,11,14,0.88);color:#fff;font-size:12px;font-weight:700;cursor:pointer;
-			`;
+			const closeBtn = createVpButton({
+				label: "Cerrar prueba", icon: "close", className: "viper-em-close-preview", size: "sm",
+			});
 			closeBtn.onclick = () => this.stopScreenPreview();
 			document.body.appendChild(closeBtn);
 			this.activeScreenPreviewCloseBtn = closeBtn;

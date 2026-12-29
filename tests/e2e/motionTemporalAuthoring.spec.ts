@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test("el timeline desplaza una selección de keyframes de varias propiedades como una sola edición", async ({ page }) => {
 	await page.route("**/motion-multi-property-selection", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 		const mode = createDefaultExperienceModes().modes[0];
@@ -54,6 +55,7 @@ test("el timeline desplaza una selección de keyframes de varias propiedades com
 
 test("Studio copia un fotograma entre propiedades, muestra su valor y lo conserva al recargar", async ({ page }) => {
 	await page.route("**/motion-temporal-authoring", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 		const mode = createDefaultExperienceModes().modes[0];

@@ -9,11 +9,9 @@ export class LightLogic extends LogicItem {
 
         const createRow = (labelText, input) => {
             const row = document.createElement("div");
-            row.style.cssText = "display:flex; flex-direction:column; gap:5px; margin-top:10px;";
+            row.className = "vp-logic-field";
             const label = document.createElement("label");
             label.textContent = labelText;
-            label.style.color = "#aaa";
-            label.style.fontSize = "11px";
             row.appendChild(label);
             row.appendChild(input);
             container.appendChild(row);
@@ -22,7 +20,7 @@ export class LightLogic extends LogicItem {
 
         // Light Type Selector
         const typeSelect = document.createElement("select");
-        typeSelect.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; font-size:12px; cursor:pointer;";
+        typeSelect.className = "vp-select";
         [
             { value: "point", label: "Puntual (PointLight)" },
             { value: "spot", label: "Focal (SpotLight)" },
@@ -48,23 +46,21 @@ export class LightLogic extends LogicItem {
 
         // Color Input (Hex)
         const colorRow = document.createElement("div");
-        colorRow.style.cssText = "display:flex; gap:10px; align-items:center; margin-top:10px;";
+        colorRow.className = "vp-logic-line";
         
         const colorLabel = document.createElement("label");
         colorLabel.textContent = "Color";
-        colorLabel.style.color = "#aaa";
-        colorLabel.style.fontSize = "11px";
         colorLabel.style.flex = "1";
         
         const colorText = document.createElement("input");
         colorText.type = "text";
         colorText.value = props.color || "#ffffff";
-        colorText.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; width:70px; font-size:12px;";
+        colorText.className = "vp-input";
         
         const colorPicker = document.createElement("input");
         colorPicker.type = "color";
         colorPicker.value = props.color || "#ffffff";
-        colorPicker.style.cssText = "background:transparent; border:none; width:30px; height:24px; padding:0; cursor:pointer;";
+        colorPicker.className = "vp-color";
         
         colorText.onchange = (e) => {
             let val = e.target.value;
@@ -90,7 +86,7 @@ export class LightLogic extends LogicItem {
         intensityInput.max = "100";
         intensityInput.step = "0.2";
         intensityInput.value = props.intensity ?? 2.0;
-        intensityInput.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; font-size:12px;";
+        intensityInput.className = "vp-input";
         intensityInput.onchange = (e) => updateCallback("intensity", Math.max(0, parseFloat(e.target.value) || 0));
         createRow("Intensidad", intensityInput);
 
@@ -103,7 +99,7 @@ export class LightLogic extends LogicItem {
             distInput.min = "0";
             distInput.step = "1";
             distInput.value = props.distance ?? 15.0;
-            distInput.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; font-size:12px;";
+            distInput.className = "vp-input";
             distInput.onchange = (e) => updateCallback("distance", Math.max(0, parseFloat(e.target.value) || 0));
             createRow("Distancia / Rango (m)", distInput);
 
@@ -113,7 +109,7 @@ export class LightLogic extends LogicItem {
             decayInput.max = "5";
             decayInput.step = "0.1";
             decayInput.value = props.decay ?? 2.0;
-            decayInput.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; font-size:12px;";
+            decayInput.className = "vp-input";
             decayInput.onchange = (e) => updateCallback("decay", Math.max(0, parseFloat(e.target.value) || 0));
             createRow("Decaimiento (Decay)", decayInput);
         }
@@ -126,7 +122,7 @@ export class LightLogic extends LogicItem {
             angleInput.max = "90";
             angleInput.step = "1";
             angleInput.value = props.angle ?? 45;
-            angleInput.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; font-size:12px;";
+            angleInput.className = "vp-input";
             angleInput.onchange = (e) => updateCallback("angle", Math.max(0, Math.min(90, parseFloat(e.target.value) || 45)));
             createRow("Ángulo de Foco (Grados)", angleInput);
 
@@ -136,7 +132,7 @@ export class LightLogic extends LogicItem {
             penumbraInput.max = "1";
             penumbraInput.step = "0.1";
             penumbraInput.value = props.penumbra ?? 0.5;
-            penumbraInput.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px; font-size:12px;";
+            penumbraInput.className = "vp-input";
             penumbraInput.onchange = (e) => updateCallback("penumbra", Math.max(0, Math.min(1, parseFloat(e.target.value) || 0.5)));
             createRow("Penumbra (Suavizado)", penumbraInput);
         }
@@ -144,21 +140,18 @@ export class LightLogic extends LogicItem {
         // Shadows config (not for AmbientLight)
         if (currentType !== "ambient") {
             const shadowRow = document.createElement("div");
-            shadowRow.style.cssText = "display:flex; align-items:center; gap:10px; margin-top:10px;";
+            shadowRow.className = "vp-check-row";
             
             const shadowCheckbox = document.createElement("input");
             shadowCheckbox.type = "checkbox";
+            shadowCheckbox.className = "vp-check";
             shadowCheckbox.id = "opt-light-shadow";
             shadowCheckbox.checked = props.castShadow !== false;
-            shadowCheckbox.style.transform = "scale(1.2)";
             shadowCheckbox.onchange = (e) => updateCallback("castShadow", e.target.checked);
             
             const shadowLabel = document.createElement("label");
             shadowLabel.textContent = "Proyectar Sombras";
             shadowLabel.htmlFor = "opt-light-shadow";
-            shadowLabel.style.color = "#aaa";
-            shadowLabel.style.fontSize = "11px";
-            shadowLabel.style.cursor = "pointer";
             
             shadowRow.appendChild(shadowCheckbox);
             shadowRow.appendChild(shadowLabel);

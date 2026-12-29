@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { recoveryFields, recoverySettings, type RecoverySettings } from "./RecoverySettings";
 import type { Point } from "./CheckpointCircuit";
 
-const control = "color:#e2eeef;background:#222d35;padding:6px;min-width:0;border:1px solid #455458;border-radius:5px;font:inherit";
 export function recoveryZones(game: any, circuitId: string): THREE.Object3D[] {
     return game.sceneManager.scene.children.filter((o: THREE.Object3D) => o.userData.mapObjectType === "interactive_collision" &&
         o.userData.logicProperties?.recoveryCircuitId === circuitId);
@@ -37,7 +36,7 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
     const props = point.userData.logicProperties;
     const cfg = recoverySettings(props.recovery);
     const box = document.createElement("div");
-    box.style.cssText = "display:grid;gap:9px;font:12px/1.4 system-ui;border-top:1px solid #456;padding-top:10px;color:#cbd5e1";
+    box.className = "vp-logic-stack";
     parent.append(box);
     const commit = (patch: Partial<RecoverySettings>) => {
         Object.assign(cfg, recoverySettings({ ...cfg, ...patch }));
@@ -62,14 +61,14 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
         const input = document.createElement("input");
         input.type = "checkbox";
         input.checked = cfg[key];
-        input.style.accentColor = "#62f0cd";
+        input.className = "vp-check";
         input.onchange = () => { commit({ [key]: input.checked }); refresh(); };
         row(title, input);
     };
     const button = (text: string, action: () => void) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.style.cssText = control + ";cursor:pointer";
+        b.className = "vp-btn vp-btn--xs vp-btn--secondary";
         b.textContent = text;
         b.onclick = action;
         return b;
@@ -77,7 +76,7 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
     const mode = (title: string, initial: string, change: (v: string) => void, inherit = false) => {
         const select = document.createElement("select");
         select.setAttribute("aria-label", title);
-        select.style.cssText = control + ";max-width:65%";
+        select.className = "vp-select";
         if (inherit) select.add(new Option("Usar regla del circuito", "inherit"));
         select.add(new Option("Con moto si conduce", "carry"));
         select.add(new Option("Moto al lado", "beside"));
@@ -100,7 +99,7 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
         number.type = "number";
         number.min = String(min); number.max = String(max); number.step = String(step);
         number.value = String(cfg[key]);
-        number.style.cssText = control + ";width:60px";
+        number.className = "vp-input";
         number.onchange = () => {
             if (Number.isFinite(number.valueAsNumber)) commit({ [key]: number.valueAsNumber });
             number.value = String(cfg[key]);
@@ -109,7 +108,7 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
     }
     const title = document.createElement("strong");
     title.textContent = "Zonas de recuperación";
-    title.style.color = "#ffbc83";
+    title.style.color = "var(--vp-amber)";
     box.append(title);
     const inspect = (zone: THREE.Object3D) => {
         options.close?.();
@@ -135,7 +134,7 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
     }));
     const zones = recoveryZones(game, props.circuitId);
     const choices = document.createElement("select");
-    choices.style.cssText = control;
+    choices.className = "vp-select";
     choices.add(new Option("Vincular colisión interactiva…", ""));
     for (const obj of game.sceneManager.scene.children) {
         const data = obj.userData;

@@ -1,0 +1,40 @@
+export { injectVpSystemStyles } from "./vpSystemCss";
+export {
+  applyVpItemAccent,
+  createVpItemCard,
+  resolveVpAccentColor,
+  type VpItemCardOptions,
+} from "./itemAccent";
+export {
+  createVpActivityBar,
+  createVpTreeRow,
+  type VpActivityBarHandle,
+  type VpActivityBarItem,
+  type VpActivityBarOptions,
+  type VpTreeRowHandle,
+  type VpTreeRowOptions,
+} from "./dock";
+export {
+  applyVpConfigGroup,
+  syncVpRange,
+  createVpBadge,
+  createVpButton,
+  createVpCallout,
+  createVpField,
+  createVpModal,
+  createVpRadio,
+  createVpTabs,
+  type VpBadgeOptions,
+  type VpButtonOptions,
+  type VpButtonSize,
+  type VpButtonVariant,
+  type VpCalloutOptions,
+  type VpFieldOptions,
+  type VpModalHandle,
+  type VpModalOptions,
+  type VpRadioOptions,
+  type VpTabItem,
+  type VpTabsHandle,
+  type VpTabsOptions,
+  type VpTone,
+} from "./components";

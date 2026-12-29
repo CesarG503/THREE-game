@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { ICharacterModel } from "../../types";
+import type { ICharacterModel } from "../../../types";
 import type { EmotePlayer } from "../../emotes/EmotePlayer";
 import { BasicEmoteRig } from "../../emotes/BasicEmoteRig";
 

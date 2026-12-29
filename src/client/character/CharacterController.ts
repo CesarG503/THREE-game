@@ -31,6 +31,13 @@ export class CharacterController {
   getTerrainHeight?: (x: number, z: number) => number | null;
   characterController: RAPIER.KinematicCharacterController | null;
   speed: number;
+  runSpeed: number;
+  crouchSpeed: number;
+  independentSpeeds: boolean;
+  staminaMax: number;
+  stamina: number;
+  isRunning: boolean;
+  runningIgnoresShift: boolean;
   jumpForce: number;
   grounded: boolean;
   verticalVelocity: number;
@@ -89,6 +96,8 @@ export class CharacterController {
   damageFlashIntensity: number;
   game: any;
   currentCheckpoint: THREE.Vector3 | null;
+  model?: THREE.Object3D | null;
+  removeAllListeners?: () => void;
   private respawnProtectionConfig: RespawnProtectionConfig | null = null;
   private respawnProtectionEndsAt = 0;
   private respawnProtectionDurationMs = 0;

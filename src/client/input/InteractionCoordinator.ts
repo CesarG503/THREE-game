@@ -87,6 +87,8 @@ export class InteractionCoordinator {
   }
 
   private get overlay() {
+    const roadEditor = this.game.constructionMenu?.roadTrackEditor;
+    if (roadEditor?.isVisible) return roadEditor;
     const panel = this.game.constructionMenu?.advancedWeaponConfigPanel;
     if (panel?.container?.style.display === 'flex') return panel;
     // Emote wheel / emote studio: full-screen overlays with isOpen + hide().
@@ -272,6 +274,7 @@ export class InteractionCoordinator {
     // text fields type normally, and other keys keep their default action but never reach game shortcuts.
     // A dialog, menu or popover open over the Viper Studio (effect library, layer code, Windows menu, confirmations) owns Esc and Tab too.
     const studioDialogOpen = !!document.getElementById?.('viper-studio-fullscreen-overlay') && Array.from(document.querySelectorAll?.('[role="dialog"], [role="alertdialog"], [role="menu"]') ?? []).some((el) => (el as HTMLElement).getClientRects().length > 0);
+    if (key === "escape" && document.querySelector?.(".viper-em-menu:not([hidden])")?.getClientRects?.().length) return;
     if (studioDialogOpen || document.querySelector?.('.viper-screen-preset-editor-modal, .viper-motion-quick-editor-modal, .viper-death-template-gallery-modal')) {
       if (key !== 'escape' && key !== 'tab' && !event.ctrlKey && !event.metaKey && !isTextInput(event.target)) event.stopImmediatePropagation();
       return;

@@ -1,3 +1,4 @@
+import { createVpButton, injectVpSystemStyles } from "@viper/ui-components";
 import { animatedTexturePath, readAnimatedTexture, galleryTextures, brewTextures } from "../fx/AnimatedTextureSettings";
 
 export class AnimatedTexturePicker {
@@ -6,9 +7,13 @@ export class AnimatedTexturePicker {
   private controls = new Map<string, HTMLInputElement>();
   private currentPath: string | null = null;
   constructor(private apply: (path: string | null) => void) {
-    this.element.style.cssText = "display:grid;gap:8px;border:1px solid #56646d;padding:10px;border-radius:6px;margin:8px 0;color:#ddd";
+    injectVpSystemStyles();
+    this.element.className = "vp-card";
+    this.element.style.cssText = "display:grid;gap:8px;padding:12px;margin:4px 0;background:var(--vp-panel-3);";
     const title = document.createElement("strong");
+    title.className = "vp-field-label";
     title.textContent = "Texturas animadas";
+    this.select.className = "vp-select";
     this.select.setAttribute("aria-label", "Textura animada");
     this.select.append(new Option("Elegir textura animada", ""));
     for (const [name, entries] of [["Galería procedural", galleryTextures], ["ShaderBrew", brewTextures]] as const) {
@@ -25,9 +30,14 @@ export class AnimatedTexturePicker {
     for (const [key, name, min, max, step] of [
       ["speed","Animation speed",-8,8,0.1],["scale","Pattern scale",0.05,30,0.05],["spin","Spin",-6,6,0.1]
     ] as const) {
-      const label = document.createElement("label"); label.textContent = name;
-      const input = document.createElement("input"); input.type="number"; input.min=String(min); input.max=String(max); input.step=String(step);
-      input.style.cssText="width:90px;float:right;background:#222;color:white";
+      const label = document.createElement("label");
+      label.className = "vp-field-hint";
+      label.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;";
+      label.textContent = name;
+      const input = document.createElement("input");
+      input.className = "vp-input";
+      input.type="number"; input.min=String(min); input.max=String(max); input.step=String(step);
+      input.style.cssText="width:92px;padding:4px 8px;font-size:var(--vp-text-sm);text-align:center;";
       input.onchange = () => {
         const recipe = readAnimatedTexture(this.currentPath);
         if (!recipe || !Number.isFinite(input.valueAsNumber)) return;
@@ -35,10 +45,20 @@ export class AnimatedTexturePicker {
       };
       label.append(input); this.controls.set(key,input); this.element.append(label);
     }
-    const editor = document.createElement("button"); editor.textContent="Abrir editor de capas ShaderBrew";
-    editor.onclick=()=>this.openEditor();
-    const clear = document.createElement("button");clear.textContent="Quitar textura animada";
-    clear.onclick=()=>{this.apply(null);this.refresh(null);};
+    const editor = createVpButton({
+      label: "Abrir editor de capas ShaderBrew",
+      icon: "sparkles",
+      variant: "secondary",
+      size: "sm",
+      onClick: () => this.openEditor(),
+    });
+    const clear = createVpButton({
+      label: "Quitar textura animada",
+      icon: "delete",
+      variant: "ghost",
+      size: "sm",
+      onClick: () => { this.apply(null); this.refresh(null); },
+    });
     this.element.append(editor,clear);
     this.refresh(null);
   }

@@ -8,9 +8,21 @@ function setupMockDom() {
 	let pointerLockedElement = null;
 	const eventListeners = new Map();
 
+	const createStyle = () => ({
+		setProperty(name, value) {
+			this[name] = String(value);
+		},
+		getPropertyValue(name) {
+			return this[name] ?? "";
+		},
+		removeProperty(name) {
+			delete this[name];
+		},
+	});
+
 	const domElement = {
 		tagName: "CANVAS",
-		style: {},
+		style: createStyle(),
 		addEventListener(type, listener) {
 			if (!eventListeners.has(type)) eventListeners.set(type, []);
 			eventListeners.get(type).push(listener);
@@ -44,17 +56,40 @@ function setupMockDom() {
 			pointerLockedElement = null;
 		},
 		createElement: (tag) => {
+			const classes = new Set();
 			const el = {
 				tagName: tag.toUpperCase(),
-				style: {},
+				style: createStyle(),
 				dataset: {},
 				children: [],
 				childNodes: [],
+				classList: {
+					add(...names) {
+						for (const n of names) if (n) classes.add(n);
+					},
+					remove(...names) {
+						for (const n of names) classes.delete(n);
+					},
+					toggle(name, force) {
+						const shouldAdd = force !== undefined ? Boolean(force) : !classes.has(name);
+						if (shouldAdd) classes.add(name);
+						else classes.delete(name);
+						return shouldAdd;
+					},
+					contains(name) {
+						return classes.has(name);
+					},
+				},
 				appendChild(child) {
 					this.children.push(child);
 					this.childNodes.push(child);
 					child.parentNode = this;
 					return child;
+				},
+				append(...nodes) {
+					for (const node of nodes) {
+						if (node && typeof node === "object") this.appendChild(node);
+					}
 				},
 				removeChild(child) {
 					const idx = this.children.indexOf(child);

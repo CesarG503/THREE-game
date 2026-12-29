@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test("Auto-Key del Inspector anima la escala uniforme sin cambiar la escala base", async ({ page }) => {
 	await page.route("**/spatial-scale-auto-key", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 		const mode = createDefaultExperienceModes().modes[0];

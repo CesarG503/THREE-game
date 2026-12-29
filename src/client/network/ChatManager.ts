@@ -1,3 +1,5 @@
+import { injectVpSystemStyles } from "@viper/ui-components";
+
 export class ChatManager {
     networkManager: any;
     isChatOpen: boolean;
@@ -10,15 +12,38 @@ export class ChatManager {
     }
 
     setupChatUI() {
+        injectVpSystemStyles();
+
         const chatContainer = document.createElement("div");
         chatContainer.id = "chat-container";
-        chatContainer.innerHTML = `
-      <div id="chat-messages"></div>
-      <div id="chat-input-container" style="display: none;">
-        <input type="text" id="chat-input" placeholder="Escribe un mensaje..." maxlength="150">
-      </div>
-      <div id="chat-hint">Presiona T para chatear</div>
-    `;
+
+        const messages = document.createElement("div");
+        messages.id = "chat-messages";
+
+        const inputContainer = document.createElement("div");
+        inputContainer.id = "chat-input-container";
+        inputContainer.hidden = true;
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.id = "chat-input";
+        input.className = "vp-input";
+        input.placeholder = "Escribe un mensaje…";
+        input.maxLength = 150;
+        input.setAttribute("aria-label", "Mensaje de chat");
+        inputContainer.appendChild(input);
+
+        const hint = document.createElement("div");
+        hint.id = "chat-hint";
+        const desktopHint = document.createElement("span");
+        desktopHint.className = "vp-chat-hint-desktop";
+        const kbd = document.createElement("kbd");
+        kbd.className = "vp-chat-kbd";
+        kbd.textContent = "T";
+        desktopHint.append("Presiona ", kbd, " para chatear");
+        hint.appendChild(desktopHint);
+
+        chatContainer.append(messages, inputContainer, hint);
         document.body.appendChild(chatContainer);
     }
 
@@ -63,7 +88,7 @@ export class ChatManager {
 
         if (!chatInputContainer || !chatInput || !chatHint) return;
 
-        chatInputContainer.style.display = "block";
+        chatInputContainer.hidden = false;
         chatHint.classList.add("hidden");
         chatInput.focus();
     }
@@ -76,7 +101,7 @@ export class ChatManager {
 
         if (!chatInputContainer || !chatInput || !chatHint) return;
 
-        chatInputContainer.style.display = "none";
+        chatInputContainer.hidden = true;
         chatHint.classList.remove("hidden");
         chatInput.value = "";
         chatInput.blur();
@@ -91,6 +116,10 @@ export class ChatManager {
         if (message && this.networkManager.isConnected) {
             this.networkManager.sendChatMessage(message);
         }
+        const chatHint = document.getElementById("chat-hint") as HTMLElement | null;
+        if (message && chatHint) {
+            chatHint.classList.add("is-quiet");
+        }
         this.closeChat();
     }
 
@@ -101,28 +130,46 @@ export class ChatManager {
         const isOwnMessage = playerId === this.networkManager.playerId;
 
         const msgEl = document.createElement("div");
-        msgEl.className = "chat-message";
+        msgEl.className = isOwnMessage ? "chat-message is-own" : "chat-message";
 
-        const displayName = playerName || playerId.slice(-4);
-        const color = this.getPlayerColor(playerId);
+        const safeId = String(playerId ?? "");
+        const displayName = playerName || safeId.slice(-4);
+        const color = this.getPlayerColor(safeId);
 
-        msgEl.innerHTML = `<span class="sender" style="color: ${color}">${isOwnMessage ? "Tu" : this.escapeHtml(displayName)}:</span> ${this.escapeHtml(message)}`;
+        const senderEl = document.createElement("span");
+        senderEl.className = "sender";
+        senderEl.style.color = color;
+        senderEl.textContent = `${isOwnMessage ? "Tu" : displayName}:`;
+
+        const textEl = document.createElement("span");
+        textEl.textContent = message;
+
+        msgEl.append(senderEl, textEl);
 
         chatMessages.appendChild(msgEl);
         chatMessages.scrollTop = chatMessages.scrollHeight;
 
         setTimeout(() => {
             if (msgEl.parentNode) {
-                msgEl.style.opacity = "0";
-                msgEl.style.transition = "opacity 0.5s";
+                msgEl.classList.add("is-leaving");
                 setTimeout(() => msgEl.remove(), 500);
             }
         }, 30000);
     }
 
     getPlayerColor(playerId: any) {
-        const colors = ["#4488ff", "#ff4444", "#44ff44", "#ffff44", "#ff44ff", "#44ffff", "#ff8844", "#8844ff"];
-        const hash = playerId.split("").reduce((acc: any, char: any) => acc + char.charCodeAt(0), 0);
+        const colors = [
+            "var(--vp-indigo)",
+            "var(--vp-red)",
+            "var(--vp-green)",
+            "var(--vp-amber)",
+            "var(--vp-magenta)",
+            "var(--vp-cyan)",
+            "var(--vp-purple)",
+            "var(--vp-accent-hover)",
+        ];
+        const safeId = String(playerId ?? "");
+        const hash = safeId.split("").reduce((acc: number, char: string) => acc + char.charCodeAt(0), 0);
         return colors[hash % colors.length];
     }
 

@@ -10,11 +10,11 @@ const PAD = { left: 48, right: 18, top: 22, bottom: 31 };
 /** Shows the same timed values and easing functions that MotionTimeline sends to Anime.js. */
 export function renderMotionValueGraph(track: MotionTrack, property: string, selectedIndex: number | null, onSelect: (index: number) => void, visibleRange?: { start: number; end: number }): HTMLElement {
 	const wrap = document.createElement("section");
+	wrap.className = "vp-value-graph";
 	wrap.setAttribute("aria-label", `Value Graph ${property}`);
-	wrap.style.cssText = "background:#13151d;border:1px solid #343948;border-radius:8px;padding:10px;color:#d8dfeb;font:11px system-ui,sans-serif";
 	const heading = document.createElement("div");
+	heading.className = "vp-value-graph-heading";
 	heading.textContent = `VALUE GRAPH · ${property}`;
-	heading.style.cssText = "font-weight:700;letter-spacing:.08em;margin-bottom:6px;color:#90c9ff";
 	wrap.appendChild(heading);
 	const values = track.properties[property];
 	const times = motionKeyframeTimes(track, property);
@@ -74,7 +74,7 @@ export function renderMotionValueGraph(track: MotionTrack, property: string, sel
 	svg.setAttribute("viewBox", `0 0 ${WIDTH} ${HEIGHT}`);
 	svg.setAttribute("role", "img");
 	svg.setAttribute("aria-label", `${property}: ${numberValues.map((value, index) => `${value}${unit} a ${times[index]} ms`).join(", ")}`);
-	svg.style.cssText = "width:100%;height:auto;display:block";
+	svg.classList.add("vp-value-graph-svg");
 	const add = (tag: string, attributes: Record<string, string>, content?: string) => {
 		const node = document.createElementNS(SVG, tag);
 		for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
@@ -83,19 +83,18 @@ export function renderMotionValueGraph(track: MotionTrack, property: string, sel
 		return node;
 	};
 	for (const [value, position] of [[high, PAD.top], [low, HEIGHT - PAD.bottom]] as const) {
-		add("line", { x1: String(PAD.left), x2: String(WIDTH - PAD.right), y1: String(position), y2: String(position), stroke: "#343948", "stroke-width": "1" });
-		add("text", { x: "4", y: String(position + 4), fill: "#9ba7bb", "font-size": "10" }, `${Number(value.toFixed(2))}${unit}`);
+		add("line", { x1: String(PAD.left), x2: String(WIDTH - PAD.right), y1: String(position), y2: String(position), class: "vp-value-graph-grid" });
+		add("text", { x: "4", y: String(position + 4), class: "vp-value-graph-label" }, `${Number(value.toFixed(2))}${unit}`);
 	}
-	add("polyline", { points: samples.map(sample => `${x(sample.time)},${y(sample.value)}`).join(" "), fill: "none", stroke: "#72c6ff", "stroke-width": "2.5", "stroke-linecap": "round", "stroke-linejoin": "round" });
+	add("polyline", { points: samples.map(sample => `${x(sample.time)},${y(sample.value)}`).join(" "), class: "vp-value-graph-line" });
 	for (const [index, time] of times.entries()) {
 		if (time < rangeStart || time > rangeEnd) continue;
-		const point = add("circle", { cx: String(x(time)), cy: String(y(numberValues[index]!)), r: index === selectedIndex ? "7" : "5", fill: index === selectedIndex ? "#fff" : "#72c6ff", stroke: "#16202e", "stroke-width": "2", role: "button", tabindex: "0", "aria-label": `${property} fotograma ${index + 1}, ${numberValues[index]}${unit}, ${time} ms` });
-		point.style.cursor = "pointer";
+		const point = add("circle", { cx: String(x(time)), cy: String(y(numberValues[index]!)), r: index === selectedIndex ? "7" : "5", class: index === selectedIndex ? "vp-value-graph-point is-selected" : "vp-value-graph-point", role: "button", tabindex: "0", "aria-label": `${property} fotograma ${index + 1}, ${numberValues[index]}${unit}, ${time} ms` });
 		point.addEventListener("click", () => onSelect(index));
 		point.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(index); } });
 	}
-	add("text", { x: String(PAD.left), y: String(HEIGHT - 8), fill: "#9ba7bb", "font-size": "10" }, `${Math.round(rangeStart)} ms`);
-	add("text", { x: String(WIDTH - PAD.right), y: String(HEIGHT - 8), fill: "#9ba7bb", "font-size": "10", "text-anchor": "end" }, `${Math.round(rangeEnd)} ms`);
+	add("text", { x: String(PAD.left), y: String(HEIGHT - 8), class: "vp-value-graph-label" }, `${Math.round(rangeStart)} ms`);
+	add("text", { x: String(WIDTH - PAD.right), y: String(HEIGHT - 8), class: "vp-value-graph-label", "text-anchor": "end" }, `${Math.round(rangeEnd)} ms`);
 	wrap.appendChild(svg);
 	return wrap;
 }

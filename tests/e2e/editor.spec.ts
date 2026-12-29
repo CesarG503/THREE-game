@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 
 // Full production Game/DOM/Three/Rapier. Only remote services and route bootstrap are isolated.
 const html = readFileSync('index.html', 'utf8').replace(/<script[^>]*src="\/src\/client\/main.ts"[^>]*><\/script>/, `<script type="module">
+import '/packages/ui-theme-vanilla/src/install.ts';
 import { Game } from '/src/client/Game.ts';
 import { Router } from '/src/client/routing/Router.ts';
 const router = new Router(); router.currentRoute = { mode: 'editor', roomId: 'E2E' };
@@ -35,6 +36,70 @@ const state = (page: any) => page.evaluate(() => {
   return { state: g.interaction.state, h: g.editorExplorer.isVisible, e: g.constructionMenu.isVisible,
     inspector: g.objectInspector.isVisible, locked: !!document.pointerLockElement, paused: g.cameraController.isPaused,
     attack: g.inputManager.keys.attack };
+});
+
+test('road editor uses offline icons and distinguishes fields from the sidebar', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const editor = page.locator('#road-track-editor');
+  await expect(editor.locator('.road-readout [data-vp-icon-alias="mapPin"] svg')).toBeAttached();
+  await expect(editor.locator('.road-canvas')).toHaveAttribute('data-vp-icons', '');
+  const dimensions = editor.getByRole('tab', { name: 'Dimensiones' });
+  await expect(editor.locator('.road-tabs .vp-icon')).toHaveCount(9);
+  const icon = dimensions.locator('.vp-icon');
+  expect(await icon.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
+  await dimensions.click();
+  await expect(icon).toHaveCSS('opacity', '1');
+  const slider = editor.getByRole('slider').first();
+  const fill = () => slider.evaluate(el => el.style.getPropertyValue('--vp-range-pct'));
+  const initial = await fill();
+  expect(initial).toMatch(/%$/);
+  await slider.press('ArrowRight');
+  expect(await fill()).not.toBe(initial);
+  await editor.getByRole('tab', { name: 'Textura y Bordes' }).click();
+  await editor.locator('.road-fields [data-vp-icon-alias="flag"]').scrollIntoViewIfNeeded();
+  await expect(editor.locator('.road-fields [data-vp-icon-alias="flag"] svg')).toBeAttached();
+  const input = editor.locator('.road-fields .vp-input').first();
+  const background = await editor.locator('.road-sidebar').evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(input).not.toHaveCSS('background-color', background);
+  await expect(editor.locator('.road-fields')).not.toContainText(/\p{Extended_Pictographic}/u);
+});
+
+test('road editor keeps the active tool, geometry and zoom across service theme changes', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const editor = page.getByRole('dialog', { name: 'Editor de calles y pistas' });
+  await editor.getByRole('button', { name: 'Óvalo' }).click();
+  await editor.getByRole('tab', { name: 'Textura y Bordes' }).click();
+  await editor.getByRole('button', { name: 'Acercar' }).click();
+  const state = await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    const road = (window as any).game.roadTrackEditor;
+    const { canvas, zoom, historyIndex } = road;
+    const settings = JSON.stringify(road.settings);
+    systemThemes.register({
+      schemaVersion: 1, id: 'road-test', extends: 'vanilla', name: 'Road test', version: '1',
+      tokens: { '--vp-panel-3': '#132435' }, styles: '',
+    });
+    systemThemes.activate('road-test');
+    return {
+      sameCanvas: canvas.isConnected && canvas === road.canvas,
+      sameEdit: settings === JSON.stringify(road.settings) && historyIndex === road.historyIndex,
+      sameZoom: zoom === road.zoom,
+      color: getComputedStyle(road.leftSidebar).backgroundColor,
+    };
+  });
+  expect(state).toEqual({ sameCanvas: true, sameEdit: true, sameZoom: true, color: 'rgb(19, 36, 53)' });
+  await expect(editor.getByRole('tab', { selected: true })).toHaveText('Textura y Bordes');
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(editor.getByRole('tab', { selected: true })).toBeInViewport();
+  await expect(editor.locator('.road-canvas')).toBeInViewport();
+  const play = editor.getByRole('button', { name: 'Probar circuito' });
+  await play.click();
+  await expect(play).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(play).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
 });
 
 test('road transform controls open with H/right click and retain physics after map reload', async ({ page }) => {
@@ -423,7 +488,7 @@ test('height profile timeline adds, combines, edits and removes structures by di
   const originalTimelineHeight = (await profile.boundingBox())!.height;
   await drag(editor.getByRole('separator', { name: 'Cambiar altura de estructuras por tramo' }), 0, -20);
   expect((await profile.boundingBox())!.height).toBeGreaterThan(originalTimelineHeight + 15);
-  await profile.getByRole('button', { name: '+ Agregar tramo' }).click();
+  await profile.getByRole('button', { name: 'Agregar tramo' }).click();
   await profile.getByLabel('Inicio (m)').fill('20');
   await profile.getByLabel('Fin (m)').fill('45');
   await profile.getByLabel('Apoyo', { exact: true }).selectOption('round');
@@ -475,7 +540,7 @@ test('city street tools place blocks, cut diagonals, add a roundabout and erase 
   await panel.getByRole('button', { name: 'Borrador' }).click();
   await place(-24, 12);
   expect((await city()).streets).toHaveLength(13);
-  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Deshacer', exact: true }).click();
   expect((await city()).streets).toHaveLength(14);
   await panel.getByRole('button', { name: 'Listo / Guardar' }).click();
   await page.evaluate(() => {
@@ -640,7 +705,7 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   await drag(-6, -7, 12, 7);
   expect((await city()).streets).toHaveLength(1);
   expect((await city()).markings).toHaveLength(0);
-  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Deshacer', exact: true }).click();
   expect((await city()).streets).toHaveLength(2);
   expect((await city()).markings).toHaveLength(1);
   await tool('Marcas viales');
@@ -651,7 +716,7 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   await page.mouse.click(first.x, first.y);
   await page.keyboard.up('Shift');
   const lengths = (await city()).markings.map(mark => mark.length);
-  await tool('↔ Alargar');
+  await tool('Alargar');
   expect((await city()).markings.map(mark => mark.length)).toEqual(lengths.map(length => length + 1));
   await expect(panel.getByLabel('Radio de la línea (m)', { exact: true })).toHaveValue('0');
   const handle = await page.evaluate(async () => {
@@ -3737,4 +3802,198 @@ test('paint overlap keeps a crisp red-white boundary across tile seams and anima
   expect(result.white).toBeGreaterThan(120000);
   expect(result.blended).toBeLessThan(5500);
   expect(errors).toEqual([]);
+});
+
+test('experience modes share service controls and keep edited rules across themes', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  await page.getByText('Config Partida', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
+  const modes = page.locator('.viper-em-panel');
+  await expect(modes.locator('.viper-em-card')).toHaveCount(4);
+  await expect(modes.locator("[data-action=customize]").first()).toBeInViewport({ratio: 1});
+  const change = modes.getByRole('button', { name: 'Cambiar pantalla de Muerte' });
+  await change.click();
+  const gallery = page.getByRole('dialog', { name: 'Galería de plantillas de pantalla de muerte' });
+  await expect(gallery.locator('[data-template-id="classic"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(change).toBeFocused();
+  const actions = modes.getByRole("button", { name: "Acciones del modo" });
+  await actions.click();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await modes.getByRole('menuitem', { name: 'Duplicar' }).click();
+  await modes.getByRole('tab', { name: 'Reglas de partida' }).click();
+  const name = modes.getByLabel('Nombre del modo');
+  await name.fill('Arena nocturna');
+  await name.press('Tab');
+  await modes.locator('.viper-em-rule-respawn summary').click();
+  const delay = modes.getByRole('combobox', { name: 'Tiempo de reaparición', exact: true });
+  await delay.selectOption('custom');
+  const slider = modes.getByRole('slider', { name: 'Tiempo de reaparición en segundos' });
+  await slider.press('Home');
+  await expect(slider).toHaveValue('0');
+  await delay.selectOption('inherit');
+  await expect(slider).toBeHidden();
+  await delay.selectOption('custom');
+  await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    systemThemes.register({ schemaVersion: 1, id: 'modes-preview', extends: 'vanilla', name: 'Preview',
+      version: '1', tokens: { '--vp-panel': '#273541' }, styles: '' });
+    systemThemes.activate('modes-preview');
+  });
+  await expect(modes.locator('.viper-em-topbar')).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(name).toHaveValue('Arena nocturna');
+  await modes.getByRole('tab', { name: 'Pantallas' }).click();
+  await modes.getByRole('tab', { name: 'Reglas de partida' }).click();
+  await expect(slider).toHaveValue('0');
+  await expect(name).toHaveValue('Arena nocturna');
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(page.getByRole("tab", { name: "Modos y Muerte" })).toBeInViewport({ ratio: 1 });
+  expect(await modes.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('screen editors share service controls and preserve drafts across themes', async ({ page }) => {
+  await page.route('**/screen-presets*', route => route.fulfill({ json: { screenPresets: [] } }));
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  await page.getByText('Config Partida', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
+  const customize = page.locator('.viper-em-card [data-action=customize]');
+  await customize.first().click();
+  const quick = page.locator('.viper-motion-quick-editor-modal');
+  await expect(quick.locator('.vp-mq-dialog')).toBeVisible();
+  await expect(quick.locator('.vp-btn .vp-icon').first()).toBeVisible();
+  await expect(quick.locator('.vp-range').first()).toBeVisible();
+  const switchTheme = async (id: string) => page.evaluate(async id => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    if (id !== 'vanilla') systemThemes.register({ schemaVersion: 1, id, extends: 'vanilla',
+      name: 'Preview', version: '1', tokens: { '--vp-panel': '#273541' }, styles: '' });
+    systemThemes.activate(id);
+  }, id);
+  page.on('dialog', dialog => dialog.accept());
+  const text = quick.locator('.vp-mq-input').first();
+  await text.fill('Fin de ronda');
+  await switchTheme('quick-preview');
+  await expect(text).toHaveValue('Fin de ronda');
+  await expect(text).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(text).toBeInViewport();
+  expect(await quick.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(quick.locator('.vp-mq-sidebar')).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await quick.getByRole('button', { name: 'Cerrar personalización' }).click();
+  await expect(quick).toHaveCount(0);
+  await switchTheme('vanilla');
+  await customize.nth(1).click();
+  const editor = page.locator('.viper-screen-preset-editor-modal');
+  await expect(editor.locator('.vp-spe-root')).toBeVisible();
+  await editor.getByRole('button', { name: 'Galería', exact: true }).click();
+  await editor.getByRole('button', { name: 'Nueva carga' }).click();
+  const name = editor.locator('.vp-sbp-name-input');
+  await name.fill('Pantalla del torneo');
+  await switchTheme('screens-preview');
+  await expect(editor.locator('.vp-spe-topbar')).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(name).toHaveValue('Pantalla del torneo');
+  await expect(name).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(name).toBeInViewport();
+  expect(await editor.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+});
+
+test('emotes and motion studio use service controls and retain the active workspace', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  await page.getByRole('button', { name: 'Emotes', exact: true }).first().click();
+  const emotes = page.locator('#emote-studio');
+  await expect(emotes).toBeVisible();
+  await expect(emotes.locator('.es-top .vp-btn .vp-icon').first()).toBeVisible();
+  await expect(emotes.locator('.es-tabs .vp-tab')).toHaveCount(5);
+  await expect(emotes.locator('.es-logo.vp-panel .vp-icon')).toBeVisible();
+  await expect(emotes.locator('.es-status .vp-badge')).toBeVisible();
+  await expect(emotes.locator('.es-play.vp-btn .vp-icon')).toBeVisible();
+  await expect(emotes.locator('.es-legend .vp-btn[aria-pressed=true]')).toHaveCount(1);
+  for (const title of ['Al principio', 'En bucle']) {
+    const control = emotes.getByTitle(title, { exact: true });
+    await expect(control.locator('.vp-icon')).toBeVisible();
+    const offset = await control.evaluate(button => {
+      const icon = button.querySelector('.vp-icon')!.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      return Math.max(Math.abs(icon.x + icon.width / 2 - box.x - box.width / 2),
+        Math.abs(icon.y + icon.height / 2 - box.y - box.height / 2));
+    });
+    expect(offset).toBeLessThanOrEqual(1);
+  }
+  const pose = emotes.getByRole('button', { name: 'Pose', exact: true });
+  await expect(pose).toHaveClass(/vp-btn--accent/);
+  await expect(pose.locator('.vp-icon')).toHaveCSS('color', await pose.evaluate(el => getComputedStyle(el).color));
+  if (await emotes.locator('.es-guide.open').count()) await emotes.getByText('Entendido').click();
+  const save = emotes.locator('.es-top .vp-btn--primary');
+  const ink = await save.evaluate(el => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--vp-ink)';
+    el.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const checkPrimary = async () => {
+    await expect(save).toHaveCSS('text-shadow', 'none');
+    await expect(save.locator('.vp-icon')).toHaveCSS('color', ink);
+    await expect(save.locator('span').last()).toHaveCSS('color', ink);
+  };
+  await checkPrimary();
+  await save.hover();
+  await checkPrimary();
+  await page.mouse.down();
+  await checkPrimary();
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await emotes.getByRole('button', { name: 'Plantillas', exact: true }).click();
+  const tab = emotes.locator('.es-tabs .vp-tab[aria-pressed=true]');
+  await expect(tab).toHaveText('Plantillas');
+  const theme = async (id: string) => page.evaluate(async id => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    if (id !== 'vanilla') systemThemes.register({ schemaVersion: 1, id, extends: 'vanilla',
+      name: 'Studio preview', version: '1', tokens: { '--vp-bg': '#273541', '--vp-panel': '#273541' }, styles: '' });
+    systemThemes.activate(id);
+  }, id);
+  await theme('emotes-test');
+  await expect(emotes).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(tab).toHaveText('Plantillas');
+  await emotes.locator('.es-top [title="Cerrar (Esc)"]').click();
+  await expect(emotes).toBeHidden();
+  await theme('vanilla');
+  await page.getByText('Config Partida', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
+  await page.locator('.viper-em-card [data-action=customize]').first().click();
+  await page.getByRole('button', { name: /Abrir el editor profesional/ }).click();
+  const bar = page.locator('#viper-studio-fullscreen-overlay .studio-top-bar');
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Animar', exact: true }).click();
+  await theme('motion-test');
+  await expect(bar).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(bar.locator('.vp-tab[aria-pressed=true]')).toHaveText('Animar');
+  await bar.locator('.studio-topbar-more-btn').click();
+  await expect(page.locator('.studio-topbar-more-menu .vp-btn').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await bar.locator('[data-action=return-to-quick-editor]').click();
+  await expect(page.locator('.viper-motion-quick-editor-modal')).toBeVisible();
+});
+
+test('emote wheel exposes the selected style and opens the studio', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.emoteWheel.open());
+  const wheel = page.locator('#emote-wheel');
+  const chip = wheel.locator('.ew-chip').nth(1);
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(wheel.locator('.ew-studio .vp-icon')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(wheel.locator('.ew-ring')).toBeInViewport({ ratio: 1 });
+  await wheel.getByRole('button', { name: 'Crear o editar emotes' }).click();
+  await expect(wheel).toBeHidden();
+  await expect(page.locator('#emote-studio')).toBeVisible();
 });

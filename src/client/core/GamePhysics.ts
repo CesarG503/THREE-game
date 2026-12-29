@@ -143,15 +143,16 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 			}
 		});
 	} else if (objectMesh.userData.mapObjectType === "road_track") {
-		if (objectMesh.geometry) {
-			const positions = objectMesh.geometry.getAttribute("position");
+		const roadMesh = objectMesh as THREE.Mesh;
+		if (roadMesh.geometry) {
+			const positions = roadMesh.geometry.getAttribute("position");
 			if (positions && positions.count > 0) {
 				const vertices = new Float32Array(positions.count * 3);
 				for (let i = 0; i < positions.count; i++) {
 					vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
 				}
-				const indices = objectMesh.geometry.index
-					? new Uint32Array(objectMesh.geometry.index.array)
+				const indices = roadMesh.geometry.index
+					? new Uint32Array(roadMesh.geometry.index.array)
 					: Uint32Array.from({ length: positions.count }, (_, i) => i);
 				colDesc = RAPIER.ColliderDesc.trimesh(vertices, indices);
 				colDesc.setFriction(1.3);

@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "@viper/ui-engine": ["./packages/ui-engine/src/index.ts"],
+      "@viper/ui-engine/*": ["./packages/ui-engine/src/*"],
+      "@viper/ui-components": ["./packages/ui-components/src/index.ts"],
+      "@viper/ui-components/*": ["./packages/ui-components/src/*"],
+      "@viper/ui-hud": ["./packages/ui-hud/src/index.ts"],
+      "@viper/ui-hud/*": ["./packages/ui-hud/src/*"],
+      "@viper/ui-theme-vanilla": ["./packages/ui-theme-vanilla/src/index.ts"],
+      "@viper/ui-theme-vanilla/*": ["./packages/ui-theme-vanilla/src/*"]
+    }
+  }
+}

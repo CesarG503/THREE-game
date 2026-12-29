@@ -813,7 +813,8 @@ export class CameraController {
     // Third-person shoulder framing can push the character out of a narrow
     // portrait view. Fade the lateral offset by aspect ratio while preserving
     // the configured desktop framing on landscape screens.
-    const lateralFraming = THREE.MathUtils.smoothstep(this.camera.aspect || 1, 0.55, 0.9);
+    const aspect = (this.camera as THREE.PerspectiveCamera).aspect || 1;
+    const lateralFraming = THREE.MathUtils.smoothstep(aspect, 0.55, 0.9);
     const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
     const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 

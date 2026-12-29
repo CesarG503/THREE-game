@@ -7,9 +7,21 @@ function setupMockDom() {
 	let pointerLockedElement = null;
 	const eventListeners = new Map();
 
+	const createStyle = () => ({
+		setProperty(name, value) {
+			this[name] = String(value);
+		},
+		getPropertyValue(name) {
+			return this[name] ?? "";
+		},
+		removeProperty(name) {
+			delete this[name];
+		},
+	});
+
 	const domElement = {
 		tagName: "CANVAS",
-		style: {},
+		style: createStyle(),
 		addEventListener(type, listener) {
 			if (!eventListeners.has(type)) eventListeners.set(type, []);
 			eventListeners.get(type).push(listener);
@@ -43,17 +55,29 @@ function setupMockDom() {
 		},
 		createElement: (tag) => {
 			const attrs = new Map();
+			const classes = new Set();
 			const el = {
 				tagName: tag.toUpperCase(),
-				style: {},
+				style: createStyle(),
 				dataset: {},
 				children: [],
 				childNodes: [],
 				classList: {
-					add: () => {},
-					remove: () => {},
-					toggle: () => {},
-					contains: () => false,
+					add(...names) {
+						for (const n of names) if (n) classes.add(n);
+					},
+					remove(...names) {
+						for (const n of names) classes.delete(n);
+					},
+					toggle(name, force) {
+						const shouldAdd = force !== undefined ? Boolean(force) : !classes.has(name);
+						if (shouldAdd) classes.add(name);
+						else classes.delete(name);
+						return shouldAdd;
+					},
+					contains(name) {
+						return classes.has(name);
+					},
 				},
 				setAttribute(name, val) { attrs.set(name, String(val)); },
 				getAttribute(name) { return attrs.get(name) || null; },
@@ -72,6 +96,8 @@ function setupMockDom() {
 							} else if (sel === "[data-node-id]" && node.getAttribute?.("data-node-id")) {
 								match.push(node);
 							}
+						} else if (/^[a-zA-Z0-9-]+$/.test(sel) && node.tagName === sel.toUpperCase()) {
+							match.push(node);
 						}
 						for (const c of node.children || []) {
 							check(c);
@@ -87,6 +113,11 @@ function setupMockDom() {
 					this.childNodes.push(child);
 					child.parentNode = this;
 					return child;
+				},
+				append(...nodes) {
+					for (const node of nodes) {
+						if (node && typeof node === "object") this.appendChild(node);
+					}
 				},
 				removeChild(child) {
 					const idx = this.children.indexOf(child);
@@ -117,7 +148,7 @@ function setupMockDom() {
 		body: {
 			appendChild: () => {},
 			removeChild: () => {},
-			style: {},
+			style: createStyle(),
 		},
 	};
 

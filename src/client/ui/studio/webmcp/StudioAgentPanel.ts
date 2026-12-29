@@ -2,40 +2,8 @@
  * Studio UI for agents (WebMCP): the «Agente» popover (mode, status, recent activity, revoke)
  * and the approval dialog. DOM APIs only, no innerHTML.
  */
+import { createVpRadio, injectVpSystemStyles } from "@viper/ui-components";
 import { WEBMCP_MODES, type AgentActivity, type StudioWebMCP, type WebMCPMode } from "./StudioWebMCP";
-
-const CSS = `
-.viper-agent-pop { position: fixed; z-index: 2500; width: 340px; background: #0f1217; border: 1px solid #1c222d; border-radius: 10px;
-	box-shadow: 0 18px 48px rgba(0,0,0,.6); color: #f1f5f9; font-size: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.viper-agent-pop h3 { margin: 0; font-size: 13px; }
-.viper-agent-pop p { margin: 0; color: #94a3b8; line-height: 1.4; }
-.viper-agent-pop .vap-mode { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; border: 1px solid #1c222d; border-radius: 8px; cursor: pointer; }
-.viper-agent-pop .vap-mode:hover, .viper-agent-pop .vap-mode:focus-within { border-color: #2a3240; background: #161a22; }
-.viper-agent-pop .vap-mode[data-active="true"] { border-color: rgba(0,210,255,.6); background: rgba(0,210,255,.06); }
-.viper-agent-pop input[type=radio] { accent-color: #00d2ff; margin-top: 2px; }
-.viper-agent-pop .vap-sub { color: #64748b; font-size: 11px; }
-.viper-agent-pop ul { margin: 0; padding-left: 16px; max-height: 120px; overflow: auto; color: #94a3b8; }
-.viper-agent-pop button, .viper-agent-confirm button { font: inherit; border-radius: 6px; cursor: pointer; padding: 6px 10px; border: 1px solid #2a3240; background: #161a22; color: #f1f5f9; }
-.viper-agent-pop button:focus-visible, .viper-agent-confirm button:focus-visible { outline: 2px solid #00d2ff; outline-offset: 1px; }
-.viper-agent-pop .vap-danger { border-color: rgba(239,68,68,.5); color: #fca5a5; }
-.viper-agent-confirm-backdrop { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
-.viper-agent-confirm { width: min(420px, calc(100vw - 32px)); background: #0f1217; border: 1px solid rgba(0,210,255,.45); border-radius: 12px; padding: 16px;
-	color: #f1f5f9; font-size: 13px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 24px 60px rgba(0,0,0,.7); }
-.viper-agent-confirm h3 { margin: 0; font-size: 14px; }
-.viper-agent-confirm .vac-summary { padding: 8px 10px; background: #090b0e; border: 1px solid #1c222d; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
-.viper-agent-confirm .vac-actions { display: flex; gap: 8px; justify-content: flex-end; }
-.viper-agent-confirm .vac-ok { background: #00d2ff; color: #031018; border-color: #00d2ff; font-weight: 700; }
-`;
-
-let injected = false;
-function injectStyle(): void {
-	if (injected || typeof document === "undefined") return;
-	const style = document.createElement("style");
-	style.dataset.viperAgentPanel = "1";
-	style.textContent = CSS;
-	document.head.appendChild(style);
-	injected = true;
-}
 
 export function agentModeLabel(mode: WebMCPMode): string {
 	return WEBMCP_MODES.find((m) => m.id === mode)?.label ?? mode;
@@ -51,7 +19,7 @@ export interface AgentPopoverOptions {
 
 /** Popover to choose what agents may do. Returns a close function. */
 export function openAgentPopover(options: AgentPopoverOptions): () => void {
-	injectStyle();
+	injectVpSystemStyles();
 	const { webmcp, anchor } = options;
 	const pop = document.createElement("div");
 	pop.className = "viper-agent-pop";
@@ -88,20 +56,17 @@ export function openAgentPopover(options: AgentPopoverOptions): () => void {
 		const group = document.createElement("div");
 		group.setAttribute("role", "radiogroup");
 		group.setAttribute("aria-label", "Permisos del agente");
-		group.style.cssText = "display:flex; flex-direction:column; gap:6px;";
+		group.className = "vap-modes";
 		for (const m of WEBMCP_MODES) {
 			const label = document.createElement("label");
-			label.className = "vap-mode";
-			label.dataset.active = String(webmcp.mode === m.id);
-			const radio = document.createElement("input");
-			radio.type = "radio";
-			radio.name = "viper-agent-mode";
-			radio.value = m.id;
-			radio.checked = webmcp.mode === m.id;
-			radio.disabled = !webmcp.supported && m.id !== "off";
-			radio.onchange = () => void webmcp.setMode(m.id);
+			label.className = "vap-mode vp-radio-row";
+			const radio = createVpRadio({
+				name: "viper-agent-mode", value: m.id, checked: webmcp.mode === m.id,
+				disabled: !webmcp.supported && m.id !== "off",
+				onChange: () => void webmcp.setMode(m.id),
+			});
 			const text = document.createElement("span");
-			text.style.cssText = "display:flex; flex-direction:column; gap:2px;";
+			text.className = "vap-mode-text";
 			const t = document.createElement("strong");
 			t.textContent = m.label;
 			const d = document.createElement("span");
@@ -165,7 +130,7 @@ export function openAgentPopover(options: AgentPopoverOptions): () => void {
  * Declining, Escape, revoking or the agent cancelling (signal) resolve false.
  */
 export function askAgentApproval(mountIn: HTMLElement, request: { tool: string; summary: string }, signal?: AbortSignal): Promise<boolean> {
-	injectStyle();
+	injectVpSystemStyles();
 	return new Promise((resolve) => {
 		if (signal?.aborted) {
 			resolve(false);
@@ -186,7 +151,7 @@ export function askAgentApproval(mountIn: HTMLElement, request: { tool: string; 
 		summary.className = "vac-summary";
 		summary.textContent = request.summary;
 		const note = document.createElement("p");
-		note.style.cssText = "margin:0; color:#94a3b8; font-size:12px;";
+		note.className = "vac-note";
 		note.textContent = `Herramienta: ${request.tool}. Si apruebas, el cambio se valida y se puede deshacer con Ctrl+Z.`;
 		const actions = document.createElement("div");
 		actions.className = "vac-actions";

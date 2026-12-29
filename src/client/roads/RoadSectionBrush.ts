@@ -30,7 +30,7 @@ export abstract class RoadSectionBrush<T extends Section> {
         this.length = this.curve.getLength();
         this.samples = this.curve.getSpacedPoints(Math.min(6000, Math.max(50, Math.ceil(this.length / 0.5))));
         this.bar = document.createElement("canvas");
-        this.bar.style.cssText = "display:block;width:100%;height:38px;cursor:crosshair;touch-action:none";
+        this.bar.className = "road-brush";
         this.bar.setAttribute("aria-label", label);
         this.bar.title = help;
         timeline.replaceChildren(this.bar);

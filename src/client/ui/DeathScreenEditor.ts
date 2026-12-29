@@ -1,3 +1,5 @@
+import { syncVpRange } from "@viper/ui-components";
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core";
 import { clearDraft, draftConflict, draftDiffers, draftKey, readDraft, screenSignature, writeDraft, type StudioDraft, type StudioDraftScreen } from "./studio/StudioDraftStore";
 import { getStoredAuth } from "../platform/auth";
 import { labelUnnamedFields } from "./studio/studioFieldLabels";
@@ -240,7 +242,6 @@ export class DeathScreenEditor {
 	private marqueeEl: HTMLElement | null = null;
 	private contextMenuEl: HTMLElement | null = null;
 	private clipboardElement: DeathScreenElement | null = null;
-
 
 	// Dragging, Resizing & Rotating state
 	private isDragging = false;
@@ -1554,7 +1555,7 @@ export class DeathScreenEditor {
 				font-size: 9px;
 				font-family: ${StudioTokens.typography.fontMono};
 				background: ${StudioTokens.colors.accent};
-				color: #05070b;
+				color: var(--vp-ink);
 				padding: 1px 4px;
 				border-radius: 2px;
 				font-weight: bold;
@@ -1583,7 +1584,7 @@ export class DeathScreenEditor {
 				font-size: 9px;
 				font-family: ${StudioTokens.typography.fontMono};
 				background: ${StudioTokens.colors.accent};
-				color: #05070b;
+				color: var(--vp-ink);
 				padding: 1px 4px;
 				border-radius: 2px;
 				font-weight: bold;
@@ -2055,71 +2056,6 @@ export class DeathScreenEditor {
 
 		const shell = document.createElement("div");
 		shell.className = "viper-death-studio-shell";
-		shell.style.cssText = `
-			display: flex;
-			flex-direction: column;
-			width: 100%;
-			height: 100%;
-			background: ${StudioTokens.colors.surfaceBase};
-			overflow: hidden;
-			position: relative;
-			font-family: ${StudioTokens.typography.fontFamily};
-		`;
-
-		// Global styles
-		const styleEl = document.createElement("style");
-		styleEl.textContent = `
-			.viper-death-studio-shell * { box-sizing: border-box; }
-			.viper-studio-splitter-v {
-				width: 4px;
-				cursor: col-resize;
-				background: ${StudioTokens.colors.borderSubtle};
-				transition: background 0.15s ease;
-				z-index: 20;
-				position: relative;
-			}
-			.viper-studio-splitter-v:hover, .viper-studio-splitter-v:active {
-				background: ${StudioTokens.colors.accent};
-			}
-			.viper-studio-splitter-h {
-				height: 4px;
-				cursor: row-resize;
-				background: ${StudioTokens.colors.borderSubtle};
-				transition: background 0.15s ease;
-				z-index: 20;
-				position: relative;
-			}
-			.viper-studio-splitter-h:hover, .viper-studio-splitter-h:active {
-				background: ${StudioTokens.colors.accent};
-			}
-			.custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
-			.custom-scrollbar::-webkit-scrollbar-track { background: ${StudioTokens.colors.surface1}; }
-			.custom-scrollbar::-webkit-scrollbar-thumb { background: ${StudioTokens.colors.borderNormal}; border-radius: 3px; }
-			.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: ${StudioTokens.colors.borderStrong}; }
-			@media (max-width: 1499px) {
-				.studio-top-bar .studio-topbar-secondary-btn .studio-topbar-btn-label { display: none; }
-				.studio-top-bar .studio-topbar-secondary-btn { padding: 4px 7px !important; gap: 0 !important; }
-			}
-			.studio-panel-collapse-btn {
-				width: 22px;
-				flex: 0 0 22px;
-				background: ${StudioTokens.colors.surface2};
-				border: none;
-				color: ${StudioTokens.colors.textSecondary};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				justify-content: center;
-				padding: 0;
-				transition: ${StudioTokens.transitions.fast};
-			}
-			.studio-panel-collapse-btn:hover {
-				background: ${StudioTokens.colors.surface3};
-				color: ${StudioTokens.colors.accent};
-			}
-			@keyframes studioFadeIn { from { opacity: 0; } to { opacity: 1; } }
-		`;
-		shell.appendChild(styleEl);
 
 		// 1. Top Bar
 		shell.appendChild(this.createTopBar());
@@ -2149,7 +2085,7 @@ export class DeathScreenEditor {
 		// Center Canvas Column
 		const centerCol = document.createElement("div");
 		centerCol.className = "death-screen-editor-center-column";
-		centerCol.style.cssText = "flex: 1; display: flex; flex-direction: column; overflow: hidden; background: #07090c; position: relative;";
+		centerCol.style.cssText = "flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--vp-bg); position: relative;";
 		centerCol.appendChild(this.createCanvasColumn());
 		if (this.activeWorkspaceMode === "test") {
 			const exitTestBtn = document.createElement("button");
@@ -2233,30 +2169,12 @@ export class DeathScreenEditor {
 	private createTopBar(): HTMLElement {
 		const bar = document.createElement("div");
 		bar.className = "studio-top-bar";
-		bar.style.cssText = `
-			height: 44px;
-			background: ${StudioTokens.colors.surface1};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			padding: 0 10px;
-			user-select: none;
-			gap: 8px;
-			z-index: 30;
-			min-width: 0;
-		`;
 
-		const makeIconSpan = (icon: StudioIconName, size: number, color = "currentColor"): HTMLSpanElement => {
-			const span = document.createElement("span");
-			span.style.cssText = "display:inline-flex; align-items:center; flex-shrink:0;";
-			span.innerHTML = renderStudioIcon(icon, size, color);
-			return span;
-		};
+		const makeIconSpan = (icon: VpIconName, size: number) => createVpIcon(icon, { size });
 
 		// LEFT SECTION: Single Back, Studio Name, Save Status
 		const leftSec = document.createElement("div");
-		leftSec.style.cssText = "display: flex; align-items: center; gap: 8px; flex-shrink: 0; min-width: 0;";
+		leftSec.classList.add("vp-motion-left");
 
 		if (this.onReturnToQuickEditor) {
 			const backBtn = document.createElement("button");
@@ -2264,24 +2182,10 @@ export class DeathScreenEditor {
 			backBtn.dataset.action = "return-to-quick-editor";
 			backBtn.title = "Volver a Personalizar con tus cambios";
 			backBtn.setAttribute("aria-label", "Volver a Personalizar con tus cambios");
-			backBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface2};
-				color: ${StudioTokens.colors.textPrimary};
-				border: 1px solid ${StudioTokens.colors.accentBorder};
-				padding: 4px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 5px;
-				font-size: ${StudioTokens.typography.sizeSm};
-				font-weight: 600;
-				white-space: nowrap;
-				transition: ${StudioTokens.transitions.fast};
-			`;
+			backBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 			const backLbl = document.createElement("span");
 			backLbl.textContent = "Volver";
-			backBtn.append(makeIconSpan("arrow-left", 13, StudioTokens.colors.accent), backLbl);
+			backBtn.append(makeIconSpan("arrowLeft", 13), backLbl);
 			backBtn.onclick = () => {
 				if (this.isPlayingSequence) {
 					this.stopTimelineSequence();
@@ -2295,25 +2199,11 @@ export class DeathScreenEditor {
 			modeToggleBtn.type = "button";
 			modeToggleBtn.title = this.isStudioExpanded ? "Volver al modo integrado" : "Expandir Studio";
 			modeToggleBtn.setAttribute("aria-label", modeToggleBtn.title);
-			modeToggleBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface2};
-				color: ${StudioTokens.colors.textSecondary};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				padding: 4px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 5px;
-				font-size: ${StudioTokens.typography.sizeSm};
-				font-weight: 500;
-				white-space: nowrap;
-				transition: ${StudioTokens.transitions.fast};
-			`;
+			modeToggleBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 			const toggleLbl = document.createElement("span");
 			toggleLbl.textContent = this.isStudioExpanded ? "Volver" : "Expandir";
 			modeToggleBtn.append(
-				makeIconSpan(this.isStudioExpanded ? "arrow-left" : "maximize", 13),
+				makeIconSpan(this.isStudioExpanded ? "arrowLeft" : "maximize", 13),
 				toggleLbl,
 			);
 			modeToggleBtn.onclick = () => {
@@ -2325,32 +2215,18 @@ export class DeathScreenEditor {
 
 		const titleBadge = document.createElement("span");
 		titleBadge.textContent = "VIPER STUDIO";
-		titleBadge.style.cssText = `
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 700;
-			color: ${StudioTokens.colors.accent};
-			letter-spacing: 0.4px;
-			white-space: nowrap;
-		`;
+		titleBadge.classList.add("vp-motion-title");
 		leftSec.appendChild(titleBadge);
 
 		const saveStatePill = document.createElement("div");
 		saveStatePill.className = "studio-save-indicator";
-		saveStatePill.style.cssText = `
-			display: flex;
-			align-items: center;
-			gap: 5px;
-			font-size: ${StudioTokens.typography.sizeXs};
-			color: ${this.hasUnsavedChanges ? StudioTokens.colors.warning : StudioTokens.colors.success};
-			padding: 2px 6px;
-			white-space: nowrap;
-		`;
+
 		const initialStatusLabel = this.hasUnsavedChanges ? "Cambios sin guardar" : "Guardado";
-		const initialStatusColor = this.hasUnsavedChanges ? StudioTokens.colors.warning : StudioTokens.colors.success;
+		saveStatePill.dataset.dirty = String(this.hasUnsavedChanges);
 		const statusTxt = document.createElement("span");
 		statusTxt.textContent = initialStatusLabel;
 		saveStatePill.append(
-			makeIconSpan(this.hasUnsavedChanges ? "circle" : "check", 12, initialStatusColor),
+			makeIconSpan(this.hasUnsavedChanges ? "warning" : "check", 12),
 			statusTxt,
 		);
 		leftSec.appendChild(saveStatePill);
@@ -2358,43 +2234,31 @@ export class DeathScreenEditor {
 
 		// CENTER SECTION: Diseñar · Animar · Código · Probar
 		const centerSec = document.createElement("div");
-		centerSec.style.cssText = "display: flex; align-items: center; gap: 6px; flex-shrink: 0;";
+		centerSec.classList.add("vp-motion-center");
 
 		const modeGroup = document.createElement("div");
-		modeGroup.style.cssText = `display: flex; align-items: center; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 2px; gap: 2px;`;
+		modeGroup.classList.add("vp-tabs");
 
 		const makeWorkspaceBtn = (
 			label: string,
-			icon: StudioIconName,
+			icon: VpIconName,
 			isActive: boolean,
 			onClick: () => void,
 		): HTMLButtonElement => {
 			const b = document.createElement("button");
 			b.type = "button";
-			b.style.cssText = `
-				background: ${isActive ? StudioTokens.colors.accent : "transparent"};
-				color: ${isActive ? "#090b0e" : StudioTokens.colors.textSecondary};
-				border: none;
-				padding: 3px 9px;
-				font-size: ${StudioTokens.typography.sizeSm};
-				font-weight: 600;
-				border-radius: ${StudioTokens.radii.xs};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 5px;
-				white-space: nowrap;
-				transition: ${StudioTokens.transitions.fast};
-			`;
+			b.classList.add("vp-tab");
+			b.classList.toggle("is-active", isActive);
+			b.setAttribute("aria-pressed", String(isActive));
 			const lbl = document.createElement("span");
 			lbl.textContent = label;
-			b.append(makeIconSpan(icon, 12, isActive ? "#090b0e" : "currentColor"), lbl);
+			b.append(makeIconSpan(icon, 12), lbl);
 			b.onclick = onClick;
 			return b;
 		};
 
 		modeGroup.appendChild(
-			makeWorkspaceBtn("Diseñar", "layout", this.activeWorkspaceMode === "design", () => this.setWorkspaceMode("design")),
+			makeWorkspaceBtn("Diseñar", "widget", this.activeWorkspaceMode === "design", () => this.setWorkspaceMode("design")),
 		);
 		modeGroup.appendChild(
 			makeWorkspaceBtn("Animar", "sparkles", this.activeWorkspaceMode === "animate", () => this.setWorkspaceMode("animate")),
@@ -2405,7 +2269,7 @@ export class DeathScreenEditor {
 			if (!selectedId) return;
 			this.openLayerCodePanel(selectedId);
 		});
-		codeBtn.className = "studio-topbar-code-btn";
+		codeBtn.classList.add("studio-topbar-code-btn");
 		this.applyTopBarCodeButtonState(codeBtn);
 		modeGroup.appendChild(codeBtn);
 
@@ -2418,17 +2282,17 @@ export class DeathScreenEditor {
 
 		// RIGHT SECTION: Undo/Redo, Select/Move (icon-only), Preview, Overflow Menu (⋯), Save
 		const rightSec = document.createElement("div");
-		rightSec.style.cssText = "display: flex; align-items: center; gap: 6px; flex-shrink: 0;";
+		rightSec.classList.add("vp-motion-right");
 
 		// Undo / Redo
 		const undoGroup = document.createElement("div");
-		undoGroup.style.cssText = "display: flex; gap: 2px;";
+		undoGroup.classList.add("vp-motion-history");
 
 		const undoBtn = document.createElement("button");
 		undoBtn.type = "button";
 		undoBtn.title = "Deshacer (Ctrl+Z)";
 		undoBtn.setAttribute("aria-label", "Deshacer");
-		undoBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 7px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer; display: flex; align-items: center;`;
+		undoBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		undoBtn.appendChild(makeIconSpan("undo", 13));
 		undoBtn.onclick = () => this.undo();
 
@@ -2436,7 +2300,7 @@ export class DeathScreenEditor {
 		redoBtn.type = "button";
 		redoBtn.title = "Rehacer (Ctrl+Y)";
 		redoBtn.setAttribute("aria-label", "Rehacer");
-		redoBtn.style.cssText = `background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 7px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer; display: flex; align-items: center;`;
+		redoBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		redoBtn.appendChild(makeIconSpan("redo", 13));
 		redoBtn.onclick = () => this.redo();
 
@@ -2445,22 +2309,14 @@ export class DeathScreenEditor {
 
 		// Select / Move (icon-only)
 		const toolGroup = document.createElement("div");
-		toolGroup.style.cssText = `display: flex; background: ${StudioTokens.colors.surface2}; border: 1px solid ${StudioTokens.colors.borderSubtle}; border-radius: ${StudioTokens.radii.sm}; padding: 2px; gap: 2px;`;
+		toolGroup.classList.add("vp-motion-tools");
 
 		const selectToolBtn = document.createElement("button");
 		selectToolBtn.type = "button";
 		selectToolBtn.title = "Herramienta Selección (V)";
 		selectToolBtn.setAttribute("aria-label", "Seleccionar");
-		selectToolBtn.style.cssText = `
-			background: ${this.activeCanvasTool === "select" ? StudioTokens.colors.surfaceActive : "transparent"};
-			border: 1px solid ${this.activeCanvasTool === "select" ? StudioTokens.colors.accent : "transparent"};
-			color: ${this.activeCanvasTool === "select" ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-		`;
+		selectToolBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		selectToolBtn.setAttribute("aria-pressed", String(this.activeCanvasTool === "select"));
 		selectToolBtn.appendChild(makeIconSpan("cursor", 13));
 		selectToolBtn.onclick = () => {
 			this.activeCanvasTool = "select";
@@ -2471,16 +2327,8 @@ export class DeathScreenEditor {
 		handToolBtn.type = "button";
 		handToolBtn.title = "Herramienta Mano / Desplazar (H / Espacio)";
 		handToolBtn.setAttribute("aria-label", "Mover");
-		handToolBtn.style.cssText = `
-			background: ${this.activeCanvasTool === "hand" ? StudioTokens.colors.surfaceActive : "transparent"};
-			border: 1px solid ${this.activeCanvasTool === "hand" ? StudioTokens.colors.accent : "transparent"};
-			color: ${this.activeCanvasTool === "hand" ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-		`;
+		handToolBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		handToolBtn.setAttribute("aria-pressed", String(this.activeCanvasTool === "hand"));
 		handToolBtn.appendChild(makeIconSpan("hand", 13));
 		handToolBtn.onclick = () => {
 			this.activeCanvasTool = "hand";
@@ -2496,25 +2344,11 @@ export class DeathScreenEditor {
 		prevBtn.className = "studio-topbar-secondary-btn";
 		prevBtn.title = "Reproduce la pantalla real a pantalla completa";
 		prevBtn.setAttribute("aria-label", "Previsualizar");
-		prevBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface3};
-			color: ${StudioTokens.colors.accent};
-			border: 1px solid ${StudioTokens.colors.accentBorder};
-			padding: 4px 9px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 600;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-			white-space: nowrap;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		prevBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 		const prevLbl = document.createElement("span");
 		prevLbl.className = "studio-topbar-btn-label";
 		prevLbl.textContent = "Previsualizar";
-		prevBtn.append(makeIconSpan("maximize", 13, StudioTokens.colors.accent), prevLbl);
+		prevBtn.append(makeIconSpan("maximize", 13), prevLbl);
 		prevBtn.onclick = () => {
 			if (this.onPreviewFullscreen) this.onPreviewFullscreen("respawn");
 		};
@@ -2529,34 +2363,22 @@ export class DeathScreenEditor {
 			winBtn.setAttribute("aria-label", "Ventanas y espacios de trabajo");
 			winBtn.setAttribute("aria-haspopup", "menu");
 			winBtn.setAttribute("aria-expanded", "false");
-			winBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface2};
-				color: ${StudioTokens.colors.textSecondary};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				padding: 4px 9px;
-				border-radius: ${StudioTokens.radii.sm};
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 6px;
-				font-size: 12px;
-				font-weight: 600;
-			`;
+			winBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 			const winLbl = document.createElement("span");
 			winLbl.className = "studio-topbar-btn-label";
 			winLbl.textContent = "Ventanas";
-			winBtn.append(makeIconSpan("layout", 13), winLbl);
+			winBtn.append(makeIconSpan("widget", 13), winLbl);
 			winBtn.onclick = () => this.openWindowsMenu(winBtn);
 			const recomposeBtn = document.createElement("button");
 			recomposeBtn.type = "button";
 			recomposeBtn.className = "studio-topbar-recompose-btn";
 			recomposeBtn.title = "Recomponer ventanas: vuelve a la disposición limpia del espacio actual";
 			recomposeBtn.setAttribute("aria-label", recomposeBtn.title);
-			recomposeBtn.style.cssText = winBtn.style.cssText;
+			recomposeBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 			const recomposeLbl = document.createElement("span");
 			recomposeLbl.className = "studio-topbar-btn-label";
 			recomposeLbl.textContent = "Recomponer";
-			recomposeBtn.append(makeIconSpan("rotate-ccw", 13), recomposeLbl);
+			recomposeBtn.append(makeIconSpan("restart", 13), recomposeLbl);
 			recomposeBtn.onclick = () => {
 				this.studioDock?.recompose();
 				this.recalculateCanvasFit();
@@ -2574,18 +2396,7 @@ export class DeathScreenEditor {
 		paletteBtn.className = "studio-topbar-palette-btn";
 		paletteBtn.title = "Paleta de comandos (Ctrl+K)";
 		paletteBtn.setAttribute("aria-label", "Paleta de comandos (Ctrl+K)");
-		paletteBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textSecondary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 4px 7px;
-			border-radius: ${StudioTokens.radii.sm};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		paletteBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		paletteBtn.appendChild(makeIconSpan("search", 14));
 		paletteBtn.onclick = () => this.openCommandPalette();
 		rightSec.appendChild(paletteBtn);
@@ -2598,19 +2409,8 @@ export class DeathScreenEditor {
 		moreBtn.setAttribute("aria-label", "Más opciones y distribución");
 		moreBtn.setAttribute("aria-haspopup", "menu");
 		moreBtn.setAttribute("aria-expanded", "false");
-		moreBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textSecondary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 4px 7px;
-			border-radius: ${StudioTokens.radii.sm};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			transition: ${StudioTokens.transitions.fast};
-		`;
-		moreBtn.appendChild(makeIconSpan("more-horizontal", 14));
+		moreBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		moreBtn.appendChild(makeIconSpan("more", 14));
 		this.topBarMoreBtnEl = moreBtn;
 		moreBtn.onclick = (e) => {
 			e.stopPropagation();
@@ -2628,24 +2428,10 @@ export class DeathScreenEditor {
 		saveBtn.title = "Guardar en el mapa";
 		saveBtn.setAttribute("aria-label", "Guardar en el mapa");
 		saveBtn.className = "studio-save-map-btn";
-		saveBtn.style.cssText = `
-			background: ${StudioTokens.colors.accent};
-			color: #090b0e;
-			border: none;
-			padding: 4px 11px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 700;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-			white-space: nowrap;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		saveBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 		const saveLbl = document.createElement("span");
 		saveLbl.textContent = "Guardar";
-		saveBtn.append(makeIconSpan("save", 13, "#090b0e"), saveLbl);
+		saveBtn.append(makeIconSpan("save", 13), saveLbl);
 		saveBtn.onclick = () => { void this.saveToMap(); };
 		if (this.motionContext === "death") rightSec.appendChild(saveBtn);
 
@@ -2659,13 +2445,9 @@ export class DeathScreenEditor {
 		if (hasSelection) {
 			btn.removeAttribute("aria-disabled");
 			btn.title = "Ver código de la capa seleccionada";
-			btn.style.opacity = "1";
-			btn.style.cursor = "pointer";
 		} else {
 			btn.setAttribute("aria-disabled", "true");
 			btn.title = "Selecciona un elemento para ver su código";
-			btn.style.opacity = "0.45";
-			btn.style.cursor = "not-allowed";
 		}
 	}
 
@@ -2679,19 +2461,7 @@ export class DeathScreenEditor {
 		const menu = document.createElement("div");
 		menu.className = "studio-topbar-more-menu";
 		menu.setAttribute("role", "menu");
-		menu.style.cssText = `
-			position: fixed;
-			min-width: 185px;
-			background: ${StudioTokens.colors.surface2};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			border-radius: ${StudioTokens.radii.md};
-			box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-			padding: 5px;
-			display: flex;
-			flex-direction: column;
-			gap: 2px;
-			z-index: 1300;
-		`;
+		menu.classList.add("vp-surface");
 
 		const makeMenuItem = (label: string, onClick: () => void, extraClass?: string): HTMLButtonElement => {
 			const item = document.createElement("button");
@@ -2699,19 +2469,7 @@ export class DeathScreenEditor {
 			item.setAttribute("role", "menuitem");
 			if (extraClass) item.className = extraClass;
 			item.textContent = label;
-			item.style.cssText = `
-				background: transparent;
-				color: ${StudioTokens.colors.textPrimary};
-				border: none;
-				border-radius: ${StudioTokens.radii.xs};
-				padding: 6px 10px;
-				text-align: left;
-				font-size: ${StudioTokens.typography.sizeSm};
-				cursor: pointer;
-				transition: ${StudioTokens.transitions.fast};
-			`;
-			item.onmouseenter = () => { item.style.background = StudioTokens.colors.surface3; };
-			item.onmouseleave = () => { item.style.background = "transparent"; };
+			item.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
 			item.onclick = () => {
 				this.closeTopBarMoreMenu();
 				onClick();
@@ -2743,7 +2501,7 @@ export class DeathScreenEditor {
 		menu.appendChild(makeMenuItem("Solo lienzo", () => this.setLayoutPreset("canvas")));
 
 		const aiSep = document.createElement("div");
-		aiSep.style.cssText = `height: 1px; background: ${StudioTokens.colors.borderSubtle}; margin: 4px 2px;`;
+		aiSep.classList.add("vp-motion-separator");
 		menu.appendChild(aiSep);
 		menu.appendChild(
 			makeMenuItem(
@@ -2789,13 +2547,8 @@ export class DeathScreenEditor {
 			const handBtn = this.container.querySelector('button[title*="Mano"]') as HTMLElement;
 			if (selectBtn && handBtn) {
 				const isSel = this.activeCanvasTool === "select";
-				selectBtn.style.borderColor = isSel ? StudioTokens.colors.accent : "transparent";
-				selectBtn.style.background = isSel ? StudioTokens.colors.surfaceActive : "transparent";
-				selectBtn.style.color = isSel ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
-
-				handBtn.style.borderColor = !isSel ? StudioTokens.colors.accent : "transparent";
-				handBtn.style.background = !isSel ? StudioTokens.colors.surfaceActive : "transparent";
-				handBtn.style.color = !isSel ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+				selectBtn.setAttribute("aria-pressed", String(isSel));
+				handBtn.setAttribute("aria-pressed", String(!isSel));
 			}
 		}
 		this.updateStatusBar();
@@ -2833,11 +2586,11 @@ export class DeathScreenEditor {
 			gap: 4px;
 		`;
 
-		const allTabs: { id: StudioLeftTab; label: string; icon: StudioIconName }[] = [
+		const allTabs: { id: StudioLeftTab; label: string; icon: VpIconName }[] = [
 			{ id: "home", label: "Inicio", icon: "home" },
 			{ id: "experience", label: "Experiencia", icon: "sliders" },
-			{ id: "phases", label: "Fases", icon: "timeline" },
-			{ id: "quick_design", label: "Diseño", icon: "layout" },
+			{ id: "phases", label: "Fases", icon: "clock" },
+			{ id: "quick_design", label: "Diseño", icon: "widget" },
 			{ id: "backgrounds", label: "Fondos", icon: "palette" },
 			{ id: "animations", label: "Animar", icon: "play" },
 			{ id: "layers", label: "Capas", icon: "layers" },
@@ -2855,31 +2608,9 @@ export class DeathScreenEditor {
 			b.dataset.tab = t.id;
 			b.setAttribute("aria-label", b.title);
 			b.setAttribute("aria-pressed", String(this.activeLeftTab === t.id));
-			const isA = this.activeLeftTab === t.id;
-			b.style.cssText = `
-				min-height: 46px;
-				padding: 5px 2px;
-				font-size: 9px;
-				font-weight: ${isA ? 700 : 500};
-				background: ${isA ? "rgba(255,255,255,0.08)" : "transparent"};
-				color: ${isA ? StudioTokens.colors.textPrimary : "#888"};
-				border: 1px solid ${isA ? "rgba(255,255,255,0.18)" : "transparent"};
-				border-left: 2px solid ${isA ? "#e5e7eb" : "transparent"};
-				border-radius: 6px;
-				cursor: pointer;
-				display: flex;
-				flex-direction: column;
-				align-items: center;
-				gap: 4px;
-				transition: ${StudioTokens.transitions.fast};
-			`;
-			b.innerHTML = `${renderStudioIcon(t.icon as any, 18, isA ? StudioTokens.colors.textPrimary : "currentColor")} <span>${t.id === "advanced" ? "Avanzado" : t.label}</span>`;
-			b.onmouseenter = () => {
-				if (this.activeLeftTab !== t.id) b.style.background = "rgba(255,255,255,0.08)";
-			};
-			b.onmouseleave = () => {
-				if (this.activeLeftTab !== t.id) b.style.background = "transparent";
-			};
+			b.classList.add("vp-tab");
+			b.classList.toggle("is-active", this.activeLeftTab === t.id);
+			b.append(createVpIcon(t.icon, { size: 18 }), t.id === "advanced" ? "Avanzado" : t.label);
 			b.onclick = () => {
 				if (this.isLeftPanelCollapsed) {
 					this.isLeftPanelCollapsed = false;
@@ -2932,10 +2663,10 @@ export class DeathScreenEditor {
 		this.container?.querySelectorAll<HTMLButtonElement>(".studio-activity-tab").forEach((button) => {
 			const active = button.dataset.tab === this.activeLeftTab;
 			button.setAttribute("aria-pressed", String(active));
-			button.style.background = active ? "rgba(255,255,255,0.08)" : "transparent";
-			button.style.color = active ? StudioTokens.colors.textPrimary : "#888";
-			button.style.borderColor = active ? "rgba(255,255,255,0.18)" : "transparent";
-			button.style.borderLeftColor = active ? "#e5e7eb" : "transparent";
+			button.style.background = active ? "color-mix(in srgb, var(--vp-text) 8%, transparent)" : "transparent";
+			button.style.color = active ? StudioTokens.colors.textPrimary : StudioTokens.colors.textMuted;
+			button.style.borderColor = active ? "color-mix(in srgb, var(--vp-text) 18%, transparent)" : "transparent";
+			button.style.borderLeftColor = active ? StudioTokens.colors.textPrimary : "transparent";
 			button.style.fontWeight = active ? "700" : "500";
 		});
 	}
@@ -3109,7 +2840,7 @@ export class DeathScreenEditor {
 			// Visibility toggle
 			const eyeBtn = document.createElement("button");
 			eyeBtn.type = "button";
-			eyeBtn.style.cssText = "background:none; border:none; cursor:pointer; padding:2px; color:#6b7280;";
+			eyeBtn.style.cssText = "background:none; border:none; cursor:pointer; padding:2px; color:var(--vp-subtle);";
 			eyeBtn.innerHTML = renderStudioIcon(elem.visible === false ? "eye-off" : "eye", 12);
 			eyeBtn.onclick = (e) => {
 				e.stopPropagation();
@@ -3123,7 +2854,7 @@ export class DeathScreenEditor {
 			// Lock toggle
 			const lockBtn = document.createElement("button");
 			lockBtn.type = "button";
-			lockBtn.style.cssText = "background:none; border:none; cursor:pointer; padding:2px; color:#6b7280;";
+			lockBtn.style.cssText = "background:none; border:none; cursor:pointer; padding:2px; color:var(--vp-subtle);";
 			lockBtn.innerHTML = renderStudioIcon(elem.locked ? "lock" : "unlock", 12);
 			lockBtn.onclick = (e) => {
 				e.stopPropagation();
@@ -3137,7 +2868,7 @@ export class DeathScreenEditor {
 			// Delete
 			const delBtn = document.createElement("button");
 			delBtn.type = "button";
-			delBtn.style.cssText = "background:none; border:none; cursor:pointer; padding:2px; color:#6b7280;";
+			delBtn.style.cssText = "background:none; border:none; cursor:pointer; padding:2px; color:var(--vp-subtle);";
 			delBtn.innerHTML = renderStudioIcon("trash", 12);
 			delBtn.onclick = (e) => {
 				e.stopPropagation();
@@ -3161,15 +2892,7 @@ export class DeathScreenEditor {
 	): HTMLButtonElement {
 		const button = document.createElement("button");
 		button.type = "button";
-		button.style.cssText = `
-			min-height: 38px; padding: 8px 10px; border-radius: ${StudioTokens.radii.sm};
-			border: 1px solid ${primary ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderSubtle};
-			background: ${primary ? StudioTokens.colors.accent : StudioTokens.colors.surface2};
-			color: ${primary ? StudioTokens.colors.surfaceBase : StudioTokens.colors.textPrimary};
-			font: 600 ${StudioTokens.typography.sizeSm} ${StudioTokens.typography.fontFamily};
-			cursor: pointer; display: flex; align-items: center; gap: 8px; text-align: left;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		button.classList.add("vp-btn", "vp-btn--sm", primary ? "vp-btn--primary" : "vp-btn--secondary", "vp-motion-action");
 		const iconWrap = document.createElement("span");
 		iconWrap.innerHTML = renderStudioIcon(icon, 15, primary ? StudioTokens.colors.surfaceBase : StudioTokens.colors.accent);
 		const labelWrap = document.createElement("span");
@@ -3800,7 +3523,7 @@ export class DeathScreenEditor {
 				margin-top: 4px;
 				transition: ${StudioTokens.transitions.fast};
 			`;
-			continueBtn.innerHTML = `${renderStudioIcon("edit", 14, "#07090c")} <span>Continuar Editando</span>`;
+			continueBtn.innerHTML = `${renderStudioIcon("edit", 14, "var(--vp-ink)")} <span>Continuar Editando</span>`;
 			continueBtn.onclick = () => this.setActiveLeftTab("quick_design");
 			summaryCard.appendChild(continueBtn);
 
@@ -3954,7 +3677,7 @@ export class DeathScreenEditor {
 		`;
 		saveBtn.className = "studio-save-map-btn";
 		saveBtn.title = "Guardar permanentemente en el mapa activo";
-		saveBtn.innerHTML = `${renderStudioIcon("save", 14, "#050810")} <span>Guardar en mapa</span>`;
+		saveBtn.innerHTML = `${renderStudioIcon("save", 14, "var(--vp-ink)")} <span>Guardar en mapa</span>`;
 		saveBtn.onclick = () => { void this.saveToMap(); };
 
 		actSec.append(prevBtn, saveBtn);
@@ -4117,7 +3840,7 @@ export class DeathScreenEditor {
 			const delBtn = document.createElement("button");
 			delBtn.type = "button";
 			delBtn.style.cssText = `background: rgba(255, 68, 68, 0.15); border: 1px solid rgba(255, 68, 68, 0.3); color: #ff6666; padding: 6px; font-size: 11px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;`;
-			delBtn.innerHTML = `${renderStudioIcon("trash", 12, "#ff6666")} <span>Eliminar</span>`;
+			delBtn.innerHTML = `${renderStudioIcon("trash", 12, "var(--vp-danger)")} <span>Eliminar</span>`;
 			delBtn.onclick = () => this.removeElement(elem.id);
 
 			actRow.append(dupBtn, delBtn);
@@ -4868,7 +4591,7 @@ export class DeathScreenEditor {
 		// Canvas Viewport & Wrapper - Reclaims full height without stacked subBar (Studio 4.4 Protagonist Canvas)
 		this.canvasViewport = document.createElement("div");
 		this.canvasViewport.className = "studio-canvas-viewport";
-		this.canvasViewport.style.cssText = "flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #07090c;";
+		this.canvasViewport.style.cssText = "flex: 1; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--vp-bg);";
 
 		this.canvasWrapper = document.createElement("div");
 		this.canvasWrapper.className = "studio-canvas-wrapper";
@@ -4927,9 +4650,9 @@ export class DeathScreenEditor {
 		this.canvasEl.id = "viper-studio-canvas";
 		this.canvasEl.style.cssText = `
 			position: relative;
-			background: #090b0e;
-			border: 1px solid #1a2230;
-			box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
+			background: var(--vp-bg);
+			border: 1px solid var(--vp-border-subtle);
+			box-shadow: 0 12px 40px color-mix(in srgb, var(--vp-ink) 70%, transparent);
 			overflow: hidden;
 			user-select: none;
 		`;
@@ -4998,43 +4721,27 @@ export class DeathScreenEditor {
 	private createFloatingCanvasControls(): HTMLElement {
 		const bar = document.createElement("div");
 		bar.className = "studio-floating-canvas-controls";
-		bar.style.cssText = `
-			position: absolute;
-			top: 12px;
-			left: 14px;
-			background: rgba(12, 16, 22, 0.88);
-			backdrop-filter: blur(10px);
-			-webkit-backdrop-filter: blur(10px);
-			border: 1px solid rgba(255, 255, 255, 0.09);
-			box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
-			border-radius: ${StudioTokens.radii.md};
-			padding: 4px 8px;
-			display: flex;
-			align-items: center;
-			gap: 6px;
-			z-index: 40;
-			user-select: none;
-		`;
+
 		if (!this.isAdvancedMode) {
 			const zoomOut = document.createElement("button");
 			zoomOut.type = "button";
 			zoomOut.title = "Alejar";
 			zoomOut.setAttribute("aria-label", "Alejar lienzo");
-			zoomOut.style.cssText = `background:transparent;border:0;color:${StudioTokens.colors.textSecondary};padding:5px 7px;cursor:pointer;`;
-			zoomOut.innerHTML = renderStudioIcon("zoom-out", 14);
+			zoomOut.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+			zoomOut.append(createVpIcon("zoomOut", { size: 14 }));
 			zoomOut.onclick = () => { this.zoomLevel = Math.max(0.25, this.zoomLevel - 0.1); this.recalculateCanvasFit(); };
 			const fit = document.createElement("button");
 			fit.type = "button";
 			fit.title = "Ajustar al lienzo";
 			fit.textContent = "Ajustar";
-			fit.style.cssText = `background:transparent;border:0;color:${StudioTokens.colors.accent};padding:5px 7px;font-size:${StudioTokens.typography.sizeXs};font-weight:600;cursor:pointer;`;
+			fit.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
 			fit.onclick = () => { this.zoomLevel = 1; this.canvasPanX = 0; this.canvasPanY = 0; this.recalculateCanvasFit(); };
 			const zoomIn = document.createElement("button");
 			zoomIn.type = "button";
 			zoomIn.title = "Acercar";
 			zoomIn.setAttribute("aria-label", "Acercar lienzo");
-			zoomIn.style.cssText = `background:transparent;border:0;color:${StudioTokens.colors.textSecondary};padding:5px 7px;cursor:pointer;`;
-			zoomIn.innerHTML = renderStudioIcon("zoom-in", 14);
+			zoomIn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+			zoomIn.append(createVpIcon("zoomIn", { size: 14 }));
 			zoomIn.onclick = () => { this.zoomLevel = Math.min(3, this.zoomLevel + 0.1); this.recalculateCanvasFit(); };
 			bar.append(zoomOut, fit, zoomIn);
 			if (this.onPreviewFullscreen) {
@@ -5042,7 +4749,7 @@ export class DeathScreenEditor {
 				realPreview.type = "button";
 				realPreview.textContent = "Vista real";
 				realPreview.title = "Reproducir la secuencia completa sobre el mundo, con CSS y Viper Motion";
-				realPreview.style.cssText = `background:${StudioTokens.colors.accent};color:#090b0e;border:0;border-radius:4px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;`;
+				realPreview.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 				realPreview.onclick = () => this.onPreviewFullscreen?.(this.previewState);
 				bar.appendChild(realPreview);
 			}
@@ -5051,15 +4758,7 @@ export class DeathScreenEditor {
 
 		// Aspect Ratio Select
 		const aspectSelect = document.createElement("select");
-		aspectSelect.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			padding: 2px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			font-size: 11px;
-			cursor: pointer;
-		`;
+		aspectSelect.classList.add("vp-select");
 		[
 			{ v: "desktop", t: "16:9 1080p" },
 			{ v: "ultrawide", t: "21:9 Ultrawide" },
@@ -5082,15 +4781,7 @@ export class DeathScreenEditor {
 		// Reference Backdrop Select
 		const bgSelect = document.createElement("select");
 		bgSelect.setAttribute("aria-label", "Fondo de referencia del lienzo");
-		bgSelect.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			padding: 2px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			font-size: 11px;
-			cursor: pointer;
-		`;
+		bgSelect.classList.add("vp-select");
 		[
 			{ v: "dark", t: "Fondo Oscuro" },
 			{ v: "checker", t: "Transparencia" },
@@ -5111,18 +4802,18 @@ export class DeathScreenEditor {
 
 		// Separator
 		const sep1 = document.createElement("div");
-		sep1.style.cssText = "width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 2px;";
+		sep1.classList.add("vp-canvas-divider");
 		bar.appendChild(sep1);
 
 		// Zoom Group
 		const zoomGroup = document.createElement("div");
-		zoomGroup.style.cssText = "display: flex; align-items: center; gap: 2px;";
+		zoomGroup.classList.add("vp-motion-row");
 
 		const zoomOut = document.createElement("button");
 		zoomOut.type = "button";
 		zoomOut.title = "Alejar Zoom";
-		zoomOut.style.cssText = "background:none; border:none; color:#888; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
-		zoomOut.innerHTML = renderStudioIcon("zoom-out", 12);
+		zoomOut.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+		zoomOut.append(createVpIcon("zoomOut", { size: 14 }));
 		zoomOut.onclick = () => {
 			this.zoomLevel = Math.max(0.25, this.zoomLevel - 0.1);
 			this.recalculateCanvasFit();
@@ -5131,7 +4822,7 @@ export class DeathScreenEditor {
 		const zoomFit = document.createElement("button");
 		zoomFit.type = "button";
 		zoomFit.title = "Ajustar al Lienzo (Auto-Fit)";
-		zoomFit.style.cssText = "background:none; border:none; color:#00d2ff; padding:2px 6px; font-size:10px; font-weight:600; cursor:pointer; border-radius:3px;";
+		zoomFit.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
 		zoomFit.textContent = "Fit";
 		zoomFit.onclick = () => {
 			this.zoomLevel = 1.0;
@@ -5143,7 +4834,7 @@ export class DeathScreenEditor {
 		const zoom100 = document.createElement("button");
 		zoom100.type = "button";
 		zoom100.title = "Escala Real 100%";
-		zoom100.style.cssText = "background:none; border:none; color:#ccc; padding:2px 5px; font-size:10px; cursor:pointer; border-radius:3px;";
+		zoom100.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
 		zoom100.textContent = "100%";
 		zoom100.onclick = () => {
 			this.zoomLevel = 1.0;
@@ -5153,8 +4844,8 @@ export class DeathScreenEditor {
 		const zoomIn = document.createElement("button");
 		zoomIn.type = "button";
 		zoomIn.title = "Acercar Zoom";
-		zoomIn.style.cssText = "background:none; border:none; color:#888; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
-		zoomIn.innerHTML = renderStudioIcon("zoom-in", 12);
+		zoomIn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+		zoomIn.append(createVpIcon("zoomIn", { size: 14 }));
 		zoomIn.onclick = () => {
 			this.zoomLevel = Math.min(3.0, this.zoomLevel + 0.1);
 			this.recalculateCanvasFit();
@@ -5163,8 +4854,8 @@ export class DeathScreenEditor {
 		const zoomSel = document.createElement("button");
 		zoomSel.type = "button";
 		zoomSel.title = "Ajustar a Selección";
-		zoomSel.style.cssText = "background:none; border:none; color:#888; padding:3px 5px; cursor:pointer; border-radius:3px; display:flex; align-items:center;";
-		zoomSel.innerHTML = renderStudioIcon("crop", 12);
+		zoomSel.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+		zoomSel.append(createVpIcon("target", { size: 14 }));
 		zoomSel.onclick = () => this.zoomToSelection();
 
 		zoomGroup.append(zoomOut, zoomFit, zoom100, zoomIn, zoomSel);
@@ -5172,79 +4863,43 @@ export class DeathScreenEditor {
 
 		// Separator
 		const sep2 = document.createElement("div");
-		sep2.style.cssText = "width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 2px;";
+		sep2.classList.add("vp-canvas-divider");
 		bar.appendChild(sep2);
 
 		// View Helpers (Snapping, Grid, Safe Area)
 		const snapBtn = document.createElement("button");
 		snapBtn.type = "button";
 		snapBtn.title = "Ajuste Inteligente (Snapping)";
-		snapBtn.style.cssText = `
-			background: ${this.smartSnappingEnabled ? "rgba(0, 210, 255, 0.15)" : "transparent"};
-			border: 1px solid ${this.smartSnappingEnabled ? StudioTokens.colors.accent : "transparent"};
-			color: ${this.smartSnappingEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
+		snapBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+		snapBtn.setAttribute("aria-pressed", String(this.smartSnappingEnabled));
 		snapBtn.innerHTML = `${renderStudioIcon("magnet", 12)} <span>Ajuste</span>`;
 		snapBtn.onclick = () => {
 			this.smartSnappingEnabled = !this.smartSnappingEnabled;
-			snapBtn.style.background = this.smartSnappingEnabled ? "rgba(0, 210, 255, 0.15)" : "transparent";
-			snapBtn.style.borderColor = this.smartSnappingEnabled ? StudioTokens.colors.accent : "transparent";
-			snapBtn.style.color = this.smartSnappingEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			snapBtn.setAttribute("aria-pressed", String(this.smartSnappingEnabled));
 		};
 
 		const gridBtn = document.createElement("button");
 		gridBtn.type = "button";
 		gridBtn.title = "Cuadrícula Guía";
-		gridBtn.style.cssText = `
-			background: ${this.showGrid ? "rgba(0, 210, 255, 0.15)" : "transparent"};
-			border: 1px solid ${this.showGrid ? StudioTokens.colors.accent : "transparent"};
-			color: ${this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
-		gridBtn.innerHTML = `${renderStudioIcon("grid", 12)} <span>Cuadrícula</span>`;
+		gridBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+		gridBtn.setAttribute("aria-pressed", String(this.showGrid));
+		gridBtn.replaceChildren(createVpIcon("widget", { size: 13 }), "Cuadrícula");
 		gridBtn.onclick = () => {
 			this.showGrid = !this.showGrid;
 			if (this.gridOverlayEl) this.gridOverlayEl.style.display = this.showGrid ? "block" : "none";
-			gridBtn.style.background = this.showGrid ? "rgba(0, 210, 255, 0.15)" : "transparent";
-			gridBtn.style.borderColor = this.showGrid ? StudioTokens.colors.accent : "transparent";
-			gridBtn.style.color = this.showGrid ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			gridBtn.setAttribute("aria-pressed", String(this.showGrid));
 		};
 
 		const safeBtn = document.createElement("button");
 		safeBtn.type = "button";
 		safeBtn.title = "Área Segura 90%";
-		safeBtn.style.cssText = `
-			background: ${this.showSafeArea ? "rgba(0, 210, 255, 0.15)" : "transparent"};
-			border: 1px solid ${this.showSafeArea ? StudioTokens.colors.accent : "transparent"};
-			color: ${this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.xs};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
-		safeBtn.innerHTML = `${renderStudioIcon("shield", 12)} <span>Safe Area</span>`;
+		safeBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--ghost");
+		safeBtn.setAttribute("aria-pressed", String(this.showSafeArea));
+		safeBtn.replaceChildren(createVpIcon("shield", { size: 13 }), "Safe Area");
 		safeBtn.onclick = () => {
 			this.showSafeArea = !this.showSafeArea;
 			if (this.safeAreaEl) this.safeAreaEl.style.display = this.showSafeArea ? "block" : "none";
-			safeBtn.style.background = this.showSafeArea ? "rgba(0, 210, 255, 0.15)" : "transparent";
-			safeBtn.style.borderColor = this.showSafeArea ? StudioTokens.colors.accent : "transparent";
-			safeBtn.style.color = this.showSafeArea ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			safeBtn.setAttribute("aria-pressed", String(this.showSafeArea));
 		};
 
 		bar.append(snapBtn, gridBtn, safeBtn);
@@ -5253,7 +4908,7 @@ export class DeathScreenEditor {
 			realPreview.type = "button";
 			realPreview.textContent = "Vista real";
 			realPreview.title = "Reproducir la secuencia completa sobre el mundo, con CSS y Viper Motion";
-			realPreview.style.cssText = `background:${StudioTokens.colors.accent};color:#090b0e;border:0;border-radius:4px;padding:4px 9px;font-size:11px;font-weight:700;cursor:pointer;`;
+			realPreview.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 			realPreview.onclick = () => this.onPreviewFullscreen?.(this.previewState);
 			bar.appendChild(realPreview);
 		}
@@ -5408,7 +5063,7 @@ export class DeathScreenEditor {
 			delBtn.type = "button";
 			delBtn.title = "Eliminar Capa (Del)";
 			delBtn.style.cssText = "background: rgba(255,68,68,0.15); border: 1px solid rgba(255,68,68,0.3); color: #ff6666; padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center;";
-			delBtn.innerHTML = renderStudioIcon("trash", 12, "#ff6666");
+			delBtn.innerHTML = renderStudioIcon("trash", 12, "var(--vp-danger)");
 			delBtn.onclick = () => this.removeElement(elem.id);
 			this.contextualActionBarEl.appendChild(delBtn);
 
@@ -5445,7 +5100,7 @@ export class DeathScreenEditor {
 			delBtn.type = "button";
 			delBtn.title = "Eliminar Selección (Del)";
 			delBtn.style.cssText = "background: rgba(255,68,68,0.15); border: 1px solid rgba(255,68,68,0.3); color: #ff6666; padding: 4px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; margin-left: 4px;";
-			delBtn.innerHTML = renderStudioIcon("trash", 12, "#ff6666");
+			delBtn.innerHTML = renderStudioIcon("trash", 12, "var(--vp-danger)");
 			delBtn.onclick = () => this.deleteSelectedElements();
 			this.contextualActionBarEl.appendChild(delBtn);
 		}
@@ -6150,7 +5805,7 @@ export class DeathScreenEditor {
 				top: ${hd.y}%;
 				width: 7px;
 				height: 7px;
-				background: #ffffff;
+				background: var(--vp-text);
 				border: 1px solid ${StudioTokens.colors.accent};
 				border-radius: 1px;
 				transform: translate(-50%, -50%);
@@ -6183,7 +5838,7 @@ export class DeathScreenEditor {
 			width: 9px;
 			height: 9px;
 			background: ${StudioTokens.colors.accent};
-			border: 1px solid #ffffff;
+			border: 1px solid var(--vp-text);
 			border-radius: 50%;
 			transform: translate(-50%, -50%);
 			pointer-events: auto;
@@ -6203,7 +5858,7 @@ export class DeathScreenEditor {
 		if (!this.canvasViewport) return;
 		const bar = document.createElement("div");
 		bar.setAttribute("aria-label", `Herramientas 3D de ${layerId}`);
-		bar.style.cssText = "position:absolute;top:44px;right:10px;z-index:1600;display:flex;gap:4px;padding:5px;border:1px solid #3488a5;border-radius:5px;background:rgba(8,15,24,.9);box-shadow:0 4px 16px #0009";
+		bar.style.cssText = "position:absolute;top:44px;right:10px;z-index:1600;display:flex;gap:4px;padding:5px;border:1px solid color-mix(in srgb, var(--vp-accent) 65%, transparent);border-radius:var(--vp-radius-xs);background:color-mix(in srgb, var(--vp-panel) 92%, transparent);box-shadow:var(--vp-shadow-card);";
 		for (const [tool, label] of [["move", "Mover XY"], ["rotate", "Rotar Y"], ["scale", "Escalar"]] as const) {
 			const button = document.createElement("button");
 			button.type = "button";
@@ -7317,7 +6972,7 @@ export class DeathScreenEditor {
 			addTrack.onclick=()=>{if((motion.backgroundTimeline?.length||0)>=16)return;const at=Math.min(this.timelineCurrentTime,Math.max(0,motion.durationMs-1000));(motion.backgroundTimeline ||= []).push({property:"formation",at,duration:Math.min(1000,motion.durationMs-at),from:scene.formation??1,to:scene.formation??1});refreshScene();this.updatePropertiesPanel();};
 			box.appendChild(addTrack);
 			for (const [index,track] of (motion.backgroundTimeline||[]).entries()) {
-				const row=document.createElement("div");row.dataset.backgroundTrackIndex=String(index);row.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:4px;border-top:1px solid #444";
+				const row=document.createElement("div");row.dataset.backgroundTrackIndex=String(index);row.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:4px;border-top:1px solid var(--vp-border-subtle)";
 				const isAdvanced=Array.isArray(track.values)||typeof track.at!=="number"||track.phase==="ambient"||(track.ease!==undefined&&typeof track.ease!=="string")||typeof track.from!=="number"||typeof track.to!=="number";
 				if(isAdvanced){
 					const note=document.createElement("span");note.textContent=`${track.property} · Pista avanzada: se edita en JSON`;note.style.cssText="grid-column:1/-1;font-size:11px;color:#94a3b8";row.appendChild(note);
@@ -7764,7 +7419,7 @@ export class DeathScreenEditor {
 			justify-content: center;
 			gap: 6px;
 		`;
-		groupBtn.innerHTML = `${renderStudioIcon("group", 14, "#090b0e")} <span>Agrupar Elementos (Ctrl+G)</span>`;
+		groupBtn.innerHTML = `${renderStudioIcon("group", 14, "var(--vp-ink)")} <span>Agrupar Elementos (Ctrl+G)</span>`;
 		groupBtn.onclick = () => this.groupSelectedElements();
 		scroll.appendChild(groupBtn);
 
@@ -9237,31 +8892,17 @@ export class DeathScreenEditor {
 
 	private createSectionBox(title: string): HTMLElement {
 		const box = document.createElement("div");
-		box.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			border-radius: ${StudioTokens.radii.md};
-			padding: 10px;
-			display: flex;
-			flex-direction: column;
-			gap: 8px;
-		`;
+		box.classList.add("vp-card", "vp-motion-section");
 		const h = document.createElement("span");
 		h.textContent = title;
-		h.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
+		h.classList.add("vp-motion-heading");
 		box.appendChild(h);
 		return box;
 	}
 
 	public createCollapsibleSection(title: string, defaultOpen = false, icon?: StudioIconName, sectionKey?: string): { box: HTMLElement; header: HTMLElement; content: HTMLElement } {
 		const box = document.createElement("div");
-		box.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			border-radius: ${StudioTokens.radii.md};
-			overflow: hidden;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		box.classList.add("vp-card", "vp-motion-fold-section");
 
 		let isOpen = sectionKey ? (this.expandedSectionKeys.has(sectionKey) ? true : defaultOpen) : defaultOpen;
 		if (isOpen && sectionKey) {
@@ -9270,44 +8911,22 @@ export class DeathScreenEditor {
 
 		const header = document.createElement("button");
 		header.type = "button";
-		header.style.cssText = `
-			width: 100%;
-			background: transparent;
-			border: none;
-			padding: 8px 10px;
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			cursor: pointer;
-			color: ${isOpen ? StudioTokens.colors.textPrimary : StudioTokens.colors.textSecondary};
-			font-size: ${StudioTokens.typography.sizeXs};
-			font-weight: 600;
-			text-align: left;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		header.classList.add("vp-btn", "vp-btn--ghost", "vp-motion-fold");
 
 		const titleWrap = document.createElement("div");
-		titleWrap.style.cssText = "display: flex; align-items: center; gap: 6px;";
-		if (icon) {
-			titleWrap.innerHTML = `${renderStudioIcon(icon, 13, StudioTokens.colors.accent)} <span>${title}</span>`;
-		} else {
-			titleWrap.innerHTML = `<span>${title}</span>`;
-		}
+		titleWrap.classList.add("vp-motion-row");
+		if (icon) titleWrap.innerHTML = renderStudioIcon(icon, 13, StudioTokens.colors.accent);
+		titleWrap.append(title);
 
 		const chevron = document.createElement("span");
-		chevron.innerHTML = renderStudioIcon(isOpen ? "chevron-down" : "chevron-right", 12, StudioTokens.colors.textMuted);
+		chevron.replaceChildren(createVpIcon(isOpen ? "arrowDown" : "arrowRight", { size: 13 }));
 
 		header.append(titleWrap, chevron);
 
 		const content = document.createElement("div");
 		content.style.display = isOpen ? "flex" : "none";
-		content.style.cssText = `
-			padding: ${isOpen ? "10px" : "0 10px"};
-			display: ${isOpen ? "flex" : "none"};
-			flex-direction: column;
-			gap: 8px;
-			border-top: ${isOpen ? `1px solid ${StudioTokens.colors.borderSubtle}` : "none"};
-		`;
+		content.classList.add("vp-motion-fields");
+		header.setAttribute("aria-expanded", String(isOpen));
 
 		header.onclick = () => {
 			isOpen = !isOpen;
@@ -9316,10 +8935,8 @@ export class DeathScreenEditor {
 				else this.expandedSectionKeys.delete(sectionKey);
 			}
 			content.style.display = isOpen ? "flex" : "none";
-			content.style.padding = isOpen ? "10px" : "0 10px";
-			content.style.borderTop = isOpen ? `1px solid ${StudioTokens.colors.borderSubtle}` : "none";
-			chevron.innerHTML = renderStudioIcon(isOpen ? "chevron-down" : "chevron-right", 12, StudioTokens.colors.textMuted);
-			header.style.color = isOpen ? StudioTokens.colors.textPrimary : StudioTokens.colors.textSecondary;
+			chevron.replaceChildren(createVpIcon(isOpen ? "arrowDown" : "arrowRight", { size: 13 }));
+			header.setAttribute("aria-expanded", String(isOpen));
 		};
 
 		box.append(header, content);
@@ -9328,23 +8945,16 @@ export class DeathScreenEditor {
 
 	private createTextInput(label: string, value: string, placeholder: string, onChange: (v: string) => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		wrap.classList.add("vp-motion-field");
 		const lbl = document.createElement("span");
 		lbl.textContent = label;
-		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		lbl.classList.add("vp-motion-label");
 		const input = document.createElement("input");
 		input.type = "text";
 		input.value = value;
 		input.placeholder = placeholder;
-		input.style.cssText = `
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 5px 8px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			outline: none;
-		`;
+		input.classList.add("vp-input");
+		input.setAttribute("aria-label", label);
 		input.onchange = () => onChange(input.value);
 		wrap.append(lbl, input);
 		return wrap;
@@ -9352,24 +8962,17 @@ export class DeathScreenEditor {
 
 	private createNumericInput(label: string, value: number, min: number, max: number, onChange: (v: number) => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		wrap.classList.add("vp-motion-field");
 		const lbl = document.createElement("span");
 		lbl.textContent = label;
-		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		lbl.classList.add("vp-motion-label");
 		const input = document.createElement("input");
 		input.type = "number";
 		input.value = String(value);
 		input.min = String(min);
 		input.max = String(max);
-		input.style.cssText = `
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 4px 6px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			outline: none;
-		`;
+		input.classList.add("vp-input");
+		input.setAttribute("aria-label", label);
 		input.onchange = () => onChange(parseFloat(input.value) || 0);
 		wrap.append(lbl, input);
 		return wrap;
@@ -9377,15 +8980,15 @@ export class DeathScreenEditor {
 
 	private createSliderInput(label: string, value: number, min: number, max: number, unit: string, onChange: (v: number) => void, onStart?: () => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		wrap.classList.add("vp-motion-field");
 		const top = document.createElement("div");
-		top.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+		top.classList.add("vp-motion-value-row");
 		const lbl = document.createElement("span");
 		lbl.textContent = label;
-		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		lbl.classList.add("vp-motion-label");
 		const valSpan = document.createElement("span");
 		valSpan.textContent = `${value}${unit}`;
-		valSpan.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textMuted}; font-family: ${StudioTokens.typography.fontMono};`;
+		valSpan.classList.add("vp-motion-value");
 		top.append(lbl, valSpan);
 
 		const slider = document.createElement("input");
@@ -9393,7 +8996,9 @@ export class DeathScreenEditor {
 		slider.min = String(min);
 		slider.max = String(max);
 		slider.value = String(value);
-		slider.style.cssText = "width: 100%;";
+		slider.classList.add("vp-range");
+		slider.setAttribute("aria-label", label);
+		syncVpRange(slider);
 		let interactionStarted = false;
 		const beginInteraction = () => {
 			if (!interactionStarted) onStart?.();
@@ -9402,6 +9007,7 @@ export class DeathScreenEditor {
 		slider.onpointerdown = beginInteraction;
 		slider.onkeydown = beginInteraction;
 		slider.oninput = () => {
+			syncVpRange(slider);
 			beginInteraction();
 			const v = parseFloat(slider.value);
 			valSpan.textContent = `${v}${unit}`;
@@ -9415,32 +9021,25 @@ export class DeathScreenEditor {
 
 	private createColorPickerInput(label: string, value: string, onChange: (c: string) => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		wrap.classList.add("vp-motion-field");
 		const lbl = document.createElement("span");
 		lbl.textContent = label;
-		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		lbl.classList.add("vp-motion-label");
 
 		const row = document.createElement("div");
-		row.style.cssText = "display: flex; align-items: center; gap: 6px;";
+		row.classList.add("vp-motion-row");
 
 		const picker = document.createElement("input");
 		picker.type = "color";
 		picker.value = value.startsWith("#") && value.length === 7 ? value : "#00d2ff";
-		picker.style.cssText = "width: 28px; height: 26px; border: none; padding: 0; background: transparent; cursor: pointer; border-radius: 4px;";
+		picker.classList.add("vp-color");
+		picker.setAttribute("aria-label", label);
 
 		const textInput = document.createElement("input");
 		textInput.type = "text";
 		textInput.value = value;
-		textInput.style.cssText = `
-			flex: 1;
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 4px 6px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			font-family: ${StudioTokens.typography.fontMono};
-		`;
+		textInput.classList.add("vp-input");
+		textInput.setAttribute("aria-label", label);
 
 		picker.oninput = () => {
 			textInput.value = picker.value;
@@ -9457,21 +9056,13 @@ export class DeathScreenEditor {
 
 	private createSelectInput(label: string, value: string, options: { value: string; label: string }[], onChange: (v: string) => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		wrap.classList.add("vp-motion-field");
 		const lbl = document.createElement("span");
 		lbl.textContent = label;
-		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		lbl.classList.add("vp-motion-label");
 		const select = document.createElement("select");
-		select.style.cssText = `
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 5px 8px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			outline: none;
-			cursor: pointer;
-		`;
+		select.classList.add("vp-select");
+		select.setAttribute("aria-label", label);
 		options.forEach((opt) => {
 			const o = document.createElement("option");
 			o.value = opt.value;
@@ -9486,13 +9077,13 @@ export class DeathScreenEditor {
 
 	private createAnchorPointGrid(currentOrigin = "center center", onChange: (origin: string) => void): HTMLElement {
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		wrap.classList.add("vp-motion-field");
 		const lbl = document.createElement("span");
 		lbl.textContent = "Punto de Anclaje / Pivote";
-		lbl.style.cssText = `font-size: ${StudioTokens.typography.sizeXs}; color: ${StudioTokens.colors.textSecondary};`;
+		lbl.classList.add("vp-motion-label");
 
 		const grid = document.createElement("div");
-		grid.style.cssText = "display: grid; grid-template-columns: repeat(3, 26px); grid-gap: 3px;";
+		grid.classList.add("vp-motion-anchor-grid");
 
 		const points = [
 			{ id: "top left", icon: "arrow-up", rot: "-45deg" },
@@ -9510,20 +9101,10 @@ export class DeathScreenEditor {
 			const b = document.createElement("button");
 			b.type = "button";
 			const isA = currentOrigin === pt.id;
-			b.style.cssText = `
-				width: 26px;
-				height: 26px;
-				background: ${isA ? StudioTokens.colors.accent : StudioTokens.colors.surface1};
-				color: ${isA ? "#090b0e" : StudioTokens.colors.textSecondary};
-				border: 1px solid ${isA ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-				border-radius: ${StudioTokens.radii.xs};
-				cursor: pointer;
-				padding: 0;
-				display: flex;
-				align-items: center;
-				justify-content: center;
-			`;
-			b.innerHTML = renderStudioIcon(pt.icon as any, 12, isA ? "#090b0e" : "currentColor", `transform: rotate(${pt.rot});`);
+			b.classList.add("vp-btn", "vp-btn--xs");
+			b.setAttribute("aria-pressed", String(isA));
+			b.setAttribute("aria-label", pt.id);
+			b.innerHTML = renderStudioIcon(pt.icon as any, 12, isA ? "var(--vp-ink)" : "currentColor", `transform: rotate(${pt.rot});`);
 			b.onclick = () => onChange(pt.id);
 			grid.appendChild(b);
 		});
@@ -9569,36 +9150,16 @@ export class DeathScreenEditor {
 
 		// Timeline Transport Header
 		const header = document.createElement("div");
-		header.style.cssText = `
-			height: 38px;
-			background: ${StudioTokens.colors.surface2};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			padding: 0 12px;
-		`;
+		header.classList.add("vp-motion-transport");
 
 		// Left: Transport Controls (Play, Stop, Rewind, Time, Auto-Key)
 		const left = document.createElement("div");
-		left.style.cssText = "display: flex; align-items: center; gap: 8px;";
+		left.classList.add("vp-motion-row");
 
 		const playBtn = document.createElement("button");
 		playBtn.type = "button";
-		playBtn.style.cssText = `
-			background: ${StudioTokens.colors.accent};
-			color: #090b0e;
-			border: none;
-			padding: 4px 10px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 600;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-		`;
-		playBtn.innerHTML = `${renderStudioIcon(this.isPlayingSequence ? "pause" : "play", 13, "#090b0e")} <span>${this.isPlayingSequence ? "Pausa" : "Play"}</span>`;
+		playBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
+		playBtn.replaceChildren(createVpIcon(this.isPlayingSequence ? "pause" : "play", { size: 13 }), this.isPlayingSequence ? "Pausa" : "Play");
 		playBtn.onclick = () => {
 			if (this.isPlayingSequence) this.pauseTimelineSequence();
 			else this.playTimelineSequence();
@@ -9606,8 +9167,8 @@ export class DeathScreenEditor {
 
 		const stopBtn = document.createElement("button");
 		stopBtn.type = "button";
-		stopBtn.style.cssText = `background: ${StudioTokens.colors.surface3}; border: 1px solid ${StudioTokens.colors.borderNormal}; color: ${StudioTokens.colors.textSecondary}; padding: 4px 8px; border-radius: ${StudioTokens.radii.sm}; cursor: pointer; display: flex; align-items: center;`;
-		stopBtn.innerHTML = renderStudioIcon("stop", 13);
+		stopBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		stopBtn.replaceChildren(createVpIcon("stop", { size: 13 }));
 		stopBtn.setAttribute("aria-label", "Detener y volver al inicio");
 		stopBtn.title = "Detener";
 		stopBtn.onclick = () => this.stopTimelineSequence();
@@ -9615,8 +9176,8 @@ export class DeathScreenEditor {
 		const rewindBtn = document.createElement("button");
 		rewindBtn.type = "button";
 		rewindBtn.title = "Rebobinar al inicio (0.00s)";
-		rewindBtn.style.cssText = stopBtn.style.cssText;
-		rewindBtn.innerHTML = renderStudioIcon("skip-back", 13);
+		rewindBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		rewindBtn.replaceChildren(createVpIcon("prev", { size: 13 }));
 		rewindBtn.onclick = () => {
 			if (this.getV2Motion() && this.isPlayingSequence) {
 				this.stopTimelineSequence();
@@ -9629,7 +9190,7 @@ export class DeathScreenEditor {
 
 		const timeDisplay = document.createElement("span");
 		timeDisplay.className = "timeline-time-display";
-		timeDisplay.style.cssText = `font-size: ${StudioTokens.typography.sizeSm}; font-family: ${StudioTokens.typography.fontMono}; color: ${StudioTokens.colors.accent};`;
+		timeDisplay.classList.add("vp-motion-time");
 		timeDisplay.textContent = `${(this.timelineCurrentTime / 1000).toFixed(2)}s / ${(this.timelineTotalDuration / 1000).toFixed(2)}s`;
 
 		const autoKeyBtn = document.createElement("button");
@@ -9637,20 +9198,9 @@ export class DeathScreenEditor {
 		autoKeyBtn.title = v2Motion
 			? "Encendido: arrastrar crea fotogramas de posición y editar un valor del Inspector crea un fotograma de esa propiedad en el cursor."
 			: "Apagado: arrastrar mueve la posición base; encendido: arrastrar crea o actualiza fotogramas clave en el tiempo actual.";
-		autoKeyBtn.style.cssText = `
-			background: ${this.autoKeyEnabled ? StudioTokens.colors.accentMuted : "transparent"};
-			border: 1px solid ${this.autoKeyEnabled ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-			color: ${this.autoKeyEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			padding: 3px 8px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			font-weight: 600;
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-		`;
-		autoKeyBtn.innerHTML = `${renderStudioIcon("keyframe", 12, this.autoKeyEnabled ? StudioTokens.colors.accent : "currentColor")} <span>Auto-Key ${this.autoKeyEnabled ? "ON" : "OFF"}</span>`;
+		autoKeyBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		autoKeyBtn.setAttribute("aria-pressed", String(this.autoKeyEnabled));
+		autoKeyBtn.innerHTML = `${renderStudioIcon("keyframe", 12, "currentColor")} <span>Auto-Key ${this.autoKeyEnabled ? "ON" : "OFF"}</span>`;
 		autoKeyBtn.onclick = () => {
 			this.autoKeyEnabled = !this.autoKeyEnabled;
 			this.syncCanvasAnimationBadge();
@@ -9660,7 +9210,7 @@ export class DeathScreenEditor {
 		snapBtn.type = "button";
 		snapBtn.setAttribute("aria-pressed", String(this.timelineSnapEnabled));
 		snapBtn.title = "Ajustar keyframes a intervalos de 10 ms; mantén Alt mientras arrastras para omitir el ajuste.";
-		snapBtn.style.cssText = `background:${this.timelineSnapEnabled ? StudioTokens.colors.accentMuted : "transparent"};border:1px solid ${this.timelineSnapEnabled ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};color:${this.timelineSnapEnabled ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};padding:3px 8px;border-radius:${StudioTokens.radii.sm};font-size:11px;cursor:pointer;`;
+		snapBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		snapBtn.textContent = `Snap 10 ms ${this.timelineSnapEnabled ? "ON" : "OFF"}`;
 		snapBtn.onclick = () => { this.timelineSnapEnabled = !this.timelineSnapEnabled; this.updateTimelineDock(); };
 
@@ -9670,54 +9220,32 @@ export class DeathScreenEditor {
 
 		// Center: Dope Sheet vs Graph Editor View Mode Toggle
 		const center = document.createElement("div");
-		center.style.cssText = "display: flex; align-items: center; gap: 4px; background: " + StudioTokens.colors.surface1 + "; padding: 2px; border-radius: " + StudioTokens.radii.sm + "; border: 1px solid " + StudioTokens.colors.borderSubtle + ";";
+		center.classList.add("vp-motion-row");
 
 		const dopesheetBtn = document.createElement("button");
 		dopesheetBtn.type = "button";
 		const isDope = this.timelineViewMode === "dopesheet";
-		dopesheetBtn.style.cssText = `
-			background: ${isDope ? StudioTokens.colors.surface3 : "transparent"};
-			color: ${isDope ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			border: 1px solid ${isDope ? StudioTokens.colors.accentBorder : "transparent"};
-			padding: 3px 10px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			font-weight: ${isDope ? "600" : "500"};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-		`;
-		dopesheetBtn.innerHTML = `${renderStudioIcon("timeline", 12, isDope ? StudioTokens.colors.accent : "currentColor")} <span>Dope Sheet</span>`;
+		dopesheetBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		dopesheetBtn.setAttribute("aria-pressed", String(isDope));
+		dopesheetBtn.replaceChildren(createVpIcon("clock", { size: 13 }), "Dope Sheet");
 		dopesheetBtn.onclick = () => this.setTimelineViewMode("dopesheet");
 
 		const graphBtn = document.createElement("button");
 		graphBtn.type = "button";
 		const isGraph = this.timelineViewMode === "graph";
-		graphBtn.style.cssText = `
-			background: ${isGraph ? StudioTokens.colors.surface3 : "transparent"};
-			color: ${isGraph ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			border: 1px solid ${isGraph ? StudioTokens.colors.accentBorder : "transparent"};
-			padding: 3px 10px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			font-weight: ${isGraph ? "600" : "500"};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 5px;
-		`;
-		graphBtn.innerHTML = `${renderStudioIcon("bezier", 12, isGraph ? StudioTokens.colors.accent : "currentColor")} <span>Graph Editor</span>`;
+		graphBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+		graphBtn.setAttribute("aria-pressed", String(isGraph));
+		graphBtn.innerHTML = `${renderStudioIcon("bezier", 12, "currentColor")} <span>Graph Editor</span>`;
 		graphBtn.onclick = () => this.setTimelineViewMode("graph");
 
 		center.append(dopesheetBtn, graphBtn);
 		if (v2Motion) {
 			const windowInfo = this.getTimelineWindow();
 			const zoomReadout = document.createElement("span"); zoomReadout.textContent = `${Math.round(this.timelineZoom * 100)}%`; zoomReadout.setAttribute("aria-label", "Zoom temporal");
-			zoomReadout.style.cssText = `min-width:36px;text-align:center;font:10px ${StudioTokens.typography.fontMono};color:${StudioTokens.colors.textSecondary};`;
+			zoomReadout.classList.add("vp-motion-zoom");
 			const control = (label: string, title: string, action: () => void) => {
 				const button = document.createElement("button"); button.type = "button"; button.setAttribute("aria-label", label); button.title = title; button.textContent = label.includes("Acercar") ? "+" : label.includes("Alejar") ? "−" : label.includes("anterior") ? "‹" : label.includes("siguiente") ? "›" : label.includes("selección") ? "Sel" : "Fit";
-				button.style.cssText = `padding:3px 5px;background:transparent;border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:3px;color:${StudioTokens.colors.textSecondary};font-size:10px;cursor:pointer;`;
+				button.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 				button.onclick = action; return button;
 			};
 			const pan = (direction: number) => { this.timelinePanMs = windowInfo.start + direction * windowInfo.duration * .25; this.updateTimelineDock(); };
@@ -9740,26 +9268,15 @@ export class DeathScreenEditor {
 
 		// Right: Keyframe (v1) or Motion Track (v2) Operations (Add, Delete, Loop)
 		const right = document.createElement("div");
-		right.style.cssText = "display: flex; align-items: center; gap: 8px;";
+		right.classList.add("vp-motion-row");
 
 		if (v2Motion) {
 			const addAnimBtn = document.createElement("button");
 			addAnimBtn.type = "button";
 			addAnimBtn.title = "Añadir animación a la capa seleccionada";
-			addAnimBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface3};
-				border: 1px solid ${StudioTokens.colors.accentBorder};
-				color: ${StudioTokens.colors.textPrimary};
-				padding: 3px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			`;
+			addAnimBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 			const addIcon = document.createElement("span");
-			addIcon.innerHTML = renderStudioIcon("plus", 12, StudioTokens.colors.accent);
+			addIcon.replaceChildren(createVpIcon("add", { size: 13 }));
 			const addLbl = document.createElement("span");
 			addLbl.textContent = "+ Animación";
 			addAnimBtn.append(addIcon, addLbl);
@@ -9776,20 +9293,9 @@ export class DeathScreenEditor {
 			delTrackBtn.type = "button";
 			delTrackBtn.title = "Eliminar pista seleccionada";
 			delTrackBtn.disabled = !hasSelectedTrack;
-			delTrackBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface3};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				color: ${hasSelectedTrack ? StudioTokens.colors.danger : StudioTokens.colors.textMuted};
-				padding: 3px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: ${hasSelectedTrack ? "pointer" : "default"};
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			`;
+			delTrackBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--danger");
 			const delIcon = document.createElement("span");
-			delIcon.innerHTML = renderStudioIcon("trash", 12);
+			delIcon.replaceChildren(createVpIcon("delete", { size: 13 }));
 			const delLbl = document.createElement("span");
 			delLbl.textContent = "Borrar";
 			delTrackBtn.append(delIcon, delLbl);
@@ -9797,23 +9303,12 @@ export class DeathScreenEditor {
 
 			const loopBtn = document.createElement("button");
 			loopBtn.type = "button";
-			loopBtn.style.cssText = `
-				background: ${this.isLooping ? StudioTokens.colors.surfaceActive : "transparent"};
-				border: 1px solid ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-				color: ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-				padding: 3px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			`;
-			loopBtn.innerHTML = `${renderStudioIcon("repeat", 12)} <span>Loop</span>`;
+			loopBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+			loopBtn.setAttribute("aria-pressed", String(this.isLooping));
+			loopBtn.replaceChildren(createVpIcon("repeat", { size: 13 }), "Loop");
 			loopBtn.onclick = () => {
 				this.isLooping = !this.isLooping;
-				loopBtn.style.borderColor = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
-				loopBtn.style.color = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+				loopBtn.setAttribute("aria-pressed", String(this.isLooping));
 			};
 
 			right.append(addAnimBtn, delTrackBtn, loopBtn);
@@ -9821,19 +9316,8 @@ export class DeathScreenEditor {
 			const addKfBtn = document.createElement("button");
 			addKfBtn.type = "button";
 			addKfBtn.title = "Añadir keyframe al playhead actual";
-			addKfBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface3};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				color: ${StudioTokens.colors.textPrimary};
-				padding: 3px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			`;
-			addKfBtn.innerHTML = `${renderStudioIcon("plus", 12, StudioTokens.colors.accent)} <span>+ Keyframe</span>`;
+			addKfBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
+			addKfBtn.replaceChildren(createVpIcon("add", { size: 13 }), "Keyframe");
 			addKfBtn.onclick = () => {
 				const sel = this.getSelectedElements()[0] || this.screen.elements?.[0];
 				if (sel) {
@@ -9844,40 +9328,18 @@ export class DeathScreenEditor {
 			const delKfBtn = document.createElement("button");
 			delKfBtn.type = "button";
 			delKfBtn.title = "Eliminar keyframe seleccionado";
-			delKfBtn.style.cssText = `
-				background: ${StudioTokens.colors.surface3};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				color: ${this.selectedKeyframeInfo ? StudioTokens.colors.danger : StudioTokens.colors.textMuted};
-				padding: 3px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: ${this.selectedKeyframeInfo ? "pointer" : "default"};
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			`;
-			delKfBtn.innerHTML = `${renderStudioIcon("trash", 12)} <span>Borrar</span>`;
+			delKfBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--danger");
+			delKfBtn.replaceChildren(createVpIcon("delete", { size: 13 }), "Borrar");
 			delKfBtn.onclick = () => this.deleteSelectedKeyframe();
 
 			const loopBtn = document.createElement("button");
 			loopBtn.type = "button";
-			loopBtn.style.cssText = `
-				background: ${this.isLooping ? StudioTokens.colors.surfaceActive : "transparent"};
-				border: 1px solid ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-				color: ${this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-				padding: 3px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: pointer;
-				display: flex;
-				align-items: center;
-				gap: 4px;
-			`;
-			loopBtn.innerHTML = `${renderStudioIcon("repeat", 12)} <span>Loop</span>`;
+			loopBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
+			loopBtn.setAttribute("aria-pressed", String(this.isLooping));
+			loopBtn.replaceChildren(createVpIcon("repeat", { size: 13 }), "Loop");
 			loopBtn.onclick = () => {
 				this.isLooping = !this.isLooping;
-				loopBtn.style.borderColor = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
-				loopBtn.style.color = this.isLooping ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+				loopBtn.setAttribute("aria-pressed", String(this.isLooping));
 			};
 
 			right.append(addKfBtn, delKfBtn, loopBtn);
@@ -10054,7 +9516,7 @@ export class DeathScreenEditor {
 			top: 0;
 			bottom: -500px;
 			width: 2px;
-			background: #ff3366;
+			background: var(--vp-danger);
 			z-index: 50;
 			pointer-events: none;
 		`;
@@ -10065,7 +9527,7 @@ export class DeathScreenEditor {
 			left: -4px;
 			width: 10px;
 			height: 10px;
-			background: #ff3366;
+			background: var(--vp-danger);
 			clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
 		`;
 		playhead.appendChild(playheadHead);
@@ -10110,7 +9572,7 @@ export class DeathScreenEditor {
 			const startX = down.clientX, startY = down.clientY;
 			const box = document.createElement("div");
 			box.setAttribute("aria-hidden", "true");
-			box.style.cssText = "position:fixed;z-index:10000;pointer-events:none;border:1px solid #32d6ff;background:rgba(50,214,255,.12);";
+			box.style.cssText = "position:fixed;z-index:10000;pointer-events:none;border:1px solid var(--vp-accent);background:color-mix(in srgb, var(--vp-accent) 12%, transparent);";
 			document.body.appendChild(box);
 			const listeners = new AbortController();
 			const update = (event: PointerEvent) => {
@@ -10242,8 +9704,8 @@ export class DeathScreenEditor {
 					transform: translate(-50%, -50%) rotate(45deg);
 					width: 10px;
 					height: 10px;
-					background: ${isSelectedKf ? StudioTokens.colors.accent : "#8a99ad"};
-					border: 1.5px solid ${isSelectedKf ? "#ffffff" : StudioTokens.colors.surfaceBase};
+					background: ${isSelectedKf ? StudioTokens.colors.accent : "var(--vp-subtle)"};
+					border: 1.5px solid ${isSelectedKf ? "var(--vp-text)" : StudioTokens.colors.surfaceBase};
 					cursor: pointer;
 					box-shadow: ${isSelectedKf ? StudioTokens.shadows.accentGlow : "none"};
 					z-index: 10;
@@ -10324,7 +9786,7 @@ export class DeathScreenEditor {
 								transform: translate(-50%, -50%) rotate(45deg);
 								width: 8px;
 								height: 8px;
-								background: ${isSelectedKf ? StudioTokens.colors.accent : "#718096"};
+								background: ${isSelectedKf ? StudioTokens.colors.accent : "var(--vp-subtle)"};
 								border: 1px solid ${StudioTokens.colors.surfaceBase};
 								cursor: pointer;
 							`;
@@ -11102,89 +10564,36 @@ export class DeathScreenEditor {
 		panel.className = "studio-layer-code-panel";
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", `Código de «${elem?.name || layerId}»`);
-		panel.style.cssText = `
-			position: ${isOverlayMounted ? "absolute" : "fixed"};
-			top: 48px;
-			right: 12px;
-			bottom: 12px;
-			width: min(540px, calc(100% - 24px));
-			background: ${StudioTokens.colors.surface1};
-			border: 1px solid ${StudioTokens.colors.accentBorder};
-			border-radius: ${StudioTokens.radii.lg};
-			box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
-			display: flex;
-			flex-direction: column;
-			z-index: 1200;
-			overflow: hidden;
-		`;
+		panel.classList.add("vp-layer-panel");
+		panel.classList.toggle("is-embedded", isOverlayMounted);
 
 		// Header
 		const header = document.createElement("div");
-		header.style.cssText = `
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			gap: 8px;
-			padding: 10px 12px;
-			background: ${StudioTokens.colors.surface2};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-		`;
+		header.classList.add("vp-layer-header");
 		const titleEl = document.createElement("strong");
 		titleEl.textContent = `Código de «${elem?.name || layerId}»`;
-		titleEl.style.cssText = `
-			color: ${StudioTokens.colors.textPrimary};
-			font-size: ${StudioTokens.typography.sizeMd};
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		`;
+		titleEl.classList.add("vp-layer-title-el");
 		const closeBtn = document.createElement("button");
 		closeBtn.type = "button";
 		closeBtn.textContent = "Cerrar";
 		closeBtn.setAttribute("aria-label", "Cerrar panel de código");
-		closeBtn.style.cssText = `
-			flex: 0 0 auto;
-			background: ${StudioTokens.colors.surface3};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			color: ${StudioTokens.colors.textPrimary};
-			padding: 4px 9px;
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: 11px;
-			cursor: pointer;
-		`;
+		closeBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		closeBtn.onclick = () => this.closeLayerCodePanel();
 		header.append(titleEl, closeBtn);
 		panel.appendChild(header);
 
 		// Toolbar (tabs + actions)
 		const toolbar = document.createElement("div");
-		toolbar.style.cssText = `
-			display: flex;
-			flex-wrap: wrap;
-			align-items: center;
-			justify-content: space-between;
-			gap: 6px;
-			padding: 8px 12px;
-			background: ${StudioTokens.colors.surface1};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-		`;
+		toolbar.classList.add("vp-layer-toolbar");
 
 		const tabGroup = document.createElement("div");
-		tabGroup.style.cssText = "display: flex; align-items: center; gap: 4px;";
+		tabGroup.classList.add("vp-layer-tab-group");
 
 		const makeToolBtn = (label: string): HTMLButtonElement => {
 			const b = document.createElement("button");
 			b.type = "button";
 			b.textContent = label;
-			b.style.cssText = `
-				background: ${StudioTokens.colors.surface2};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				color: ${StudioTokens.colors.textPrimary};
-				padding: 4px 8px;
-				border-radius: ${StudioTokens.radii.sm};
-				font-size: 11px;
-				cursor: pointer;
-			`;
+			b.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 			return b;
 		};
 
@@ -11193,7 +10602,7 @@ export class DeathScreenEditor {
 		tabGroup.append(jsonTabBtn, animeTabBtn);
 
 		const actionGroup = document.createElement("div");
-		actionGroup.style.cssText = "display: flex; align-items: center; gap: 5px;";
+		actionGroup.classList.add("vp-layer-action-group");
 		const formatBtn = makeToolBtn("Formatear");
 		const copyBtn = makeToolBtn("Copiar");
 		const restoreBtn = makeToolBtn("Restaurar");
@@ -11203,53 +10612,19 @@ export class DeathScreenEditor {
 		panel.appendChild(toolbar);
 
 		// Editor area (JSON overlay)
-		const sharedCodeCss = `
-			position: absolute;
-			inset: 0;
-			width: 100%;
-			height: 100%;
-			margin: 0;
-			padding: 12px;
-			border: 0;
-			box-sizing: border-box;
-			font: 12px/1.55 ${StudioTokens.typography.fontMono};
-			tab-size: 2;
-			white-space: pre;
-			word-wrap: normal;
-			letter-spacing: 0;
-			overflow: auto;
-		`;
 
 		const jsonWrap = document.createElement("div");
-		jsonWrap.style.cssText = `
-			position: relative;
-			flex: 1;
-			min-height: 0;
-			background: ${StudioTokens.colors.surfaceBase};
-			overflow: hidden;
-		`;
+		jsonWrap.classList.add("vp-layer-json-wrap");
 
 		const highlightPre = document.createElement("pre");
 		highlightPre.setAttribute("aria-hidden", "true");
-		highlightPre.style.cssText = `
-			${sharedCodeCss}
-			color: ${StudioTokens.colors.textPrimary};
-			pointer-events: none;
-			overflow: hidden;
-		`;
+		highlightPre.classList.add("vp-layer-highlight-pre");
 
 		const textarea = document.createElement("textarea");
 		textarea.setAttribute("aria-label", `Editor JSON de ${elem?.name || layerId}`);
 		textarea.spellcheck = false;
 		textarea.value = initialText;
-		textarea.style.cssText = `
-			${sharedCodeCss}
-			background: transparent;
-			color: transparent;
-			caret-color: ${StudioTokens.colors.textPrimary};
-			resize: none;
-			outline: none;
-		`;
+		textarea.classList.add("vp-layer-textarea");
 
 		highlightJsonInto(highlightPre, initialText);
 		jsonWrap.append(highlightPre, textarea);
@@ -11257,24 +10632,10 @@ export class DeathScreenEditor {
 
 		// Read-only Anime.js view
 		const animeWrap = document.createElement("div");
-		animeWrap.style.cssText = `
-			display: none;
-			flex: 1;
-			min-height: 0;
-			background: ${StudioTokens.colors.surfaceBase};
-			overflow: auto;
-			padding: 12px;
-			box-sizing: border-box;
-		`;
+		animeWrap.classList.add("vp-layer-anime-wrap");
 		const animePre = document.createElement("pre");
 		animePre.textContent = this.buildAnimeViewText(motion, layerId, trackRelIndex);
-		animePre.style.cssText = `
-			margin: 0;
-			font: 12px/1.55 ${StudioTokens.typography.fontMono};
-			color: ${StudioTokens.colors.textPrimary};
-			white-space: pre-wrap;
-			word-break: break-word;
-		`;
+		animePre.classList.add("vp-layer-anime-pre");
 		animeWrap.appendChild(animePre);
 		panel.appendChild(animeWrap);
 
@@ -11282,17 +10643,7 @@ export class DeathScreenEditor {
 		const statusEl = document.createElement("div");
 		statusEl.setAttribute("role", "status");
 		statusEl.textContent = "Válido · edita el fragmento para ver cambios al instante.";
-		statusEl.style.cssText = `
-			padding: 8px 12px;
-			background: ${StudioTokens.colors.surface2};
-			border-top: 1px solid ${StudioTokens.colors.borderSubtle};
-			color: ${StudioTokens.colors.success};
-			font-size: 11px;
-			font-family: ${StudioTokens.typography.fontMono};
-			white-space: pre-wrap;
-			max-height: 110px;
-			overflow-y: auto;
-		`;
+		statusEl.classList.add("vp-layer-status-el");
 		panel.appendChild(statusEl);
 
 		const syncScroll = () => {
@@ -11309,10 +10660,8 @@ export class DeathScreenEditor {
 			animeWrap.style.display = isJson ? "none" : "block";
 			formatBtn.style.display = isJson ? "" : "none";
 			restoreBtn.style.display = isJson ? "" : "none";
-			jsonTabBtn.style.borderColor = isJson ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
-			jsonTabBtn.style.color = isJson ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
-			animeTabBtn.style.borderColor = !isJson ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal;
-			animeTabBtn.style.color = !isJson ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+			jsonTabBtn.setAttribute("aria-pressed", String(isJson));
+			animeTabBtn.setAttribute("aria-pressed", String(!isJson));
 			if (!isJson) {
 				const currentMotion = this.getV2Motion();
 				if (currentMotion) {
@@ -11416,7 +10765,7 @@ export class DeathScreenEditor {
 		if (dockedHost) {
 			// Inside the Code window: a region that fills the window, not a floating dialog.
 			panel.setAttribute("role", "region");
-			panel.style.cssText += "position: relative; inset: auto; top: auto; right: auto; bottom: auto; width: 100%; height: 100%; border: none; border-radius: 0; box-shadow: none; z-index: auto;";
+			panel.classList.add("is-docked");
 			closeBtn.style.display = "none";
 			window.removeEventListener("keydown", keyHandler, true);
 			dockedHost.replaceChildren(panel);
@@ -11614,9 +10963,9 @@ export class DeathScreenEditor {
 				padding: 0 5px;
 				border-radius: 4px;
 				background: ${phaseMeta.color};
-				color: #090b0e;
-				border: ${isSelected ? "2px solid #ffffff" : "1px solid rgba(9, 11, 14, 0.45)"};
-				box-shadow: ${isSelected ? "0 0 0 1px rgba(255,255,255,0.6), 0 0 10px rgba(0,210,255,0.35)" : "none"};
+				color: var(--vp-ink);
+				border: ${isSelected ? "2px solid var(--vp-text)" : "1px solid color-mix(in srgb, var(--vp-ink) 45%, transparent)"};
+				box-shadow: ${isSelected ? "0 0 0 1px color-mix(in srgb, var(--vp-text) 60%, transparent), 0 0 10px color-mix(in srgb, var(--vp-accent) 35%, transparent)" : "none"};
 				cursor: pointer;
 				font-size: 9px;
 				font-weight: 700;
@@ -14936,7 +14285,7 @@ export class DeathScreenEditor {
 		const body = document.createElement("div"); body.style.cssText = "display:flex;flex-direction:column;gap:10px;min-height:390px;max-height:76vh;";
 		const host = document.createElement("div");
 		host.setAttribute("aria-label", "Vista previa espacial aislada");
-		host.style.cssText = "min-height:360px;overflow:hidden;border:1px solid rgba(79,217,237,.25);border-radius:10px;background:#050a10;";
+		host.style.cssText = "min-height:360px;overflow:hidden;border:1px solid color-mix(in srgb, var(--vp-accent) 25%, transparent);border-radius:var(--vp-radius-sm);background:var(--vp-bg);";
 		const note = document.createElement("p"); note.textContent = "Edita los parámetros en el Inspector. Esta cámara solo afecta a la vista del editor; la escena y los controles del juego quedan aislados."; note.style.cssText = `margin:0;color:${StudioTokens.colors.textSecondary};font-size:10px;line-height:1.4;`;
 		const transport = document.createElement("div"); transport.style.cssText = "display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px;";
 		const playPause = document.createElement("button"); playPause.type = "button"; playPause.textContent = "Pausar";
@@ -15222,19 +14571,7 @@ export class DeathScreenEditor {
 	private createStatusBar(): HTMLElement {
 		this.statusBarEl = document.createElement("div");
 		this.statusBarEl.className = "studio-status-bar";
-		this.statusBarEl.style.cssText = `
-			height: 24px;
-			background: ${StudioTokens.colors.surface1};
-			border-top: 1px solid ${StudioTokens.colors.borderSubtle};
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			padding: 0 12px;
-			font-size: ${StudioTokens.typography.sizeXs};
-			color: ${StudioTokens.colors.textMuted};
-			user-select: none;
-			z-index: 30;
-		`;
+
 		this.updateStatusBar();
 		return this.statusBarEl;
 	}
@@ -15277,8 +14614,8 @@ export class DeathScreenEditor {
 
 		leftGroup.append(
 			makeItem("MODO: ", this.activeWorkspaceMode.toUpperCase(), StudioTokens.colors.accent),
-			makeItem("HERRAMIENTA: ", this.activeCanvasTool === "select" ? "SELECCIÓN (V)" : "MANO / PAN (H)", "#fff"),
-			makeItem("SELECCIONADO: ", selCount > 0 ? selName : "Ninguno", "#fff"),
+			makeItem("HERRAMIENTA: ", this.activeCanvasTool === "select" ? "SELECCIÓN (V)" : "MANO / PAN (H)", "var(--vp-text)"),
+			makeItem("SELECCIONADO: ", selCount > 0 ? selName : "Ninguno", "var(--vp-text)"),
 		);
 
 		if (this.statusMessage) {
@@ -15310,14 +14647,14 @@ export class DeathScreenEditor {
 		const indicators = Array.from(this.container?.querySelectorAll?.(".studio-save-indicator") ?? []);
 		const pendingCode = Object.keys(this.collectCodeDrafts()).length > 0;
 		for (const ind of indicators) {
-			const status: { label: string; color: string; icon: StudioIconName; title: string } = this.isSaving
+			const status: { label: string; color: string; icon: VpIconName; title: string } = this.isSaving
 				? { label: "Guardando…", color: StudioTokens.colors.accent, icon: "save", title: "Guardando…" }
 				: this.saveState === "error"
 					? { label: "Error al guardar", color: StudioTokens.colors.danger, icon: "help", title: this.saveError || "Error al guardar" }
 					: this.hasUnsavedChanges
-						? { label: "Cambios sin guardar", color: StudioTokens.colors.warning, icon: "circle", title: "Cambios sin guardar" }
+						? { label: "Cambios sin guardar", color: StudioTokens.colors.warning, icon: "warning", title: "Cambios sin guardar" }
 						: pendingCode
-							? { label: "Código sin aplicar", color: StudioTokens.colors.warning, icon: "circle", title: "La composición aplicada se conserva; el código pendiente solo está en el borrador local." }
+							? { label: "Código sin aplicar", color: StudioTokens.colors.warning, icon: "warning", title: "La composición aplicada se conserva; el código pendiente solo está en el borrador local." }
 						: {
 							label: this.savedVersion !== null ? "Guardado" : "Sin cambios pendientes",
 							color: StudioTokens.colors.success,
@@ -15325,9 +14662,7 @@ export class DeathScreenEditor {
 							title: this.savedVersion !== null ? `Guardado en mapa v${this.savedVersion}` : "Sin cambios pendientes en esta sesión",
 						};
 			ind.textContent = "";
-			const iconSpan = document.createElement("span");
-			iconSpan.style.cssText = "display:inline-flex; align-items:center; flex-shrink:0;";
-			iconSpan.innerHTML = renderStudioIcon(status.icon, 12, status.color);
+			const iconSpan = createVpIcon(status.icon, { size: 12 });
 			const textSpan = document.createElement("span");
 			textSpan.textContent = status.label;
 			ind.append(iconSpan, textSpan);
@@ -15349,8 +14684,8 @@ export class DeathScreenEditor {
 			const label = this.isSaving ? "Guardando…"
 				: this.saveState === "error" ? (inTopBar ? "Reintentar" : "Reintentar guardado")
 					: inTopBar ? "Guardar" : "Guardar en mapa";
-			const color = this.saveState === "error" ? StudioTokens.colors.danger : "#090b0e";
-			const iconName: StudioIconName = this.isSaving
+			button.dataset.saveError = String(this.saveState === "error");
+			const iconName: VpIconName = this.isSaving
 				? "save"
 				: this.saveState === "saved" && this.savedVersion !== null
 					? "check"
@@ -15358,9 +14693,7 @@ export class DeathScreenEditor {
 						? "help"
 						: "save";
 			button.textContent = "";
-			const iconSpan = document.createElement("span");
-			iconSpan.style.cssText = "display:inline-flex; align-items:center; flex-shrink:0;";
-			iconSpan.innerHTML = renderStudioIcon(iconName, compact ? 14 : 13, color);
+			const iconSpan = createVpIcon(iconName, { size: compact ? 14 : 13 });
 			const labelSpan = document.createElement("span");
 			labelSpan.textContent = label;
 			button.append(iconSpan, labelSpan);
@@ -16327,23 +15660,11 @@ export class DeathScreenEditor {
 		btn.className = "studio-topbar-agent-btn";
 		btn.setAttribute("aria-haspopup", "dialog");
 		btn.setAttribute("aria-expanded", "false");
-		btn.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			color: ${StudioTokens.colors.textSecondary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			padding: 4px 9px;
-			border-radius: ${StudioTokens.radii.sm};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 6px;
-			font-size: 12px;
-			font-weight: 600;
-		`;
+		btn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		const dot = document.createElement("span");
 		dot.className = "studio-agent-dot";
 		dot.setAttribute("aria-hidden", "true");
-		dot.style.cssText = "width:8px; height:8px; border-radius:50%; background:#475569;";
+
 		const lbl = document.createElement("span");
 		lbl.className = "studio-topbar-btn-label studio-agent-label";
 		btn.append(dot, lbl);
@@ -16379,7 +15700,7 @@ export class DeathScreenEditor {
 		const lbl = btn.querySelector(".studio-agent-label");
 		if (lbl) lbl.textContent = mode === "off" ? "Agente" : agentModeLabel(mode);
 		const dot = btn.querySelector(".studio-agent-dot") as HTMLElement | null;
-		if (dot) dot.style.background = mode === "off" ? "#475569" : live ? (mode === "consulta" ? "#22c55e" : "#00d2ff") : "#f59e0b";
+		if (dot) dot.dataset.state = mode === "off" ? "off" : !live ? "pending" : mode === "consulta" ? "read" : "active";
 	}
 
 	// --- WINDOWS (Dockview) ---
@@ -16445,7 +15766,7 @@ export class DeathScreenEditor {
 			case "canvas": {
 				const col = document.createElement("div");
 				col.className = "death-screen-editor-center-column";
-				col.style.cssText = "display:flex; flex-direction:column; overflow:hidden; background:#07090c; position:relative;";
+				col.style.cssText = "display:flex; flex-direction:column; overflow:hidden; background:var(--vp-bg); position:relative;";
 				col.appendChild(this.createCanvasColumn());
 				return col;
 			}

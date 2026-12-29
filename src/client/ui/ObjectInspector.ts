@@ -1,6 +1,6 @@
+// @ts-nocheck
 import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
-// @ts-nocheck
 
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";

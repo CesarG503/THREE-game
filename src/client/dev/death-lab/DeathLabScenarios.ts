@@ -23,6 +23,7 @@ export interface DeathScenario {
   weapon?: string;
   distance?: string;
   bodyPart?: string;
+  streakEnded?: number;
 }
 
 export const DEATH_SCENARIOS: DeathScenario[] = [

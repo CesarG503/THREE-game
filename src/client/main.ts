@@ -1,3 +1,4 @@
+import "@viper/ui-theme-vanilla/install";
 import { Router } from "./routing/Router";
 import { Game } from "./Game";
 import { renderLobby } from "./ui/LobbyScreen";

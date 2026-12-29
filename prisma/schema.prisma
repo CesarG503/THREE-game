@@ -50,6 +50,7 @@ model User {
   prefabs      Prefab[]
   screenPresets ScreenPreset[]
   emotes       EmoteLibraryItem[]
+  uiPacks      UiPack[]
 }
 
 model UserSession {
@@ -221,6 +222,37 @@ model ScreenPresetVersion {
 
   @@unique([presetId, version])
   @@index([presetId])
+}
+
+/// Personal UI pack library: strictly private to `ownerId` unless explicitly delivered in-context for one of the owner's maps.
+model UiPack {
+  id               String          @id @default(cuid())
+  ownerId          String
+  slug             String
+  name             String
+  description      String?
+  version          String          @default("1.0.0")
+  currentVersionId String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  owner            User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  versions         UiPackVersion[]
+
+  @@unique([ownerId, slug])
+  @@index([ownerId])
+}
+
+model UiPackVersion {
+  id        String   @id @default(cuid())
+  packId    String
+  version   Int
+  data      Json
+  notes     String?
+  createdAt DateTime @default(now())
+  pack      UiPack   @relation(fields: [packId], references: [id], onDelete: Cascade)
+
+  @@unique([packId, version])
+  @@index([packId])
 }
 
 /// Personal emote library: emotes a creator keeps in their account to reuse in any of their maps.

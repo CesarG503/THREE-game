@@ -1,3 +1,5 @@
+import { createVpButton } from "@viper/ui-components";
+import { environmentGroup } from "./environmentMenu";
 import { artShaderControls } from "./ArtShaderControls";
 import { isArtEffect } from "../fx/ArtSettings";
 import {normalizeChromatic} from "../fx/ChromaticEffect";
@@ -6,13 +8,9 @@ import { cameraEffects, cameraPresets, layer, normalizeCameraLayers, type Camera
 import "./CameraShaderPanel.css";
 
 function button(label: string, action: () => void, description = label) {
-  const control = document.createElement("button");
-  control.type = "button";
-  control.textContent = label;
-  control.title = description;
-  control.setAttribute("aria-label", description);
-  control.onclick = action;
-  return control;
+  const icon = new Map([["↑", "arrowUp"], ["↓", "arrowDown"], ["×", "close"]]).get(label);
+  return createVpButton({ label: icon ? undefined : label, icon, size: "sm",
+    variant: icon ? "icon" : "secondary", title: description, ariaLabel: description, onClick: action });
 }
 
 export class CameraShaderPanel {
@@ -30,6 +28,8 @@ export class CameraShaderPanel {
     const title = document.createElement("h3");
     title.textContent = "Shaders de cámara";
     const presets = document.createElement("div");
+    environmentGroup(this.element, title, "camera", "var(--vp-purple)");
+    this.picker.className = "vp-select";
     presets.className = "shader-actions";
     const presetLabel = document.createElement("span");
     presetLabel.textContent = "Aplicar mezcla";
@@ -56,9 +56,11 @@ export class CameraShaderPanel {
     const actions = document.createElement("div");
     actions.className = "shader-actions";
     const name = document.createElement("input");
+    name.className = "vp-input";
     name.placeholder = "Nombre de la mezcla";
     name.setAttribute("aria-label", name.placeholder);
     const saved = document.createElement("select");
+    saved.className = "vp-select";
     saved.setAttribute("aria-label", "Mezclas guardadas en este navegador");
     const status = document.createElement("span");
     status.setAttribute("role", "status");
@@ -124,13 +126,13 @@ export class CameraShaderPanel {
       const line = document.createElement("div");
       line.className = "shader-layer";
       const enabled = document.createElement("input");
-      enabled.type = "checkbox";
+      enabled.type = "checkbox"; enabled.classList.add("vp-check");
       enabled.checked = row.enabled;
       enabled.onchange = () => { row.enabled = enabled.checked; this.source = this.apply(this.layers); };
       const label = document.createElement("label");
       label.append(enabled, name);
       const range = document.createElement("input");
-      range.type = "range";
+      range.type = "range"; range.classList.add("vp-range");
       range.min = "0";
       range.max = "100";
       range.value = String(Math.round(row.strength * 100));
@@ -153,7 +155,7 @@ export class CameraShaderPanel {
       down.disabled = index === this.layers.length - 1;
       line.append(label, range, value, up, down, button("×", () => this.commit(this.layers.filter(entry => entry !== row)), "Quitar " + name));
       const character = document.createElement("input");
-      character.type = "checkbox";
+      character.type = "checkbox"; character.classList.add("vp-check");
       character.checked = row.applyToCharacter !== false;
       character.onchange = () => {
         row.applyToCharacter = character.checked;
@@ -178,16 +180,16 @@ export class CameraShaderPanel {
       if(row.effect==='toon'){
         row.toon=normalizeToon(row.toon);
         for(const [key,title,min,max,step] of [['toneSteps','Tone steps',2,12,1],['outlineWidth','Outline width (px)',0,6,0.25],['rimLight','Rim light',0,1,0.05],['hatching','Hatching',0,1,0.05]] as const){
-          const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.toon[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.toon=normalizeToon({...row.toon,[key]:Number(input.value)});this.source=this.apply(this.layers);};label.append(input);line.append(label);
+          const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number'; input.classList.add("vp-input");input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.toon[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.toon=normalizeToon({...row.toon,[key]:Number(input.value)});this.source=this.apply(this.layers);};label.append(input);line.append(label);
         }
-        const color=document.createElement('input');color.type='color';color.value=row.toon.outlineColor;color.setAttribute('aria-label','Outline color');color.oninput=()=>{row.toon!.outlineColor=color.value;this.source=this.apply(this.layers);};line.append(color);
+        const color=document.createElement('input');color.type='color'; color.classList.add("vp-color");color.value=row.toon.outlineColor;color.setAttribute('aria-label','Outline color');color.oninput=()=>{row.toon!.outlineColor=color.value;this.source=this.apply(this.layers);};line.append(color);
       }
       if(row.effect==='chromatic'){
         row.chromatic=normalizeChromatic(row.chromatic);
         for(const [key,title,min,max,step] of [['strength','Strength',0,3,0.05],['centerX','Center X',-1,1,0.01],['centerY','Center Y',-1,1,0.01],['scale','Scale',0.5,2,0.01],['speed','Velocidad cromática',0,5,0.1]] as const){
-          const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.chromatic[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.chromatic=normalizeChromatic({...row.chromatic,[key]:Number(input.value)});input.value=String(row.chromatic[key]);this.source=this.apply(this.layers);};label.append(input);line.append(label);
+          const label=document.createElement('label'),input=document.createElement('input');label.textContent=title;input.type='number'; input.classList.add("vp-input");input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(row.chromatic[key]);input.setAttribute('aria-label',title);input.onchange=()=>{row.chromatic=normalizeChromatic({...row.chromatic,[key]:Number(input.value)});input.value=String(row.chromatic[key]);this.source=this.apply(this.layers);};label.append(input);line.append(label);
         }
-        const label=document.createElement('label'),input=document.createElement('input');label.textContent='Animated';input.type='checkbox';input.checked=row.chromatic.animated;input.onchange=()=>{row.chromatic!.animated=input.checked;this.source=this.apply(this.layers);};label.append(input);line.append(label);
+        const label=document.createElement('label'),input=document.createElement('input');label.textContent='Animated';input.type='checkbox'; input.classList.add("vp-check");input.checked=row.chromatic.animated;input.onchange=()=>{row.chromatic!.animated=input.checked;this.source=this.apply(this.layers);};label.append(input);line.append(label);
       }
       this.list.append(line);
     });

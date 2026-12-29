@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test("Dope Sheet selecciona por área entre pistas y desplaza en grupo con snap y colisión atómica", async ({ page }) => {
 	await page.route("**/motion-dope-area", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 		const mode = createDefaultExperienceModes().modes[0];

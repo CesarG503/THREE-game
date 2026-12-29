@@ -14,7 +14,7 @@ import { ExpressionPanels } from "./expressionPanels";
 import { USE_NAMES } from "../../vehicles/vehicleComfort";
 import { VEHICLE_USES, type VehicleUse } from "../../../../server/shared/vehicleContract";
 import { SHAPES, wheelName } from "./vehicleOutline";
-import { boundsOf } from "../../vehicles/vehicleRepeat";
+import { boundsOf, longBodyStart } from "../../vehicles/vehicleRepeat";
 import { CABIN_MOODS } from "../../vehicles/vehicleLighting";
 import type { VehicleStudio } from "./VehicleStudio";
 import { fold, kmh, length, num, percent, type Child } from "./vehicleUi";
@@ -35,7 +35,7 @@ export class VehiclePanels {
 	/** Choosing step by step, even while the steps match a preset. */
 	private custom = false;
 	private round = { count: 6, axis: "z" as "x" | "y" | "z", around: false };
-	private long = { count: 10, gap: 0, tail: 0.4 };
+	private long = { count: longBodyStart("wheeled"), jointedCount: longBodyStart("creature", [{}]), gap: 0, tail: 0.4 };
 	readonly expression: ExpressionPanels;
 	constructor(private studio: VehicleStudio, private held: () => boolean) { this.expression = new ExpressionPanels(studio, this); }
 
@@ -82,13 +82,13 @@ export class VehiclePanels {
 	}
 	/** From one piece, many: around a middle, or one behind another as a body. */
 	private repeating(ids: string[]): HTMLElement {
-		const s = this.studio, r = this.round, l = this.long, box = boundsOf(s.draft.parts.filter((p) => ids.includes(p.id))), deep = Math.max(0.05, box.max.z - box.min.z), gap = l.gap || deep * 0.85, again = () => s.redraw();
+		const s = this.studio, r = this.round, l = this.long, box = boundsOf(s.draft.parts.filter((p) => ids.includes(p.id))), deep = Math.max(0.05, box.max.z - box.min.z), gap = l.gap || deep * 0.85, jointed = s.definition.controller === "creature" && !!s.definition.joints?.length, count = jointed ? l.jointedCount : l.count, again = () => s.redraw();
 		return el("div", { class: "vv-stack" }, el("b", {}, "En ronda"), this.hint("Dientes, pétalos, rayos o patas alrededor de un centro."),
 			this.range("Cuántas", r.count, [2, 24], 1, String, (v) => { r.count = v; }), field("Giran alrededor de", segmented("Eje", r.axis, [{ id: "x", label: "Costado" }, { id: "y", label: "Arriba" }, { id: "z", label: "Frente" }], (axis) => { r.axis = axis; again(); })),
 			ids.length > 1 && this.toggle("La última que elegí es el centro", r.around, (on) => { r.around = on; again(); }), button("Repetir en ronda", () => s.repeatAround(ids, r.count, r.axis, r.around), { icon: "rotate", class: "wide", key: "repeat-round" }),
 			el("b", {}, "Cuerpo largo"), this.hint("Este anillo se repite hacia atrás y cada tramo pasa por donde pasó el anterior: gusanos, serpientes, trenes."),
-			this.range("Tramos", l.count, [2, VEHICLE_LIMITS.segments], 1, String, (v) => { l.count = v; }), this.range("Separación", gap, [deep * 0.3, deep * 2], 0.01, length, (v) => { l.gap = v; }), this.range("Grosor de la cola", l.tail, [0.05, 1.5], 0.05, percent, (v) => { l.tail = v; }),
-			button("Hacer el cuerpo", () => s.longBody(ids, { count: l.count, gap, tail: l.tail }), { icon: "repeat", class: "wide", key: "long-body" }));
+			jointed && this.hint("Ya tiene articulaciones: empezá con tres tramos."), this.range("Tramos", count, [2, VEHICLE_LIMITS.segments], 1, String, (v) => { if (jointed) l.jointedCount = v; else l.count = v; }), this.range("Separación", gap, [deep * 0.3, deep * 2], 0.01, length, (v) => { l.gap = v; }), this.range("Grosor de la cola", l.tail, [0.05, 1.5], 0.05, percent, (v) => { l.tail = v; }),
+			button("Hacer el cuerpo", () => s.longBody(ids, { count: jointed ? l.jointedCount : l.count, gap, tail: l.tail }), { icon: "repeat", class: "wide", key: "long-body" }));
 	}
 	/** A piece of an imported file. */
 	private piece(ids: string[]): Child[] {

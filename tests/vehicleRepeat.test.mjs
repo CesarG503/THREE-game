@@ -33,3 +33,6 @@ test('a sail is not hull: the box and the weight stay low, and nobody sits up th
   const { hullOf } = await server.ssrLoadModule('/src/client/vehicles/vehicleRigs.ts'), tall = hullOf('boat', { center: [0, 0, 0], size: [1.4, 8, 5.5] }, [1.4, 8, 5.5]);
   assert.ok(tall.size[1] < 1 && Math.abs(tall.center[1] - tall.size[1] / 2 + 4) < 1e-9); assert.equal(hullOf('boat', { center: [0, 0, 0], size: [2, 1, 5] }, [2, 1, 5]), null); assert.equal(hullOf('wheeled', { center: [0, 0, 0], size: [2, 3, 5] }, [2, 3, 5]), null);
 });
+test('a creature that already bends starts with a short body, everything else with a long one', () => {
+  assert.equal(R.longBodyStart('creature', [{}]), 3); assert.equal(R.longBodyStart('creature'), 10); assert.equal(R.longBodyStart('wheeled', [{}]), 10);
+});

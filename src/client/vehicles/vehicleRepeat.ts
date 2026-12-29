@@ -23,6 +23,7 @@ export function repeatAround(parts: readonly VehiclePart[], count: number, axis:
 	}
 	return out;
 }
+export const longBodyStart = (controller: string, joints: readonly unknown[] = []) => controller === "creature" && joints.length > 0 ? 3 : 10;
 export interface LongBody { count: number; gap: number; /** How big the last one is: 1 is as big as the first. */ tail: number }
 /** The most that fit: by segments, by pieces and by how far behind the contract lets one be. */
 export function longBodyMost(parts: readonly VehiclePart[], total: number, gap: number): number {

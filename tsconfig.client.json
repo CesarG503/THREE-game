@@ -20,6 +20,6 @@
     "noUncheckedIndexedAccess": true,
     "types": ["vite/client"]
   },
-  "include": ["src/client/**/*.ts", "server/shared/**/*.ts", "packages/ui-engine/src/**/*.ts", "packages/ui-theme-vanilla/src/**/*.ts", "packages/ui-components/src/**/*.ts", "packages/ui-hud/src/**/*.ts"],
+  "include": ["src/client/**/*.ts", "server/shared/**/*.ts", "packages/ui-engine/src/**/*.ts", "packages/ui-theme-vanilla/src/**/*.ts", "packages/ui-theme-minimal/src/**/*.ts", "packages/ui-components/src/**/*.ts", "packages/ui-hud/src/**/*.ts"],
   "exclude": ["node_modules"]
 }

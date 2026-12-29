@@ -1,4 +1,5 @@
 import { createVpButton, injectVpSystemStyles } from "@viper/ui-components";
+import { systemThemes } from "@viper/ui-engine/core";
 import { animatedTexturePath, readAnimatedTexture, galleryTextures, brewTextures } from "../fx/AnimatedTextureSettings";
 
 export class AnimatedTexturePicker {
@@ -71,6 +72,7 @@ export class AnimatedTexturePicker {
   private commit(recipe) { const path=animatedTexturePath(recipe);this.apply(path);this.refresh(path); }
   private openEditor() {
     const dialog = document.createElement("dialog");
+    dialog.className = "vp-panel";
     dialog.style.cssText = [
       "width:96vw",
       "height:94vh",
@@ -79,9 +81,8 @@ export class AnimatedTexturePicker {
       "padding:0",
       "overflow:hidden",
       "background:var(--vp-bg)",
-      "border:3px solid var(--vp-ink)",
-      "border-radius:var(--vp-radius-xl, 22px)",
-      "box-shadow:0 10px 0 var(--vp-ink)",
+      "border-radius:var(--vp-radius-lg)",
+      "box-shadow:var(--vp-shadow-dropdown)",
     ].join(";");
     const frame=document.createElement("iframe");frame.src="/shaderbrew.html";frame.title="Editor de materiales ShaderBrew";
     frame.style.cssText="width:100%;height:100%;border:0;display:block;background:var(--vp-bg);";
@@ -89,11 +90,15 @@ export class AnimatedTexturePicker {
     const recipe = readAnimatedTexture(this.currentPath);
     const receive=(event: MessageEvent)=>{
       if(event.origin!==location.origin || event.source!==frame.contentWindow)return;
-      if(event.data?.type==="shaderbrew-ready" && recipe) {
-        const project = recipe.project || (brewTextures.includes(recipe.effect) ? {resolution:256,layers:[
-          {name:recipe.effect,effectController:{type:recipe.effect,animate:true},visible:true,opacity:1,blendMode:"Normal"}
-        ]} : null);
-        if (project) frame.contentWindow.postMessage({type:"shaderbrew-load",project},location.origin);
+      if(event.data?.type==="shaderbrew-ready") {
+        const theme = systemThemes.current;
+        if (theme) frame.contentWindow.postMessage({type:"shaderbrew-theme",theme},location.origin);
+        if (recipe) {
+          const project = recipe.project || (brewTextures.includes(recipe.effect) ? {resolution:256,layers:[
+            {name:recipe.effect,effectController:{type:recipe.effect,animate:true},visible:true,opacity:1,blendMode:"Normal"}
+          ]} : null);
+          if (project) frame.contentWindow.postMessage({type:"shaderbrew-load",project},location.origin);
+        }
       }
       if(event.data?.type==="shaderbrew-apply") { this.commit({effect:"Composición",speed:recipe?.speed??1,scale:recipe?.scale??1,spin:recipe?.spin??0,project:event.data.project});dialog.close(); }
       if(event.data?.type==="shaderbrew-close")dialog.close();

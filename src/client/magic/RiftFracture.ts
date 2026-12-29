@@ -207,7 +207,7 @@ export function cutSolid(source: T.BufferGeometry, cuts: RiftCast[]) {
     for (const c of cuts) {
       const d = (x - c.x) * c.dx + (z - c.z) * c.dz - riftStart;
       const side = (z - c.z) * c.dx - (x - c.x) * c.dz;
-      nearest = Math.min(nearest, Math.max(-d, d - c.length, Math.abs(side) - riftWidth(c, d)));
+      nearest = Math.min(nearest, Math.max(-d, d - c.length, Math.abs(side) - riftWidth(c, d, side)));
     }
     distance[i] = Math.max(0, nearest);
   }

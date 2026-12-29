@@ -18,7 +18,11 @@ import {
 } from '../shared/sword.js';
 import {
   HELD,
-  crackStage,
+  aimingVortex,
+  followCaster,
+  aimVortex,
+  newTrail,
+  trailScar,
   createVortex,
   throwVortex,
   blastTime,
@@ -41,6 +45,8 @@ type State = {
   volley?: BladeCue;
   vortex?: Vortex;
   renewed?: number;
+  aimAt?: number;
+  target?: Vortex['origin'];
   stance?: BladeCue;
 };
 const states = new WeakMap<object, State>();
@@ -139,7 +145,18 @@ export function bladeAction(
     return;
   }
   if (data.renew) {
-    if (s.vortex?.id === data.renew && s.vortex?.launch === HELD) s.renewed = now;
+    const v = s.vortex;
+    if (
+      v &&
+      v.id === data.renew &&
+      aimingVortex(v, now) &&
+      data.uid === s.uid &&
+      now - (s.aimAt ?? 0) >= 60
+    ) {
+      s.renewed = s.aimAt = now;
+      followCaster(v, p.position, now);
+      if (aimVortex(v, data.target)) s.target = { x: data.target.x, y: data.target.y, z: data.target.z };
+    }
     return;
   }
   const { move, dx, dz } = data as { move: BladeMove; dx: number; dz: number };
@@ -162,7 +179,9 @@ export function bladeAction(
     const v = s.vortex;
     if (v && now < v.launch && scars.vortices.has(v.id)) {
       if (data.release !== v.id) return;
+      followCaster(v, p.position, now);
       if (throwVortex(v, now, dx / len, dz / len, data.elevation)) {
+        if (aimVortex(v, data.target)) s.target = { x: data.target.x, y: data.target.y, z: data.target.z };
         if (!s.kit?.tuning.vortex.chain) s.clock.lock = v.launch + 150;
         s.clock.ready.vortex = Math.max(s.clock.ready.vortex ?? 0, blastTime(v) + 100);
         room.broadcast(roomId, vortexCue(v, now));
@@ -217,6 +236,9 @@ export function bladeAction(
 
   if (move === 'vortex') {
     const v = (s.vortex = createVortex(cue, s.kit!.vortexRadius, s.kit!.vortex, data.elevation));
+    s.target = aimVortex(v, data.target)
+      ? { x: data.target.x, y: data.target.y, z: data.target.z }
+      : undefined;
     s.renewed = now;
     if (!v.options.hold) s.clock.ready.vortex = Math.max(s.clock.ready.vortex ?? 0, blastTime(v) + 100);
     room.rifts.get(roomId)!.vortices.set(v.id, v);
@@ -369,8 +391,9 @@ export function shielded(room: HandlerContext['room'], roomId: string, id: strin
 function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, state: State) {
   const scars = room.rifts.get(roomId)!;
   let phase = 1,
-    stage = 0,
+    flying = false,
     lastWave = -1;
+  const trail = newTrail();
   function tick() {
     const now = Date.now();
     if (room.rifts.get(roomId) !== scars || scars.vortices.get(v.id) !== v) {
@@ -385,9 +408,9 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
       (v.launch === HELD && now - (state.renewed ?? v.stamp) > 5000) ||
       match !== state.round ||
       (match && match.stage !== 'game') ||
-      room.getSocket(roomId, playerId) !== ws ||
       (now < v.launch &&
-        (ws.matchHidden ||
+        (room.getSocket(roomId, playerId) !== ws ||
+          ws.matchHidden ||
           room.combat.isDead(roomId, playerId) ||
           room.getPlayer(roomId, playerId)?.state.equippedWeapon !== SWORD_ID))
     ) {
@@ -399,10 +422,19 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
       return;
     }
     const blast = now >= blastTime(v);
-    const current = crackStage(v, now);
-    if (current > stage) {
-      stage = current;
-      const update = scars.scar(vortexScar(v, 0, stage), now);
+    if (aimingVortex(v, now)) {
+      const pos = room.getPlayer(roomId, playerId)?.position;
+      if (pos) followCaster(v, pos, now);
+      // Remote clients already have the caster's interpolated player transform.
+      // Keep the chosen world point fixed until the next aim update.
+      aimVortex(v, state.target);
+    } else if (!flying && now >= v.launch) {
+      flying = true;
+      room.broadcast(roomId, { ...vortexCue(v, now), tracking: true });
+    }
+    const cut = trailScar(v, now, trail);
+    if (cut) {
+      const update = scars.scar(cut, now);
       if (update) room.broadcast(roomId, update);
     }
     while (phase < 3 && now >= scarTime(v, phase)) {
@@ -442,6 +474,21 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
       }
     }
     if (blast) {
+      if (scars.fire.queue(v, now)) {
+        setTimeout(() => {
+          if (room.rifts.get(roomId) !== scars || room.sessions.get(roomId) !== match) return;
+          const alternate = room
+            .getRoomPlayers(roomId)
+            .find(
+              (p) =>
+                p.id !== v.owner &&
+                !room.getSocket(roomId, p.id)?.matchHidden &&
+                (!match || match.isReady(p.id)),
+            );
+          if (alternate && scars.fire.transfer(v.id, alternate.id, Date.now()))
+            room.sendToPlayer(roomId, alternate.id, { type: 'fireSurface', vortex: v });
+        }, 650).unref();
+      }
       scars.vortices.delete(v.id);
       if (state.vortex === v) state.vortex = undefined;
       return;
@@ -450,4 +497,53 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
     setTimeout(tick, Math.max(10, Math.min(100, next - now))).unref();
   }
   setTimeout(tick, 90).unref();
+}
+
+// The room already knows the impact, radius, owner and tuning. As with RIFT
+// debris, only the driving peer can report the sampled map geometry once.
+export function acceptFire({ ws, room, roomId, playerId }: HandlerContext, data: any) {
+  const scars = room.rifts.get(roomId),
+    match = room.sessions.get(roomId);
+  if (!scars || room.getSocket(roomId, playerId) !== ws || typeof data?.id !== 'string') return;
+  const field = scars.fire.accept(data.id, playerId, data.heights, Date.now());
+  if (!field) return;
+  room.broadcast(roomId, { type: 'vortexFire', field });
+  scars.fire.run((now) => {
+    if (
+      room.rifts.get(roomId) !== scars ||
+      room.sessions.get(roomId) !== match ||
+      (match && match.stage !== 'game')
+    )
+      return false;
+    for (const p of room.getRoomPlayers(roomId)) {
+      const peer = room.getSocket(roomId, p.id);
+      if (
+        !peer ||
+        peer.matchHidden ||
+        p.state.motorbike ||
+        !p.state.isGrounded ||
+        room.combat.isDead(roomId, p.id) ||
+        (match && !match.isReady(p.id)) ||
+        shielded(room, roomId, p.id, now)
+      )
+        continue;
+      const f = scars.fire.contact(p.id, p.position, now);
+      if (!f) continue;
+      const wave = now;
+      if (p.id !== f.owner && !room.combat.recordVortexHit(roomId, p.id, f, wave, f.damage)) continue;
+      room.sendToPlayer(roomId, p.id, {
+        type: 'bladeHit',
+        owner: f.owner,
+        id: f.id,
+        move: 'vortex',
+        step: 1,
+        stamp: now,
+        victim: p.id,
+        wave,
+        damage: f.damage,
+        point: { ...p.position },
+      });
+    }
+    return true;
+  });
 }

@@ -9,7 +9,9 @@ export const CHARGE_MS = 3200,
 // Finite sentinel survives JSON snapshots. Only a release schedules the flight.
 export const HELD = Number.MAX_SAFE_INTEGER;
 export const vortexControls = {
-  airSpeed: [0, 8, 0.1, 1.7],
+  airSpeed: [0, 24, 0.1, 7],
+  range: [8, 80, 1, 55],
+  destruction: [1, 2, 1, 2],
   height: [1, 12, 0.25, 4.25],
   charge: [1, 30, 0.1, CHARGE_MS / 1000],
   ground: [3, 24, 1, 13],
@@ -23,12 +25,25 @@ export const vortexControls = {
   pause: [0, 2, 0.05, 0.45],
   push: [0, 200, 5, 100],
   fire: [0, 12, 0.5, 5],
+  fireSpread: [0, 14, 0.5, 6],
+  fireSpeed: [1, 15, 0.5, 6],
+  fireDamage: [0, 100, 1, 8],
+  fireInterval: [0.25, 3, 0.05, 0.75],
+  fireClimb: [0, 10, 0.25, 4],
   shake: [0, 150, 5, 85],
   heat: [0, 150, 5, 90],
 } as const;
-export type VortexOptions = Record<keyof typeof vortexControls, number> & { hold: boolean };
+export type VortexOptions = Record<keyof typeof vortexControls, number> & {
+  hold: boolean;
+  fireStructures: boolean;
+  fireSelf: boolean;
+};
 export function vortexOptions(raw?: Partial<VortexOptions>): VortexOptions {
-  const result = { hold: raw?.hold === true } as VortexOptions;
+  const result = {
+    hold: raw?.hold === true,
+    fireStructures: raw?.fireStructures !== false,
+    fireSelf: raw?.fireSelf === true,
+  } as VortexOptions;
   for (const key of Object.keys(vortexControls) as (keyof typeof vortexControls)[]) {
     const [min, max, step, base] = vortexControls[key],
       n = raw?.[key];
@@ -47,6 +62,9 @@ export type Vortex = {
   id: string;
   owner: string;
   origin: Vector3;
+  baseY: number;
+  distance: number;
+  targeted?: boolean;
   stamp: number;
   launch: number;
   dx: number;
@@ -67,6 +85,8 @@ export function createVortex(
     id: a.id,
     owner: a.owner,
     origin: { ...a.origin },
+    baseY: a.origin.y,
+    distance: Math.min(32, options.range),
     stamp: a.stamp,
     landingY: landingHeight(a.origin.y, elevation),
     launch: options.hold ? HELD : a.stamp + chargeDuration(options),
@@ -77,8 +97,52 @@ export function createVortex(
     options,
   };
 }
-// The editor terrain sampler lives on the client. Accept only a bounded
-// elevation hint, never a destination, a target list or a damage value.
+// Only the camera can pick a face. Derive the launch vector from the current
+// room position, bound the pick and freeze it once the flight starts.
+export function aimVortex(v: Vortex, target?: Vector3) {
+  if (!target || ![target.x, target.y, target.z].every(Number.isFinite)) return false;
+  const x = target.x - v.origin.x,
+    z = target.z - v.origin.z,
+    d = Math.hypot(x, z);
+  if (!Number.isFinite(d)) return false;
+  if (d > 0.00001) {
+    v.dx = x / d;
+    v.dz = z / d;
+  }
+  v.targeted = true;
+  v.distance = Math.min(v.options.range, d);
+  v.landingY = landingHeight(v.origin.y, target.y);
+  return true;
+}
+// A tap can queue a throw before the minimum lift time. Freeze both ends
+// of the arc on release, even while the caster is finishing that animation.
+export function aimingVortex(v: Vortex, now: number) {
+  return now < v.launch && (!v.options.hold || v.launch === HELD);
+}
+export function followCaster(v: Vortex, p: Vector3, now: number) {
+  if (!aimingVortex(v, now) || ![p.x, p.y, p.z].every(Number.isFinite)) return;
+  v.origin.x = p.x;
+  v.origin.z = p.z;
+  if (now - v.stamp > 1700) v.origin.y = p.y - v.options.height;
+}
+export type Trail = { x: number; z: number; stage: number; stamp: number; seq: number };
+export function trailScar(v: Vortex, now: number, t: Trail) {
+  const stage = crackStage(v, now);
+  if (!stage) return;
+  const moved =
+    t.stage > 0 &&
+    Math.hypot(v.origin.x - t.x, v.origin.z - t.z) > Math.max(2, v.options.ground * 0.64) &&
+    now - t.stamp >= 550 &&
+    now < v.launch;
+  if (!moved && stage <= t.stage) return;
+  if (moved) t.seq++;
+  Object.assign(t, { stage, x: v.origin.x, z: v.origin.z, stamp: now });
+  const cut = vortexScar(v, 0, stage);
+  if (t.seq) cut.id += '-' + t.seq;
+  cut.time = now - RIFT_IMPACT_MS;
+  return cut;
+}
+export const newTrail = (): Trail => ({ x: 0, z: 0, stamp: 0, stage: 0, seq: 0 });
 function landingHeight(origin: number, hint: unknown) {
   return typeof hint === 'number' && Number.isFinite(hint)
     ? Math.min(origin + 32, Math.max(origin - 32, hint))
@@ -96,17 +160,17 @@ export const blastTime = (v: Vortex) => v.launch + FLIGHT_MS + Math.round(v.opti
 export const endTime = (v: Vortex) => blastTime(v) + Math.max(2150, v.options.fire * 1000 + 600);
 export function vortexPoint(v: Vortex, now: number) {
   const t = Math.max(0, Math.min(1, (now - v.launch) / FLIGHT_MS));
-  const rise = Math.min(1, Math.max(0, (Math.min(now, v.launch) - v.stamp) / 1700));
-  const d = 32 * t * (0.6 + 0.4 * t);
-  return {
-    x: v.origin.x + v.dx * d,
-    y:
-      v.origin.y +
-      (v.landingY - v.origin.y) * t * t +
-      1.2 +
-      (2 + (v.options.height + 2.3) * rise * (2 - rise)) * (1 - t * t),
-    z: v.origin.z + v.dz * d,
-  };
+  return flightPoint(v, t, Math.min(now, v.launch));
+}
+export function flightPoint(v: Vortex, t: number, launch: number, out: Vector3 = { x: 0, y: 0, z: 0 }) {
+  const rise = Math.min(1, Math.max(0, (launch - v.stamp) / 1700));
+  const d = v.distance * t * (0.6 + 0.4 * t);
+  out.x = v.origin.x + v.dx * d;
+  out.z = v.origin.z + v.dz * d;
+  const initial = v.origin.y + 3.2 + (v.options.height + 2.3) * rise * (2 - rise);
+  const destination = v.landingY + (v.targeted ? 0 : 1.2);
+  out.y = initial * (1 - t * t) + destination * t * t;
+  return out;
 }
 // A smooth local force for each motion step. The server samples the same field
 // for damage. No accumulated velocity to replay after resuming a hidden tab.
@@ -158,11 +222,12 @@ export function vortexScar(v: Vortex, phase: number, stage = 3): RiftCast {
     o = v.options;
   const growth = phase === 0 ? [0, 0.48, 0.76, 1][stage]! : 1;
   const width = path ? o.ground * 1.2 : 2 * o.ground * growth * (final ? 1.12 : 1);
-  const length = path ? 28 : width;
-  const d = (final ? 32 : path ? 14 : 0) - length * 0.5 - riftStart;
+  const length = path ? Math.max(0.2, v.distance * 0.875) : width;
+  const d = (final ? v.distance : path ? length * 0.5 : 0) - length * 0.5 - riftStart;
   return {
     ...riftSettings({
       damage: 0,
+      destruction: o.destruction === 1 ? 1 : 2,
       breakProps: true,
       structuralGravity: true,
       keepRemnants: false,

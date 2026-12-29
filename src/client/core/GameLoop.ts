@@ -793,7 +793,7 @@ export function animate(this: any) {
 				verticalVelocity: this.character.verticalVelocity || 0,
 				action: this.character.currentAction ? this.character.currentAction.getClip().name : "Idle",
 				equippedWeapon: equippedWeapon,
-				riftAim: equippedWeapon === "magic_rift" ? this.rifts?.networkAim() : undefined,
+				riftAim: equippedWeapon === "magic_rift" || equippedWeapon === "magic_astral_blade" ? this.rifts?.networkAim() : undefined,
 				equippedHand: equippedHand,
 				jumpAnimationType: this.character.polygonModelSkin ? this.character.polygonModelSkin.jumpAnimationType : "none",
 				animationStyle: this.character.polygonModelSkin ? this.character.polygonModelSkin.animationStyle : "classic",

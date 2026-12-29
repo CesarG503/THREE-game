@@ -1,5 +1,6 @@
 // The cut and its optional physical debris are separate. Cosmetic particles stay local.
 export interface RiftSettings {
+  destruction: 1 | 2;
   length: number;
   width: number;
   depth: number;
@@ -93,6 +94,7 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
       : d;
   };
   return {
+    destruction: o?.destruction === 2 ? 2 : 1,
     length: num('length'),
     width: num('width'),
     depth: num('depth'),
@@ -172,6 +174,7 @@ export interface DebrisFrame {
 }
 export type RiftSync = {
   type: 'riftState';
+  fires?: import('./vortexFire.js').FireField[];
   vortices?: import('./vortex.js').Vortex[];
   cuts: RiftCast[];
   live?: string;
@@ -213,7 +216,30 @@ export const riftStart = 3.6;
 export function riftPoint(c: RiftCast, d: number, side = 0) {
   return { x: c.x + c.dx * (d + riftStart) - c.dz * side, z: c.z + c.dz * (d + riftStart) + c.dx * side };
 }
-export function riftWidth(c: RiftCast, d: number) {
+// The outline is a pair of piecewise linear banks. The same samples drive
+// procedural terrain, floor clipping, the wall mesh and support testing.
+export const bankSteps = (c: RiftCast) => Math.max(14, Math.min(40, Math.ceil(c.length / 1.45)));
+function bank(c: RiftCast, i: number, count: number, sign: number) {
+  const d = (c.length * i) / count;
+  const seed = c.x * 0.71 + c.z * 0.43 + c.dx * 8 + c.dz * 17 + sign * 23;
+  const grain = Math.sin(seed * 7 + i * 81.73) * 18743.31;
+  const noise =
+    Math.sin(seed + i * 0.81) * 0.105 +
+    Math.sin(seed * 2 + i * 1.97) * 0.058 +
+    (grain - Math.floor(grain) - 0.5) * 0.25;
+  const radius = c.round ? (c.width * Math.sqrt(Math.max(0, i * (count - i)))) / count : classicWidth(c, d);
+  return radius * (1 + noise * 0.94);
+}
+export function riftWidth(c: RiftCast, d: number, side = 1) {
+  if (c.destruction !== 2) return classicWidth(c, d);
+  const n = bankSteps(c),
+    u = Math.max(0, Math.min(n, (d / c.length) * n)),
+    i = Math.min(n - 1, Math.floor(u)),
+    sign = side < 0 ? -1 : 1;
+  const a = bank(c, i, n, sign);
+  return a + (bank(c, i + 1, n, sign) - a) * (u - i);
+}
+function classicWidth(c: RiftCast, d: number) {
   if (c.round) return Math.sqrt(Math.max(0, d * (c.length - d)));
   const edge = Math.max(0, Math.min(1, Math.min(d, c.length - d) / (c.width * 0.38)));
   return c.width * 0.5 * (0.47 + 0.53 * edge);
@@ -222,8 +248,9 @@ export function riftMask(c: RiftCast, x: number, z: number) {
   const d = (x - c.x) * c.dx + (z - c.z) * c.dz - riftStart;
   if (d <= 0 || d >= c.length) return 0;
   const lateral = (z - c.z) * c.dx - (x - c.x) * c.dz;
-  const w = riftWidth(c, d);
-  const shift = c.round ? 0 : 0.32 * Math.sin(d * 0.59 + c.x) + 0.19 * Math.sin(d * 1.79 + c.z);
+  const w = riftWidth(c, d, lateral);
+  const shift =
+    c.round || c.destruction === 2 ? 0 : 0.32 * Math.sin(d * 0.59 + c.x) + 0.19 * Math.sin(d * 1.79 + c.z);
   const border = Math.min(d, c.length - d, w - Math.abs(lateral - shift));
   const t = Math.min(1, Math.max(0, border / Math.min(1.95, c.width * 0.32)));
   return t * t * (3 - 2 * t);

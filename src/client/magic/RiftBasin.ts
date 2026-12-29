@@ -1,9 +1,25 @@
 import clipping, { type MultiPolygon, type Pair, type Polygon } from 'polygon-clipping';
 import * as T from 'three';
-import { riftPoint, riftWidth, type RiftCast } from '../../../server/shared/rift';
+import { bankSteps, riftPoint, riftWidth, type RiftCast } from '../../../server/shared/rift';
 
 // One footprint for clipping, exposed ground and the collider.
 export function footprint(c: RiftCast, scale = 1): Polygon {
+  if (c.destruction === 2) {
+    const n = bankSteps(c);
+    const bank = (i: number, side: number): Pair => {
+      const d = (c.length * i) / n;
+      const { x, z } = riftPoint(
+        c,
+        c.round ? c.length * 0.5 + (d - c.length * 0.5) * scale : d,
+        side * riftWidth(c, d, side) * scale,
+      );
+      return [x, z];
+    };
+    const outline: Pair[] = [];
+    for (let i = 0; i <= n; i++) outline.push(bank(i, -1));
+    for (let i = c.round ? n - 1 : n; i >= (c.round ? 1 : 0); i--) outline.push(bank(i, 1));
+    return [outline];
+  }
   if (c.round) {
     const r = c.width / 2;
     return [

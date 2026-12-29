@@ -76,7 +76,11 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
             const k = Math.sin(u * 8.33 + v * 13.1 + row * 2.46);
             const amp =
               i === 0 || i === steps || !row || row === rows ? 0 : Math.sin(Math.PI * f) * (0.26 + 0.22 * k);
-            return [u - (dz * amp) / len, T.MathUtils.lerp(top, bottom, f) + amp * 0.54 * k, v + (dx * amp) / len];
+            return [
+              u - (dz * amp) / len,
+              T.MathUtils.lerp(top, bottom, f) + amp * 0.54 * k,
+              v + (dx * amp) / len,
+            ];
           };
           for (let i = 0; i < steps; i++)
             for (let r = 0; r < rows; r++) {
@@ -132,7 +136,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
   const pieces = new T.InstancedMesh(
     new T.DodecahedronGeometry(1),
     rubbleMaterial(0xffffff),
-    cuts.reduce((sum, c) => sum + 2 * Math.ceil(c.length * 1.6), 0),
+    cuts.reduce((sum, c) => sum + (c.destruction === 2 ? 8 : 2) * Math.ceil(c.length * 1.6), 0),
   );
   const block = new T.Object3D();
   let count = 0;
@@ -149,7 +153,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         if (c === other) return false;
         const d = (x - other.x) * other.dx + (z - other.z) * other.dz - riftStart;
         const side = (z - other.z) * other.dx - (x - other.x) * other.dz;
-        return d >= -pad && d <= other.length + pad && Math.abs(side) <= riftWidth(other, d) + pad;
+        return d >= -pad && d <= other.length + pad && Math.abs(side) <= riftWidth(other, d, side) + pad;
       });
     const sections = Math.ceil(c.length * 1.6);
     // Broken strata sit just inside the lip. Sample once and batch all visible faces.
@@ -159,7 +163,11 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         if (d < 1.4 || c.length - d < 1.4) continue;
         const variation = Math.sin((i + 31 * side) * 3.89 + c.x) * 0.5 + 0.5;
         if (variation < (procedural ? 0.13 : 0.28)) continue;
-        const lip = riftPoint(c, d, side * (riftWidth(c, d) - (procedural ? 0.72 : 0.08) + 0.34 * variation));
+        const lip = riftPoint(
+          c,
+          d,
+          side * (riftWidth(c, d, side) - (procedural ? 0.72 : 0.08) + 0.34 * variation),
+        );
         if (!inMap(lip.x, lip.z) || occupied(lip.x, lip.z, 1.4)) continue;
         const floor = land(lip.x, lip.z);
         const h = Math.min(c.depth * 0.47, procedural ? 1.7 + variation * 4 : 0.85 + 1.85 * variation);
@@ -179,6 +187,26 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         block.updateMatrix();
         pieces.setMatrixAt(count, block.matrix);
         pieces.setColorAt(count++, new T.Color(0x655450).multiplyScalar(0.62 + 0.79 * variation));
+        if (c.destruction !== 2) continue;
+        // Batched scree on the top rim and down inside the crater. No rigid bodies.
+        for (let j = 0; j < 3; j++) {
+          const k = (i + side * 13) * 6.73 + j * 61.41;
+          const s = 0.06 + 0.34 * Math.pow(0.5 + 0.5 * Math.sin(k), 2);
+          const offset =
+            j === 0 ? 0.62 + s + variation * 1.4 : -(0.48 + Math.abs(Math.sin(k * 2.71)) * c.width * 0.22);
+          const p = riftPoint(c, d + 0.3 * Math.cos(k), side * (riftWidth(c, d, side) + offset));
+          if (!inMap(p.x, p.z) || occupied(p.x, p.z, 0)) continue;
+          const y = procedural ? land(p.x, p.z) : offset < 0 ? -c.depth : 0;
+          block.position.set(p.x, y + s * 0.25, p.z);
+          block.rotation.set(k, k * 0.23, k * 7.1);
+          block.scale.set(s * (1 + variation), s * 0.58, s * 0.92);
+          block.updateMatrix();
+          pieces.setMatrixAt(count, block.matrix);
+          pieces.setColorAt(
+            count++,
+            new T.Color(j === 0 ? 0x624339 : 0x493939).multiplyScalar(0.75 + 0.46 * Math.sin(k)),
+          );
+        }
       }
   }
   if (count) {

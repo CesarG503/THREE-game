@@ -8,9 +8,10 @@ const sections: [string, [Param, string, string][], string][] = [
     [
       ['airSpeed', 'Movilidad aérea', 'm/s'],
       ['height', 'Altura', 'm'],
+      ['range', 'Alcance de la mira', 'm'],
       ['charge', 'Tiempo en el aire', 's'],
     ],
-    'Muévete con WASD. En modo temporizado vuelve a pulsar para lanzar antes.',
+    'WASD para volar, salto para subir y agacharse para bajar. El anillo marca la explosión. En modo temporizado vuelve a pulsar para lanzar antes.',
   ],
   [
     'Gravedad',
@@ -39,9 +40,20 @@ const sections: [string, [Param, string, string][], string][] = [
       ['push', 'Impulso radial', '%'],
       ['shake', 'Temblor de cámara', '%'],
       ['heat', 'Distorsión térmica', '%'],
-      ['fire', 'Fuego temporal', 's'],
     ],
-    'El fuego es visual y se extingue solo. Usa 0 s para apagarlo.',
+    'El anillo de la mira indica el alcance máximo del impulso y del daño.',
+  ],
+  [
+    'Fuego',
+    [
+      ['fire', 'Fuego temporal', 's'],
+      ['fireSpread', 'Extensión extra', 'm'],
+      ['fireSpeed', 'Propagación', 'm/s'],
+      ['fireClimb', 'Salto entre alturas', 'm'],
+      ['fireDamage', 'Daño por pulso', 'PV'],
+      ['fireInterval', 'Entre pulsos', 's'],
+    ],
+    'Duración 0 apaga el fuego. Daño 0 deja solo el efecto. Extensión 0 limita las llamas al impacto. Los focos superpuestos comparten el tiempo entre golpes.',
   ],
 ];
 
@@ -88,6 +100,30 @@ export function vortexSettings(kit: SkillKit, key: string) {
       l.append('Mantener sin límite hasta soltar', check);
       fields.append(l);
     }
+    if (index === 2) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', 'Vórtice · Destrucción');
+      select.add(new Option('Destrucción 1 · Clásica', '1'));
+      select.add(new Option('Destrucción 2 · Fracturada', '2'));
+      select.value = String(o.destruction);
+      select.onchange = () => (o.destruction = Number(select.value));
+      fields.append(select);
+    }
+    if (index === 4) {
+      for (const [key, label] of [
+        ['fireStructures', 'Propagar a construcciones'],
+        ['fireSelf', 'Dañar también al lanzador'],
+      ] as const) {
+        const l = document.createElement('label'),
+          check = document.createElement('input');
+        l.style.gridTemplateColumns = '1fr 20px';
+        check.type = 'checkbox';
+        check.checked = o[key];
+        check.onchange = () => (o[key] = check.checked);
+        l.append(label, check);
+        fields.append(l);
+      }
+    }
     for (const [id, name, unit] of items) {
       const [min, max, step] = vortexControls[id];
       const label = document.createElement('label'),
@@ -123,7 +159,7 @@ export function vortexSettings(kit: SkillKit, key: string) {
       index === 0 && wheel
         ? 'Para mantener la carga, asigna una tecla o un botón en lugar de la rueda.'
         : index === 0 && o.hold
-          ? 'Mantén el control para volar. Suéltalo para lanzar hacia donde miras tras la carga mínima de 0,85 s.'
+          ? 'WASD para volar, salto para subir y agacharse para bajar. Suéltalo para lanzar hacia donde miras tras la carga mínima de 0,85 s.'
           : hint;
     reset.type = 'button';
     reset.textContent = 'Restablecer ' + sections[index]![0].toLowerCase();
@@ -132,6 +168,11 @@ export function vortexSettings(kit: SkillKit, key: string) {
       const defaults: VortexOptions = vortexOptions();
       for (const [id] of items) o[id] = defaults[id];
       if (index === 0) o.hold = false;
+      if (index === 2) o.destruction = defaults.destruction;
+      if (index === 4) {
+        o.fireStructures = defaults.fireStructures;
+        o.fireSelf = defaults.fireSelf;
+      }
       show(index);
     };
     fields.append(note, reset);

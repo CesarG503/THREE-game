@@ -154,6 +154,7 @@ const fragment = `
 // a single instanced draw with a fixed budget, even on a long burn.
 export class VortexBlast {
   private root = new T.Group();
+  private burnTime = 0;
   private sparks?: ParticleSystem;
   private shell = new T.Mesh(
     new T.SphereGeometry(1, 48, 24),
@@ -196,11 +197,12 @@ export class VortexBlast {
     game: any,
     age: number,
   ) {
+    this.burnTime = v.options.fire;
     const r = v.options.ground * 1.12;
     this.uniforms.radius.value = r;
-    this.uniforms.lifetime.value = v.options.fire;
+    this.uniforms.lifetime.value = Math.min(0.68, v.options.fire);
     this.root.position.copy(target);
-    this.root.position.y = target.y - 1.2;
+    this.root.position.y = v.landingY;
     const plane = new T.PlaneGeometry(1, 1),
       geo = this.plume.geometry;
     geo.setIndex(plane.index);
@@ -237,7 +239,7 @@ export class VortexBlast {
     );
     this.shell.material.uniforms.fade.value = 1 - T.MathUtils.smoothstep(t, 0.08, 1.1);
     this.plume.visible = t < Math.max(2.1, this.uniforms.lifetime.value);
-    if (this.sparks && t >= this.uniforms.lifetime.value) {
+    if (this.sparks && t >= this.burnTime) {
       this.pool.release(this.sparks);
       this.sparks = undefined;
     }

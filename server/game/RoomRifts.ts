@@ -1,3 +1,4 @@
+import { RoomFire } from './RoomFire.js';
 import { RoomFalls } from './RoomFalls.js';
 import { FALL_MS, type FallReport, type FallFrame } from '../shared/rift.js';
 import type { PlayRoom } from './PlayRoom.js';
@@ -20,6 +21,7 @@ import type { Vector3 } from '../types.js';
 
 // Per-room, bounded, newest cuts replace the oldest. A snapshot is inert on arrival.
 export class RoomRifts {
+  readonly fire = new RoomFire();
   private falls = new RoomFalls();
   readonly vortices = new Map<string, import('../shared/vortex.js').Vortex>();
   scar(cut: RiftCast, now: number) {
@@ -79,7 +81,7 @@ export class RoomRifts {
       cuts: this.history.slice(),
       vortices: [...this.vortices.values()],
       live,
-      ...(!live ? { debris: [...this.frames.values()], falls: this.falls.snapshot() } : {}),
+      ...(!live ? { fires:this.fire.snapshot(now), debris: [...this.frames.values()], falls: this.falls.snapshot() } : {}),
     };
   }
   // Transfer only the last confirmed poses, never a replay of all previous frames.
@@ -280,6 +282,7 @@ export class RoomRifts {
     return this.snapshot(cut.id, now);
   }
   clear() {
+    this.fire.clear();
     this.vortices.clear();
     this.history = [];
     this.falls.clear();

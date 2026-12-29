@@ -220,7 +220,8 @@ export function structuralBreaks(
         max.z > s.z0 &&
         min.z < s.z1 &&
         overlaps(p.hull, s.hull, s.axes) &&
-        overlaps(p.hull, s.hull, p.axes),
+        overlaps(p.hull, s.hull, p.axes) &&
+        (s.owner.destruction !== 2 || clipping.intersection([outline(p)], [s.hull]).length > 0),
     );
     if (!hits.length) continue;
     p.over = hits.find((s) => s.owner.structuralGravity)?.owner;

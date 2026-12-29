@@ -1,11 +1,12 @@
+import { riftSettings, type RiftSettings } from './rift.js';
 import { chargeDuration, vortexOptions, type VortexOptions } from './vortex.js';
 import type { Vector3 } from '../types.js';
 
 export const SWORD_ID = 'magic_astral_blade';
-export const SKILLS = ['cut', 'guard', 'dash', 'rain', 'heavy', 'vortex'] as const;
+export const SKILLS = ['cut', 'guard', 'dash', 'rain', 'heavy', 'vortex', 'rift'] as const;
 export type Skill = (typeof SKILLS)[number];
 export type BladeMove = Skill | 'barrage';
-export const DEFAULT_KEYS = ['Mouse0', 'Mouse2', 'ShiftLeft', 'KeyZ', 'KeyV', 'KeyG'];
+export const DEFAULT_KEYS = ['Mouse0', 'Mouse2', 'ShiftLeft', 'KeyZ', 'KeyV', 'KeyG', 'KeyR'];
 export function validBinding(code: unknown): code is string {
   return (
     typeof code === 'string' &&
@@ -50,6 +51,7 @@ export type SkillKit = {
   runSpeed: number;
   vortexRadius: number;
   vortex: VortexOptions;
+  rift: RiftSettings;
 };
 export const DEFENSE_MS = 3000,
   RUN_MS = 2300,
@@ -81,15 +83,21 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
     if (!skill || seen.has(skill)) return { skill: null, mode: 'off' };
     seen.add(skill);
     const mode: TimingMode = o && ['off', 'bonus', 'require'].includes(o.mode) ? o.mode : defaultMode(skill);
-    return { skill, mode: skill === 'dash' && mode === 'bonus' ? 'require' : mode };
+    return {
+      skill,
+      mode: skill === 'rift' ? 'off' : skill === 'dash' && mode === 'bonus' ? 'require' : mode,
+    };
   });
   const keys = bindings(raw?.keys, count);
+  const index = slots.findIndex((s) => s.skill === 'rift');
+  if (keys[index]?.startsWith('Wheel')) keys[index] = DEFAULT_KEYS.find((k) => !keys.includes(k))!;
   const vortex = vortexOptions(raw?.vortex);
   if (keys[slots.findIndex((s) => s.skill === 'vortex')]?.startsWith('Wheel')) vortex.hold = false;
   return {
     slots,
     keys,
     vortex,
+    rift: riftSettings(raw?.rift),
     tuning: Object.fromEntries(
       SKILLS.map((id) => {
         const o = raw?.tuning?.[id];
@@ -129,6 +137,7 @@ export function bindings(keys: unknown, count: number) {
 }
 export function cooldown(kit: SkillKit, move: BladeMove, step: BladeStep = 1) {
   const skill = move === 'barrage' ? 'guard' : move;
+  if (move === 'rift') return kit.rift.cooldown * 1000;
   const rule = strike(move, step);
   return Math.max(rule.windup + 80, Math.round((rule.recovery * kit.tuning[skill].cooldown) / 100));
 }
@@ -164,6 +173,7 @@ export type BladeCue = {
   origin: Vector3;
   dx: number;
   dz: number;
+  tracking?: boolean;
   vortex?: import('./vortex.js').Vortex;
   roll?: boolean;
   cancelled?: boolean;
@@ -192,6 +202,7 @@ export const BLADE_MOVES = {
   rain: { recovery: 11000, windup: 680, range: 5.5, damage: 68, cos: -1, max: 12 },
   guard: { recovery: 5000, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
   barrage: { recovery: 1450, windup: BARRAGE.start, range: BARRAGE.range, damage: 10, cos: 0, max: 8 },
+  rift: { recovery: 7000, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
   vortex: { recovery: 24000, windup: 0, range: 0, damage: 110, cos: -1, max: 0 },
   dash: { recovery: 3200, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
 };
@@ -255,6 +266,8 @@ export function advanceBlade(
   grace = 0,
   elapsed?: number,
 ): Result | undefined {
+  // RIFT is committed by releasing the existing terrain spell, never a melee contact.
+  if (requested === 'rift') return;
   const w = s.window && now < s.window.end ? s.window : undefined;
   const release = requested === 'barrage';
   const skill = release ? 'guard' : requested;

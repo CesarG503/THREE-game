@@ -114,7 +114,7 @@ export class CombatTracker {
 
   // Only the room's active vortex timer calls this. A sustained field can outlive
   // a projectile and has no finite impact count. Keep just the recent kill window.
-  recordVortexHit(roomId:string, victimId:string, v:import("../shared/vortex.js").Vortex, wave:number, damage:number) {
+  recordVortexHit(roomId:string, victimId:string, v:Pick<import("../shared/vortex.js").Vortex,"id"|"owner"|"origin">, wave:number, damage:number) {
     const state=this.room(roomId), at=this.now()
     if (state.dead.has(victimId) || victimId===v.owner || !(damage>0)) return false
     const records=(state.damage.get(victimId) ?? []).filter(r=>at-r.at<=DEATH_LIMITS.creditWindowMs)

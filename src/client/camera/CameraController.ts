@@ -107,6 +107,7 @@ export class CameraController {
   vortexActive=false;
   vortexFloor?: number;
   private vortexLift=0;
+  private vortexShoulder=0;
   private vortexBlend=0;
   private pairExtraDistance = 0;
   private pairMidpoint = new THREE.Vector3();
@@ -367,7 +368,7 @@ export class CameraController {
   }
 
   private get framedPitch() {
-    if(!this.vortexBlend)return this.phi;
+    if(!this.vortexBlend || this.vortexActive && this.vortexFloor===undefined)return this.phi;
     const pitch=THREE.MathUtils.lerp(this.phi,.04,.78*this.vortexBlend);
     return THREE.MathUtils.clamp(pitch,this.minPhi,this.maxPhi);
   }
@@ -387,6 +388,8 @@ export class CameraController {
     const blend=1-Math.exp(-4*Math.min(dt,.1));
     this.vortexBlend+=((this.vortexActive?1:0)-this.vortexBlend)*blend;
     const lift=this.vortexFloor===undefined ? 0 : THREE.MathUtils.clamp(this.vortexFloor-subject.y,0,10);
+    const shoulder=this.vortexActive && this.vortexFloor===undefined ? 3.45 : 0;
+    this.vortexShoulder+=(shoulder-this.vortexShoulder)*blend;
     this.vortexLift+=(lift-this.vortexLift)*blend;
     if(this.vortexBlend>.001){
       extra=Math.max(extra,Math.max(0,10.5-this.thirdPersonDistance)*this.vortexBlend);
@@ -1466,7 +1469,7 @@ export class CameraController {
     const currentHeight = closeHeight + (farHeight - closeHeight) * zoomFactor;
     const aspect = this.camera instanceof THREE.PerspectiveCamera ? this.camera.aspect : 1;
     const lateralFraming = THREE.MathUtils.smoothstep(aspect || 1, 0.55, 0.9);
-    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
+    const currentOffset = (this.vortexShoulder + closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
     const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
     const horizontalDist = distance * Math.cos(this.framedPitch);
@@ -1600,7 +1603,7 @@ export class CameraController {
     // portrait view. Fade the lateral offset by aspect ratio while preserving
     // the configured desktop framing on landscape screens.
     const lateralFraming = THREE.MathUtils.smoothstep(this.camera instanceof THREE.PerspectiveCamera ? this.camera.aspect : 1, 0.55, 0.9);
-    const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
+    const currentOffset = (this.vortexShoulder + closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
     let currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
     // With a wall closing the shoulder at short range the crosshair would sit on their head: look over it instead.

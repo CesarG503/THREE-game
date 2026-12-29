@@ -1,3 +1,5 @@
+import { GroundFire } from './GroundFire';
+import { VortexTarget } from './VortexTarget';
 import { EmberPool } from './VortexBlast';
 import { VortexGravity } from './VortexGravity';
 import { VortexLens } from './VortexLens';
@@ -12,7 +14,11 @@ import {
   HELD,
   blastTime,
   endTime,
-  crackStage,
+  newTrail,
+  trailScar,
+  followCaster,
+  aimingVortex,
+  aimVortex,
   vortexField,
   type VortexOptions,
   type Vortex,
@@ -23,14 +29,16 @@ import { loadArt, VortexVisual, type Art } from './VortexVisual';
 type Cast = {
   v: Vortex;
   local: boolean;
+  ignited?: boolean;
   gravity: VortexGravity;
   phase: number;
-  stage: number;
+  trail: ReturnType<typeof newTrail>;
   visual?: VortexVisual;
   silentUntil: number;
 };
 
 export class VortexSystem {
+  readonly fire: GroundFire;
   private embers?: EmberPool;
   private lens = new VortexLens();
   private unhook: () => void;
@@ -48,6 +56,7 @@ export class VortexSystem {
   private lastFlash = -Infinity;
   private active?: { id: string; stage: 'release' | 'end'; elapsed: number; center: T.Vector3 };
   constructor(private g: any) {
+    this.fire = new GroundFire(g);
     g.sceneManager.worldEffect = this.render;
     this.unhook = g.sceneManager.addOverlayPass({
       render: (r: T.WebGLRenderer) => {
@@ -91,15 +100,17 @@ export class VortexSystem {
   get charging() {
     return this.casts.size > 0 && !!this.held(this.now());
   }
-  elevation(dx: number, dz: number) {
-    const p = this.held(this.now())?.v.origin ?? this.g.character.getPosition();
-    const terrain = this.g.proceduralTerrain;
-    if (!terrain?.settings.enabled) return 0;
-    const sample = terrain.field.sample(p.x + 32 * dx, p.z + 32 * dz);
-    return sample.height + sample.fracture;
+  private marker?: VortexTarget;
+  private altitude = 0;
+  get target() {
+    return this.marker?.point;
+  }
+  pick(dx: number, dz: number, o: VortexOptions) {
+    return (this.marker ??= new VortexTarget(this.g)).pick(dx, dz, o);
   }
   local(cue: BladeCue, radius: number, options: VortexOptions) {
-    const v = createVortex(cue, radius, options, this.elevation(cue.dx, cue.dz));
+    const v = createVortex(cue, radius, options);
+    aimVortex(v, this.pick(cue.dx, cue.dz, options));
     cue.vortex = v;
     this.receive(v);
     this.casts.get(v.id)!.local = true;
@@ -121,10 +132,13 @@ export class VortexSystem {
       local: false,
       gravity: new VortexGravity(),
       phase: 1,
-      stage: 0,
+      trail: newTrail(),
       silentUntil: sync ? this.now() : 0,
     });
-    if (v.owner === this.own) this.drift.set(0, 0, 0);
+    if (v.owner === this.own) {
+      this.drift.set(0, 0, 0);
+      this.altitude = 0;
+    }
   }
   sync(list: Vortex[]) {
     for (const c of this.casts.values())
@@ -134,7 +148,9 @@ export class VortexSystem {
   release(dir: T.Vector3, now: number) {
     const c = this.held(now);
     if (!c || (c.v.launch !== HELD && now - c.v.stamp < MIN_CHARGE)) return false;
-    return c.local ? throwVortex(c.v, now, dir.x, dir.z, this.elevation(dir.x, dir.z)) : true;
+    if (!c.local) return true;
+    const target = this.pick(dir.x, dir.z, c.v.options);
+    return throwVortex(c.v, now, dir.x, dir.z, target.y) && aimVortex(c.v, target);
   }
   steer(step: T.Vector3, dt: number) {
     if (!this.casts.size) return false;
@@ -151,12 +167,19 @@ export class VortexSystem {
     const h = Math.min(0.06, dt);
     step.y = 0;
     if (step.lengthSq() > 1e-8) step.normalize().multiplyScalar(v.options.airSpeed);
-    step.x += (v.origin.x - p.x) * 0.55;
-    step.z += (v.origin.z - p.z) * 0.55;
+    const k = this.g.inputManager.keys;
+    this.altitude = T.MathUtils.clamp(
+      this.altitude + (Number(!!k.jump) - Number(!!k.crouch)) * v.options.airSpeed * h,
+      -v.options.height,
+      30,
+    );
+    // Do not accumulate vertical travel into a ceiling.
+    this.altitude = Math.min(this.altitude, Math.max(0, p.y - v.baseY - v.options.height + 1.5));
     this.drift.lerp(step, 1 - Math.exp(-5 * h));
     step.copy(this.drift).multiplyScalar(h);
     const target =
-      v.origin.y +
+      v.baseY +
+      this.altitude +
       v.options.height * T.MathUtils.smoothstep(now - v.stamp, 0, 1700) +
       0.085 * Math.sin((now - v.stamp) * 0.004);
     step.y = T.MathUtils.clamp(
@@ -216,6 +239,7 @@ export class VortexSystem {
   }
   private remove(id: string) {
     this.casts.get(id)?.visual?.dispose();
+    if (this.casts.get(id)?.v.owner === this.own) this.marker?.hide();
     this.casts.delete(id);
     if (this.active?.id === id) this.active = undefined;
   }
@@ -223,10 +247,13 @@ export class VortexSystem {
     for (const id of this.casts.keys()) this.remove(id);
     this.active = undefined;
     this.lastFlash = -Infinity;
+    this.fire.clear();
   }
   update(now: number) {
     this.active = undefined;
     this.lens.enabled = false;
+    this.marker?.hide();
+    this.fire.update(now);
     if (!this.casts.size) return;
     const g = this.g,
       cam = g.sceneManager.camera;
@@ -237,10 +264,27 @@ export class VortexSystem {
       const v = c.v,
         travel = now - v.launch,
         after = now - blastTime(v);
+      if (aimingVortex(v, now) && v.owner === this.own) {
+        followCaster(v, g.character.getPosition(), now);
+        (this.marker ??= new VortexTarget(g)).show(v, now);
+      } else if (travel < 0 && v.owner !== this.own) {
+        const p = g.networkManager.remotePlayers.get(v.owner)?.currentPosition;
+        if (p) followCaster(v, p, now);
+      }
       if (c.local) {
-        const stage = crackStage(v, now);
-        if (stage > c.stage) g.rifts.addScar(vortexScar(v, 0, (c.stage = stage)));
+        const cut = trailScar(v, now, c.trail);
+        if (cut) g.rifts.addScar(cut);
         while (c.phase < 3 && now >= scarTime(v, c.phase)) g.rifts.addScar(vortexScar(v, c.phase++));
+      }
+      if (
+        !c.ignited &&
+        v.owner === this.own &&
+        after >= 100 &&
+        after < v.options.fire * 1000 &&
+        g.rifts.hasCut(v.id + '-scar-2')
+      ) {
+        this.fire.ignite(v, c.local);
+        c.ignited = true;
       }
       if (now > endTime(v)) {
         this.remove(v.id);
@@ -271,7 +315,14 @@ export class VortexSystem {
           (after > 0 ? Math.exp(-after / 330) : 0.07 + 0.21 * Math.exp(-Math.abs(travel) / 190)),
       );
       if (d < lens && (after < 1100 || (v.options.heat && after < v.options.fire * 1000 && d < 48))) {
-        this.lens.focus(visual.point, v.radius, now - v.stamp, after, falloff * 0.91, v.options);
+        this.lens.focus(
+          visual.point,
+          v.radius,
+          now - v.stamp,
+          after,
+          falloff * (travel < 0 && v.owner === this.own ? 0.29 : 0.91),
+          v.options,
+        );
         lens = d;
       }
       const style = g.inventoryManager.getCurrentItem()?.blade;
@@ -341,6 +392,7 @@ export class VortexSystem {
     if (this.g.sceneManager.worldEffect === this.render) this.g.sceneManager.worldEffect = undefined;
     this.unhook();
     this.embers?.dispose();
+    this.marker?.dispose();
     this.lens.dispose();
     this.input?.dispose();
     this.releaseFX?.dispose();

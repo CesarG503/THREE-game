@@ -165,11 +165,17 @@ export class VortexVisual {
       ? growth * (72 + compression * 350 + 15 * Math.sin(s * 18))
       : 1000 * flash + T.MathUtils.smoothstep(v.options.fire - after, 0, 1) * (50 + 10 * Math.sin(s * 15));
     this.glow.position.copy(t);
-    this.glow.scale.setScalar(radius * (live ? 1.12 * growth : 1.55 + Math.min(1, after) * 3));
+    const framing =
+      v.owner === (this.game.networkManager?.playerId ?? 'self')
+        ? 0.5 + 0.5 * T.MathUtils.smoothstep(travel, 0, 0.42)
+        : 1;
+    this.glow.scale.setScalar(radius * (live ? framing * 1.12 * growth : 1.55 + Math.min(1, after) * 3));
     this.glow.material.opacity = live ? 0.69 + 0.16 * Math.cos(s * 9) : flash;
     if (live) {
       const group = this.hole.group;
-      group.scale.setScalar((1 - 0.62 * compression) * (1 - T.MathUtils.smoothstep(after, -0.12, 0) * 0.96));
+      group.scale.setScalar(
+        framing * (1 - 0.62 * compression) * (1 - T.MathUtils.smoothstep(after, -0.12, 0) * 0.96),
+      );
       group.position
         .set(0, -1.5 * this.size * group.scale.x, 0)
         .applyQuaternion(group.quaternion)

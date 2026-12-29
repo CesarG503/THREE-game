@@ -1,4 +1,5 @@
 import { RiftShake } from './RiftShake';
+import { SWORD_ID } from '../../../server/shared/sword';
 import * as T from 'three';
 import {
   makeRift,
@@ -49,7 +50,15 @@ export class RiftSystem {
   private ready = 0;
   private key = '';
   private floorKey = '';
-  private holding?: { item: RiftItem; start: number; effect: RiftEffect };
+  get readyAt() {
+    return this.ready;
+  }
+  private holding?: {
+    source: object;
+    item: Pick<RiftItem, 'uid' | 'rift'>;
+    start: number;
+    effect: RiftEffect;
+  };
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly keepPreviews = new Set<string>();
   private previews = new Map<string, RiftEffect>();
@@ -70,7 +79,7 @@ export class RiftSystem {
     window.addEventListener(
       'mouseup',
       (ev) => {
-        if (ev.button === 0) this.release();
+        if (ev.button === 0 && this.holding?.item === this.holding?.source) this.release();
       },
       options,
     );
@@ -117,15 +126,16 @@ export class RiftSystem {
       !document.hidden
     );
   }
-  begin(item: RiftItem) {
+  begin(item: Pick<RiftItem, 'uid' | 'rift'>, source: object = item) {
     if (!this.allowed() || this.holding || this.now() < this.ready) return;
-    this.holding = { item, start: this.now(), effect: new RiftEffect(this.g) };
+    this.holding = { source, item, start: this.now(), effect: new RiftEffect(this.g) };
+    return true;
   }
   cancel() {
     this.holding?.effect.dispose();
     this.holding = undefined;
   }
-  private aim(item: RiftItem) {
+  private aim(item: Pick<RiftItem, 'uid' | 'rift'>) {
     const g = this.g;
     g.sceneManager.camera.getWorldDirection(this.dir);
     return {
@@ -156,6 +166,7 @@ export class RiftSystem {
       a.rift.shake,
       a.rift.shakeRadius,
       a.rift.aura,
+      a.rift.destruction,
     ];
   }
   ridgeFloor(x: number, z: number) {
@@ -185,9 +196,9 @@ export class RiftSystem {
       for (const [id, player] of remote) {
         const data = player.state?.riftAim;
         if (
-          player.state?.equippedWeapon !== RIFT_ID ||
+          ![RIFT_ID, SWORD_ID].includes(player.state?.equippedWeapon) ||
           !Array.isArray(data) ||
-          (data.length !== 9 && data.length !== 10 && data.length !== 13) ||
+          (data.length !== 9 && data.length !== 10 && data.length !== 13 && data.length !== 14) ||
           !data.every(Number.isFinite)
         )
           continue;
@@ -205,6 +216,7 @@ export class RiftSystem {
           shake,
           shakeRadius,
           aura,
+          destruction,
         ] = data;
         // A suspended client may never send its cancellation packet.
         if (Math.abs(stamp * 250 - now) > 1800) continue;
@@ -222,7 +234,7 @@ export class RiftSystem {
           start,
           p,
           { dx, dz, tilt: tilt * 0.01 },
-          { length, width, flash, lightning, ridgeHeight: ridge / 10, shake, shakeRadius, aura },
+          { length, width, flash, lightning, ridgeHeight: ridge / 10, shake, shakeRadius, aura, destruction },
         );
         if (!c) continue;
         this.shake.add(c, position, 0.27 * T.MathUtils.smoothstep(now - start, 0, 1000));
@@ -243,7 +255,7 @@ export class RiftSystem {
     const { item, effect } = this.holding;
     const g = this.g,
       net = g.networkManager;
-    if (!this.allowed() || item !== g.inventoryManager.getCurrentItem()) return this.cancel();
+    if (!this.allowed() || this.holding.source !== g.inventoryManager.getCurrentItem()) return this.cancel();
     const aim = this.aim(item),
       time = this.now();
     const cast = makeRift(
@@ -305,7 +317,8 @@ export class RiftSystem {
       if (
         along > 0 &&
         along < cut.length &&
-        Math.abs((z - cut.z) * cut.dx - (x - cut.x) * cut.dz) < riftWidth(cut, along)
+        Math.abs((z - cut.z) * cut.dx - (x - cut.x) * cut.dz) <
+          riftWidth(cut, along, (z - cut.z) * cut.dx - (x - cut.x) * cut.dz)
       )
         y = Math.min(y, -cut.depth);
     }
@@ -313,6 +326,9 @@ export class RiftSystem {
   }
   vortexShake(power: number) {
     this.shake.power = Math.max(this.shake.power, power);
+  }
+  hasCut(id: string) {
+    return this.cuts.some((c) => c.id === id);
   }
   addScar(cut: RiftCast) {
     this.receive({
@@ -322,6 +338,7 @@ export class RiftSystem {
     });
   }
   receive(state: RiftSync) {
+    if (state.fires) this.g.blade?.vortex.fire.sync(state.fires);
     if (state.vortices) this.g.blade?.vortex.sync(state.vortices);
 
     if (!state.cuts.length) {
@@ -551,11 +568,12 @@ export class RiftSystem {
     const g = this.g,
       item = g.inventoryManager?.getCurrentItem?.();
     const equipped = item?.id === RIFT_ID && this.allowed();
-    if (this.holding && (!equipped || item !== this.holding.item)) this.cancel();
+    if (this.holding && (!this.allowed() || item !== this.holding.source)) this.cancel();
     if (!equipped && this.hud) this.hud.hidden = true;
     if (
       !this.cuts.length &&
       !equipped &&
+      !this.holding &&
       !this.lens &&
       !this.key &&
       !this.pending &&
@@ -587,6 +605,7 @@ export class RiftSystem {
       lens = true;
     };
     if (this.holding) {
+      const { item } = this.holding;
       const c = makeRift('preview', '', now, g.character.getPosition(), this.aim(item), item.rift);
       const charge = T.MathUtils.clamp((now - this.holding.start) / 1050, 0, 1);
       if (c) this.shake.add(c, g.character.getPosition(), 0.27 * charge);

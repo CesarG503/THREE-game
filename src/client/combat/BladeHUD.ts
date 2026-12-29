@@ -39,6 +39,12 @@ export const skills = {
     'M20 4H25V23L30 26L25 28L22 41L19 28L14 26L20 23ZM8 8H11V18L15 20L11 22L9 32L7 22L3 20L8 18ZM33 8H36V18L41 20L37 22L35 32L33 22L29 20L33 18Z',
     'Invoca espadas en un área de 5,5 m frente a ti.',
   ],
+  rift: [
+    'RIFT · Fractura',
+    '#89f6ff',
+    'M4 5L23 18L17 21L27 25L21 29L39 41L29 27L36 24L24 20L28 17ZM4 36L14 25L17 29ZM40 4L32 17L28 12Z',
+    'Mantén para orientar la grieta y suelta para abrirla. Comparte la recarga con RIFT.',
+  ],
   vortex: [
     'Vórtice astral',
     '#ffb766',
@@ -83,7 +89,7 @@ export class BladeHUD {
   private until = 0;
   constructor(
     private press: (i: number) => void,
-    private release: () => void,
+    private release: (key: string) => void,
   ) {
     this.root.style.cssText =
       'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:14px;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
@@ -101,7 +107,7 @@ export class BladeHUD {
     this.root.style.display = 'none';
     this.until = 0;
   }
-  show(now: number, kit: SkillKit, state: BladeClock, charging?: Vortex) {
+  show(now: number, kit: SkillKit, state: BladeClock, charging?: Vortex, holdingRift = false) {
     this.root.style.display = 'flex';
     if (
       this.kit !== kit ||
@@ -120,7 +126,7 @@ export class BladeHUD {
           this.press(i);
         };
         b.onlostpointercapture = () => {
-          if (skill === 'vortex') this.release();
+          if (skill === 'vortex' || skill === 'rift') this.release(kit.keys[i]!);
         };
         this.root.append(b);
         return b;
@@ -150,6 +156,11 @@ export class BladeHUD {
           ((charging.launch - now) / 1000).toFixed(1) +
           ' s';
     }
+    if (holdingRift)
+      title =
+        'RIFT · SUELTA ' +
+        keyLabel(kit.keys[kit.slots.findIndex((s) => s.skill === 'rift')]!) +
+        ' PARA FRACTURAR';
     if (this.until > now) title = this.feedback;
     if (this.label.firstChild?.nodeValue !== title)
       this.label.replaceChildren(document.createTextNode(title));
@@ -165,7 +176,11 @@ export class BladeHUD {
       const b = this.buttons[i]!,
         text = b.querySelector('span')!;
       const ms = skill ? (state.ready[skill] ?? 0) - now : 0;
-      const active = (charging && skill === 'vortex') || (skill === 'dash' && running) || skill === w?.skill;
+      const active =
+        (holdingRift && skill === 'rift') ||
+        (charging && skill === 'vortex') ||
+        (skill === 'dash' && running) ||
+        skill === w?.skill;
       b.style.outline = active ? '2px solid #8ffff4' : '';
       const v =
         active && (skill === 'dash' || skill === 'vortex')

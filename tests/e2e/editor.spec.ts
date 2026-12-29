@@ -7489,6 +7489,7 @@ test('Vortex settings allow indefinite flight until keyup, a pause, then fire th
     await kit.getByLabel('Radio del suelo').fill('11')
     await kit.getByRole('button',{name:'Estallido',exact:true}).click()
     await kit.getByLabel('Pausa al impactar').fill('0.7')
+    await kit.getByRole('button',{name:'Fuego',exact:true}).click()
     await kit.getByLabel('Fuego temporal').fill('3')
     await page.screenshot({path:testInfo.outputPath('ajustes.png')})
     await page.getByRole('button',{name:'Equipar',exact:true}).click()
@@ -7519,4 +7520,150 @@ test('Vortex settings allow indefinite flight until keyup, a pause, then fire th
     expect(await page.evaluate(()=>(window as any).game.blade.vortex.embers.free.length)).toBe(1)
     expect(errors).toEqual([])
   }finally{close()}
+})
+
+test('Astral sword holds RIFT on its own key and commits one rough trench on release',async({page},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  try {
+    await connect(page)
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    await kit.getByTitle('Añadir ranura').click()
+    await kit.getByTitle('Añadir ranura').click()
+    await expect(kit.getByLabel('Habilidad de la ranura')).toHaveValue('rift')
+    await kit.getByLabel('RIFT · Destrucción').selectOption('2')
+    await kit.getByLabel('RIFT · Profundidad · m').fill('2.7')
+    await page.screenshot({path:testInfo.outputPath('rift-espada.png')})
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()})
+    await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+    await page.keyboard.down('r')
+    await page.waitForFunction(()=>(window as any).game.rifts.charging)
+    await page.mouse.up()
+    await page.waitForTimeout(300)
+    expect(room.rifts.get('E2E')!.snapshot().cuts.length).toBe(0)
+    expect(await page.evaluate(()=>(window as any).game.rifts.charging)).toBe(true)
+    await page.keyboard.up('r')
+    await page.waitForFunction(()=>(window as any).game.rifts.key!=='')
+    await page.keyboard.press('r')
+    const cuts=room.rifts.get('E2E')!.snapshot().cuts
+    expect(cuts.length).toBe(1)
+    expect(cuts[0]).toMatchObject({depth:2.7,destruction:2})
+    await page.waitForTimeout(1500)
+    await page.screenshot({path:testInfo.outputPath('fractura.png')})
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Vortex follows the caster, locks the reticle and burns a grounded second player without replay',async({page,context},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  const other=await context.newPage()
+  try{
+    for(const tab of [page,other]){
+      tab.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+      if(tab!==page)await openEditor(tab)
+      await connect(tab)
+    }
+    await page.evaluate(async()=>{
+      const g=(window as any).game,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      const sword=m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone()
+      Object.assign(sword.blade.vortex,{hold:true,airSpeed:11,ground:5,fire:10,fireDamage:9,fireInterval:1,fireSpread:7})
+      g.inventoryManager.setItem(6,sword);g.inventoryManager.selectSlot(6)
+      await g.blade.vortex.preload()
+    })
+    await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+    await page.keyboard.down('v')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.charging)
+    const scars=room.rifts.get('E2E')!
+    const v=Array.from(scars.vortices.values())[0]!
+    const start={...v.origin}
+    await page.keyboard.down('d')
+    await expect.poll(()=>Math.hypot(v.origin.x-start.x,v.origin.z-start.z)).toBeGreaterThan(8)
+    await page.keyboard.up('d')
+    await page.waitForTimeout(1350)
+    await expect.poll(()=>scars.snapshot().cuts.length).toBeGreaterThan(1)
+    await page.screenshot({path:testInfo.outputPath('mira.png')})
+    const aim=await page.evaluate(()=>{
+      const m=(window as any).game.blade.vortex.marker
+      return {point:m.point.toArray(),visible:m.marker.visible}
+    })
+    expect(aim.visible).toBe(true)
+    await page.keyboard.up('v')
+    await expect.poll(()=>v.launch).toBeLessThan(Number.MAX_SAFE_INTEGER)
+    expect(Math.hypot(v.origin.x+v.dx*v.distance-aim.point[0],v.origin.z+v.dz*v.distance-aim.point[2])).toBeLessThan(1.2)
+    expect(v.landingY).toBeCloseTo(aim.point[1],0)
+    await expect.poll(()=>scars.snapshot().fires?.length).toBe(1)
+    const f=scars.snapshot().fires![0]!
+    const p=f.cells.find(c=>c.at>500 && Math.abs(c.y)<.1)!
+    expect(p).toBeTruthy()
+    await other.evaluate(({x,y,z})=>{
+      const g=(window as any).game,c=g.character,n=g.networkManager,receive=n.onBlade
+      const point={x,y:y+.1,z}
+      c.rigidBody.setTranslation(point,true);c.rigidBody.setNextKinematicTranslation(point);c.noClip=false;c.isFlying=false
+      c.setStats({maxHealth:500});c.currentHealth=500
+      g.fireHits=[]
+      n.onBlade=(e:any)=>{
+        if(e.type==='bladeHit'&&e.id.endsWith('-burn')){
+          g.fireHits.push(e);receive(e)
+        }
+        receive(e)
+      }
+    },p)
+    await other.waitForFunction(()=>(window as any).game.fireHits.length>=2,undefined,{timeout:7000})
+    const result=await other.evaluate(()=>{
+      const g=(window as any).game
+      return {hp:g.character.currentHealth,hits:g.fireHits.map((e:any)=>e.stamp)}
+    })
+    expect(result.hp).toBe(500-9*result.hits.length)
+    expect(result.hits[1]-result.hits[0]).toBeGreaterThanOrEqual(1000)
+    await page.screenshot({path:testInfo.outputPath('incendio.png')})
+    await other.evaluate(()=>{
+      const g=(window as any).game
+      g.blade.vortex.fire.clear()
+      g.networkManager.syncMatch(false)
+    })
+    await expect.poll(()=>other.evaluate(()=>{
+      const fire=(window as any).game.blade.vortex.fire
+      return [...fire.fields.values()].map((v:any)=>[v.id,v.start,v.end])
+    })).toEqual([[f.id,f.start,f.end]])
+    await page.evaluate(()=>(window as any).game.rifts.restore())
+    await expect.poll(()=>other.evaluate(()=>(window as any).game.blade.vortex.fire.fields.size)).toBe(0)
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Vortex reticle aligns with a wall and the same roof can carry or exclude fire',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const g=(window as any).game
+    const {VortexTarget}=await import('/src/client/combat/VortexTarget.ts')
+    const {fireHeights}=await import('/src/client/combat/GroundFire.ts')
+    const {createVortex,vortexOptions}=await import('/server/shared/vortex.ts')
+    const {buildFire}=await import('/server/shared/vortexFire.ts')
+    const pos=g.character.getPosition().set(0,1,-9)
+    g.inventoryManager.slots[0].spawnObjectFromData(g.sceneManager.scene,g.world,pos,{x:0,y:0,z:0})
+    g.world.step()
+    const camera=g.sceneManager.camera
+    camera.position.set(0,1,0)
+    camera.lookAt(pos)
+    const o=vortexOptions({hold:true,fireClimb:6})
+    const v=createVortex({id:'front',owner:'p',stamp:0,dx:0,dz:-1,origin:{x:0,y:0,z:0}},16,o)
+    const target=new VortexTarget(g)
+    target.show(v,1000)
+    const n=pos.clone().set(0,0,1).applyQuaternion(target.marker.quaternion)
+    const z=target.point.z
+    target.dispose()
+    v.distance=9
+    const a=buildFire(v,fireHeights(g,v))
+    v.options.fireStructures=false
+    const b=buildFire(v,fireHeights(g,v))
+    return {z,normal:n.z,roof:a.cells.some((p:any)=>p.y>1),disabled:b.cells.some((p:any)=>p.y>1)}
+  })
+  expect(result.z).toBeLessThan(-7)
+  expect(result.z).toBeGreaterThan(-9)
+  expect(result.normal).toBeCloseTo(1)
+  expect(result.roof).toBe(true)
+  expect(result.disabled).toBe(false)
 })

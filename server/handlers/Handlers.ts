@@ -1,5 +1,5 @@
 import { SWORD_ID } from "../shared/sword.js"
-import { shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
+import { acceptFire, shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
@@ -251,6 +251,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
+    if(msg.actionType==="vortexFire"){acceptFire({ws,room,roomId,playerId},data);return}
     if(msg.actionType==="bladeCancel"){cancelBlade(ws,room);return}
     if(msg.actionType==="bladeStart" || msg.actionType==="bladeContact"){
       bladeAction({ws,roomId,playerId,room},msg.actionType==="bladeContact",data)
@@ -305,7 +306,11 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       if(!p || room.combat.isDead(roomId,playerId) || p.state.motorbike)return
       let config=data?.rift
       if(session){
-        config=scars.settingsFor(session,playerId,data?.uid,data?.slot)
+        if(p.state.equippedWeapon===SWORD_ID){
+          const kit=bladeKitFor(session,playerId,data?.uid,data?.slot)
+          if(!kit?.slots.some(s=>s.skill==='rift'))return
+          config=kit.rift
+        }else config=scars.settingsFor(session,playerId,data?.uid,data?.slot)
         if(!config)return
       }else if(!ws.editor)return
       const update=scars.cast(playerId,p.position,data,config,Date.now(),cut=>room.combat.registerShot(roomId,playerId,{

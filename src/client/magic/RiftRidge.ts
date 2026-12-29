@@ -12,7 +12,7 @@ export function ridgeLift(c: RiftCast, x: number, z: number, time: number, power
   const d = (x - c.x) * c.dx + (z - c.z) * c.dz - riftStart;
   if (d <= 0 || d >= c.length || !c.ridgeHeight) return 0;
   const cross = (z - c.z) * c.dx - (x - c.x) * c.dz;
-  const dist = Math.abs(cross) - riftWidth(c, d) - 0.11;
+  const dist = Math.abs(cross) - riftWidth(c, d,cross) - 0.11;
   const lateral = Math.abs(dist) / radius(c);
   if (lateral >= 1) return 0;
   const edge = T.MathUtils.smoothstep(Math.min(d, c.length - d), 0, 1.4);
@@ -111,7 +111,7 @@ export class RiftRidge {
     for (const slab of this.slabs.values()) slab.target = 0;
     for (let d = 0; d < c.length + cell; d += cell * 0.65)
       for (const side of [-1, 1]) {
-        const offset = side * (riftWidth(c, Math.min(d, c.length)) + 0.11);
+        const offset = side * (riftWidth(c, Math.min(d, c.length),side) + 0.11);
         for (let q = -radius(c); q <= radius(c) + cell * 0.5; q += cell * 0.68) {
           const i = Math.round((x0 + d * c.dx - (offset + q) * c.dz) / cell),
             j = Math.round((z0 + d * c.dz + (offset + q) * c.dx) / cell);

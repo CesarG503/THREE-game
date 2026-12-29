@@ -1,3 +1,4 @@
+import { riftPanel } from './RiftPanel';
 import { vortexSettings } from './VortexSettings';
 import {
   keyLabel,
@@ -142,6 +143,13 @@ export function skillSlots(menu: any, item: SwordItem) {
         return;
       }
       const old = kit.keys.indexOf(key);
+      if (
+        (key.startsWith('Wheel') && kit.slots[index]?.skill === 'rift') ||
+        (kit.keys[index]?.startsWith('Wheel') && kit.slots[old]?.skill === 'rift')
+      ) {
+        info.textContent = 'RIFT necesita un control que puedas mantener pulsado.';
+        return;
+      }
       if (old >= 0) kit.keys[old] = kit.keys[index]!;
       kit.keys[index] = key;
       info.textContent =
@@ -193,6 +201,13 @@ export function skillSlots(menu: any, item: SwordItem) {
     record.textContent = keyLabel(kit.keys[index]!) + ' · Cambiar';
     tune.replaceChildren();
     const idNow = kit.slots[index]!.skill;
+    const ri = kit.slots.findIndex((s) => s.skill === 'rift');
+    if (kit.keys[ri]?.startsWith('Wheel')) {
+      kit.keys[ri] = bindings([], SKILLS.length).find((k) => !kit.keys.includes(k))!;
+      record.textContent = keyLabel(kit.keys[index]!) + ' · Cambiar';
+      info.textContent =
+        'RIFT necesita un control que puedas mantener pulsado. Se asignó ' + keyLabel(kit.keys[ri]!);
+    }
     tune.hidden = !idNow;
     if (idNow) {
       const settings = kit.tuning[idNow];
@@ -204,8 +219,10 @@ export function skillSlots(menu: any, item: SwordItem) {
       box.onchange = () => (settings.chain = box.checked);
       l.append('Permitir otros combos durante la habilidad', box);
       tune.append(l);
-      control('Recarga', 60, 250, ' %', settings.cooldown, (n) => (settings.cooldown = n));
-      if (idNow !== 'dash') control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
+      if (idNow === 'rift') tune.append(riftPanel(menu, kit, true));
+      else control('Recarga', 60, 250, ' %', settings.cooldown, (n) => (settings.cooldown = n));
+      if (idNow !== 'dash' && idNow !== 'rift')
+        control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
       if (idNow === 'dash') control('Velocidad', 60, 150, ' %', kit.runSpeed, (n) => (kit.runSpeed = n));
       if (idNow === 'guard') control('Empuje', 0, 14, ' m/s', kit.push, (n) => (kit.push = n));
       if (idNow === 'vortex') {
@@ -276,7 +293,7 @@ export function skillSlots(menu: any, item: SwordItem) {
     if (id !== 'dash') mode.add(new Option('Ajustar daño', 'bonus'));
     mode.add(new Option('Exigir verde', 'require'));
     mode.value = slot.mode;
-    mode.disabled = !id;
+    mode.disabled = !id || id === 'rift';
     const hint =
       slot.mode === 'off' || id === 'guard' || (id === 'cut' && slot.mode === 'bonus')
         ? ''

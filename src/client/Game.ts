@@ -389,6 +389,10 @@ export class Game {
 		this.rifts = new RiftSystem(this);
 		this.impacts = new ImpactFrames(this);
 		this.blade = new BladeCombat(this);
+		this.networkManager.onFireSurface = v => {
+			if (!document.hidden && this.rifts.hasCut(v.id+'-scar-2')) this.blade.vortex.fire.ignite(v,false);
+		};
+		this.networkManager.onFire = field => this.blade.vortex.fire.add(field);
 		this.networkManager.onBlade = event => this.blade.receive(event);
 		this.networkManager.onRifts = state=>this.rifts.receive(state);
 		this.networkManager.onRiftFall = frame=>this.rifts.receiveFall(frame);

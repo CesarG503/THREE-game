@@ -1,6 +1,8 @@
 import { RiftItem } from '../items/RiftItem';
 import { debrisImpact, makeRift, riftRanges, MAX_RIFT_BODIES } from '../../../server/shared/rift';
-export function riftPanel(menu: any, item: RiftItem) {
+export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded: true): HTMLElement;
+export function riftPanel(menu: any, item: RiftItem): HTMLElement;
+export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded = false) {
   const el = document.createElement('details');
   el.style.cssText =
     'color:#cae9ff;background:linear-gradient(130deg,#11182a,#102f43);border:1px solid #396279;border-radius:9px;padding:12px;margin:0 0 10px;font-size:13px';
@@ -12,6 +14,19 @@ export function riftPanel(menu: any, item: RiftItem) {
     <p style="line-height:1.4;color:#a6c4d7;margin:9px 0 0">Arrastra el icono a una casilla. Para Play, cópialo al inventario inicial del rol. Se conservan las últimas 10 grietas de la sala hasta reiniciar.</p>
     <output aria-live="polite"></output>`;
   const options = el.querySelector('section')!;
+  if (embedded) {
+    el.replaceChildren(el.querySelector('summary')!, options);
+    el.open = true;
+  }
+  const style = document.createElement('select');
+  style.setAttribute('aria-label', 'RIFT · Destrucción');
+  style.add(new Option('Destrucción 1 · Clásica', '1'));
+  style.add(new Option('Destrucción 2 · Fracturada', '2'));
+  style.value = String(item.rift.destruction);
+  style.style.cssText =
+    'width:100%;border:1px solid #426785;border-radius:6px;background:#102339;color:#9ef4ff;padding:7px';
+  style.onchange = () => (item.rift.destruction = style.value === '2' ? 2 : 1);
+  options.append(style);
   const fields = {
     length: 'Longitud · m',
     width: 'Ancho · m',
@@ -175,6 +190,7 @@ export function riftPanel(menu: any, item: RiftItem) {
   settings.append(bodyFields);
   options.append(windup.box, structure.box, collapse.box, physical, impacts.box);
   sync();
+  if (embedded || !(item instanceof RiftItem)) return el;
   const icon = el.querySelector('img')!;
   icon.ondragstart = (ev) => {
     menu.draggedItem = item;

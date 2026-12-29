@@ -1,7 +1,7 @@
 import { partitionRoad } from '../roads/RoadSpatial';
 import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { riftStart, riftPoint, type RiftCast } from '../../../server/shared/rift';
+import { bankSteps, riftWidth, riftStart, riftPoint, type RiftCast } from '../../../server/shared/rift';
 
 // Split only faces touched by the eight planes of a convex trench. Preserve UVs,
 // hard edges and original winding, including the underside of thin platforms.
@@ -25,6 +25,25 @@ function planes(c: RiftCast): Plane[] {
     (v: V) => c.width * 0.235 + (c.length - along(v)) * (0.265 / 0.38) - sign * across(v),
   ]);
   return [along, (v) => c.length - along(v), ...sides];
+}
+// Concave cuts are split into non-overlapping trapezoids. Avoid clipping each
+// triangle against the entire outline (or its convex hull).
+function strips(c: RiftCast) {
+  const n = bankSteps(c),
+    len = c.length / n;
+  const along = (v: V) => (v[0] - c.x) * c.dx + (v[2] - c.z) * c.dz - riftStart;
+  const across = (v: V) => (v[2] - c.z) * c.dx - (v[0] - c.x) * c.dz;
+  return Array.from({ length: n }, (_, i) => {
+    const a = i * len,
+      b = (i + 1) * len;
+    const edges: Plane[] = [(v) => along(v) - a, (v) => b - along(v)];
+    for (const side of [-1, 1]) {
+      const r = riftWidth(c, a, side),
+        slope = (riftWidth(c, b, side) - r) / len;
+      edges.push((v) => r + (along(v) - a) * slope - side * across(v));
+    }
+    return edges;
+  });
 }
 function subtract(poly: V[], edges: Plane[], out: V[][]) {
   for (const edge of edges)
@@ -78,9 +97,9 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
   const edges = cuts.map((c) => {
       const start = riftPoint(c, 0),
         end = riftPoint(c, c.length),
-        r = c.width / 2;
+        r = c.width * (c.destruction === 2 ? 0.65 : 0.5);
       return {
-        planes: planes(c),
+        planes: c.destruction === 2 ? strips(c) : [planes(c)],
         minX: Math.min(start.x, end.x) - r,
         maxX: Math.max(start.x, end.x) + r,
         minZ: Math.min(start.z, end.z) - r,
@@ -100,9 +119,12 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
     let faces = [[a, b, c]];
     for (const cut of edges) {
       if (maxX < cut.minX || minX > cut.maxX || maxZ < cut.minZ || minZ > cut.maxZ) continue;
-      const parts: V[][] = [];
-      for (const face of faces) subtract(face, cut.planes, parts);
-      faces = parts;
+      for (const group of cut.planes) {
+        const parts: V[][] = [];
+        for (const face of faces) subtract(face, group, parts);
+        faces = parts;
+        if (!faces.length) break;
+      }
     }
     for (const face of faces)
       for (let k = 1; k + 1 < face.length; k++) {

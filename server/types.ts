@@ -328,6 +328,8 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | {type:"fireSurface";vortex:import("./shared/vortex.js").Vortex}
+  | {type:"vortexFire"; field:import("./shared/vortexFire.js").FireField}
   | import("./shared/sword.js").BladeCue
   | import("./shared/sword.js").BladeHit
   | import("./shared/rift.js").RiftSync

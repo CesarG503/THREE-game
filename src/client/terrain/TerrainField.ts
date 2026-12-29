@@ -141,7 +141,7 @@ export class TerrainField {
           const d=(x-c.x)*c.dx+(z-c.z)*c.dz-riftStart;
           if(d>0&&d<c.length){
             const side=(z-c.z)*c.dx-(x-c.x)*c.dz;
-            const k=Math.abs(side)-riftWidth(c,d);
+            const k=Math.abs(side)-riftWidth(c,d,side);
             if(k>0&&k<5){
               const rim=smooth(k/1.35)*smooth((5-k)/3.65)*smooth(Math.min(d,c.length-d)/4);
               const lift=rim*Math.min(2,c.depth*.18)*(.76+.2*Math.sin(d*1.23+side)+.14*Math.sin(x*3+z));

@@ -873,7 +873,7 @@ export class CharacterController {
       }
     }
 
-    const jumpJustPressed = input.keys.jump && !this.wasJumpDown;
+    const jumpJustPressed = input.keys.jump && !this.wasJumpDown && !this.game?.blade?.vortex?.charging;
 
     isUsingJetpack = false;
 
@@ -1185,6 +1185,7 @@ export class CharacterController {
   }
 
   checkFlightToggle(input: InputManager) {
+    if (this.game?.blade?.vortex?.charging) return;
     if (input.keys.jump && !this.wasJumpDown) {
       const now = Date.now();
       if (now - this.lastJumpTime < 300) {

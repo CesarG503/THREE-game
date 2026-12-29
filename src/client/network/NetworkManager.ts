@@ -70,6 +70,8 @@ export class NetworkManager {
     reconnectEnabled: boolean;
     localRoleId: any;
     lastWeapon?:string|null;
+    onFireSurface?: (v:import("../../../server/shared/vortex").Vortex)=>void;
+    onFire?: (field:import("../../../server/shared/vortexFire").FireField)=>void;
     onBlade?: (event:import("../../../server/shared/sword").BladeCue|import("../../../server/shared/sword").BladeHit)=>void;
     riftSync=false;
     riftPhysics=false;
@@ -233,7 +235,7 @@ export class NetworkManager {
             this.onRoomEvent?.(message);
             return;
         }
-        if (this.awaitingMatch && (["bladeCue", "bladeHit", "daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris", "riftImpact", "riftFall"].includes(message.type) ||
+        if (this.awaitingMatch && (["fireSurface", "vortexFire", "bladeCue", "bladeHit", "daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris", "riftImpact", "riftFall"].includes(message.type) ||
             message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
             case "matchSynced": {
@@ -257,6 +259,8 @@ export class NetworkManager {
                 }
                 break;
             }
+            case "fireSurface":this.onFireSurface?.(message.vortex);break;
+            case "vortexFire":this.onFire?.(message.field);break;
             case "bladeCue":case "bladeHit":this.onBlade?.(message);break;
             case "riftFall":this.onRiftFall?.(message);break;
             case "riftImpact":this.onRiftImpact?.(message);break;

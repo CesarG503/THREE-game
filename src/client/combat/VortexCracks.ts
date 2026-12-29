@@ -58,11 +58,15 @@ export class VortexCracks {
     this.mesh.material.polygonOffsetFactor = -1;
     this.mesh.material.polygonOffsetUnits = -1;
   }
+  private x = Infinity;
+  private z = Infinity;
   update(v: Vortex, age: number, stage: number, radius: number, game: any) {
     this.mesh.visible = stage >= 0;
     if (!this.mesh.visible) return;
     this.mesh.material.uniforms.age.value = age;
-    if (stage === this.stage) return;
+    if (stage === this.stage && Math.hypot(v.origin.x - this.x, v.origin.z - this.z) < 0.48) return;
+    this.x = v.origin.x;
+    this.z = v.origin.z;
     this.stage = stage;
     const pos = this.mesh.geometry.attributes.position;
     let k = 0;

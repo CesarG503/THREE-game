@@ -922,3 +922,37 @@ test('Vortex attracts nearby dynamic bodies, never sensors, and repels once with
     assert.equal(landing.linvel().x,x);
   } finally {world.free()}
 });
+
+test('destruction 2 matches both irregular banks and leaves no internal wall at crossings',async()=>{
+ const {cutFloor}=await load('src/client/magic/RiftGround')
+ const {footprint,basin}=await load('src/client/magic/RiftBasin')
+ const {riftWidth}=await load('server/shared/rift')
+ const old=cast(), c=cast({destruction:2})
+ assert.equal(old.destruction,1)
+ assert.equal(footprint(old)[0].length,8)
+ assert.ok(footprint(c)[0].length>24)
+ assert.deepEqual(footprint(c),footprint(JSON.parse(JSON.stringify(c))))
+ assert.notEqual(riftWidth(c,14,1),riftWidth(c,14,-1))
+ const other=makeRift('cross','b',120,{x:-22,y:0,z:-18},{dx:1,dz:0,tilt:0},{destruction:2})
+ const cuts=[c,other]
+ const g={environmentConfig:{},proceduralTerrain:{settings:{enabled:false}}}
+ const {walls}=basin(g,cuts)
+ assert.equal(walls.length,1)
+ assert.equal(walls[0].outline.length,1)
+ const plane=new THREE.PlaneGeometry(100,100).rotateX(-Math.PI/2)
+ const geo=cutFloor(plane,cuts)
+ const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}))
+ const ray=new THREE.Raycaster(new THREE.Vector3(),new THREE.Vector3(0,-1,0))
+ for(let i=0;i<100;i++){
+   const d=1+i*.37
+   for(const side of [-1,1])for(const pad of [-.2,.2]){
+     const p=riftPoint(c,d,side*(riftWidth(c,d,side)+pad))
+     ray.ray.origin.set(p.x,1,p.z)
+     assert.equal(ray.intersectObject(mesh).length===0,cuts.some(r=>riftMask(r,p.x,p.z)>0))
+   }
+ }
+ const batch=Array.from({length:MAX_RIFTS},(_,i)=>cast({destruction:2},{dx:Math.sin(i),dz:Math.cos(i),tilt:0}))
+ const many=cutFloor(plane,batch)
+ assert.ok(many.attributes.position.count<80000)
+ many.dispose();plane.dispose();geo.dispose();mesh.material.dispose()
+})

@@ -561,6 +561,7 @@ export class LogicSystem {
 		this.configRuntime.currentIndex = 0;
 		this.configRuntime.timer = 0;
 		this.configRuntime.totalTime = 0;
+		this.game.rifts?.clear();
 		this.game.raceRuntime?.reset();
 		this.game?.playerConfigManager?.setSequenceCamera?.(null);
 		this.hud.hideTimer();

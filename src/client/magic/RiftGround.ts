@@ -1,0 +1,168 @@
+import { partitionRoad } from '../roads/RoadSpatial';
+import * as T from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { riftStart, riftPoint, type RiftCast } from '../../../server/shared/rift';
+
+// Split only faces touched by the eight planes of a convex trench. Preserve UVs,
+// hard edges and original winding, including the underside of thin platforms.
+type V = number[];
+type Plane = (v: V) => number;
+function planes(c: RiftCast): Plane[] {
+  const along = (v: V) => (v[0] - c.x) * c.dx + (v[2] - c.z) * c.dz - riftStart;
+  const across = (v: V) => (v[2] - c.z) * c.dx - (v[0] - c.x) * c.dz;
+  const sides = [-1, 1].flatMap((sign) => [
+    (v: V) => c.width * 0.5 - sign * across(v),
+    (v: V) => c.width * 0.235 + along(v) * (0.265 / 0.38) - sign * across(v),
+    (v: V) => c.width * 0.235 + (c.length - along(v)) * (0.265 / 0.38) - sign * across(v),
+  ]);
+  return [along, (v) => c.length - along(v), ...sides];
+}
+function subtract(poly: V[], edges: Plane[], out: V[][]) {
+  for (const edge of edges)
+    if (poly.every((v) => edge(v) <= 0)) {
+      out.push(poly);
+      return;
+    }
+  for (const edge of edges) {
+    const outer: V[] = [],
+      inner: V[] = [];
+    let a = poly[poly.length - 1],
+      sa = edge(a);
+    for (const b of poly) {
+      const sb = edge(b);
+      if (sa * sb < 0) {
+        const k = sa / (sa - sb),
+          intersection = a.map((x, i) => x + (b[i] - x) * k);
+        outer.push(intersection);
+        inner.push(intersection);
+      }
+      if (sb <= 0) outer.push(b);
+      if (sb >= 0) inner.push(b);
+      a = b;
+      sa = sb;
+    }
+    if (outer.length >= 3) out.push(outer);
+    if (inner.length < 3) return;
+    poly = inner;
+  }
+}
+export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
+  const { position: p, normal: n, uv } = source.attributes;
+  const vert = (i: number) => [
+    p.getX(i),
+    p.getY(i),
+    p.getZ(i),
+    n?.getX(i) ?? 0,
+    n?.getY(i) ?? 1,
+    n?.getZ(i) ?? 0,
+    uv?.getX(i) ?? 0,
+    uv?.getY(i) ?? 0,
+  ];
+  const points: number[] = [],
+    normals: number[] = [],
+    tex: number[] = [];
+  const put = (v: V) => {
+    points.push(v[0], v[1], v[2]);
+    normals.push(v[3], v[4], v[5]);
+    tex.push(v[6], v[7]);
+  };
+  const edges = cuts.map((c) => {
+      const start = riftPoint(c, 0),
+        end = riftPoint(c, c.length),
+        r = c.width / 2;
+      return {
+        planes: planes(c),
+        minX: Math.min(start.x, end.x) - r,
+        maxX: Math.max(start.x, end.x) + r,
+        minZ: Math.min(start.z, end.z) - r,
+        maxZ: Math.max(start.z, end.z) + r,
+      };
+    }),
+    index = source.index;
+  const vertex = (i: number) => vert(index ? index.getX(i) : i);
+  for (let i = 0; i < (index?.count ?? p.count); i += 3) {
+    const a = vertex(i),
+      b = vertex(i + 1),
+      c = vertex(i + 2);
+    const minX = Math.min(a[0], b[0], c[0]),
+      maxX = Math.max(a[0], b[0], c[0]);
+    const minZ = Math.min(a[2], b[2], c[2]),
+      maxZ = Math.max(a[2], b[2], c[2]);
+    let faces = [[a, b, c]];
+    for (const cut of edges) {
+      if (maxX < cut.minX || minX > cut.maxX || maxZ < cut.minZ || minZ > cut.maxZ) continue;
+      const parts: V[][] = [];
+      for (const face of faces) subtract(face, cut.planes, parts);
+      faces = parts;
+    }
+    for (const face of faces)
+      for (let k = 1; k + 1 < face.length; k++) {
+        put(face[0]);
+        put(face[k]);
+        put(face[k + 1]);
+      }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(points, 3));
+  geo.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new T.Float32BufferAttribute(tex, 2));
+  return geo;
+}
+export function meshCollider(game: any, geo: T.BufferGeometry, body?: RAPIER.RigidBody) {
+  const p = geo.getAttribute('position');
+  if (!p.count) return;
+  const indices = geo.index ? new Uint32Array(geo.index.array) : Uint32Array.from({ length: p.count }, (_, i) => i);
+  return game.world.createCollider(
+    RAPIER.ColliderDesc.trimesh(p.array as Float32Array, indices),
+    body,
+  ) as RAPIER.Collider;
+}
+
+// Temporary floor layer. Original map geometry and collider handles survive
+// the preview, including custom cells. Ceiling colliders are left untouched.
+export class RiftGround {
+  private originals = new Map<T.Mesh, () => void>();
+  private disabled: RAPIER.Collider[] = [];
+  private extras: RAPIER.Collider[] = [];
+  floorCount?: number;
+  constructor(private game: any) {}
+  reset() {
+    for (const restore of this.originals.values()) restore();
+    for (const c of this.disabled) if (c.isValid()) c.setEnabled(true);
+    for (const c of this.extras) if (c.isValid()) this.game.world.removeCollider(c, true);
+    this.originals.clear();
+    this.extras = [];
+    this.disabled = [];
+  }
+  rebuild(cuts: RiftCast[]) {
+    this.reset();
+    const g = this.game;
+    if (!cuts.length || g.proceduralTerrain.settings.enabled) return;
+    g.groundGroup.traverse((mesh: T.Mesh) => {
+      if (!mesh.isMesh || mesh.userData.mapObjectType !== 'environment_ground') return;
+      const geo = cutFloor(mesh.geometry, cuts);
+      const original = mesh.geometry,
+        raycast = mesh.raycast;
+      const sectors = mesh.children.filter((o) => o.userData.isRoadSector && o.visible);
+      for (const sector of sectors) sector.visible = false;
+      mesh.geometry = geo;
+      mesh.raycast = T.Mesh.prototype.raycast;
+      if (g.environmentConfig.shapeType === 'custom') partitionRoad(mesh);
+      this.originals.set(mesh, () => {
+        geo.dispose();
+        mesh.geometry = original;
+        mesh.raycast = raycast;
+        for (const sector of sectors) sector.visible = true;
+      });
+      const collider = meshCollider(g, geo, g.groundBody);
+      if (collider) this.extras.push(collider);
+    });
+    if (!this.originals.size) return;
+    for (const col of g.groundColliders.slice(0, this.floorCount)) {
+      if (col.isValid() && col.isEnabled()) {
+        col.setEnabled(false);
+        this.disabled.push(col);
+      }
+    }
+  }
+}

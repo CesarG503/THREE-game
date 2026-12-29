@@ -1,3 +1,4 @@
+import {riftPoint, type RiftCast} from '../../../server/shared/rift';
 import { WeatherManager } from '../weather/WeatherManager';
 import { surfaceWeather } from '../weather/SurfaceWeather';
 import * as THREE from 'three';
@@ -16,7 +17,7 @@ function changedLocalStrokes(before: TerrainSettings, after: TerrainSettings) {
   let first = 0;
   while (first < a.length && first < b.length && JSON.stringify(a[first]) === JSON.stringify(b[first])) first++;
   const delta = a.slice(first).concat(b.slice(first));
-  return delta.every(t => t.tool === 'dig'||t.tool==='biome') ? delta : null;
+  return delta.every(t => !!t.fracture||t.tool === 'dig'||t.tool==='biome') ? delta : null;
 }
 
 type Chunk = { cx: number; cz: number; bounds:TerrainBounds; foliage: THREE.InstancedMesh[]; mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
@@ -26,6 +27,7 @@ export class ProceduralTerrain {
     surfaceHeight: (x: number, z: number) => this.surfaceHeight(x, z)
   });
   settings: TerrainSettings = normalizeTerrain();
+  fractures: RiftCast[]=[];
   field = new TerrainField(this.settings);
   bounds: TerrainBounds | null = null;
   readonly chunks = new Map<string, Chunk>();
@@ -72,6 +74,10 @@ export class ProceduralTerrain {
   }
   configure(raw: Partial<TerrainSettings> | null, environment: any) {
     const settings = normalizeTerrain(raw), bounds = terrainBounds(settings, environment);
+    if(settings.enabled)for(const c of this.fractures){
+      const mid=riftPoint(c,c.length/2);
+      settings.strokes.push({tool:'lower',height:c.y,strength:c.depth,radius:Math.hypot(c.length/2,c.width/2+5)+1,...mid,fracture:c});
+    }
     this.weather.configure(settings);
     this.landMaterial.configure(settings);
     const natureKeys = ['grassEnabled','mixtures','treeStyle','ezRatio','natureDensity','foliage','natureByLandscape','landscapeName'] as const;

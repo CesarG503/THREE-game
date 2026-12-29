@@ -1,3 +1,4 @@
+import {RiftItem} from "../items/RiftItem";
 import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
 import { RiderPose } from "../vehicles/RiderPose";
 import type { VehicleSeat } from "../vehicles/VehicleSeats";
@@ -287,6 +288,11 @@ export class RemotePlayer {
                     }
                     this.currentWeaponInstance = this.weaponsCache[state.equippedWeapon];
                     this.currentWeaponInstance.equippedHand = state.equippedHand || "right";
+                    this.glbModel.setHeldItem(this.currentWeaponInstance);
+                    this.polygonModel.setHeldItem(this.currentWeaponInstance);
+                    this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);
+                } else if(state.equippedWeapon==="magic_rift"){
+                    this.currentWeaponInstance=this.weaponsCache.magic_rift??=new RiftItem();
                     this.glbModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);

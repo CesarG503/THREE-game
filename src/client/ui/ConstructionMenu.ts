@@ -1,4 +1,6 @@
 // @ts-nocheck
+import {RiftItem} from "../items/RiftItem";
+import {riftPanel} from "./RiftPanel";
 import {celestialSettings,lunarPosition,moonPhase} from '../platform/CelestialSettings';
 import { CelestialPanel } from './CelestialPanel';
 import { groupId, spawnName } from "../platform/matchProfiles";
@@ -254,7 +256,7 @@ export class ConstructionMenu {
         this.libraryItems.push(motorbike);
 
         // Add Consumables to Library
-        this.libraryItems.push(new JetpackItem());
+        this.libraryItems.push(new JetpackItem(),new RiftItem());
     }
 
     generateLogicLibrary() {
@@ -717,7 +719,7 @@ export class ConstructionMenu {
         };
 
         // Create Sections
-        const sectionConstruction = createCollapsibleSection("Construcción", item => !isShaderProp(item.type) && item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
+        const sectionConstruction = createCollapsibleSection("Construcción", item => !isShaderProp(item.type) && item.type !== "magic" && item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
         const sectionWeapons = createCollapsibleSection("Armas", item => item.type === "weapon");
         const sectionConsumables = createCollapsibleSection("Consumibles", item => item.type === "consumable");
 
@@ -726,6 +728,7 @@ export class ConstructionMenu {
         this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type)));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(sectionWeapons);
+        this.libraryLeftCol.appendChild(riftPanel(this,this.libraryItems.find(i=>i.type==="magic")));
         this.libraryLeftCol.appendChild(sectionConsumables);
 
         // Right: Customizer Panel

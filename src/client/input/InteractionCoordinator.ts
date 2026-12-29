@@ -50,7 +50,7 @@ export class InteractionCoordinator {
   }
 
   get weaponEquipped(): boolean {
-    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && this.game.inventoryManager?.getCurrentItem?.()?.type === 'weapon';
+    return !this.game.actorStudio?.active && !this.game.observerCamera?.active && !this.game.editorView?.active && ['weapon','magic'].includes(this.game.inventoryManager?.getCurrentItem?.()?.type);
   }
 
   get activeTool(): EditorTool {

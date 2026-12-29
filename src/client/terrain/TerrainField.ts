@@ -1,3 +1,4 @@
+import {riftMask,riftStart,riftWidth} from '../../../server/shared/rift';
 import { activeMix } from '../weather/BiomeManager';
 import { WorldSampler, desertHeight } from './WorldBiomes';
 import type { Region } from './WorldBiomes';
@@ -127,8 +128,32 @@ export class TerrainField {
     let height = this.base(x, z,regions), water = this.settings.waterMode === 'sea' ? 1 : 0;
     if(regions&&water)water=regions.reduce((sum,r)=>sum+(r.profile.waterEnabled?r.weight:0),0);
     const paint = { dirt: 0, grass: 0, rock: 0, sand: 0, gravel: 0, mud: 0, snow: 0, vegetation: 0 };
-    let grassMask: number | null = null;
+    let grassMask: number | null = null, fracture = 0, ridge=0;
     for (const stroke of this.buckets.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`) || []) {
+      if(stroke.fracture){
+        const force=riftMask(stroke.fracture,x,z);
+        if(force>0){
+          fracture=Math.max(fracture,stroke.strength*force);
+          paint.rock=1; grassMask=0;
+          if(stroke.fracture.cascade)water=0;
+        }else{
+          // Lift the lips without ever filling an older cut. All samples are world anchored.
+          const c=stroke.fracture;
+          const d=(x-c.x)*c.dx+(z-c.z)*c.dz-riftStart;
+          if(d>0&&d<c.length){
+            const side=(z-c.z)*c.dx-(x-c.x)*c.dz;
+            const k=Math.abs(side)-riftWidth(c,d);
+            if(k>0&&k<5){
+              const rim=smooth(k/1.35)*smooth((5-k)/3.65)*smooth(Math.min(d,c.length-d)/4);
+              const lift=rim*Math.min(2,c.depth*.18)*(.76+.2*Math.sin(d*1.23+side)+.14*Math.sin(x*3+z));
+              ridge=Math.max(ridge,lift);
+              paint.rock=Math.max(paint.rock,rim);
+              if(rim>.45)grassMask=0;
+            }
+          }
+        }
+        continue;
+      }
       if (stroke.tool === 'rect_flatten' || stroke.tool === 'ramp') {
         const x2=stroke.x2??stroke.x,z2=stroke.z2??stroke.z;
         const dx=Math.max(Math.min(stroke.x,x2)-x,0,x-Math.max(stroke.x,x2));
@@ -186,7 +211,8 @@ export class TerrainField {
         path+=weight*(1-smooth((Math.abs(x-center)-.69-.19*Math.sin(z*.81))/1.04));
       }
     }
-    return { height, water, ...paint, grassMask, path, regions };
+    if(!fracture)fracture=-ridge;
+    return { height:height-fracture, water, ...paint, grassMask, path, regions, fracture };
   }
 
   /** Same normalized splat weights for the mesh, painting preview and plant distribution. */
@@ -236,6 +262,7 @@ export class TerrainField {
     const s = this.settings;
     if (!s.grassEnabled) return 0;
     const p = cachedSample ?? this.sample(x, z);
+    if(p.fracture>0)return 0;
 
     if(this.sampler&&p.regions){
       let density=0;

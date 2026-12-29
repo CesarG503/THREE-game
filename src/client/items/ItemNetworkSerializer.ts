@@ -1,3 +1,5 @@
+import {RiftItem} from "./RiftItem";
+import {RIFT_ID} from "../../../server/shared/rift";
 import { bounceLimit, shotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import { Item } from "./Item";
@@ -104,6 +106,11 @@ export function serializeItemForNetwork(item: ItemLike): Record<string, any> {
 
 export function createItemFromNetworkData(data: any): ItemLike {
   const itemData = data || {};
+  if(itemData.id===RIFT_ID){
+    const spell=new RiftItem(itemData.rift);
+    if(typeof itemData.uid==="string" && itemData.uid)spell.uid=itemData.uid;
+    return spell;
+  }
   let item: any;
 
   // 1. Check exact item class name matches first to avoid property collisions (e.g. modelPath)

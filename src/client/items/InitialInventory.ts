@@ -10,7 +10,7 @@ import type { ItemLike } from "../types"
 export type Loadout = { slots: (Record<string, any> | null)[]; restock: boolean }
 
 export function startingItem(item?:Partial<ItemLike> | null) {
-  return !!item && ["weapon","consumable","impulse","lateral","jump"].includes(item.type ?? "")
+  return !!item && ["weapon","magic","consumable","impulse","lateral","jump"].includes(item.type ?? "")
 }
 
 export function itemTemplate(item: ItemLike) {

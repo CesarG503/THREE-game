@@ -7,6 +7,8 @@ export type Biome = (typeof BIOMES)[number];
 export type TerrainMode = 'map' | 'custom' | 'infinite';
 export type TerrainTool = 'biome' | 'dig' | 'dirt' | 'mud' | 'gravel' | 'sand' | 'vegetation' | 'mountain' | 'lake' | 'rect_flatten' | 'ramp' | 'raise' | 'lower' | 'flatten' | 'water' | 'dry' | 'snow' | 'grass' | 'no_grass' | 'rock' | 'natural';
 export interface TerrainStroke {
+  /** Runtime only. Not accepted from authored or network map strokes. */
+  fracture?:import("../../../server/shared/rift").RiftCast;
   landscape?:string; x2?: number; z2?: number; blend?: number; endHeight?: number;
   tool: TerrainTool; x: number; z: number; radius: number; strength: number; height: number;
 }

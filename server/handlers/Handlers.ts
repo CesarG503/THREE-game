@@ -1,3 +1,4 @@
+import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
 import { bounceLimit, shotLiquid } from "../shared/shotLiquid.js"
@@ -245,6 +246,33 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
+    if(msg.actionType==="riftDebris"){
+      if(ws.matchHidden)return
+      const update=room.rifts.get(roomId)?.debris(playerId,data)
+      if(update)room.broadcast(roomId,update,playerId)
+      return
+    }
+    if(msg.actionType==="riftCast" || msg.actionType==="riftReset"){
+      const scars=room.rifts.get(roomId), session=room.sessions.get(roomId)
+      if(!scars || ws.matchHidden)return
+      if(msg.actionType==="riftReset"){
+        if(ws.editor && !session)room.broadcast(roomId,scars.clear())
+        return
+      }
+      const p=room.getPlayer(roomId,playerId)
+      if(!p || room.combat.isDead(roomId,playerId) || p.state.motorbike)return
+      let config=data?.rift
+      if(session){
+        config=scars.settingsFor(session,playerId,data?.uid,data?.slot)
+        if(!config)return
+      }else if(!ws.editor)return
+      const update=scars.cast(playerId,p.position,data,config,Date.now(),cut=>room.combat.registerShot(roomId,playerId,{
+        damage:cut.damage,origin:p.position,weaponId:RIFT_ID,weaponLabel:"RIFT"
+      })?.projectileId)
+      if(update)room.broadcast(roomId,update)
+      return
+    }
+
     if(msg.actionType==="motorbikePark")room.sessions?.get(roomId)?.vehiclePose(data)
 
     // The initiator starts locally in slot zero without waiting for a socket echo.
@@ -288,6 +316,17 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     }
 
     if (msg.actionType === "dropItem" && data?.dropId && data?.itemData && data?.position && data?.direction) {
+      const spell = data.itemData.id === RIFT_ID
+      if (spell) {
+        const uid = data.itemData.uid
+        if (typeof uid !== "string" || !uid || uid.length > 128) return
+        const session = room.sessions.get(roomId)
+        if (session) {
+          const settings = room.rifts.get(roomId)?.settingsFor(session, playerId, uid, data.slot)
+          if (!settings) return
+          data.itemData.rift = settings
+        }
+      }
       const stored = room.addGroundItem(roomId, {
         dropId: data.dropId,
         itemUid: data.itemData.uid,
@@ -303,6 +342,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
         logger.warn(`Room:${roomId}`, `Duplicate drop ignored: ${data.dropId}`)
         return
       }
+      if (spell) room.rifts.get(roomId)?.drop(data.itemData.uid)
 
       room.broadcast(roomId, {
         type:       "playerAction",
@@ -329,6 +369,9 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       const removed = room.removeGroundItem(roomId, data.dropId)
       if (!removed) {
         return
+      }
+      if (groundItem.itemData.id === RIFT_ID && groundItem.itemUid && room.sessions.has(roomId)) {
+        room.rifts.get(roomId)?.pickup(groundItem.itemUid, playerId, groundItem.itemData.rift as RiftSettings)
       }
 
       room.broadcast(roomId, {
@@ -437,10 +480,15 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<MatchSync>("matchSync", ({ ws, roomId, room, playerId }, msg) => {
     if (!Number.isSafeInteger(msg.id)) return
     ws.matchHidden = true
-    if (msg.hidden) return
+    if (msg.hidden) {
+      room.transferRiftPhysics(roomId,playerId)
+      return
+    }
     const state = room.days.get(roomId)?.snapshot(Date.now(), playerId)
     ws.matchHidden = false
-    room.send(ws, { type: "matchSynced", id: msg.id, state, serverTime: Date.now(), players: room.getRoomPlayers(roomId) })
+    room.transferRiftPhysics(roomId,"")
+    const rifts = room.rifts?.get(roomId)?.snapshot()
+    room.send(ws, { type: "matchSynced", id: msg.id, state, rifts, serverTime: Date.now(), players: room.getRoomPlayers(roomId) })
   })
 
   router.register<import("../shared/playRoom.js").StageReady>("stageReady", ({room,roomId,playerId},msg) => {
@@ -454,6 +502,10 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     if (player && msg.actor && (msg.action === "open" || msg.action === "play")) {
       player.position = safeVector(msg.actor.position)
       if (typeof msg.actor.role === "string") player.state.roleId = msg.actor.role.slice(0, 128)
+    }
+    if(ws.editor && msg.action==="stop"){
+      const scars=room.rifts?.get(roomId)
+      if(scars)room.broadcast(roomId,scars.clear())
     }
     room.days.get(roomId)?.control(msg, ws.editor === true)
   })

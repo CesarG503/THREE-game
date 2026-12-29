@@ -197,6 +197,7 @@ export function setupGameInput(this: Game) {
 				if (this.networkManager && this.networkManager.isConnected) {
 					this.networkManager.sendPlayerAction("dropItem", {
 						dropId: dropped.dropId,
+						slot: this.inventoryManager.currentSlotIndex,
 						itemData: serializeItemForNetwork(item),
 						position: { x: charPos.x, y: charPos.y, z: charPos.z },
 						direction: { x: camDir.x, y: camDir.y, z: camDir.z },
@@ -340,7 +341,7 @@ export function setupGameInput(this: Game) {
 		// InputManager handles held fire and aim. Only the trigger fires here.
 		if (this.interaction?.weaponEquipped) {
 			this.interaction.markHandled(e);
-			if (e.button === 0 && !this.interaction.blocksGameplayActions) this.useCurrentItem(false);
+			if ((e.button === 0 || e.button===2 && this.inventoryManager.getCurrentItem()?.type==="magic") && !this.interaction.blocksGameplayActions) this.useCurrentItem(e.button===2);
 			return;
 		}
 

@@ -285,6 +285,8 @@ export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
   resumePosition?: Vector3
   resumeToken?: string
+  riftSync?: boolean
+  riftPhysics?: boolean
   daySync?: boolean
   matchSync?: boolean
   flowVersion?: number
@@ -325,10 +327,12 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | import("./shared/rift.js").RiftSync
+  | import("./shared/rift.js").DebrisFrame
   | {type:"editorSpaceReady"; space:"game"|"lobby"; serial:number; raceSession?:string; state?:DayState}
   | import("./shared/playRoom.js").RoomEvent
   | DayState
-  | { type: "matchSynced"; id: number; serverTime: number; state?: DayState; players: PlayerData[] }
+  | { type: "matchSynced"; rifts?: import("./shared/rift.js").RiftSync; id: number; serverTime: number; state?: DayState; players: PlayerData[] }
   | DaySignal
   | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage

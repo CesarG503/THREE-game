@@ -69,6 +69,7 @@ function* scatter(field: TerrainField, b: TerrainBounds): Generator<void, Map<Sh
         cavity = field.cavity(x, z, p.regions),
         t = rng(1),
         a = rng(2);
+      if(p.fracture>0)continue;
       if (p.path > 0.06 || p.grassMask === 0 || p.sand + p.rock + p.gravel + p.dirt > 0.6) continue;
       const {
         height: y,

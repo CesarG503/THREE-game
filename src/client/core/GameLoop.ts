@@ -768,7 +768,7 @@ export function animate(this: any) {
 			const sendAttacking = isAttacking || this._netAttackLatch;
 
 			const currentItem = this.inventoryManager ? this.inventoryManager.getCurrentItem() : null;
-			const equippedWeapon = (currentItem && (currentItem.type === "weapon" || currentItem.id === "jetpack" || currentItem.id.startsWith("jetpack"))) ? currentItem.id : null;
+			const equippedWeapon = (currentItem && (currentItem.type === "weapon" || currentItem.type === "magic" || currentItem.id === "jetpack" || currentItem.id.startsWith("jetpack"))) ? currentItem.id : null;
 			const equippedHand = (currentItem && currentItem.equippedHand) ? currentItem.equippedHand : "right";
 
 			const playerState = {
@@ -787,6 +787,7 @@ export function animate(this: any) {
 				verticalVelocity: this.character.verticalVelocity || 0,
 				action: this.character.currentAction ? this.character.currentAction.getClip().name : "Idle",
 				equippedWeapon: equippedWeapon,
+				riftAim: equippedWeapon === "magic_rift" ? this.rifts?.networkAim() : undefined,
 				equippedHand: equippedHand,
 				jumpAnimationType: this.character.polygonModelSkin ? this.character.polygonModelSkin.jumpAnimationType : "none",
 				animationStyle: this.character.polygonModelSkin ? this.character.polygonModelSkin.animationStyle : "classic",
@@ -842,6 +843,7 @@ export function animate(this: any) {
 			if (proj.isDead) this.projectiles.splice(i, 1);
 		}
 	}
+	this.rifts?.update();
 	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
 	ribbons.finishFrame(this);

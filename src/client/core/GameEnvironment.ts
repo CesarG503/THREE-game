@@ -202,6 +202,7 @@ export function updateEnvironmentConfig(this: any, config: any, fromMap = false)
 	MapAssetManager.clearCache();
 	MapMaterialCache.clearCache();
 
+	this.rifts?.beforeGroundChange();
 	if (this.groundGroup) {
 		while (this.groundGroup.children.length > 0) {
 			const child = this.groundGroup.children[0];
@@ -353,6 +354,7 @@ export function updateEnvironmentConfig(this: any, config: any, fromMap = false)
 		});
 
 		}
+		this.rifts?.setFloorCount(this.groundColliders.length);
 		if (this.environmentConfig.ceilingsEnabled) {
 			// 3. Build Merged Ceiling Meshes
 			const customGridCeilingGroups = this.environmentConfig.customGridCeilingGroups || {};

@@ -89,6 +89,7 @@ export function valleyInstances(field:TerrainField, bounds:TerrainBounds) {
       const lateral=Math.abs(x-field.trail(z));
       if(lateral<1.75)continue;
       const p=field.sample(x,z);
+      if(p.fracture>0)continue;
       const {height:y,dx,dz}=terrainSurface(field,bounds,x,z);
       if((s.waterEnabled&&p.water>0.1&&y<s.waterLevel+0.3)||(s.snowEnabled&&y>s.snowLine+s.snowBlend))continue;
       if(field.cutsAt(x,z).some(c=>Math.hypot(x-c.x,y-c.height,z-c.z)<c.radius+1.8))continue;

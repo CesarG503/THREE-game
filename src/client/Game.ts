@@ -40,6 +40,8 @@ import { PlacementManager } from "./editor/PlacementManager";
 import { InventoryManager } from "./items/InventoryManager";
 import { ItemDropManager } from "./items/ItemDropManager";
 import { Item } from "./items/Item";
+import {RiftItem} from "./items/RiftItem";
+import {RiftSystem} from "./magic/RiftSystem";
 import { ImpulseItem } from "./items/ImpulseItem";
 import { FarmingZoneItem } from "./items/FarmingZoneItem";
 import { FarmingZone } from "./entities/FarmingZone";
@@ -95,6 +97,7 @@ import { EditorSelectionManager } from "./editor/selection/EditorSelectionManage
 import { ObserverCamera } from "./observer/ObserverCamera";
 
 export class Game {
+	rifts: RiftSystem;
 	paintSystem: PaintSystem;
 	sceneManager: any;
 	rimSystem: RimSystem;
@@ -378,6 +381,9 @@ export class Game {
 			this.updateConnectionStatus(true, id);
 			this.checkpointSystem.sync();
 		});
+		this.rifts = new RiftSystem(this);
+		this.networkManager.onRifts = state=>this.rifts.receive(state);
+		this.networkManager.onRiftDebris = frame=>this.rifts.receiveDebris(frame);
 		this.paintSystem = new PaintSystem(this);
 		this.networkManager.onPaint = message => this.paintSystem.receive(message);
 		this.networkManager.particleSystem = this.character.particleSystem;
@@ -767,6 +773,7 @@ export class Game {
 			this.inventoryManager.addItem(pillar);
 			this.inventoryManager.addItem(floor);
 			this.inventoryManager.addItem(ramp);
+			this.inventoryManager.addItem(new RiftItem());
 			this.inventoryManager.addItem(tall);
 			// Start with an empty hand: the first click selects what is there instead of building a wall nobody asked for.
 			this.inventoryManager.selectSlot(Math.max(0, this.inventoryManager.slots.indexOf(null)));
@@ -850,7 +857,9 @@ export class Game {
 
 					let newItem: any;
 
-					if (source instanceof GunItem || source.type === "weapon") {
+					if (source instanceof RiftItem) {
+						newItem = source.clone();
+					} else if (source instanceof GunItem || source.type === "weapon") {
 						if (source.clone) {
 							newItem = source.clone();
 						} else {
@@ -1310,6 +1319,7 @@ export class Game {
 			BallisticRibbon.dispose(this.sceneManager.scene);
 		}
 		this.fxBlasterSystem?.Destroy?.();
+		this.rifts?.dispose();
 		this.proceduralTerrain?.dispose();
 		this.constructionMenu?.terrainPanel?.dispose();
 		this.vehicleSystem?.dispose();

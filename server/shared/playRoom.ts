@@ -49,6 +49,7 @@ export interface Portal {
 }
 export type QueueState = {id:string; count:number; deadline?:number; boarding?:string[]; claims?:number[]}
 export interface RoomRules {
+  riftKits?: {role:string; slot:number; settings:import("./rift.js").RiftSettings}[]
   mode?:LobbyMode
   lobbyLimit?:number
   portals?:Portal[]
@@ -132,7 +133,8 @@ function validPortals(r:RoomRules) {
 }
 
 export function validRules(r:RoomRules) {
-  return !!r && [r.name,r.defaultRole,r.version].every(label) && typeof r.wait==="boolean" && typeof r.late==="boolean" &&
+  return !!r && (r.riftKits==null || Array.isArray(r.riftKits) && r.riftKits.length<=1024 &&
+    r.riftKits.every(k=>k && label(k.role) && integer(k.slot,99) && !!k.settings && typeof k.settings==="object")) && [r.name,r.defaultRole,r.version].every(label) && typeof r.wait==="boolean" && typeof r.late==="boolean" &&
     (r.mode==null || ["single","groups","portals"].includes(r.mode)) &&
     (r.returnDelay==null || integer(r.returnDelay,600)) &&
     (r.lobbyLimit==null || integer(r.lobbyLimit,1024,1)) && validSpawns(r.game) && validPortals(r) &&

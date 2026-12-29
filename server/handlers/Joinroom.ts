@@ -80,11 +80,14 @@ export async function handleJoinRoom(
   // 1. Welcome the newcomer
   room.send(ws, {
     type: "welcome", playerId, playerName, raceSession: room.getRaceSession(roomId), circuitTestSessions: true,
-    resumePosition: resume?.position, resumeToken: ws.resumeToken, daySync: true, matchSync: true, flowVersion: 8, serverTime: Date.now(), dayState,
+    resumePosition: resume?.position, resumeToken: ws.resumeToken, riftSync:true, riftPhysics:true, daySync: true, matchSync: true, flowVersion: 8, serverTime: Date.now(), dayState,
   })
 
   session?.join(playerId,resume?.position)
   room.paint?.get(roomId)?.snapshot(m=>room.send(ws,m))
+  room.transferRiftPhysics?.(roomId,"")
+  const scars = room.rifts?.get(roomId)
+  if (scars) room.send(ws, scars.snapshot())
 
   // 2. Send them the current game state
   if (existingPlayers.length > 0) {

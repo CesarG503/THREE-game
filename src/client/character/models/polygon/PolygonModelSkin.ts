@@ -585,7 +585,7 @@ export class PolygonModelSkin implements ICharacterModel {
     }
 
     this.currentHeldItem = item;
-    this.isHoldingWeapon = item !== null && item.type === "weapon";
+    this.isHoldingWeapon = !!item && ["weapon","magic"].includes(item.type);
     this.heldItem = item;
 
     if (!item || !item.getEquipMesh) return;
@@ -749,6 +749,14 @@ export class PolygonModelSkin implements ICharacterModel {
     const animationManager = AnimationRegistry.get(this.animationStyle) || AnimationRegistry.get("classic")!;
     this.emotePlayer.beforeBase();
     animationManager.update(parts, animState, this);
+    if(this.heldItem?.type==="magic" && this.heldItemMesh){
+      const charge=isAttacking&&!this.isFirstPerson;
+      this.heldItemMesh.rotation.set(0,0,0);
+      if(!this.isFirstPerson){
+        this.leftArmGroup.rotation.set(charge?-1.76:-1.27,charge?.55:.1,charge?-.34:0);
+        if(charge)this.rightArmGroup.rotation.set(-1.76,-.55,.34);
+      }
+    }
 
     // 4. Apply limb bending (flexibility of limbs)
     if (this.limbBending !== "none") {

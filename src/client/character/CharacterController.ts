@@ -233,7 +233,7 @@ export class CharacterController {
   }
 
   isHoldingAimWeapon() {
-    return !!(this.equippedItem && this.equippedItem.type === "weapon");
+    return !!(this.equippedItem && ["weapon","magic"].includes(this.equippedItem.type));
   }
 
   getAimPitch() {

@@ -69,6 +69,10 @@ export class NetworkManager {
     particleSystem: any;
     reconnectEnabled: boolean;
     localRoleId: any;
+    riftSync=false;
+    riftPhysics=false;
+    onRiftDebris?: (frame:import("../../../server/shared/rift").DebrisFrame)=>void;
+    onRifts?: (state:import("../../../server/shared/rift").RiftSync)=>void;
     onPaint?: (message:import("../../../server/shared/PaintGrid").PaintMessage)=>void;
     private paintSequence=0;
     /** Server-verified kill events (already validated by parsePlayerKilledEvent). */
@@ -225,7 +229,7 @@ export class NetworkManager {
             this.onRoomEvent?.(message);
             return;
         }
-        if (this.awaitingMatch && (["daySignal", "dayState", "playerUpdate", "playerShoot"].includes(message.type) ||
+        if (this.awaitingMatch && (["daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris"].includes(message.type) ||
             message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
             case "matchSynced": {
@@ -234,6 +238,7 @@ export class NetworkManager {
                 this.serverOffset = message.serverTime - now + Math.min(500, Math.max(0, now - this.syncSent) / 2);
                 this.syncSent = 0;
                 if (message.state) this.onDayState?.(message.state);
+                if (message.rifts) this.onRifts?.(message.rifts);
                 for (const p of message.players) {
                     if (p.id === this.playerId) {
                         if (message.state?.plan?.linked) this.onResumePosition?.(p.position);
@@ -248,6 +253,8 @@ export class NetworkManager {
                 }
                 break;
             }
+            case "riftDebris":this.onRiftDebris?.(message);break;
+            case "riftState":this.onRifts?.(message);break;
             case "paintErase": case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
                 this.onPaint?.(message);
                 break;
@@ -272,6 +279,8 @@ export class NetworkManager {
                     ? message.serverTime - now + (rtt >= 0 && rtt < 1000 ? rtt / 2 : 0)
                     : null;
                 this.pendingCircuitStarts.clear();
+                this.riftSync=message.riftSync===true;
+                this.riftPhysics=message.riftPhysics===true;
                 this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;

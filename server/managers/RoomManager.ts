@@ -1,3 +1,4 @@
+import { RoomRifts } from "../game/RoomRifts.js"
 import { RoomDayCycle } from "../game/RoomDayCycle.js"
 import { RoomPaint } from "../game/RoomPaint.js"
 import { randomUUID } from "node:crypto"
@@ -29,6 +30,7 @@ function initialPlayerState(): PlayerData["state"] {
  * are ever touched outside of it.
  */
 export class RoomManager {
+  readonly rifts = new Map<string,RoomRifts>()
   // A room name may be reused. Finite races belong to one lifetime of the room.
   private resumes = new Map<string, Map<string, Pick<PlayerData, "id" | "position" | "state">>>()
   readonly sessions = new Map<string,import("../game/PlayRoom.js").PlayRoom>()
@@ -85,6 +87,7 @@ export class RoomManager {
     this.matches.delete(roomId)
     this.actorRooms.delete(roomId)
     this.paint.set(roomId,new RoomPaint())
+    this.rifts.set(roomId,new RoomRifts())
     this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
     this.resumes.get(roomId)?.clear()
     for(const player of this.rooms.get(roomId)?.values()??[]) {
@@ -249,6 +252,7 @@ export class RoomManager {
         })
       },true,{grid:()=>this.paint.get(roomId)?.grid, changed:patch=>this.broadcast(roomId,patch)}))
     }
+    if (!room.size) this.rifts.set(roomId,new RoomRifts())
     if (!room.size) this.paint.set(roomId,new RoomPaint())
     if (!room.size) this.races.set(roomId, { session: randomUUID(), finishers: new Map() })
     room.set(playerId, {
@@ -279,6 +283,7 @@ export class RoomManager {
     }
     room?.delete(playerId)
     sockets?.delete(playerId)
+    this.transferRiftPhysics(roomId,playerId)
     this.combat.removePlayer(roomId, playerId)
     this.sessions.get(roomId)?.leave(playerId)
     const actors = this.actorRooms.get(roomId)
@@ -286,6 +291,17 @@ export class RoomManager {
     if (actors?.size === 0) this.actorRooms.delete(roomId)
 
     return this.closeIfEmpty(roomId)
+  }
+
+  transferRiftPhysics(roomId:string,from:string) {
+    const scars=this.rifts.get(roomId)
+    if(!scars)return
+    const sockets=this.roomSockets.get(roomId)
+    let next=""
+    if(sockets)for(const [id,ws] of sockets){
+      if(id!==from&&!ws.matchHidden&&ws.readyState===WebSocket.OPEN){next=id;break}
+    }
+    for(const update of scars.transfer(from,next))this.broadcast(roomId,update)
   }
 
   closeIfEmpty(roomId:string) {
@@ -296,6 +312,7 @@ export class RoomManager {
       this.sessions.delete(roomId)
       this.resumes.delete(roomId)
       this.paint.delete(roomId)
+      this.rifts.delete(roomId)
       this.races.delete(roomId)
       this.roomSockets.delete(roomId)
       this.roomGroundItems.delete(roomId)
@@ -336,6 +353,8 @@ export class RoomManager {
       if (party.has(player.id)) {
         this.sendToPlayer(roomId,player.id,{type:"gameState",players})
         const ws=this.getSocket(roomId,player.id)!
+        const scars=this.rifts.get(roomId)
+        if(scars)this.send(ws,scars.snapshot())
         this.paint.get(roomId)?.snapshot(msg=>this.send(ws,msg))
         const items=this.getGroundItems(roomId)
         if(items.length) this.send(ws,{type:"groundItemsSync",items})
@@ -387,7 +406,7 @@ export class RoomManager {
     const payload = JSON.stringify(message)
     for (const [id, client] of sockets) {
       if (editorsOnly && !client.editor) continue
-      if (client.matchHidden && (message.type === "daySignal" || message.type === "dayState" ||
+      if (client.matchHidden && (message.type === "riftDebris" || message.type === "riftState" || message.type === "daySignal" || message.type === "dayState" ||
         message.type === "playerUpdate" || message.type === "playerShoot" ||
         message.type === "playerAction" && message.actionType === "spawn-effect")) continue
       if (id !== excludeId && client.readyState === WebSocket.OPEN) {

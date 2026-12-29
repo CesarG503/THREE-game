@@ -4051,9 +4051,13 @@ async function dayTestSocket(page:import('@playwright/test').Page) {
     // The browser fixture intercepts network requests, so bridge its socket to the real WS server.
     await tab.routeWebSocket('**/test-day', socket => {
       const peer = new WebSocket(url);
+      const pending: (string | Buffer)[] = [];
+      peer.once('open', () => {
+        for (const data of pending.splice(0)) peer.send(data);
+      });
       socket.onMessage(data => {
         if (peer.readyState === WebSocket.OPEN) peer.send(data);
-        else peer.once('open', () => peer.send(data));
+        else if (peer.readyState === WebSocket.CONNECTING) pending.push(data);
       });
       peer.on('message', data => socket.send(data.toString()));
       socket.onClose(() => peer.close());
@@ -6586,4 +6590,187 @@ test('open world paints weighted regions, supports 3D and saves independent cele
   expect(saved.celestial).toMatchObject({sun:'realistic',phase:25,rays:false,autoPhase:false});
   expect(saved.proceduralTerrain.strokes).toEqual(map.proceduralTerrain.strokes);
   expect(errors).toEqual([]);
+});
+
+test('RIFT casts from slot five, cancels, synchronizes real ground with a late editor and resets',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page);
+  try{
+    await connect(page);
+    const read=(p:typeof page)=>p.evaluate(()=>{
+      const g=(window as any).game;
+      return {active:!!g.rifts.holding,cuts:g.rifts.cuts.length,keys:g.rifts.key,fx:g.rifts.live.size,
+        channel:!!g.sceneManager.scene.getObjectByName("RIFT · cauce"),floor:g.groundColliders[0]?.isEnabled(),
+        limit:g.inventoryManager.getCurrentItem()?.rift?.length,
+        saved:g.saveMap().environmentConfig.proceduralTerrain.strokes.length}
+    })
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()});
+    await page.getByText("Librería de Objetos",{exact:true}).click();
+    await page.getByText("Magia · RIFT",{exact:true}).click();
+    await page.getByLabel("RIFT · Longitud · m").fill("29");
+    await page.getByText('Escombros físicos',{exact:true}).click();
+    await page.getByLabel("RIFT · Duración · s").fill("20");
+    await page.getByLabel("RIFT · Máx. de fragmentos").fill("4");
+    await page.getByLabel("RIFT · Pulso de onda y color · %").fill("75");
+    await page.getByRole('button',{name:"Equipar",exact:true}).first().click();
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()});
+    await page.keyboard.press("5");
+    expect((await read(page)).limit).toBe(29);
+    const kit=await page.evaluate(async()=>{
+      const g=(window as any).game;
+      const {itemTemplate,equipInitialInventory}=await import('/src/client/items/InitialInventory.ts');
+      const {roomRules}=await import('/src/client/platform/roomMaps.ts');
+      const equipped=g.inventoryManager.getCurrentItem();
+      const role={id:"mage",initialInventory:{slots:[null,null,null,null,itemTemplate(equipped)],restock:true}};
+      const rules=roomRules({objects:[],playerConfig:{profiles:[role]}});
+      const inventoryManager={slots:Array(5).fill(null),updateUI(){}};
+      equipInitialInventory({gameMode:"play",playerConfigManager:{getProfile:()=>role},inventoryManager});
+      const spell=inventoryManager.slots[4];
+      return {role:rules.riftKits?.[0]?.role,slot:rules.riftKits?.[0]?.slot,length:rules.riftKits?.[0]?.settings.length,
+        independent:spell.uid!==equipped.uid,canCast:typeof spell.use==="function",equipped:spell.rift.length};
+    });
+    expect(kit).toEqual({role:"mage",slot:4,length:29,independent:true,canCast:true,equipped:29});
+    const click=(button:number,down:boolean)=>page.evaluate(({button,down})=>{
+      const g=(window as any).game;
+      g.sceneManager.renderer.domElement.dispatchEvent(new MouseEvent(down?'mousedown':'mouseup',{bubbles:true,button,clientX:640,clientY:400}));
+    },{button,down});
+    await click(0,true);
+    expect((await read(page)).active).toBe(true);
+    await click(2,true);await click(2,false);await click(0,false);
+    expect(await read(page)).toMatchObject({active:false,cuts:0,floor:true});
+    await page.evaluate(()=>{
+      const g=(window as any).game;
+      const dir=g.sceneManager.camera.getWorldDirection(g.character.getPosition()).setY(0).normalize();
+      const p=g.character.getPosition().addScaledVector(dir,13).setY(1);
+      const scene=g.sceneManager.scene;
+      g.inventoryManager.slots[0].spawnObjectFromData(scene,g.world,p,{x:0,y:0,z:0});
+      g.testWall=scene.children.findLast((o:any)=>o.userData.mapObjectType==="wall");
+    });
+    const wall=()=>page.evaluate(()=>{
+      const w=(window as any).game.testWall;
+      return [w.visible,w.userData.rigidBody.isEnabled()];
+    });
+    expect(await wall()).toEqual([true,true]);
+    await click(0,true);await click(0,false);
+    await page.waitForFunction(()=>(window as any).game.rifts.key!=='');
+    const first=await read(page);
+    expect(first).toMatchObject({cuts:1,channel:true,floor:false,saved:0});
+    expect(await wall()).toEqual([false,false]);
+    const rubble=(p:typeof page)=>p.evaluate(()=>{
+      const g=(window as any).game,r=g.rifts;
+      const batch:any=Array.from(r.physics.batches.values())[0];
+      const body=batch?.chunks[0].body;
+      return {count:r.physics.count,dynamic:body?.isDynamic(),driver:batch?.driver,own:g.networkManager.playerId,
+        life:r.cuts[0]?.debrisLife,pulse:r.cuts[0]?.pulse};
+    });
+    await expect.poll(()=>rubble(page)).toMatchObject({count:4,dynamic:true,life:20,pulse:75});
+    const host=await rubble(page);
+    const viewer=await context.newPage();
+    await openEditor(viewer);
+    const remoteWall=()=>viewer.evaluate(()=>{
+      const w=(window as any).game.sceneManager.scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall');
+      return [w?.visible,w?.userData.rigidBody?.isEnabled()];
+    });
+    await connect(viewer);
+    await expect.poll(remoteWall).toEqual([false,false]);
+    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:false,driver:host.own});
+    // Visibility handoff keeps the current chunks, without replaying the explosion.
+    await page.evaluate(()=>(window as any).game.networkManager.syncMatch(true));
+    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:true});
+    await page.evaluate(()=>(window as any).game.networkManager.syncMatch(false));
+    await expect.poll(()=>rubble(page)).toMatchObject({count:4,dynamic:false});
+    await expect.poll(async()=>await read(viewer)).toMatchObject({cuts:1,keys:first.keys,fx:0,channel:true,floor:false,saved:0});
+    await page.evaluate(()=>(window as any).game.rifts.restore());
+    await expect.poll(wall).toEqual([true,true]);
+    await expect.poll(remoteWall).toEqual([true,true]);
+    for(const tab of [page,viewer])await expect.poll(()=>rubble(tab)).toMatchObject({count:0});
+    await expect.poll(async()=>await read(viewer)).toMatchObject({cuts:0,fx:0,channel:false,floor:true});
+    expect(errors).toEqual([]);
+  }finally{close()}
+});
+
+test('RIFT broadcasts held aim, cancels it without digging and keeps one shared intersection',async({page,context})=>{
+  test.setTimeout(90000);
+  const {connect,errors,close}=await dayTestSocket(page);
+  const other=await context.newPage();
+  try{
+    const graphics:string[]=[];
+    for(const tab of [page,other])tab.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID/.test(m.text()))graphics.push(m.text())});
+    await connect(page);
+    await openEditor(other);
+    await connect(other);
+    await other.waitForFunction(()=>(window as any).game.networkManager.remotePlayers.size===1);
+    for(const tab of [page,other]){
+      await tab.keyboard.press('5');
+      await tab.evaluate(()=>{
+        const g=(window as any).game;
+        g.inventoryManager.selectSlot(4);
+        g.constructionMenu.isVisible&&g.constructionMenu.toggle();
+      });
+    }
+    const action=(tab:typeof page,key:string)=>tab.evaluate(key=>{
+      const g=(window as any).game;
+      g.rifts[key](g.inventoryManager.getCurrentItem());
+    },key);
+    const state=(tab:typeof page)=>tab.evaluate(()=>{
+      const g=(window as any).game,r=g.rifts;
+      return {aim:r.previews.size,held:!!r.holding, lens:!!r.lens, keys:r.key,
+        channels:g.sceneManager.scene.children.filter((m:any)=>m.name==='RIFT · cauce').length};
+    });
+    await action(page,'begin');
+    await expect.poll(()=>state(other)).toMatchObject({aim:1,held:false,lens:false,keys:''});
+    await action(page,'cancel');
+    await expect.poll(()=>state(other)).toMatchObject({aim:0,keys:''});
+    await action(page,'begin');
+    await expect.poll(()=>state(other)).toMatchObject({aim:1});
+    await action(page,'release');
+    await expect.poll(()=>state(other)).toMatchObject({aim:0,channels:1});
+    // Another player can release while the first one's presentation is still running.
+    await action(other,'begin');
+    await action(other,'release');
+    await page.waitForFunction(()=>(window as any).game.rifts.key.split(',').length===2);
+    const final=await state(page);
+    await expect.poll(()=>state(other)).toMatchObject({keys:final.keys,channels:1,aim:0});
+    await action(page,'restore');
+    await expect.poll(()=>state(other)).toMatchObject({keys:'',channels:0,lens:false});
+    expect(errors).toEqual([]);
+    expect(graphics).toEqual([]);
+  }finally{close()}
+});
+
+test('RIFT keeps the caster pixels intact through the impact and pulses only the surroundings',async({page})=>{
+  await page.keyboard.press('5');
+  const result=await page.evaluate(async()=>{
+    const {RiftLens}=await import('/src/client/magic/RiftShaders.ts');
+    const g=(window as any).game,sm=g.sceneManager,r=sm.renderer,cam=sm.camera;
+    const avatar=g.character.getActiveModelGroup(),parent=avatar.parent;
+    const center=avatar.position.clone();center.y+=1.28;
+    cam.position.copy(center);cam.position.z+=4;cam.lookAt(center);cam.updateMatrixWorld();
+    const lens=new RiftLens(g),gl=r.getContext(),w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+    const frame=()=>{
+      const data=new Uint8Array(w*h*4);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+      return data;
+    };
+    const render=(time:number,clock:number,pulse:number)=>{
+      r.clear();r.render(sm.scene,cam);
+      const before=frame();
+      lens.set(center.clone().project(cam),time,1,clock,pulse);
+      lens.render(r,cam.aspect);
+      return {before,after:frame()};
+    };
+    const hit=render(.57,30,.8);
+    const a=render(-1,30,.9),b=render(-1,30.42,.9),c=render(-1,30,0),d=render(-1,30.42,0);
+    let altered=0,waves=0,steady=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      if(Math.abs(x-w/2)<3&&Math.abs(y-h/2)<3)
+        for(let j=i;j<i+3;j++)if(hit.before[j]!==hit.after[j])altered++;
+      if(Math.abs(a.after[i]-b.after[i])>2)waves++;
+      if(Math.abs(c.after[i]-d.after[i])>2)steady++;
+    }
+    lens.dispose();
+    return {altered,waves,steady,attached:avatar.parent===parent,valid:avatar.visible&&!!parent};
+  });
+  expect(result).toMatchObject({altered:0,steady:0,attached:true,valid:true});
+  expect(result.waves).toBeGreaterThan(100);
 });

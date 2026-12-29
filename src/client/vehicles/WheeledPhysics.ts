@@ -48,6 +48,8 @@ interface Rig {
   half: THREE.Vector3;
   mass: number;
   inverseInertia: THREE.Vector3;
+  /** What meets walls and ground besides the chassis, from the origin of the vehicle. */
+  contacts: { at: THREE.Vector3; shape: RAPIER.Cuboid }[];
   wheels: { at: THREE.Vector3; radius: number; mass: number; steer: boolean; drive: boolean; handbrake: boolean; pair: number; omega: number; bump: number; droop: number; compression: number; rebound: number }[];
   wheelbase: number;
   driveMass: number;
@@ -107,7 +109,7 @@ export class WheeledPhysics {
   launch(vehicle: THREE.Object3D, velocity: THREE.Vector3, power = 0) { this.initial.set(vehicle, velocity.clone()); this.startPower.set(vehicle, power); }
   resting(vehicle: THREE.Object3D) { return (this.states.get(vehicle)?.stillTime ?? 0) > 0.4; }
   surfaceSupported(vehicle: THREE.Object3D) { return this.states.get(vehicle)?.grounded === true; }
-  releaseRider(vehicle: THREE.Object3D, collider: RAPIER.Collider) { this.departing.set(vehicle, { collider, remaining: 0.4 }); }
+  releaseRider(vehicle: THREE.Object3D, collider: RAPIER.Collider, seconds = 0.4) { this.departing.set(vehicle, { collider, remaining: seconds }); }
   reset(vehicle: THREE.Object3D, velocity?: number[]) {
     this.states.delete(vehicle);
     // Without one it starts from its speed: never from what an earlier word left waiting.
@@ -157,7 +159,8 @@ export class WheeledPhysics {
     if (!skids) definition.wheels.forEach((w, i) => { const { at, radius } = wheels[i], side = w.width * scale.x / 2; low.x = Math.min(low.x, at.x - side); high.x = Math.max(high.x, at.x + side); low.z = Math.min(low.z, at.z - radius); high.z = Math.max(high.z, at.z + radius); });
     const wide = high.clone().sub(low).multiplyScalar(0.5), bumper = { centre: high.clone().add(low).multiplyScalar(0.5), shape: new RAPIER.Cuboid(wide.x, wide.y, wide.z), reach: wide.length() };
     const t = definition.tracks, tracks = t && { turn: t.turn * Math.PI / 180, pivot: t.pivot * Math.PI / 180, gauge: Math.max(0.2, wheels.reduce((sum, w) => sum + Math.abs(w.at.x), 0) / wheels.length), inner: wheels.map(w => wheels.some(o => o.at.x * w.at.x > 0 && o.at.z < w.at.z) && wheels.some(o => o.at.x * w.at.x > 0 && o.at.z > w.at.z)) };
-    return { ...(tracks ? { tracks } : {}), ease, bumper, definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
+    const contacts = (definition.contacts ?? []).map(c => { const s = point(c.size).multiplyScalar(0.5); return { at: point(c.center), shape: new RAPIER.Cuboid(s.x, s.y, s.z) }; });
+    return { ...(tracks ? { tracks } : {}), contacts, ease, bumper, definition, scale, com: centre, chassis, half, mass, wheels, wheelbase: Math.max(0.5, back - front),
       inverseInertia: new THREE.Vector3(12 / (mass * (iy * iy + iz * iz)), 12 / (mass * (ix * ix + iz * iz)), 12 / (mass * (ix * ix + iy * iy))),
       driveMass: wheels.reduce((sum, w) => sum + (w.drive ? w.mass : 0), 0) || mass, handbrakes: wheels.some(w => w.handbrake), craft, skids,
       rolling: craft ? 0.4 : h.engineBrake };
@@ -511,11 +514,17 @@ export class WheeledPhysics {
     if (angle > 1e-9) state.rotation.premultiply(q1.setFromAxisAngle(v1.copy(state.angular).normalize(), angle)).normalize();
     state.position.copy(com).sub(v1.copy(rig.com).applyQuaternion(state.rotation));
     let resting = false;
+    // Characters and other kinematic things pass under a wing as before: it is for walls and ground.
+    const around = rig.contacts.length ? (c: RAPIER.Collider) => !c.parent()?.isKinematic() && (!solid || solid(c)) : solid;
+    // Upside down or getting up only the chassis counts, as `righten` does: a wide wing meets the floor at one corner at a time and would rock for ever.
+    const parts = bodyUp.dot(up) < 0 || (state.downTime > 0.8 && props.autoStabilize !== false) ? 0 : rig.contacts.length;
     for (let round = 0; round < 3; round++) {
       let touched = false;
-      origin.copy(rig.chassis).applyQuaternion(state.rotation).add(state.position);
-      world.intersectionsWithShape(origin, state.rotation, shape, other => {
-        const contact = other.contactShape(shape, origin, state.rotation, 0);
+      for (let part = -1; part < parts; part++) {
+      const box = part < 0 ? shape : rig.contacts[part].shape;
+      origin.copy(part < 0 ? rig.chassis : rig.contacts[part].at).applyQuaternion(state.rotation).add(state.position);
+      world.intersectionsWithShape(origin, state.rotation, box, other => {
+        const contact = other.contactShape(box, origin, state.rotation, 0);
         if (!contact || contact.distance > 0) return true;
         const n = set(new THREE.Vector3(), contact.normal1), prop = other.parent(), dynamic = prop?.isDynamic() ? prop : null;
         touched = true;
@@ -538,7 +547,8 @@ export class WheeledPhysics {
         const out = Math.min(0.25, -contact.distance + 0.001) * (dynamic ? 0.3 : 1);
         state.position.addScaledVector(n, out); com.addScaledVector(n, out); origin.addScaledVector(n, out);
         return true;
-      }, SOLID, undefined, skip, body, solid);
+      }, SOLID, undefined, skip, body, part < 0 ? solid : around);
+      }
       if (!touched) break;
     }
     for (const other of near) crash = Math.max(crash, this.bump(state, other));

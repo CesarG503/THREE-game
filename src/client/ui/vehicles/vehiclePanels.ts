@@ -6,6 +6,8 @@ import { modelMaterials } from "../../vehicles/VehicleModel";
 import { button, el, field, icon, segmented, select, slider, textField } from "../actors/actorUi";
 import { SEAT_NAMES } from "./vehicleChecks";
 import { linkSources } from "../../vehicles/vehicleLinks";
+import { EVENT_NAMES, possibleEvents } from "../../vehicles/vehicleEvents";
+import { mapSignals } from "../actors/actorSignals";
 import { beamsOf, FULL_USE, lightAcross, linkOf, roleGroups, roleOf, SIGNAL_NAMES, SOURCE_NAMES, useMode, useSteps, type PieceRole } from "./pieceRoles";
 import { across, isSupport } from "./vehicleDraft";
 import { SHAPES, wheelName } from "./vehicleOutline";
@@ -218,7 +220,20 @@ export class VehiclePanels {
 				strong && n("Resistencia", "maxDurability", 100, [10, 1000], 10, (v) => num(v, 0)), strong && level === "custom" && el("div", { class: "vv-section" }, hit("Aguanta sin daño hasta", "threshold", 0.5, kmh), hit("Daño por cada m/s de más", "damage", 0.5, share), hit("Máximo por golpe", "limit", 1, share), hit("Espera entre golpes", "cooldown", 0.1, secs), hit("Daño que llega a las personas", "riders", 5, share), hit("Se repara solo por segundo", "repair", 0.5, share)),
 				strong && this.toggle("Explota al romperse", !!logic.explosionDamageEnabled, (on) => set((l) => { l.explosionDamageEnabled = on; })), strong && logic.explosionDamageEnabled && n("Daño de la explosión", "explosionDamage", 50, [0, 500], 5, (v) => num(v, 0)), strong && logic.explosionDamageEnabled && n("Alcance de la explosión", "explosionRadius", 5, [1, 30], 0.5, length)),
 			fold("game-use", "Energía y uso", null, n("Combustible", "maxConsumableUse", 60, [5, 600], 5, (v) => `${num(v, 0)} s de motor`), n("Consumo", "fuelConsumption", 1, [0, 5], 0.1, (v) => v ? `×${num(v, 1)}` : "No gasta"), n("Mantener F para subir", "holdTime", 0, [0, 3], 0.1, (v) => v ? secs(v) : "Al instante"),
-				this.toggle("Caerse al saltar en marcha", !!logic.dismountPenaltyEnabled, (on) => set((l) => { l.dismountPenaltyEnabled = on; }), "Bajar rápido tira a la persona al suelo"))];
+				this.toggle("Caerse al saltar en marcha", !!logic.dismountPenaltyEnabled, (on) => set((l) => { l.dismountPenaltyEnabled = on; }), "Bajar rápido tira a la persona al suelo")),
+			this.events()];
+	}
+
+	/** Signals for the logic of the map, only for what this vehicle can do. */
+	private events(): Child {
+		const s = this.studio, d = s.definition, game = (s as any).game, list = "vv-signals";
+		const known = new Set([...(game?.sceneManager?.scene ? mapSignals(game) : []), ...Object.values(d.events ?? {})]);
+		return fold("game-events", "Avisar al juego", null, this.hint("Escribí una señal y la lógica del mapa la recibe en ese momento."), el("datalist", { attrs: { id: list } }, ...[...known].map((name) => el("option", { attrs: { value: name } }))),
+			...possibleEvents(d, s.draft.logic).map((event) => {
+				const input = textField({ label: EVENT_NAMES[event], key: `event-${event}`, value: d.events?.[event] ?? "", max: 60, placeholder: "Sin señal", onCommit: (v) => s.draft.edit((x) => { const events: any = { ...x.definition.events }; if (v.trim()) events[event] = v.trim(); else delete events[event]; if (Object.keys(events).length) x.definition.events = events; else delete x.definition.events; }) });
+				input.setAttribute("list", list);
+				return field(EVENT_NAMES[event], input);
+			}));
 	}
 
 	// ---- seats ----
@@ -254,6 +269,7 @@ export class VehiclePanels {
 	comfort(): Child {
 		const c = vehicleComfort(), mine = (patch: Parameters<typeof setVehicleComfort>[0]) => { setVehicleComfort(patch); if (!this.held()) this.studio.refresh(); };
 		return fold("comfort", "Tus preferencias", "user", this.hint("Valen para vos en todos los vehículos y mandan sobre lo que eligió su creador."), this.range("Sacudidas", c.shake, [0, 1], 0.1, percent, (v) => mine({ shake: v })), this.range("Zoom por velocidad", c.fov, [0, 1], 0.1, percent, (v) => mine({ fov: v })), this.range("Volumen de vehículos", c.sound, [0, 1], 0.05, percent, (v) => mine({ sound: v })), this.toggle("Líneas de velocidad", c.lines, (on) => mine({ lines: on })),
+			this.range("Sensibilidad de dirección", c.steering, [0.5, 1.5], 0.1, percent, (v) => mine({ steering: v })), this.toggle("Invertir el cabeceo al volar", c.invertPitch, (on) => mine({ invertPitch: on })), field("Turbo", segmented("Turbo", c.turboMode, [{ id: "hold", label: "Mantener" }, { id: "toggle", label: "Alternar" }], (turboMode) => mine({ turboMode }))),
 			...([["turboKey", "Tecla del turbo"], ["lightsKey", "Tecla de las luces"], ["hornKey", "Tecla de la bocina"]] as const).map(([key, label]) => field(label, select({ label, key, value: c[key], choices: VEHICLE_KEYS[key].map((code) => ({ value: code, label: keyName(code) })), onPick: (v) => mine({ [key]: v }) }))),
 			field("Instrumentos en los mapas", segmented("Instrumentos en los mapas", c.hud, [{ id: "compact", label: "Compactos" }, { id: "classic", label: "Clásicos" }], (hud) => mine({ hud }))));
 	}

@@ -1,0 +1,63 @@
+import type * as THREE from 'three';
+import { VEHICLE_EVENTS, type VehicleDefinition, type VehicleEvent, type VehicleSignal } from '../../../server/shared/vehicleContract';
+import { vehicleDefinition } from './vehicleDefinition';
+import { engineOn } from './vehicleOperation';
+import { isMotorbikeBroken } from './VehicleDurability';
+
+/** What only the player at this keyboard knows of a vehicle. */
+export interface LocalState { lights: boolean; turbo: boolean; doors: number }
+interface Seen extends LocalState { engine: boolean; damaged: boolean; empty: boolean; broken: boolean }
+
+/**
+ * Tells the logic of the map what happened to a vehicle, once for each change.
+ * A vehicle that names no signal is never looked at.
+ */
+export class VehicleEvents {
+	muted = false;
+	private seen = new WeakMap<THREE.Object3D, Seen>();
+	constructor(private emit: (signal: string) => void, private local: (vehicle: THREE.Object3D) => LocalState) {}
+
+	private read(vehicle: THREE.Object3D): Seen {
+		const props = vehicle.userData.logicProperties ?? {};
+		return { ...this.local(vehicle), engine: engineOn(vehicle), damaged: !!props.durabilityEnabled && props.durability < props.maxDurability, empty: props.consumableUse <= 0, broken: isMotorbikeBroken(props) };
+	}
+	/** Takes it as it is now without telling: somebody else did it, and tells it from their side. */
+	sync(vehicle: THREE.Object3D) { if (vehicleDefinition(vehicle)?.events) this.seen.set(vehicle, this.read(vehicle)); }
+	/** Before doing something to it, so that the change has something to be compared with. */
+	watch(vehicle: THREE.Object3D) { if (!this.seen.has(vehicle)) this.sync(vehicle); }
+	check(vehicle: THREE.Object3D) {
+		if (!vehicleDefinition(vehicle)?.events) return;
+		const was = this.seen.get(vehicle), now = this.read(vehicle);
+		// Stored first: a signal may come back here, for instance by getting the driver off.
+		this.seen.set(vehicle, now);
+		if (!was) return;
+		const changed: [boolean, VehicleEvent][] = [
+			[now.engine && !was.engine, 'engineOn'], [!now.engine && was.engine, 'engineOff'], [now.turbo && !was.turbo, 'turbo'], [now.lights && !was.lights, 'lightsOn'], [now.doors > was.doors, 'doorOpen'],
+			[now.damaged && !was.damaged, 'damaged'], [!now.damaged && was.damaged, 'repaired'], [now.broken && !was.broken, 'destroyed'], [now.empty && !was.empty, 'empty']];
+		for (const [happened, event] of changed) if (happened) this.fire(vehicle, event);
+	}
+	/** Something that is a moment and not a state: getting on, getting off. */
+	fire(vehicle: THREE.Object3D, event: VehicleEvent) {
+		const signal = vehicleDefinition(vehicle)?.events?.[event];
+		if (signal && !this.muted) this.emit(signal);
+	}
+}
+
+export const EVENT_NAMES: Record<VehicleEvent, string> = {
+	mount: "Al subir", dismount: "Al bajar", seat: "Al cambiar de asiento", engineOn: "Al encender el motor", engineOff: "Al apagarse el motor", turbo: "Al usar el turbo", lightsOn: "Al prender las luces",
+	doorOpen: "Al abrir una puerta", damaged: "Al dañarse", repaired: "Al quedar como nuevo", destroyed: "Al romperse", empty: "Al quedarse sin combustible", recovered: "Al enderezarlo o devolverlo a la pista",
+};
+
+/** The moments this vehicle can actually have. */
+export function possibleEvents({ seats, controller, doors, operation, lights, look }: VehicleDefinition, logic: Record<string, any>): VehicleEvent[] {
+	const lit: VehicleSignal[] = ["head", "tail", "nav"], signals = look.kind === 'parts' ? look.parts.map((p) => p.signal) : look.kind === 'glb' ? Object.values(look.signals ?? {}) : [];
+	const no: Partial<Record<VehicleEvent, boolean>> = {
+		seat: controller !== 'motorbike' && seats.length < 2,
+		turbo: !logic.turbo,
+		lightsOn: ![...signals, ...(lights ?? []).map((l) => l.signal)].some((s) => !!s && lit.includes(s)),
+		doorOpen: !doors?.length || operation?.doors !== 'manual',
+		damaged: !logic.durabilityEnabled, repaired: !logic.durabilityEnabled, destroyed: !logic.durabilityEnabled,
+		empty: Number(logic.fuelConsumption ?? 1) <= 0,
+	};
+	return VEHICLE_EVENTS.filter((event) => !no[event]);
+}

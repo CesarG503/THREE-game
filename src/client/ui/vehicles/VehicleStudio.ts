@@ -6,10 +6,10 @@ import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
 import { getAssetFileBlob, uploadAsset } from "../../platform/api";
 import { TestDrive } from "../../vehicles/TestDrive";
-import { analyzeModel, facesBack, rebody, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
+import { analyzeModel, facesBack, frontOf, UNKNOWN_FRONT, rebody, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
 import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
-import { placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
-import { prepareWheelImport, readImportModel, separatedWheelRefs, type ImportVariant } from "../../vehicles/modelPieces";
+import { findNode, placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
+import { baseRefs, inspectImport, prepareWheelImport, readImportModel, separatedWheelRefs, settleSeats, type ImportVariant } from "../../vehicles/modelPieces";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { freshVehicle, VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
 import { PrefabThumbnails } from "../../editor/prefabs/PrefabThumbnails";
@@ -426,7 +426,7 @@ export class VehicleStudio {
 			w.position = [...near.position]; w.radius = near.radius; w.width = near.width; if (how === "reset") Object.assign(w, { node: near.node, style: "none", steer: near.steer, drive: near.drive, handbrake: near.handbrake });
 		}, false);
 	}
-	fitChassis() { const { definition: d } = this, [w, h, l] = d.size, found = this.modelTree.length ? analyzeModel(this.modelTree, d.size).chassis : null; this.draft.edit((x) => { x.definition.chassis = found ? { center: found.center, size: found.size } : { center: [0, h * 0.1, 0], size: [w * 0.78, h * 0.65, l * 0.92] }; }); }
+	fitChassis() { const { definition: d } = this, [w, h, l] = d.size, hidden = new Set(d.look.kind === "glb" ? d.look.hidden : []), shown = this.modelTree.filter((n) => !hidden.has(n.ref)), found = shown.length ? analyzeModel(shown, d.size).chassis : null; this.draft.edit((x) => { x.definition.chassis = found ? { center: found.center, size: found.size } : { center: [0, h * 0.1, 0], size: [w * 0.78, h * 0.65, l * 0.92] }; }); }
 	/** One piece, or several at once, and what they do from now on. */
 	setRole(ids: string[], role: PieceRole) {
 		const { look } = this.definition, tree = this.modelTree;
@@ -494,9 +494,11 @@ export class VehicleStudio {
 		const input = await Promise.race([readImportModel(data).catch(() => { throw new Error("El archivo está dañado, usa una compresión que el juego no lee o pide otros archivos."); }), timeout]).finally(() => clearTimeout(timer)), source = input.scene;
 		const store = async (variant: ImportVariant = { source, bytes: data }) => { const filename = `${fileName(name)}.glb`, place = variant.bytes === data ? await save() : { assetId: (await uploadAsset(new File([variant.bytes], filename, { type: "model/gltf-binary" }), { kind: "MODEL", name: filename } as any) as any).id as string }; rememberModel(place, variant.source); return place; };
 		source.updateMatrixWorld(true);
-		const box = new THREE.Box3().setFromObject(source);
+		// A stand or a cloth under it is not the vehicle: it is left out of every measure.
+		const shape = inspectImport(source), box = new THREE.Box3(), stand = new Set<THREE.Object3D>(shape.base);
+		source.traverse((node: any) => { if (node.isMesh && !stand.has(node)) box.expandByObject(node, true); });
 		if (box.isEmpty() || ![...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite)) throw new Error("El modelo no tiene nada que dibujar.");
-		const fit = fitModel(box.getSize(new THREE.Vector3()), box.getCenter(new THREE.Vector3()));
+		const fit = fitModel(box.getSize(new THREE.Vector3()), box.getCenter(new THREE.Vector3()), shape.alongX);
 		const look: GlbLook = { kind: "glb", path: "", rotation: fit.rotation, scale: fit.scale, offset: fit.offset, hidden: [], tints: {} };
 		// Made here: it already knows how it drives. Untouched it is the very same vehicle; changed outside, its rig goes back over its pieces.
 		const own = readGlbRig(source);
@@ -512,7 +514,7 @@ export class VehicleStudio {
 		const prepared = await prepareWheelImport(input, data, !!own), variants = [prepared.original, ...(prepared.separated ? [prepared.separated] : [])], variant = (original = false) => original ? prepared.original : prepared.separated ?? prepared.original;
 		const title = name.slice(0, 60), sizes = new Map<string, { size: Vec3; look: GlbLook; analysis: ModelAnalysis }>();
 		/** The model as it is, or brought to `length` metres. Each length is read once. */
-		const at = (length = fit.size[2], turned = false, original = false) => { const key = `${length}:${turned}:${original}`; let made = sizes.get(key); if (!made) { const k = length / fit.size[2], l: GlbLook = { ...look, scale: look.scale * k, rotation: turned ? [0, look.rotation[1] - 180, 0] : look.rotation, offset: roundVec(look.offset.map((v, i) => (turned && i !== 1 ? -v : v) * k)) }, size = roundVec(fit.size.map((v) => v * k)); const placed = placeModel(variant(original).source, l), tree = readModelTree(placed), analysis = analyzeModel(tree, size, title, separatedWheelRefs(tree, !original && prepared.separated ? prepared.wheels : [], placed)); analysis.fused = wheelsInBody(placed, size, new Set(analysis.wheels.map((w) => w.node!))); sizes.set(key, made = { size, look: l, analysis }); } return made; };
+		const at = (length = fit.size[2], turned = false, original = false) => { const key = `${length}:${turned}:${original}`; let made = sizes.get(key); if (!made) { const k = length / fit.size[2], l: GlbLook = { ...look, scale: look.scale * k, rotation: turned ? [0, look.rotation[1] - 180, 0] : look.rotation, offset: roundVec(look.offset.map((v, i) => (turned && i !== 1 ? -v : v) * k)) }, size = roundVec(fit.size.map((v) => v * k)); const placed = placeModel(variant(original).source, l), all = readModelTree(placed), base = baseRefs(placed, all), tree = all.filter((n) => !base.includes(n.ref)), analysis = analyzeModel(tree, size, title, separatedWheelRefs(tree, !original && prepared.separated ? prepared.wheels : [], placed)); analysis.fused = wheelsInBody(placed, size, new Set([...analysis.wheels.map((w) => w.node!), ...base])); if (base.length) l.hidden = base; sizes.set(key, made = { size, look: l, analysis }); } return made; };
 		this.setBusy("");
 		const current = !this.home && this.definition.look.kind !== "motorbike" ? this.draft.document : null, reference = (id: string) => (id === BODY ? current! : freshVehicle(id));
 		const rig = ({ reference: id, resize, turned, original }: { reference: string; resize: boolean; turned: boolean; original: boolean }, place: Partial<GlbLook> = { assetId: "por-guardar" }) => {
@@ -520,9 +522,17 @@ export class VehicleStudio {
 			const made = id === BODY ? rebody(ref, m.analysis, { size: m.size, look: l }) : rigFrom(m.analysis, { name: title, size: m.size, look: l }, ref);
 			if (!original && prepared.separated) made.report.found.unshift(`Separé ${prepared.wheels.length} ${prepared.wheels.length === 1 ? "rueda que venía pegada" : "ruedas que venían pegadas"}.`);
 			if (prepared.warning) made.report.check.unshift({ text: prepared.warning });
+			// Seats guessed from the reference can end up beside a narrow body, or under it.
+			if (id !== BODY && m.analysis.seats.some((s) => s.certainty !== "sure") && made.definition.look.kind === "glb") {
+				const moved = settleSeats(placeModel(variant(original).source, l), made.definition.seats, new Set([...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...l.kind === "glb" ? l.hidden : []]));
+				if (moved) made.report.check.push({ text: `Acerqué a la carrocería ${moved === 1 ? "un asiento que quedaba" : `${moved} asientos que quedaban`} afuera: revisalo.`, go: { kind: "seat", id: "driver" } });
+			}
+			if (id !== BODY && !frontOf(readModelTree(placeModel(variant(original).source, look)), fit.size)) made.report.check.unshift({ text: UNKNOWN_FRONT });
+			const base = l.kind === "glb" ? l.hidden.length : 0;
+			if (base) made.report.check.unshift({ text: `Aparté ${base === 1 ? "una pieza que parece una base decorativa" : `${base} piezas que parecen una base decorativa`}: no cuenta para las medidas ni para el choque y queda oculta. Podés mostrarla en Diseño.` });
 			return made;
 		};
-		const picture = (turned: boolean, original: boolean) => { const { look: l, size: [x, y, z] } = at(undefined, turned, original); return this.shots.portrait(placeModel(variant(original).source, l), { x, y, z }).catch(() => ""); };
+		const picture = (turned: boolean, original: boolean) => { const { look: l, size: [x, y, z] } = at(undefined, turned, original), placed = placeModel(variant(original).source, l); for (const ref of l.kind === "glb" ? l.hidden : []) { const node = findNode(placed, ref); if (node) node.visible = false; } return this.shots.portrait(placed, { x, y, z }).catch(() => ""); };
 		const backOf = (original: boolean) => facesBack(readModelTree(placeModel(variant(original).source, look)), fit.size);
 		const answer = await this.ui!.quickRig(title, fit.size, at().analysis, { back: backOf(false), picture, rescaled: !!fit.note }, current?.definition.name ?? "", (id) => reference(id).definition.size[2], rig, prepared.separated ? { count: prepared.wheels.length, analysis: at(undefined, false, true).analysis, back: backOf(true) } : undefined);
 		if (!answer || !this.active) { variants.forEach((v) => freeModel(v.source)); return; }
@@ -703,7 +713,8 @@ export class VehicleStudio {
 		else if (this.stillFor < 0.25 && (this.stillFor += rawDt) >= 0.25) this.game.sceneManager.sharpen(true);
 		else return true;
 		this.seen[0] = canvas.width; this.seen[1] = canvas.height;
-		renderer.setRenderTarget(null); renderer.render(this.driveScene ?? this.stage.scene, this.lens);
+		const uncover = this.testDrive?.system.feedback.hideOwnHead();
+		renderer.setRenderTarget(null); renderer.render(this.driveScene ?? this.stage.scene, this.lens); uncover?.();
 		return true;
 	}
 	private lookFromRig() {

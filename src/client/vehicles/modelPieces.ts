@@ -101,11 +101,96 @@ function commonAncestor(nodes: THREE.Object3D[]): THREE.Object3D {
  return ancestor;
 }
 
+const meshesOf = (root: THREE.Object3D) => { root.updateWorldMatrix(true, true); const found: THREE.Mesh[] = []; root.traverse((node) => { const mesh = node as THREE.Mesh; if (mesh.isMesh && mesh.geometry?.getAttribute("position")) found.push(mesh); }); return found; };
+/** By its points as they are stored: nothing is computed or kept on the piece, and bones are left alone. */
+const boundsOf = (mesh: THREE.Mesh) => { const box = new THREE.Box3(), attr = mesh.geometry.getAttribute("position"), point = new THREE.Vector3(); for (let i = 0; i < attr.count; i++) box.expandByPoint(point.fromBufferAttribute(attr, i).applyMatrix4(mesh.matrixWorld)); return box; };
+/** A cloth can hang lower than the vehicle is tall. A hull under its cabin has the same shape, so there the name has to say it. */
+const DRAPED = /(^|[^a-z])(fabric|cloth|tablecloth|tela|mantel|ground|floor|suelo|piso|pedestal|podium|table|mesa|terrain)([^a-z]|$)/i;
+/**
+ * Cloths, platforms and stands drawn under a vehicle: flat, at the bottom, and well past it on all four sides. Only whole
+ * pieces are told apart; one drawn in the same piece as the body stays.
+ */
+export function findBase(root: THREE.Object3D): THREE.Mesh[] {
+ const all = meshesOf(root).map((mesh) => ({ mesh, box: boundsOf(mesh) })), found: THREE.Mesh[] = [];
+ const area = (box: THREE.Box3) => (box.max.x - box.min.x) * (box.max.z - box.min.z);
+ for (const one of [...all].sort((a, b) => area(b.box) - area(a.box))) {
+  const rest = new THREE.Box3(); for (const other of all) if (other !== one && !found.includes(other.mesh)) rest.union(other.box);
+  if (rest.isEmpty()) break;
+  const { box } = one, high = rest.max.y - rest.min.y, past = [box.min.x < rest.min.x - (rest.max.x - rest.min.x) * 0.05, box.max.x > rest.max.x + (rest.max.x - rest.min.x) * 0.05, box.min.z < rest.min.z - (rest.max.z - rest.min.z) * 0.05, box.max.z > rest.max.z + (rest.max.z - rest.min.z) * 0.05];
+  if (past.every(Boolean) && area(box) > area(rest) * 1.4 && (box.max.y - box.min.y < high * 0.3 || DRAPED.test(one.mesh.name) || DRAPED.test(one.mesh.parent?.name ?? "")) && box.max.y < rest.min.y + high * 0.3) found.push(one.mesh);
+ }
+ return found;
+}
+export const baseRefs = (placed: THREE.Object3D, tree: readonly ModelTreeNode[]): string[] => { const base = new Set<THREE.Object3D>(findBase(placed)); return base.size ? tree.filter((node) => base.has(findNode(placed, node.ref)!)).map((node) => node.ref) : []; };
+
+/**
+ * Which horizontal axis the vehicle is long on, when its mirror symmetry says so plainly: the axis it is symmetric across
+ * is its width, however far the wings reach. Undefined when it does not say.
+ */
+export function lengthAlongX(root: THREE.Object3D, skip: ReadonlySet<THREE.Object3D> = new Set()): boolean | undefined {
+ const meshes = meshesOf(root).filter((m) => !skip.has(m)), box = new THREE.Box3(); for (const mesh of meshes) box.union(boundsOf(mesh));
+ if (box.isEmpty()) return undefined;
+ const size = box.getSize(new THREE.Vector3()), middle = box.getCenter(new THREE.Vector3()), cell = Math.max(size.x, size.y, size.z) / 48, cells = new Set<string>(), v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], p = new THREE.Vector3();
+ if (!(cell > 0)) return undefined;
+ // The surface is sampled, not only its corners: two halves may be cut into triangles differently.
+ for (const mesh of meshes) {
+  const attr = mesh.geometry.getAttribute("position"), count = mesh.geometry.index?.count ?? attr.count;
+  for (let face = 0; face + 2 < count; face += 3) {
+   for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(attr, indexAt(mesh.geometry, face + k)).applyMatrix4(mesh.matrixWorld).sub(middle);
+   const steps = Math.min(24, Math.max(1, Math.ceil(Math.max(v[0].distanceTo(v[1]), v[1].distanceTo(v[2]), v[2].distanceTo(v[0])) / cell)));
+   for (let i = 0; i <= steps; i++) for (let j = 0; i + j <= steps; j++) { p.copy(v[0]).multiplyScalar(1 - (i + j) / steps).addScaledVector(v[1], i / steps).addScaledVector(v[2], j / steps); cells.add(`${Math.round(p.x / cell)},${Math.round(p.y / cell)},${Math.round(p.z / cell)}`); }
+  }
+ }
+ const mirrored = (sx: number, sz: number) => { let same = 0; for (const key of cells) { const [x, y, z] = key.split(",").map(Number); let hit = false; for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) for (let dz = -1; dz <= 1 && !hit; dz++) hit = cells.has(`${x * sx + dx},${y + dy},${z * sz + dz}`); if (hit) same++; } return same / cells.size; };
+ const acrossX = mirrored(-1, 1), acrossZ = mirrored(1, -1);
+ return acrossX > 0.97 && acrossZ < 0.8 ? false : acrossZ > 0.97 && acrossX < 0.8 ? true : undefined;
+}
+/** What has to be known about a file before it is brought to size. */
+export function inspectImport(root: THREE.Object3D): { base: THREE.Mesh[]; alongX?: boolean } {
+ const base = findBase(root); return { base, alongX: lengthAlongX(root, new Set(base)) };
+}
+
+/**
+ * A guessed seat with nothing under it, or far above the body, is brought over it. `skip` are wheels and other pieces
+ * that are not body. Returns how many moved.
+ */
+export function settleSeats(placed: THREE.Object3D, seats: { position: Point }[], skip: ReadonlySet<string>): number {
+ const left = new Set(Array.from(skip, (ref) => findNode(placed, ref)).filter(Boolean)), body = meshesOf(placed).filter((mesh) => { for (let n: THREE.Object3D | null = mesh; n; n = n.parent) if (left.has(n)) return false; return true; });
+ const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], REACH = 0.18;
+ const column = (x: number, z: number) => {
+  let low = Infinity, high = -Infinity;
+  for (const mesh of body) {
+   const attr = mesh.geometry.getAttribute("position"), count = mesh.geometry.index?.count ?? attr.count, box = boundsOf(mesh);
+   if (box.min.x > x + REACH || box.max.x < x - REACH || box.min.z > z + REACH || box.max.z < z - REACH) continue;
+   for (let face = 0; face + 2 < count; face += 3) {
+    for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(attr, indexAt(mesh.geometry, face + k)).applyMatrix4(mesh.matrixWorld);
+    if (Math.min(v[0].x, v[1].x, v[2].x) > x + REACH || Math.max(v[0].x, v[1].x, v[2].x) < x - REACH || Math.min(v[0].z, v[1].z, v[2].z) > z + REACH || Math.max(v[0].z, v[1].z, v[2].z) < z - REACH) continue;
+    for (const q of v) { low = Math.min(low, q.y); high = Math.max(high, q.y); }
+   }
+  }
+  return high === -Infinity ? null : { low, high };
+ };
+ let moved = 0;
+ for (const seat of seats) {
+  const [x, y, z] = seat.position;
+  for (const nx of [x, x / 2, 0]) {
+   const here = column(nx, z);
+   if (!here || (nx && y < here.low - 0.15)) continue;
+   const ny = y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
+   if (nx !== x || ny !== y) { seat.position = [nx, +ny.toFixed(4), z]; moved++; }
+   break;
+  }
+ }
+ return moved;
+}
+
 /** Separates confidently identified wheels in place. Coordinates are in the source's local space. */
 export function separateWheels(source: THREE.Object3D): { wheels: SeparatedWheel[]; changed: boolean } {
  source.updateWorldMatrix(true, true);
+ // A stand under the wheels would hide which pieces touch the ground.
+ const base = new Set<THREE.Object3D>(findBase(source));
  const sourceInverse = source.matrixWorld.clone().invert(), box = new THREE.Box3(), meshes: THREE.Mesh[] = [], names = new Set<string>(); let triangles = 0;
- source.traverse((node) => { names.add(node.name); const mesh = node as THREE.Mesh; if (!mesh.isMesh || !mesh.geometry?.getAttribute("position")) return; const position = mesh.geometry.getAttribute("position"); triangles += (mesh.geometry.index?.count ?? position.count) / 3; meshes.push(mesh); const bounds = mesh.geometry.boundingBox?.clone() ?? new THREE.Box3().setFromBufferAttribute(position as THREE.BufferAttribute); box.union(bounds.applyMatrix4(sourceInverse.clone().multiply(mesh.matrixWorld))); });
+ source.traverse((node) => { names.add(node.name); const mesh = node as THREE.Mesh; if (!mesh.isMesh || base.has(mesh) || !mesh.geometry?.getAttribute("position")) return; const position = mesh.geometry.getAttribute("position"); triangles += (mesh.geometry.index?.count ?? position.count) / 3; meshes.push(mesh); const bounds = mesh.geometry.boundingBox?.clone() ?? new THREE.Box3().setFromBufferAttribute(position as THREE.BufferAttribute); box.union(bounds.applyMatrix4(sourceInverse.clone().multiply(mesh.matrixWorld))); });
  if (box.isEmpty()) return { wheels: [], changed: false };
  const size = box.getSize(new THREE.Vector3()), sideways = size.x > size.z * 1.15, orientation = new THREE.Matrix4(); if (sideways) orientation.makeRotationY(Math.PI / 2);
  const measured = orientation.clone().multiply(sourceInverse), measuredBox = box.clone().applyMatrix4(orientation);

@@ -51,7 +51,7 @@ export class MotorbikePhysics {
     this.controller.setMinSlopeSlideAngle(Math.PI / 2);
   }
 
-  releaseRider(bike: THREE.Object3D, collider: RAPIER.Collider) { this.departingRiders.set(bike, { collider, remaining: 0.4 }); }
+  releaseRider(bike: THREE.Object3D, collider: RAPIER.Collider, seconds = 0.4) { this.departingRiders.set(bike, { collider, remaining: seconds }); }
   velocity(bike: THREE.Object3D) { return this.states.get(bike)?.velocity.clone(); }
   surfaceSupported(bike: THREE.Object3D) { return this.states.get(bike)?.surfaceSupported === true; }
   reset(bike: THREE.Object3D, velocity?: number[]) { this.states.delete(bike); if (velocity) this.initialVelocities.set(bike, new THREE.Vector3().fromArray(velocity)); else this.initialVelocities.delete(bike); }

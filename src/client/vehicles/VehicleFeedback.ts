@@ -166,6 +166,18 @@ export class VehicleFeedback {
 		this.audio.update(driven, camera, dt);
 	}
 
+	/** Looking through their own eyes nobody sees their own head, but they do see their hands. Only for the frame being drawn; null when the camera is somewhere else. */
+	hideOwnHead(): (() => void) | null {
+		if (!this.vehicle || this.camera?.kind !== "mount" || this.game.cameraController?.mode === "free-fly") return null;
+		const character = this.game.character, skin = character?.polygonModelSkin, head: THREE.Object3D | undefined = skin?.headGroup, lens = this.game.cameraController?.camera;
+		if (!head?.visible || !lens || character.getActiveModelGroup?.() !== character.polygonModelSkin.model) return null;
+		// The group turns at the neck: the eyes are a quarter of a metre over it.
+		if (lens.position.distanceTo(head.getWorldPosition(this.tmp).addScaledVector(vehicleUp(this.vehicle), 0.25)) > 0.75) return null;
+		// The chest would cover the instruments: only the arms and legs stay.
+		const hidden = [head, ...(skin.upperBodyGroup?.children ?? [])].filter((part: THREE.Object3D, i, all) => part.visible && part !== skin.leftArmGroup && part !== skin.rightArmGroup && all.indexOf(part) === i);
+		for (const part of hidden) part.visible = false;
+		return () => { for (const part of hidden) part.visible = true; };
+	}
 	/** After the game's camera has decided where it goes: fixed cameras take over, and weight and knocks are added on top. */
 	afterCamera(dt: number) {
 		const vehicle = this.vehicle, camera: THREE.PerspectiveCamera | undefined = this.game.cameraController?.camera, view = this.camera;

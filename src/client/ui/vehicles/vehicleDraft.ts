@@ -165,6 +165,7 @@ export class VehicleDraft {
 			const def = d.definition; def.size = v(def.size); def.chassis = { center: v(def.chassis.center), size: v(def.chassis.size) }; def.handling.centerOfMass = v(def.handling.centerOfMass);
 			for (const w of def.wheels) { w.position = v(w.position); w.radius = round(w.radius * k); w.width = round(w.width * k); }
 			for (const r of def.rotors ?? []) { r.position = v(r.position); r.radius = round(r.radius * k); }
+			for (const b of def.contacts ?? []) { b.center = v(b.center); b.size = v(b.size); }
 			if (def.craft?.kind === "hull") { def.craft.propeller = v(def.craft.propeller); def.craft.draft = round(def.craft.draft * k); }
 			for (const s of def.seats) { s.position = v(s.position); if (s.exit) s.exit = v(s.exit); if (s.entry) s.entry = v(s.entry); }
 			for (const door of def.doors ?? []) door.hinge = v(door.hinge);
@@ -219,8 +220,9 @@ function standWheels(size: Vec3, controller: VehicleDefinition["controller"]): V
 	return [{ ...front[0], id: "nariz", position: [0, front[0].position[1], front[0].position[2]], steer: true, drive: false }, ...wheels.filter((w) => w.position[2] > 0).map((w) => ({ ...w, steer: false, drive: false }))];
 }
 
-export function fitModel(size: THREE.Vector3, center: THREE.Vector3): { rotation: Vec3; scale: number; offset: Vec3; size: Vec3; note?: string } {
-	const sideways = size.x > size.z * 1.15, length = Math.max(size.x, size.z), scale = length > 12 || length < 0.8 ? 3 / length : 1;
+/** `alongX` settles which way the length runs when the shape itself says it; if not, the longer side does. */
+export function fitModel(size: THREE.Vector3, center: THREE.Vector3, alongX?: boolean): { rotation: Vec3; scale: number; offset: Vec3; size: Vec3; note?: string } {
+	const sideways = alongX ?? size.x > size.z * 1.15, length = Math.max(size.x, size.z), scale = length > 12 || length < 0.8 ? 3 / length : 1;
 	const c = center.clone().multiplyScalar(-scale), offset: Vec3 = sideways ? [c.z, c.y, -c.x] : [c.x, c.y, c.z];
 	return { rotation: [0, sideways ? 90 : 0, 0], scale: round(scale, 6), offset: roundVec(offset), size: roundVec([sideways ? size.z : size.x, size.y, sideways ? size.x : size.z].map((n) => Math.min(20, Math.max(0.2, n * scale)))),
 		...(scale !== 1 ? { note: `El modelo medía ${length < 0.8 ? `${(length * 100).toFixed(1).replace(".", ",")} cm` : `${length.toFixed(0)} m`} de largo. Lo dejé en 3 m; podés cambiarlo en Medidas.` } : {}) };

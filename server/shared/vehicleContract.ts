@@ -25,7 +25,7 @@ export type PartFinish = "paint" | "metal" | "rubber" | "glass" | "light" | "mat
 export const VEHICLE_SEATS: readonly VehicleSeatId[] = ["driver", "passenger", "passenger2", "passenger3"];
 export const PART_SHAPES: readonly PartShape[] = ["box", "cylinder", "wedge", "sphere", "tube", "panel", "profile", "lathe"];
 export const PART_FINISHES: readonly PartFinish[] = ["paint", "metal", "rubber", "glass", "light", "matte"];
-export const VEHICLE_LIMITS = { parts: 160, wheels: 12, seats: 4, cameras: 6, points: 24, hiddenNodes: 200, tints: 64, names: 200, rotors: 4, doors: 4, lights: 6, links: 24, bytes: 96 * 1024 } as const;
+export const VEHICLE_LIMITS = { parts: 160, wheels: 12, seats: 4, cameras: 6, points: 24, hiddenNodes: 200, tints: 64, names: 200, rotors: 4, doors: 4, lights: 6, links: 24, contacts: 6, bytes: 96 * 1024 } as const;
 
 export interface VehiclePart {
 	id: string;
@@ -257,6 +257,9 @@ export interface VehicleOperation {
 	exitStopped?: true;
 }
 
+/** Moments of a vehicle that the logic of a map can be told about. */
+export const VEHICLE_EVENTS = ["mount", "dismount", "seat", "engineOn", "engineOff", "turbo", "lightsOn", "doorOpen", "damaged", "repaired", "destroyed", "empty", "recovered"] as const;
+export type VehicleEvent = (typeof VEHICLE_EVENTS)[number];
 export interface VehicleDefinition {
 	v: 1 | 2 | 3;
 	name: string;
@@ -266,6 +269,8 @@ export interface VehicleDefinition {
 	look: VehicleLook;
 	/** Box that touches the world. Wheels are apart. */
 	chassis: { center: Vec3; size: Vec3 };
+	/** Extra boxes (wings, tail) that only touch walls and ground: no mass, inertia or air. Without it, as always, only the chassis. */
+	contacts?: { center: Vec3; size: Vec3 }[];
 	wheels: VehicleWheel[];
 	handling: VehicleHandling;
 	/** Empty on a motorcycle: its seats stay in the fields it always had. */
@@ -279,6 +284,8 @@ export interface VehicleDefinition {
 	lights?: VehicleLight[];
 	links?: VehicleLink[];
 	operation?: VehicleOperation;
+	/** Signal to send to the map at each moment. */
+	events?: Partial<Record<VehicleEvent, string>>;
 	/** Only in tracked vehicles. */
 	tracks?: VehicleTracks;
 }
@@ -443,6 +450,7 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 	const t = raw?.tracks ?? {}, tracks: VehicleTracks | undefined = controller === "tracked" ? { width: num(t.width, wheels[0]?.width ?? 0.4, ...TRACK_RANGE.width), turn: num(t.turn, 45, ...TRACK_RANGE.turn), pivot: num(t.pivot, 75, ...TRACK_RANGE.pivot), color: color(t.color, "#30353a"), style: one(t.style, ["link", "none"] as const, raw?.look?.kind === "glb" ? "none" : "link") } : undefined;
 	const o = raw?.operation && typeof raw.operation === "object" ? raw.operation : {};
 	const operation: VehicleOperation = { ...(o.engine === "manual" ? { engine: "manual" as const } : {}), ...(o.parkingBrake === true ? { parkingBrake: true as const } : {}), ...(o.doors === "manual" ? { doors: "manual" as const } : {}), ...(o.exitStopped === true ? { exitStopped: true as const } : {}) };
+	const events = Object.fromEntries(VEHICLE_EVENTS.map((event) => [event, text(raw?.events?.[event], 60).trim()]).filter(([, signal]) => signal)) as NonNullable<VehicleDefinition["events"]>;
 	return {
 		v: VEHICLE_FAMILIES[controller].v, name: text(raw?.name, 60).trim() || (controller === "wheeled" ? "Buggy" : controller === "motorbike" ? "Motocicleta" : VEHICLE_FAMILIES[controller].name), controller, profile: one(raw?.profile, [...familyProfiles(controller).map((p) => p.id), "custom"] as VehicleProfileId[], "custom"), size, look: normalizeLook(raw?.look, new Set([...rotors, ...doors, ...links].map((r) => r.id))),
 		chassis: { center: vec(raw?.chassis?.center, [0, wheeled ? 0.05 : 0, 0], -20, 20), size: vec(raw?.chassis?.size, wheeled ? [size[0] * 0.75, size[1] * 0.5, size[2] * 0.9] : size, 0.1, 20) },
@@ -450,7 +458,8 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 		cameras: list(raw?.cameras, VEHICLE_LIMITS.cameras).map((c): VehicleCamera => ({ id: cameraId(c.id), name: text(c.name, 40) || "Cámara", kind: one(c.kind, ["chase", "mount"] as const, "chase"), position: vec(c.position, [0, 1.2, 6], -30, 30), pitch: num(c.pitch, -8, -89, 89),
 			yaw: num(c.yaw, 0, -180, 180), fov: num(c.fov, 70, 30, 110), ...(VEHICLE_SEATS.includes(c.seat) ? { seat: c.seat } : {}) })),
 		feel: { camera: num(raw?.feel?.camera, 0.5, 0, 1), impacts: num(raw?.feel?.impacts, 0.5, 0, 1), dust: raw?.feel?.dust !== false, sound: one(raw?.feel?.sound, VEHICLE_SOUNDS, controller === "wheeled" ? "buggy" : controller === "tracked" ? "heavy" : controller), soundPitch: num(raw?.feel?.soundPitch, 1, 0.5, 2), ...(raw?.feel?.horn === "none" ? { horn: "none" as const } : {}) },
-		...(craft ? { craft } : {}), ...(rotors.length ? { rotors } : {}), ...(doors.length ? { doors } : {}), ...(Array.isArray(raw?.lights) ? { lights } : {}), ...(Array.isArray(raw?.links) ? { links } : {}), ...(Object.keys(operation).length ? { operation } : {}), ...(tracks ? { tracks } : {}),
+		...(Array.isArray(raw?.contacts) && raw.contacts.length ? { contacts: list(raw.contacts, VEHICLE_LIMITS.contacts).map((b) => ({ center: vec(b.center, [0, 0, 0], -20, 20), size: vec(b.size, [0.1, 0.1, 0.1], 0.05, 20) })) } : {}),
+		...(craft ? { craft } : {}), ...(rotors.length ? { rotors } : {}), ...(doors.length ? { doors } : {}), ...(Array.isArray(raw?.lights) ? { lights } : {}), ...(Array.isArray(raw?.links) ? { links } : {}), ...(Object.keys(operation).length ? { operation } : {}), ...(Object.keys(events).length ? { events } : {}), ...(tracks ? { tracks } : {}),
 	};
 }
 

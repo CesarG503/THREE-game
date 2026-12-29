@@ -385,7 +385,10 @@ export function readModelTree(root: THREE.Object3D): ModelTreeNode[] {
 		result.push(entry);
 		if (mesh.isMesh) {
 			if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-			box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).applyMatrix4(toLocal);
+			const placed = toLocal.clone().multiply(mesh.matrixWorld), position = mesh.geometry.getAttribute("position");
+			// The box of a box grows when a piece is turned: a tilted or steered wheel is measured by its points.
+			if (!position || [0, 4, 8].every((c) => { const axis = placed.elements.slice(c, c + 3).map(Math.abs), most = Math.max(...axis); return axis.filter((v) => v > most * 1e-4).length <= 1; })) box.copy(mesh.geometry.boundingBox!).applyMatrix4(placed);
+			else { const point = new THREE.Vector3(), index = mesh.geometry.index; for (let i = 0; i < (index?.count ?? position.count); i++) box.expandByPoint(point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(placed)); }
 			entry.triangles = (mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position")?.count ?? 0) / 3;
 		}
 		node.children.forEach((child, i) => box.union(visit(child, [...path, i], ref)));

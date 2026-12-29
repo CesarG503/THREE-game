@@ -1095,7 +1095,8 @@ export function animate(this: any) {
 	// What a borrowed camera hides (a roof, the owner of the eyes) is only hidden while this frame is drawn.
 	const crowding = !this.actorView?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
 		? this.character?.getActiveModelGroup?.() : null;
-	const unfade = fadeCharacter(crowding, crowding && this.cameraController ? this.cameraController.fadeSubject(rawDt) : 1);
+	const uncover = crowding ? this.vehicleSystem?.feedback?.hideOwnHead?.() ?? null : null;
+	const unfade = uncover ?? fadeCharacter(crowding, crowding && this.cameraController ? this.cameraController.fadeSubject(rawDt) : 1);
 	const unfadeActors = crowding && !this.constructionMenu?.isVisible ? this.actorSystem?.fadeAgainst?.(this.sceneManager.camera.position, rawDt) : null;
 	this.actorView?.beforeRender();
 	this.actorShots?.beforeRender();

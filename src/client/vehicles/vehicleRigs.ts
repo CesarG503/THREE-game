@@ -24,11 +24,13 @@ const notWheel = /steer|volante|spare|repuesto|auxilio|head.?light|faro/i;
 const rotorName = /rotor|blade|pala|aspa|propeller|h[eé]lice|\bprop\b/i;
 const words = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
 const FRONT = /head.?light|faro|\bhood\b|cap[oó]\b|bonnet|wind.?(?:shield|screen)|parabrisas|\bfront|delanter|steering|volante|grill/i, BACK = /tail|trunk|\brear|\bback|traser|exhaust|escape|spoiler|bumper.?(?:back|rear)|maletero/i;
-/** Whether the names of the pieces say that it came looking backwards. Without names there is no way to know. */
-export function facesBack(tree: readonly ModelTreeNode[], size: Vec3): boolean {
+export const UNKNOWN_FRONT = "No pude saber cuál es el frente: miralo en la imagen y, si ves la cola, tocá Dar vuelta.";
+/** Which way the names of the pieces say it looks. Null when they do not say: there is no other way to know. */
+export function frontOf(tree: readonly ModelTreeNode[], size: Vec3): "front" | "back" | null {
  const middle = (match: RegExp) => { const at = tree.filter((n) => match.test(words(n.name))).map((n) => (n.box.min[2] + n.box.max[2]) / 2); return at.length ? at.reduce((a, b) => a + b, 0) / at.length : null; };
- const front = middle(FRONT), back = middle(BACK); return front !== null || back !== null ? (front ?? 0) - (back ?? 0) > size[2] * 0.08 : false;
+ const front = middle(FRONT), back = middle(BACK); const lean = (front ?? 0) - (back ?? 0); return (front === null && back === null) || Math.abs(lean) <= size[2] * 0.08 ? null : lean > 0 ? "back" : "front";
 }
+export const facesBack = (tree: readonly ModelTreeNode[], size: Vec3): boolean => frontOf(tree, size) === "back";
 function spread({ min, max }: { min: Vec3; max: Vec3 }, size: Vec3): ModelAnalysis["seats"] {
  const wide = max[0] - min[0], long = max[2] - min[2], y = min[1] + (max[1] - min[1]) * 0.42, x = wide * 0.27, mid = (min[0] + max[0]) / 2, rows = long > size[2] * 0.38 ? [min[2] + long * 0.28, min[2] + long * 0.74] : [min[2] + long * 0.45];
  return rows.flatMap((z) => [-x, x].map((dx) => [mid + dx, y, z] as Vec3)).map((position, i) => ({ id: VEHICLE_SEATS[i], position, pose: "sit", certainty: "check" }));
@@ -102,6 +104,8 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = "", sepa
  if (blade && !wheels.length && !wings && blade.position[2] > 0 && blade.position[1] < 0) scores.boat += spins("z", 3); else scores.plane += spins("z", wings || wheels.length ? 3 : 1);
  for (const [key, pattern] of [["boat", /boat|hull|casco|lancha/], ["plane", /wing|\bala\b|plane|avi[oó]n/], ["helicopter", /heli/], ["motorbike", /moto|bike/], ["wheeled", /\bcar\b|\bauto\b|buggy|truck|cami[oó]n|\bvan\b|jeep|\bsuv\b|sedan|coche|taxi|\bbus\b|pickup|tractor|tricycle|trike|quad|\batv\b/], ["tracked", /\btanks?\b|\btanque|oruga|crawler|caterpillar|bulldozer|topadora|excavator|excavadora|\btracks?\b|\bpanzer/]] as const) if (pattern.test(names)) scores[key] += 5;
  const reasons: Record<VehicleController, string> = { wheeled: pairs ? "Trae las ruedas de a pares, en ejes." : wheels.length >= 3 ? "Tiene ruedas separadas." : "Es una opción para revisar.", motorbike: "Parece tener ruedas en línea.", helicopter: "Parece tener rotor superior.", plane: "Parece tener alas o hélice.", boat: "Parece un casco.", tracked: "Por su nombre parece ir sobre orugas." };
+ // The rollers inside a track look like wheels: when the name says tracks and nothing says car, the name wins.
+ if (scores.tracked >= 5 && scores.wheeled <= 5.1) scores.tracked += 0.2;
  const families = VEHICLE_CONTROLLERS.map((controller) => ({ controller, score: scores[controller], reason: reasons[controller] })).sort((a, b) => b.score - a.score);
  const steering = measured.find(({ n }) => /steering\s*wheel|volante/i.test(words(n.name)))?.n.ref;
  const length = families[0].score >= 3 ? usualLength(names, families[0].controller) : undefined;

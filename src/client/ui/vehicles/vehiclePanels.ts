@@ -16,6 +16,8 @@ import { VEHICLE_USES, type VehicleUse } from "../../../../server/shared/vehicle
 import { SHAPES, wheelName } from "./vehicleOutline";
 import { boundsOf, longBodyStart } from "../../vehicles/vehicleRepeat";
 import { CABIN_MOODS } from "../../vehicles/vehicleLighting";
+import { HUDConfigPanel } from "../HUDConfigPanel";
+import { hudGallery } from "./vehicleHudDesigner";
 import type { VehicleStudio } from "./VehicleStudio";
 import { fold, kmh, length, num, percent, type Child } from "./vehicleUi";
 
@@ -289,7 +291,9 @@ export class VehiclePanels {
 				button("Quitar cámara", () => s.remove(), { icon: "trash", class: "danger wide" })];
 		}
 		const feel = (change: (f: typeof d.feel) => void, key = "") => s.draft.edit((x) => change(x.definition.feel), key);
-		return [this.section("Sensación de velocidad", this.range("Movimiento de cámara", d.feel.camera, [0, 1], 0.05, percent, (v) => feel((f) => { f.camera = v; }, "feel-camera")), this.range("Golpes y aterrizajes", d.feel.impacts, [0, 1], 0.05, percent, (v) => feel((f) => { f.impacts = v; }, "feel-impacts")), this.toggle(d.controller === "boat" ? "Estela y espuma" : "Polvo y humo", d.feel.dust, (on) => feel((f) => { f.dust = on; })), this.hint("Cambia lo que se percibe, no la velocidad real.")),
+		return [this.section("Tablero en pantalla", hudGallery(d.hud?.preset ?? "clasico", (preset) => s.draft.edit((x) => { if (preset === "clasico" && !x.definition.hud?.interior && !x.definition.hud?.passenger) delete x.definition.hud; else x.definition.hud = { ...(x.definition.hud ?? {}), preset, pieces: [] }; })),
+			!!d.hud?.pieces.length && this.hint("Tiene piezas a tu gusto. Elegir un estilo las reemplaza; Ctrl+Z las trae de vuelta."), button("Diseñar", () => HUDConfigPanel.openForVehicle({ layout: d.hud ?? { preset: "clasico", pieces: [] }, creature: d.controller === "creature", onSave: (hud: NonNullable<typeof d.hud>) => s.draft.edit(x => { x.definition.hud = hud; }) }), { class: "wide" })),
+			this.section("Sensación de velocidad", this.range("Movimiento de cámara", d.feel.camera, [0, 1], 0.05, percent, (v) => feel((f) => { f.camera = v; }, "feel-camera")), this.range("Golpes y aterrizajes", d.feel.impacts, [0, 1], 0.05, percent, (v) => feel((f) => { f.impacts = v; }, "feel-impacts")), this.toggle(d.controller === "boat" ? "Estela y espuma" : "Polvo y humo", d.feel.dust, (on) => feel((f) => { f.dust = on; })), this.hint("Cambia lo que se percibe, no la velocidad real.")),
 			this.section("Sonido", field("Motor", select({ label: "Motor", key: "sound", value: d.feel.sound, choices: (Object.entries(SOUNDS) as [VehicleSound, string][]).map(([value, label]) => ({ value, label })), onPick: (v) => feel((f) => { f.sound = v as VehicleSound; }) })), d.feel.sound !== "none" && this.range("Tono", d.feel.soundPitch, [0.5, 2], 0.05, (v) => v < 0.85 ? "Grave" : v > 1.2 ? "Agudo" : "Normal", (v) => feel((f) => { f.soundPitch = v; }, "pitch")), this.toggle("Tiene bocina", d.feel.horn !== "none", (on) => feel((f) => { if (on) delete f.horn; else f.horn = "none"; }), `Suena con ${keyName(vehicleComfort().hornKey)}`)),
 			this.comfort()];
 	}
@@ -299,6 +303,6 @@ export class VehiclePanels {
 		return fold("comfort", "Tus preferencias", "user", this.hint("Valen para vos en todos los vehículos y mandan sobre lo que eligió su creador."), this.range("Sacudidas", c.shake, [0, 1], 0.1, percent, (v) => mine({ shake: v })), this.range("Zoom por velocidad", c.fov, [0, 1], 0.1, percent, (v) => mine({ fov: v })), this.range("Volumen de vehículos", c.sound, [0, 1], 0.05, percent, (v) => mine({ sound: v })), this.toggle("Líneas de velocidad", c.lines, (on) => mine({ lines: on })),
 			this.range("Sensibilidad de dirección", c.steering, [0.5, 1.5], 0.1, percent, (v) => mine({ steering: v })), this.toggle("Invertir el cabeceo al volar", c.invertPitch, (on) => mine({ invertPitch: on })), field("Turbo", segmented("Turbo", c.turboMode, [{ id: "hold", label: "Mantener" }, { id: "toggle", label: "Alternar" }], (turboMode) => mine({ turboMode }))),
 			...([["turboKey", "Tecla del turbo"], ["lightsKey", "Tecla de las luces"], ["hornKey", "Tecla de la bocina"]] as const).map(([key, label]) => field(label, select({ label, key, value: c[key], choices: [...new Set([c[key], ...VEHICLE_KEYS[key]])].map((code) => ({ value: code, label: keyName(code) })), onPick: (v) => mine({ [key]: v }) }))),
-			field("Instrumentos en los mapas", segmented("Instrumentos en los mapas", c.hud, [{ id: "compact", label: "Compactos" }, { id: "classic", label: "Clásicos" }], (hud) => mine({ hud }))));
+			field("Instrumentos en los mapas", segmented("Instrumentos en los mapas", c.hud, [{ id: "compact", label: "Compactos" }, { id: "classic", label: "Clásicos" }], (hud) => mine({ hud }))), this.toggle("Ver el tablero propio de cada vehículo", c.design, (design) => mine({ design })));
 	}
 }

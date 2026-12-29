@@ -1,5 +1,5 @@
 ﻿import * as THREE from "three";
-import { clipTravel } from "./clipTravel";
+import { clipTravel, standingClip } from "./clipTravel";
 import type { MotionPose, MotionState, VehicleMotion, VehicleChain } from "../../../server/shared/vehicleContract";
 import { resolveStyleParams, styleEase } from "../character/emotes/EmoteStyles";
 
@@ -93,6 +93,9 @@ export class VehicleMotions {
 			this.mixer = new THREE.AnimationMixer(model);
 			this.clips = clips.map(clip => { const copy = clipTravel(model, clip).clip; copy.tracks = copy.tracks.filter(track => { const parsed = THREE.PropertyBinding.parseTrackName(track.name), target = THREE.PropertyBinding.findNode(model, parsed.nodeName) as THREE.SkinnedMesh | null, node = parsed.objectName === "bones" ? target?.skeleton?.getBoneByName(String(parsed.objectIndex)) : target; return !node || !owned.has(node); }); return copy; });
 		}
+		// Without anything for when it stops, its walk would freeze mid stride.
+		const walks = motions.filter((m) => m.when === "walk" && m.play.kind === "clip"), walk = walks[0]?.play;
+		if (walks.length === 1 && walk.kind === "clip" && !motions.some((m) => m.when === "idle" || m.when === "parked" || m.when === "always")) { const clip = this.findClip(walk.clip, walk.index); if (clip) { const still = standingClip(clip); this.clips = [...this.clips, still]; this.motions = [...motions, { id: "quieto", when: "idle", speed: 1, play: { kind: "clip", clip: still.name } }]; } }
 		for (const m of motions) if (m.play.kind === "clip" && !this.findClip(m.play.clip, m.play.index)) this.errors.push(`${m.id}: clip ausente`);
 		for (const [id, node] of joints) this.rests.set(id, { node, position: node.position.clone(), quaternion: node.quaternion.clone() });
 	}

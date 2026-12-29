@@ -8,6 +8,7 @@ import { SceneGizmo } from "../../editor/scene/SceneGizmo";
 import type { DriveReadout } from "../../vehicles/TestDrive";
 import { spotsFor } from "../../vehicles/TestTrack";
 import { VehicleDash } from "../../vehicles/VehicleDash";
+import { VehicleHudView } from "../modules/VehicleHudView";
 import { button, el, icon, rerender, select, textField } from "../actors/actorUi";
 import type { StudioIconName } from "../studio/StudioIcons";
 import { familyName, VehicleHome } from "./vehicleHome";
@@ -55,6 +56,8 @@ export class VehicleStudioView {
 	private held = false;
 	private noteTimer = 0;
 	private line: VehicleDash | null = null;
+	private customDash: VehicleHudView | null = null;
+	private customDashKey = "";
 	private shocks: { root: HTMLElement; bars: HTMLElement[] } | null = null;
 	private help = el("div", { class: "vv-keys" });
 	private helpOpen = true;
@@ -99,7 +102,7 @@ export class VehicleStudioView {
 		}
 		if (!this.bar.hidden) rerender(this.bar, () => this.tools());
 		const tip = this.bar.hidden || s.demo || s.through ? "" : s.tool?.hint ?? (s.selection ? "" : TIPS[s.area] ?? ""); this.tip.hidden = !tip; this.tip.textContent = tip;
-		if (!s.driving && this.line) { this.line = this.shocks = null; clearTimeout(this.helpTimer); this.dash.replaceChildren(); }
+		if (!s.driving && this.line) { this.customDash?.destroy(); this.customDash = null; this.customDashKey = ""; this.line = this.shocks = null; clearTimeout(this.helpTimer); this.dash.replaceChildren(); }
 		this.busy.textContent = s.busy; this.busy.hidden = !s.busy;
 	}
 	/** What each grip changes, written beside it. Six faces share three names: only the nearest of each says it, and whatever is touched always does. */
@@ -250,11 +253,17 @@ export class VehicleStudioView {
 		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : d.controller === "tracked" ? ["W S avanzar y retroceder", "A D girar, también en el lugar", "Shift frenar"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "hover" ? ["W S avanzar y retroceder", "A D girar", ...(d.craft?.kind === "hover" && d.craft.climb > 0 ? ["Espacio subir", "Shift bajar"] : [])] : d.controller === "creature" ? ["W S avanzar y retroceder", "A D girar", "Espacio saltar"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio más motor", "Shift menos motor y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
 		this.help.replaceChildren(...[...keys, ...(logic.turbo ? [`${keyName(vehicleComfort().turboKey)} turbo`] : []), ...(this.studio.testDrive?.system.body.has(this.studio.testDrive.object) ? [`${keyName(vehicleComfort().lightsKey)} luces`] : []), "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
 		clearTimeout(this.helpTimer); this.helpTimer = window.setTimeout(() => { this.helpOpen = false; this.help.classList.remove("on"); }, medium === "air" ? 20000 : 9000);
-		this.dash.replaceChildren(el("div", { class: "vv-line" }, this.line.element), this.help);
+		this.dash.replaceChildren(...(this.customDash ? [] : [el("div", { class: "vv-line" }, this.line.element)]), this.help);
 	}
 	showDrive(r: DriveReadout) {
 		if (!this.line) return;
-		if (r.dash) this.line.update(r.dash);
+		const layout = vehicleComfort().design ? r.dash?.hud : undefined, key = layout ? JSON.stringify(layout) : "";
+		if (key !== this.customDashKey) {
+			this.customDash?.destroy(); this.customDash = layout ? new VehicleHudView(layout) : null; this.customDashKey = key;
+			if (this.customDash) this.stage.append(this.customDash.element);
+		}
+		this.line.element.hidden = !r.dash || !!this.customDash;
+		if (r.dash) (this.customDash ?? this.line).update(r.dash);
 		this.shocks?.bars.forEach((bar, i) => { bar.style.transform = `scaleY(${(r.compression[i] ?? 0).toFixed(3)})`; bar.parentElement!.classList.toggle("air", r.contact[i] === false); });
 	}
 }

@@ -8,6 +8,7 @@
  * - Speed, acceleration, braking, fuel and damage stay in the fields the motorcycle already had.
  * - Lengths are metres in the vehicle's own space at its design `size`: the origin is the centre of that box, -Z is the front, +Y is up.
  */
+import { normalizeVehicleHud, type VehicleHud } from "./vehicleHud.js";
 export type Vec3 = [number, number, number];
 export type VehicleController = "motorbike" | "wheeled" | "helicopter" | "boat" | "plane" | "tracked" | "hover" | "creature";
 /** What each family is called and where it moves. The first two are version 1 of the contract; flying and floating need version 2 tracks version 3 and what floats or walks version 4, so that a game that does not know them says so instead of driving them as a motorcycle. */
@@ -362,6 +363,7 @@ export interface VehicleDefinition {
 	seats: VehicleSeatPlace[];
 	cameras: VehicleCamera[];
 	feel: VehicleFeel;
+	hud?: VehicleHud;
 	/** Only in what does not roll. */
 	craft?: VehicleCraft;
 	rotors?: VehicleRotor[];
@@ -602,10 +604,11 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 	const o = raw?.operation && typeof raw.operation === "object" ? raw.operation : {};
 	const operation: VehicleOperation = { ...(o.engine === "manual" ? { engine: "manual" as const } : {}), ...(o.parkingBrake === true ? { parkingBrake: true as const } : {}), ...(o.doors === "manual" ? { doors: "manual" as const } : {}), ...(o.exitStopped === true ? { exitStopped: true as const } : {}) };
 	const events = Object.fromEntries(VEHICLE_EVENTS.map((event) => [event, text(raw?.events?.[event], 60).trim()]).filter(([, signal]) => signal)) as NonNullable<VehicleDefinition["events"]>;
+	const hud = normalizeVehicleHud(raw?.hud);
 	return {
 		v: VEHICLE_FAMILIES[controller].v, name: text(raw?.name, 60).trim() || (controller === "wheeled" ? "Buggy" : controller === "motorbike" ? "Motocicleta" : VEHICLE_FAMILIES[controller].name), controller, profile: one(raw?.profile, [...familyProfiles(controller).map((p) => p.id), "custom"] as VehicleProfileId[], "custom"), size, look: normalizeLook(raw?.look, moving),
 		chassis: { center: vec(raw?.chassis?.center, [0, wheeled ? 0.05 : 0, 0], -20, 20), size: vec(raw?.chassis?.size, wheeled ? [size[0] * 0.75, size[1] * 0.5, size[2] * 0.9] : size, 0.1, 20) },
-		wheels, handling, seats,
+		wheels, handling, seats, ...(hud ? { hud } : {}),
 		cameras: list(raw?.cameras, VEHICLE_LIMITS.cameras).map((c): VehicleCamera => ({ id: cameraId(c.id), name: text(c.name, 40) || "Cámara", kind: one(c.kind, ["chase", "mount"] as const, "chase"), position: vec(c.position, [0, 1.2, 6], -30, 30), pitch: num(c.pitch, -8, -89, 89),
 			yaw: num(c.yaw, 0, -180, 180), fov: num(c.fov, 70, 30, 110), ...(VEHICLE_SEATS.includes(c.seat) ? { seat: c.seat } : {}) })),
 		feel: { camera: num(raw?.feel?.camera, 0.5, 0, 1), impacts: num(raw?.feel?.impacts, 0.5, 0, 1), dust: raw?.feel?.dust !== false, sound: one(raw?.feel?.sound, VEHICLE_SOUNDS, controller === "wheeled" ? "buggy" : controller === "tracked" ? "heavy" : controller === "hover" ? "magic" : controller), soundPitch: num(raw?.feel?.soundPitch, 1, 0.5, 2), ...(raw?.feel?.horn === "none" ? { horn: "none" as const } : {}) },

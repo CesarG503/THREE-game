@@ -1,3 +1,4 @@
+import { hudDesignerKey } from "./vehicleHudDesigner";
 import { clipTravel } from "../../vehicles/clipTravel";
 import { profileFor } from "../../vehicles/profileFor";
 import { settleRoom } from "../../vehicles/vehicleRoom";
@@ -887,6 +888,7 @@ export class VehicleStudio {
 	handleKey(event: KeyboardEvent): boolean {
 		if (!this.active) return false;
 		const { code } = event, command = event.ctrlKey || event.metaKey;
+		const designer = hudDesignerKey(event); if (designer) return designer.used;
 		if (this.ui!.handleKey(event)) return true;
 		if (command && code === "KeyZ") { this.travel(!event.shiftKey); return true; }
 		if (command && code === "KeyY") { this.travel(false); return true; }

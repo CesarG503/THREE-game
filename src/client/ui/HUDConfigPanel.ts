@@ -7,6 +7,7 @@ import { arrowStates, configureDirection, paintDirection } from "./modules/RaceD
 import { VehicleHUDWidget, VEHICLE_HUD_ITEMS, VEHICLE_HUD_PREVIEW, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey } from './modules/VehicleHUD';
 import { animate, stagger } from 'animejs'
 import { HUDLayoutSystem } from './modules/HUDLayoutSystem'
+import { openVehicleHudDesigner } from './vehicles/vehicleHudDesigner'
 import { getActiveFarmingGroups } from './GameHUD'
 import {
     applyViewportConstraint,
@@ -75,6 +76,7 @@ function ensureStaminaHUDDefaults(hudSettings: any) {
 }
 
 export class HUDConfigPanel {
+    static openForVehicle(options) { openVehicleHudDesigner(options.layout, options.onSave, options.creature); }
     constructor(game, manager, onClose) {
         this.game = game;
         this.manager = manager;

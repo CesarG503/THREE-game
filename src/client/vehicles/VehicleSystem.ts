@@ -1,4 +1,5 @@
 import { VehicleFeedback } from './VehicleFeedback';
+import { vehicleHudSelection } from './vehicleHudSelection';
 import { keyName, OPERATION_KEYS, USE_NAMES, vehicleComfort, vehicleSignalKey } from './vehicleComfort';
 import { engineAllows, engineOn, holdsExit, leaveWheel, operationNotice, operationOf, parked, receiveOperation, shareOperation, tickOperation, toggleEngine, toggleParking, validOperation } from './vehicleOperation';
 import { isTextInput } from '../input/keyboardGuards';
@@ -1708,12 +1709,17 @@ export class VehicleSystem {
   private show(message: string, fuel?: number, maxFuel = 1) {
     if (this.game.hud?.updateVehicle) {
       const props = this.mounted?.userData.logicProperties;
-      this.game.hud.updateVehicle(this.isDriver && props && !this.game.character.isDead ? {
+      const design = this.mounted ? vehicleDefinition(this.mounted)?.hud : undefined;
+      const camera = this.feedback.camera, controller = this.game.cameraController;
+      const inside = camera?.kind === 'mount' && controller?.mode !== 'free-fly' && (!this.game.playerConfigManager || controller?.activeProfileId === `vehicle-${camera.id}`);
+      const hud = vehicleHudSelection(design, this.isPassenger, inside);
+      this.game.hud.updateVehicle((this.isDriver || this.isPassenger && hud) && props && !this.game.character.isDead ? {
         speed: Math.abs(this.speed) * 3.6,
         maxSpeed: (props.maxSpeed + props.jetpackMaxSpeedBonus) * 3.6,
         fuel: props.consumableUse, maxFuel: props.maxConsumableUse,
         durability: props.durability, maxDurability: props.maxDurability,
         durabilityEnabled: props.durabilityEnabled, jetpack: this.vehicleJetpackActive,
+        ...(hud ? { hud } : {}),
         ...(this.boost.of(this.mounted) ? { turbo: this.boost.of(this.mounted)!.mode === 'fuel' ? undefined : this.boost.state(this.mounted!).reserve, turboActive: this.boost.state(this.mounted!).active } : undefined),
         ...this.instruments(),
       } : null);

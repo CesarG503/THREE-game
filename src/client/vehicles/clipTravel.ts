@@ -65,3 +65,14 @@ export function clipTravel(root: THREE.Object3D, source: THREE.AnimationClip): C
 	let footBased = false; if (!stride) { ({ stride, confidence } = measureFootStride(root, clip)); footBased = !!stride; }
 	return { clip, stride, confidence, ...(footBased ? { footBased } : {}) };
 }
+
+/** An animal that only brought its walk, standing: the middle of the whole stride, where the legs hang straight and none is ahead. */
+export function standingClip(clip: THREE.AnimationClip, samples = 32): THREE.AnimationClip {
+	const tracks = clip.tracks.map((track) => {
+		const size = track.getValueSize(), read = (track as unknown as { createInterpolant(): THREE.Interpolant }).createInterpolant(), mean = new Array<number>(size).fill(0), turns = track instanceof THREE.QuaternionKeyframeTrack; let first: number[] | null = null;
+		for (let i = 0; i < samples; i++) { const value = Array.from(read.evaluate(clip.duration * i / samples) as ArrayLike<number>); first ??= value; const sign = turns && value.reduce((sum, v, k) => sum + v * first![k], 0) < 0 ? -1 : 1; value.forEach((v, k) => { mean[k] += v * sign / samples; }); }
+		if (turns) { const length = Math.hypot(...mean); if (length > 1e-6) mean.forEach((v, k) => { mean[k] = v / length; }); else mean.splice(0, size, ...first!); }
+		const still = track.clone(); still.times = new Float32Array([0]); still.values = new Float32Array(mean); return still;
+	});
+	return new THREE.AnimationClip(`${clip.name} · quieto`, 1, tracks);
+}

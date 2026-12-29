@@ -11,6 +11,7 @@ export const VEHICLE_HUD_ITEMS = [
 ] as const;
 export type VehicleHUDId = typeof VEHICLE_HUD_ITEMS[number]['id'];
 export interface VehicleHUDData {
+  hud?: DashData['hud']; turbo?: number; turboActive?: boolean;
   speed: number; maxSpeed: number; fuel: number; maxFuel: number;
   durability: number; maxDurability: number; durabilityEnabled: boolean; jetpack: boolean;
   /** Only vehicles made in the Studio say it. */

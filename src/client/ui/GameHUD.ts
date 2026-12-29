@@ -8,6 +8,7 @@ import { createRaceWidget, ensureRaceHUDDefaults, isRaceHUDId, paintRaceWidget, 
 import { vehicleComfort } from '../vehicles/vehicleComfort';
 import { VehicleDash } from '../vehicles/VehicleDash';
 import { VEHICLE_HUD_ITEMS, VehicleHUDWidget, ensureVehicleHUDDefaults, isVehicleHUDId, vehicleShowKey, type VehicleHUDData, type VehicleHUDId } from './modules/VehicleHUD';
+import { VehicleHudView } from './modules/VehicleHudView';
 import { animate } from 'animejs'
 import type { HUDConfig, UIPosition, UIPositionObject } from '../types'
 import { EDITOR_MOBILE_TOOL_ACTIONS } from '../editor/explorer/EditorActionCatalog'
@@ -150,6 +151,8 @@ export class GameHUD {
     private noticeTimer?: number;
     private vehicleWidgets = new Map<VehicleHUDId, VehicleHUDWidget>();
     private vehicleLine: VehicleDash | null = null;
+    private vehicleCustom: VehicleHudView | null = null;
+    private vehicleCustomKey = '';
     private lastVehicle: VehicleHUDData | null = null;
     container: HTMLElement;
     readonly matchTimers = new MatchTimers()
@@ -352,11 +355,21 @@ export class GameHUD {
     updateVehicle(data: VehicleHUDData | null) {
         this.lastVehicle = data;
         const visible = data !== null && !this.game?.playerConfigManager?.getCurrentProfile?.()?.hideHUD;
-        const line = visible && this.usesVehicleLine(data!);
+        const custom = !!(visible && data?.hud && vehicleComfort().design);
+        const line = visible && !custom && this.usesVehicleLine(data!);
         for (const widget of this.vehicleWidgets.values()) {
-            widget.show(visible && !line);
-            if (visible && !line) widget.update(data!);
+            widget.show(visible && !line && !custom);
+            if (visible && !line && !custom) widget.update(data!);
         }
+        if (custom) {
+            const key = JSON.stringify(data!.hud);
+            if (key !== this.vehicleCustomKey) {
+                this.vehicleCustom?.destroy(); this.vehicleCustom = new VehicleHudView(data!.hud!);
+                this.vehicleCustomKey = key; this.container.append(this.vehicleCustom.element);
+            }
+            this.vehicleCustom!.element.hidden = false;
+            this.vehicleCustom!.update(data!);
+        } else if (this.vehicleCustom) this.vehicleCustom.element.hidden = true;
         if (line) {
             this.vehicleLine ??= this.createVehicleLine();
             this.vehicleLine.update(data!);
@@ -911,6 +924,7 @@ export class GameHUD {
     }
 
     destroy() {
+        this.vehicleCustom?.destroy();
         if (this.isDestroyed) return
         this.isDestroyed = true
         for (const widget of this.vehicleWidgets.values()) widget.destroy();

@@ -98,3 +98,13 @@ test('the Studio only offers the moments a vehicle can have', () => {
   assert.deepEqual(events.possibleEvents(full, { turbo: {}, durabilityEnabled: true }), [...contract.VEHICLE_EVENTS]);
   assert.equal(events.possibleEvents(full, { fuelConsumption: 0 }).includes('empty'), false);
 });
+
+test('a match run by the server accepts what vehicles say when something in the map listens', async () => {
+  const THREE = await import('three'), { matchPlan } = await kit.load('/src/client/platform/matchSignals.ts'), scene = new THREE.Scene();
+  const put = (uuid, type, logicProperties) => { const o = new THREE.Object3D(); Object.assign(o.userData, { uuid, mapObjectType: type, logicProperties }); scene.add(o); };
+  put('car', 'motorbike', { vehicle: { events: { mount: 'car-ready', turbo: 'nobody-hears' } } }); put('old', 'motorbike', undefined);
+  put('gate', 'wall', { sequences: [{ name: 'open', triggerType: 'signal', triggerSignal: 'car-ready', loop: false, speed: 6, waypoints: [{ x: 0, y: 1, z: 0 }, { x: 0, y: 9, z: 0 }] }] });
+  const plan = matchPlan({ sceneManager: { scene } }, []);
+  assert.deepEqual(plan.motions.map(m => [m.object, m.start]), [['gate', ['car-ready']]]);
+  assert.ok(plan.inputs.includes('car-ready')); assert.equal(plan.inputs.includes('nobody-hears'), false);
+});

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { VehicleFeel } from "../../../server/shared/vehicleContract";
 import { vehicleComfort } from "./vehicleComfort";
+import { vehicleDefinition } from "./vehicleDefinition";
 
 export interface EngineSignal { speed: number; maxSpeed: number; throttle: number; slip: number; airborne: boolean; /** 0–1: what turns the rotor or the propeller. Without it the sound follows the speed. */ power?: number; /** 0–1: how much the boost pushes. */ turbo?: number; /** False while the engine waits to be started. */ on?: boolean; horn?: boolean; /** Sliding over something that is not tarmac. */ loose?: boolean }
 const GEARS = 4, MAX_VOICES = 3, REACH = 45;
@@ -111,6 +112,11 @@ export class VehicleAudio {
 			for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 		}
 		return VehicleAudio.context;
+	}
+	/** Opening the sound device can hold the page for half a second, so it is done with the first picture of a map that has vehicles that sound, not when somebody gets on. It stays suspended until then. */
+	warm(vehicles: readonly THREE.Object3D[]) {
+		if (VehicleAudio.context || !vehicleComfort().sound) return;
+		if (vehicles.some((vehicle) => (vehicleDefinition(vehicle)?.feel?.sound ?? "none") !== "none")) this.context();
 	}
 	/** Everyone being driven right now. Whoever is not in the list falls silent. */
 	update(driven: { vehicle: THREE.Object3D; feel: VehicleFeel; signal: EngineSignal; own: boolean; inside?: boolean }[], camera: THREE.Camera | undefined, dt: number) {

@@ -20,6 +20,8 @@ export function matchSignals(game: any, blocks: DayBlock[] = []) {
     const d = obj.userData, p = d.logicProperties ?? {}
     const label = p.name || d.customName || p.signalName || obj.name || d.uuid?.slice(0, 8)
     if (d.mapObjectType === RANDOM_AREA && p.placementSignal) custom.add(p.placementSignal)
+    // What a vehicle tells the map starts at a player, like a button: undeclared, a match run by the server would drop it.
+    for (const signal of Object.values(p.vehicle?.events ?? {})) if (typeof signal === "string") add(signal, signal, "Vehículos", true)
     if (d.mapObjectType === "interaction_button") add(d.uuid, label, "Botones", true, p.oneShot)
     if (d.mapObjectType === "gravity_sphere") add(d.uuid, label, "Gravedad", true, p.oneShot)
     if (d.mapObjectType === "interactive_collision") {

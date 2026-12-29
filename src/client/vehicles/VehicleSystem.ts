@@ -125,7 +125,7 @@ export class VehicleSystem {
     this.tireTracks = new TireTrackManager(scene);
     this.speedTrails = new VehicleSpeedTrails(scene);
     this.shaders = new VehicleShaders(scene, this.tireTracks.material(1));
-    this.prepare = (renderer, camera) => { const { polygonModelSkin: skin, glbModel } = game.character ?? {}; this.shaders.drew(renderer, camera, this.bikes, skin?.model ?? glbModel?.model); };
+    this.prepare = (renderer, camera) => { const { polygonModelSkin: skin, glbModel } = game.character ?? {}; const bikes = this.bikes; this.shaders.drew(renderer, camera, bikes, skin?.model ?? glbModel?.model); this.feedback.audio.warm(bikes); };
     game.sceneManager?.afterDraw?.add(this.prepare);
     this.tronWalls = new VehicleTronWall(scene, game.world, game);
     this.stunts = new VehicleStuntTracker(this.game);

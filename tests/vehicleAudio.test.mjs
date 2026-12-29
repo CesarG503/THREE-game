@@ -19,6 +19,12 @@ const camera = new THREE.PerspectiveCamera(), feel = (sound, extra) => ({ sound,
 const still = { speed: 0, maxSpeed: 20, throttle: 0, slip: 0, airborne: false };
 const play = (audio, vehicle, sound, signal, seconds = 0.02, inside = false) => { for (let t = 0; t < seconds; t += 0.02) audio.update([{ vehicle, feel: feel(sound), signal: { ...still, ...signal }, own: true, inside }], camera, 0.02); return [...audio.voices.values()][0]; };
 
+test('the sound device opens with the first vehicle that sounds, once, and not for silent ones', () => {
+  const audio = new VehicleAudio(), parked = (sound) => { const v = new THREE.Object3D(); if (sound) v.userData.logicProperties = { vehicle: { feel: { sound } } }; return v; };
+  audio.warm([]); audio.warm([parked(), parked('none')]); assert.equal(contexts.length, 0);
+  audio.warm([parked('none'), parked('car')]); assert.equal(contexts.length, 1); assert.equal(audio.active, 0);
+  audio.warm([parked('buggy')]); play(audio, new THREE.Object3D(), 'car', {}); assert.equal(contexts.length, 1, 'getting on reuses it'); audio.dispose();
+});
 test('starter, idle and stop are heard in that order', () => {
   const audio = new VehicleAudio(), car = new THREE.Object3D(); let voice = play(audio, car, 'car', { on: false }); assert.equal(voice.engine.gain.value, 0);
   voice = play(audio, car, 'car', { on: true }); assert.ok(voice.crank.gain.value > 0); assert.equal(voice.engine.gain.value, 0);

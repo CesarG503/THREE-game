@@ -1041,6 +1041,7 @@ export class PlayerConfigPanel {
         animContainer.appendChild(systemLabel);
 
         const systemSelect = document.createElement('select');
+        systemSelect.setAttribute('aria-label', 'Estilo de Animación');
         systemSelect.style.cssText = "background:#333; color:white; padding:5px; border:1px solid #555; width: 100%; box-sizing: border-box; margin-bottom: 10px;";
         
         const systems = AnimationRegistry.list();
@@ -1057,6 +1058,28 @@ export class PlayerConfigPanel {
             this.render(); // Re-render to update the list of animations
         };
         animContainer.appendChild(systemSelect);
+
+        const motionInfo = document.createElement("div");
+        motionInfo.style.cssText = "background:#112337;border:1px solid #304b68;border-radius:8px;padding:10px;margin:0 0 12px;display:grid;gap:8px;color:#deecff;font-size:12px;line-height:1.45";
+        const swordToggle = document.createElement("label");
+        swordToggle.style.cssText = "display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:600";
+        const automatic = document.createElement("input");
+        automatic.type = "checkbox";
+        automatic.style.cssText = "accent-color:#71e2cb;margin:0";
+        automatic.checked = profile.proceduralSword !== false;
+        automatic.onchange = () => {
+            this.manager.updateProfile(profile.id, { proceduralSword: automatic.checked });
+            this.render();
+        };
+        swordToggle.append(automatic, "Usar combate procedural al equipar espadas");
+        if (profile.animationStyle !== "procedural") motionInfo.appendChild(swordToggle);
+        const help = document.createElement("span");
+        help.style.color = "#b6cde4";
+        help.textContent = profile.animationStyle === "procedural" || automatic.checked
+            ? "La mirada sigue la cámara. Mayús derecha para agacharte y mantenla al avanzar para arrastrarte. Salta junto a un obstáculo bajo para recoger las piernas."
+            : "La espada conservará las animaciones anteriores.";
+        motionInfo.appendChild(help);
+        animContainer.appendChild(motionInfo);
 
         // Limb Bending Selector
         const bendingLabel = document.createElement('label');

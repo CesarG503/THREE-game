@@ -26,6 +26,7 @@ tests/
 !/tests/rim.test.mjs
 !/tests/ballistics.test.mjs
 !/tests/blade.test.mjs
+!/tests/proceduralMotion.test.mjs
 !/tests/roomDay.test.mjs
 !/tests/flowData.test.mjs
 !/tests/playRoom.test.mjs

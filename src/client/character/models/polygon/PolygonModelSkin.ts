@@ -6,6 +6,7 @@ import { LimbBender } from "../bending/LimbBender";
 import { EmotePlayer } from "../../emotes/EmotePlayer";
 import "../animations/ClassicAnimationSystem";
 import "../animations/StylizedAnimationSystem";
+import { AvatarMotion, PROCEDURAL } from "../animations/ProceduralAnimationSystem";
 import { fallbackSkin } from "./fallbackSkin";
 import { DEFAULT_POLYGON_SKIN_URL } from "../../../platform/skinPreferences";
 
@@ -51,6 +52,7 @@ export class PolygonModelSkin implements ICharacterModel {
 
   // New configuration options
   animationStyle: string;
+  readonly motion = new AvatarMotion();
   limbBending: "none" | "jelly" | "joint";
   airJumpTriggered: boolean;
 
@@ -676,6 +678,7 @@ export class PolygonModelSkin implements ICharacterModel {
     }
 
     this.isSuperman = isSuperman;
+    this.motion.update(this,dt,isMoving,isCrouching,isAttacking,isGrounded,verticalVelocity,isSuperman,isRunning);
     if (!this.model || !this.isVisible) return;
 
     // 1. Role Aura & Visual updates
@@ -746,9 +749,14 @@ export class PolygonModelSkin implements ICharacterModel {
       heldItemMesh: this.heldItemMesh
     };
 
-    const animationManager = AnimationRegistry.get(this.animationStyle) || AnimationRegistry.get("classic")!;
+    const animationManager = AnimationRegistry.get(this.motion.frame ? PROCEDURAL : this.animationStyle) || AnimationRegistry.get("classic")!;
     this.emotePlayer.beforeBase();
+    this.motion.beforeBase(parts);
     animationManager.update(parts, animState, this);
+    if (this.motion.frame) {
+      this.emotePlayer.apply(this, dt);
+      return;
+    }
     if(this.heldItem?.type==="magic" && this.heldItemMesh){
       const charge=isAttacking&&!this.isFirstPerson;
       this.heldItemMesh.rotation.set(0,0,0);

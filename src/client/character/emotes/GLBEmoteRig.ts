@@ -59,6 +59,10 @@ export class GLBEmoteRig {
 		if (this.ok) this.measureFrame();
 	}
 
+	get rightHand() {
+		return this.arms.R?.end;
+	}
+
 	/** Call before the mixer runs: puts back the bones this rig moved last frame. */
 	restore() {
 		for (const entry of this.saved) {

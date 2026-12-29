@@ -95,6 +95,7 @@ export class BladeCombat {
       if (this.g.networkManager?.isConnected) this.g.networkManager.sendPlayerAction('bladeCancel', {});
     }
     if (this.motion.delete(this.own)) this.effects.stopRun(this.own);
+    if (this.g.character?.polygonModelSkin?.motion) this.g.character.polygonModelSkin.motion.attack = undefined;
     this.clock.window = undefined;
     this.clock.last = -Infinity;
     this.bufferedAge = undefined;
@@ -261,7 +262,10 @@ export class BladeCombat {
   }
 
   private animate(a: BladeCue) {
-    this.motion.set(a.owner, { cue: a, age: Math.max(0, this.now() - a.stamp), previous: performance.now() });
+    const motion = { cue: a, age: Math.max(0, this.now() - a.stamp), previous: performance.now() };
+    this.motion.set(a.owner, motion);
+    const actor = a.owner === this.own ? this.g.character : this.g.networkManager?.remotePlayers.get(a.owner);
+    if (actor?.polygonModelSkin?.motion) actor.polygonModelSkin.motion.attack = motion;
     this.effects.swing(a);
   }
   receive(event: BladeCue | BladeHit) {
@@ -271,6 +275,8 @@ export class BladeCombat {
     if (event.type === 'bladeCue') {
       if (event.cancelled) {
         this.motion.delete(event.owner);
+        const avatar = event.owner === this.own ? g.character : g.networkManager.remotePlayers.get(event.owner);
+        if (avatar?.polygonModelSkin?.motion) avatar.polygonModelSkin.motion.attack = undefined;
         this.effects.stopRun(event.owner);
         return;
       }
@@ -409,6 +415,13 @@ export class BladeCombat {
     }
     this.touched.length = 0;
   }
+  private handRotation = new T.Quaternion();
+  private jointRotation = new T.Quaternion();
+  private handScale = new T.Vector3();
+  private angles = new T.Euler();
+  private bladeDirection = new T.Vector3();
+  private safeDirection = new T.Vector3();
+  private identity = new T.Quaternion();
   private pose(actor: any, motion: Motion | undefined, now: number) {
     const skin = actor?.polygonModelSkin,
       root = model(actor);
@@ -420,8 +433,8 @@ export class BladeCombat {
         f?.grip.removeFromParent();
         let hand = actor.polygonModel?.polyLeftArm;
         if (actor.currentType === 'glb') {
-          hand = undefined;
-          root.traverse((b) => {
+          hand = actor.glbModel?.swordHand;
+          if (!hand) root.traverse((b) => {
             if (/(rightHand|hand[_.-]?r)$/i.test(b.name)) hand = b;
           });
         }
@@ -442,6 +455,43 @@ export class BladeCombat {
     const t = now * 0.001;
     const glow = grip.getObjectByName('astralGlow');
     if (glow) glow.material.uniforms.t.value = t;
+    // The locomotion driver already posed the body, including the tuck and
+    // the rotation. Only the grip remains, in the animated hand's space.
+    if (skin?.motion) skin.motion.attack = motion;
+    const frame = skin?.motion?.frame;
+    if (frame?.sword && (actor.currentType !== 'glb' || actor.glbModel?.swordHand)) {
+      const { x, y, z } = frame.grip;
+      this.layer(grip);
+      grip.rotation.set(x - frame.bends.elbowR, y, z);
+      if (actor.currentType === 'polygon') {
+        const bend = frame.bends.elbowR;
+        grip.position.set(0, -.35 - .29 * Math.cos(bend), .29 * Math.sin(bend));
+      }
+      if (actor.currentType === 'glb' && grip.parent) {
+        // Bone axes and units vary. Reconstruct the authored sword orientation
+        // from the same frame as the block hand, without inheriting wrist twist.
+        const q = grip.parent.getWorldQuaternion(this.handRotation).invert();
+        q.multiply(skin.model.quaternion);
+        for (const joint of [frame.joints.body, frame.joints.torso, frame.joints.armR]) {
+          this.angles.set(joint.x, joint.y, joint.z);
+          q.multiply(this.jointRotation.setFromEuler(this.angles));
+        }
+        grip.quaternion.premultiply(q);
+        grip.parent.getWorldScale(this.handScale);
+        grip.scale.setScalar(1 / Math.max(.00001, Math.abs(this.handScale.x)));
+      }
+      if (frame.carry > 0 && grip.parent) {
+        // Keep the point forward and outside the tumbling body. Correct in
+        // hand space so the same grip works through a full turn on every rig.
+        const hand = grip.parent.getWorldQuaternion(this.handRotation).invert();
+        const target = this.safeDirection.set(-.34, .12, 1).normalize()
+          .applyQuaternion(skin.model.quaternion).applyQuaternion(hand);
+        this.bladeDirection.set(0, 0, 1).applyQuaternion(grip.quaternion);
+        this.jointRotation.setFromUnitVectors(this.bladeDirection, target).slerp(this.identity, 1 - frame.carry);
+        grip.quaternion.premultiply(this.jointRotation);
+      }
+      return;
+    }
     let swing = 0,
       side = 1,
       raise = 0,

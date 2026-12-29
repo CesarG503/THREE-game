@@ -7153,3 +7153,105 @@ test('Astral sword can exchange key assignments and time the defense with a real
  await page.waitForTimeout(700)
  expect(errors).toEqual([])
 })
+
+test('Procedural combat switches per role and sword, preserves legacy styles, crawls and reads obstacles', async ({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror', e=>errors.push(e.message))
+  await page.keyboard.press('e')
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu
+    cm.playerConfigPanel.selectedProfileId=g.character.activeRoleId
+    cm.tabPlayerConfig.click()
+  })
+  const style=page.getByLabel('Estilo de Animación',{exact:true})
+  const automatic=page.getByRole('checkbox',{name:'Usar combate procedural al equipar espadas'})
+  await expect(automatic).toBeChecked()
+  await automatic.uncheck()
+  await style.selectOption('procedural')
+  await expect(page.getByText('Paso direccional',{exact:false}).first()).toBeVisible()
+  const status=()=>page.evaluate(()=>{
+    const g=(window as any).game,c=g.character,skin=c.polygonModelSkin
+    return {active:!!skin.motion.frame,style:skin.animationStyle,auto:skin.motion.autoSword,
+      stance:c.lowStance,contact:skin.motion.contact,roll:g.blade.running,dead:c.isDead}
+  })
+  await expect.poll(status).toMatchObject({active:true,style:'procedural'})
+  await style.selectOption('stylized')
+  await expect.poll(status).toMatchObject({active:false,style:'stylized',auto:false})
+  await automatic.check()
+  await page.evaluate(async()=>{
+    const g=(window as any).game,c=g.character,m=g.constructionMenu
+    m.toggle()
+    const sword=m.libraryItems.find((i:any)=>i.id==='magic_astral_blade')
+    g.inventoryManager.setItem(6,sword.clone()); g.inventoryManager.selectSlot(6)
+    await g.blade.effects.preload()
+    c.noClip=false;c.isFlying=false;c.setStats({speed:5,runSpeed:7})
+  })
+  await expect.poll(status).toMatchObject({active:true,style:'stylized',auto:true})
+  await page.keyboard.down('ShiftRight')
+  await expect.poll(status).toMatchObject({stance:true,roll:false})
+  await page.keyboard.down('w')
+  await expect.poll(status).toMatchObject({contact:'crawl',roll:false})
+  await page.keyboard.up('ShiftRight')
+  await page.keyboard.up('w')
+  const result=await page.evaluate(async()=>{
+    const g=(window as any).game,c=g.character,skin=c.polygonModelSkin
+    const path=performance.getEntriesByType('resource').find(e=>e.name.includes('@dimforge_rapier3d-compat.js'))!.name
+    const {default:R}=await import(path)
+    const p={x:0,y:.02,z:0}
+    c.rigidBody.setTranslation(p,true); c.rigidBody.setNextKinematicTranslation(p)
+    const low=g.world.createCollider(R.ColliderDesc.cuboid(2,.33,.23).setTranslation(0,.33,.64))
+    g.world.step()
+    const up=c.getGravityUpVector(),dir=up.clone().set(0,0,.18)
+    const probe=(jump:boolean)=>{
+      c.characterController.computeColliderMovement(c.collider,dir,R.QueryFilterFlags.EXCLUDE_SENSORS,c.collider.collisionGroups())
+      c.wasJumpDown=false;c.vaultTime=c.braceTime=c.crawlingTime=0
+      c.updateMotionContact(1/60,{keys:{jump}},true,true,up,dir)
+      return skin.motion.contact
+    }
+    const vault=probe(true)
+    g.world.removeCollider(low,true)
+    const wall=g.world.createCollider(R.ColliderDesc.cuboid(2,2,.23).setTranslation(0,2,.64))
+    g.world.step()
+    const brace=probe(false), high=probe(true)
+    g.world.removeCollider(wall,true)
+    g.world.step()
+    const clear=probe(true)
+    g.inventoryManager.selectSlot(0)
+    return {vault,brace,high,clear}
+  })
+  expect(result).toEqual({vault:'vault',brace:'wall',high:'wall',clear:undefined})
+  await expect.poll(status).toMatchObject({active:false,style:'stylized',dead:false})
+  expect(errors).toEqual([])
+})
+
+test('Procedural combat sends the equipped stance, crawl and guard to the other client',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page)
+  const peer=await context.newPage()
+  try{
+    await connect(page);await openEditor(peer);await connect(peer)
+    await page.waitForFunction(()=>(window as any).game.networkManager.remotePlayers.size===1)
+    const owner=await page.evaluate(async()=>{
+      const g=(window as any).game,c=g.character,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false;c.setStats({speed:5,runSpeed:7})
+      g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone())
+      g.inventoryManager.selectSlot(6)
+      await g.blade.effects.preload()
+      return g.networkManager.playerId
+    })
+    const remote=()=>peer.evaluate(id=>{
+      const player=(window as any).game.networkManager.remotePlayers.get(id)
+      const motion=player?.polygonModelSkin.motion
+      return [motion?.frame?.sword,motion?.contact,motion?.attack?.cue.move]
+    },owner)
+    await expect.poll(remote).toEqual([true,undefined,undefined])
+    await page.keyboard.down('ShiftRight');await page.keyboard.down('w')
+    await expect.poll(remote).toEqual([true,'crawl',undefined])
+    await page.keyboard.up('w');await page.keyboard.up('ShiftRight')
+    await page.evaluate(()=>(window as any).game.useCurrentItem(true))
+    await expect.poll(remote).toEqual([true,undefined,'guard'])
+    await page.evaluate(()=>(window as any).game.inventoryManager.selectSlot(0))
+    await expect.poll(remote).toEqual([undefined,undefined,undefined])
+    expect(errors).toEqual([])
+  }finally{close()}
+})

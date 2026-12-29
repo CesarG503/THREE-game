@@ -764,7 +764,7 @@ export function animate(this: any) {
 
 			const isRunning = this.blade?.running || !!this.character?.isRunning;
 			const isMoving = this.inputManager ? (this.inputManager.keys.forward || this.inputManager.keys.backward || this.inputManager.keys.left || this.inputManager.keys.right) : false;
-			const isCrouching = this.inputManager ? (this.inputManager.keys.crouch && !isRunning) : false;
+			const isCrouching = this.inputManager ? ((this.inputManager.keys.crouch || this.character?.lowStance) && !isRunning) : false;
 			const isAttacking = this.inputManager ? this.inputManager.keys.attack : false;
 			const isGrounded = this.character ? this.character.grounded : true;
 
@@ -794,6 +794,8 @@ export function animate(this: any) {
 				equippedHand: equippedHand,
 				jumpAnimationType: this.character.polygonModelSkin ? this.character.polygonModelSkin.jumpAnimationType : "none",
 				animationStyle: this.character.polygonModelSkin ? this.character.polygonModelSkin.animationStyle : "classic",
+				proceduralSword: this.character.polygonModelSkin?.motion?.autoSword !== false,
+				motionContact: this.character.polygonModelSkin?.motion?.contact ?? null,
 				limbBending: this.character.polygonModelSkin ? this.character.polygonModelSkin.limbBending : "none",
 				playerCollision: this.character.playerCollision || "push",
 				headPitch: this.character.headPitch || 0,

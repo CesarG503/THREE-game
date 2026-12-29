@@ -631,6 +631,7 @@ export class PlayerConfigManager {
         if (character.polygonModelSkin) {
             if (character.polygonModelSkin.setAnimationStyle) {
                 character.polygonModelSkin.setAnimationStyle(profile.animationStyle || "classic");
+                if (character.polygonModelSkin.motion) character.polygonModelSkin.motion.autoSword = profile.proceduralSword !== false;
             }
             if (character.polygonModelSkin.setLimbBending) {
                 character.polygonModelSkin.setLimbBending(profile.limbBending || "none");

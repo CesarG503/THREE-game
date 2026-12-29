@@ -1,3 +1,4 @@
+import type { AvatarMotion } from "../animations/ProceduralAnimationSystem";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ICharacterModel } from "../../../types";
@@ -96,6 +97,10 @@ export class GLBModel implements ICharacterModel {
     this.mixer = null;
   }
 
+  get swordHand() {
+    return this.emoteRig?.rightHand;
+  }
+
   setVisible(visible: boolean) {
     this.isVisible = visible;
     if (this.model) {
@@ -137,10 +142,13 @@ export class GLBModel implements ICharacterModel {
 
   actorGait: "walk" | "run" = "run";
   actorSpeedScale = 1;
+  avatarMotion?: AvatarMotion;
+
   update(dt: number, isMoving: boolean) {
+    const motion = this.avatarMotion?.frame;
     if (!this.model || !this.isVisible) return;
 
-    if (isMoving) {
+    if (isMoving && !(motion && this.emoteRig && this.animations.Idle)) {
       this.switchAnimation(this.actorGait === "walk" ? (this.animations.Walk ? "Walk" : "Run") : (this.animations.Run ? "Run" : "Walk"));
     } else {
       this.switchAnimation("Idle");
@@ -149,6 +157,8 @@ export class GLBModel implements ICharacterModel {
     if (this.currentAction) this.currentAction.timeScale = isMoving ? this.actorSpeedScale : 1;
     this.emoteRig?.restore();
     if (this.mixer) this.mixer.update(dt);
+
+    if (motion) this.emoteRig?.apply(motion, 1);
 
     // Emote layer on top of the clip, same player and styles as the block character.
     const frame = this.emotePlayer?.step(dt);

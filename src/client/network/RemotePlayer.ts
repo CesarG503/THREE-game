@@ -77,6 +77,7 @@ export class RemotePlayer {
         // One emote player for the three rigs, like the local character: only the visible model steps it.
         this.glbModel.emotePlayer = this.polygonModelSkin.emotePlayer;
         this.polygonModel.emotePlayer = this.polygonModelSkin.emotePlayer;
+        this.glbModel.avatarMotion = this.polygonModel.avatarMotion = this.polygonModelSkin.motion;
         this.currentType = "skin";
 
         this.state = {
@@ -263,6 +264,8 @@ export class RemotePlayer {
             this.polygonModelSkin.setJumpAnimationType(state.jumpAnimationType);
         }
 
+        this.polygonModelSkin.motion.autoSword = state.proceduralSword !== false;
+        this.polygonModelSkin.motion.contact = state.motionContact || undefined;
         if (state.animationStyle !== undefined) {
             this.polygonModelSkin.setAnimationStyle(state.animationStyle);
         }
@@ -428,10 +431,6 @@ export class RemotePlayer {
 
         const effectivelyAttacking = this.state.isAttacking || (Date.now() < this.attackEndTime);
 
-        if (!skipDetailedAnimation) {
-            this.glbModel.update(dt, hasInput);
-            this.polygonModel.update(dt, hasInput);
-        }
         const isUsingJetpack = this.state.equippedWeapon && (this.state.equippedWeapon === "jetpack" || this.state.equippedWeapon.startsWith("jetpack"));
         const isSuperman = this.state.isSuperman !== undefined ? !!this.state.isSuperman : !!(isUsingJetpack && this.state.isCrouching && !this.state.isGrounded);
         const noPitchTilt = this.state.noPitchTilt !== undefined ? !!this.state.noPitchTilt : !!(isUsingJetpack && 
@@ -452,6 +451,10 @@ export class RemotePlayer {
             noPitchTilt,
             isRunning
         );
+        if (!skipDetailedAnimation) {
+            this.glbModel.update(dt, hasInput);
+            this.polygonModel.update(dt, hasInput);
+        }
         if (this.currentWeaponInstance && typeof this.currentWeaponInstance.updateAnim === "function") {
             this.currentWeaponInstance.updateAnim(dt, 0);
         }

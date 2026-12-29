@@ -50,7 +50,9 @@ export function setupGameInput(this: Game) {
 		const key = e.key.toLowerCase();
 		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
 		if (this.interaction?.blocksScene) return;
-		if ((key==="shift" || key==="z") && !e.ctrlKey && !e.metaKey && !e.altKey && this.inventoryManager?.getCurrentItem()?.id===SWORD_ID && !this.interaction?.blocksGameplayActions) {
+		const skin = this.character?.polygonModelSkin;
+		const crouching = e.code === "ShiftRight" && skin?.motion?.enabled(skin);
+		if (!crouching && (key==="shift" || key==="z") && !e.ctrlKey && !e.metaKey && !e.altKey && this.inventoryManager?.getCurrentItem()?.id===SWORD_ID && !this.interaction?.blocksGameplayActions) {
 			if (!e.repeat) this.blade?.pressSlot(key==="shift"?2:3);
 			return;
 		}

@@ -25,9 +25,16 @@ export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded = fa
   style.value = String(item.rift.destruction);
   style.style.cssText =
     'width:100%;border:1px solid #426785;border-radius:6px;background:#102339;color:#9ef4ff;padding:7px';
-  style.onchange = () => (item.rift.destruction = style.value === '2' ? 2 : 1);
+  const fractured: HTMLElement[] = [];
+  style.onchange = () => {
+    item.rift.destruction = style.value === '2' ? 2 : 1;
+    fractured.forEach((row) => (row.style.display = item.rift.destruction === 2 ? 'grid' : 'none'));
+  };
   options.append(style);
   const fields = {
+    scree: 'Restos del terreno · %',
+    rockCount: 'Rocas con física',
+    rockForce: 'Fuerza de salida · %',
     length: 'Longitud · m',
     width: 'Ancho · m',
     depth: 'Profundidad · m',
@@ -109,6 +116,10 @@ export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded = fa
       'display:grid;grid-template-columns:1fr minmax(50px,40%) 25px;align-items:center;gap:6px;';
     const input = document.createElement('input'),
       n = document.createElement('b');
+    if (['rockCount', 'rockForce', 'scree'].includes(key)) {
+      fractured.push(label);
+      if (item.rift.destruction !== 2) label.style.display = 'none';
+    }
     input.type = key === 'damage' ? 'number' : 'range';
     if (key === 'damage') {
       label.style.gridTemplateColumns = '1fr 40%';

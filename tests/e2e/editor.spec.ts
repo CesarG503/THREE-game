@@ -7667,3 +7667,63 @@ test('Vortex reticle aligns with a wall and the same roof can carry or exclude f
   expect(result.roof).toBe(true)
   expect(result.disabled).toBe(false)
 })
+
+test('Vortex hybrid fire and settled ground fragments survive late join without re-launching',async({page,context},testInfo)=>{
+ const {connect,room,errors,close}=await dayTestSocket(page)
+ const late=await context.newPage()
+ try{
+   for(const p of [page,late])p.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+   await openEditor(late)
+   await connect(page)
+   await page.evaluate(()=>{const g=(window as any).game,m=g.constructionMenu;if(!m.isVisible)m.toggle()})
+   await page.getByText('Librería de Objetos',{exact:true}).click()
+   await page.getByText('Espada · Defensa astral',{exact:true}).click()
+   const kit=page.locator('.blade-kit')
+   await kit.getByRole('button',{name:'Vórtice astral · V'}).click()
+   const tab=(name:string)=>kit.getByRole('button',{name,exact:true}).click()
+   await kit.getByLabel('Tiempo en el aire').fill('1.5')
+   await tab('Terreno')
+   await kit.getByLabel('Rocas con física').fill('8')
+   await kit.getByLabel('Restos del terreno').fill('140')
+   await tab('Fuego')
+   await kit.getByLabel('Fuego temporal').fill('12')
+   await tab('Aspecto')
+   await tab('Realista')
+   await expect(kit.getByLabel('Estilo ilustrado')).toHaveCount(0)
+   await tab('Ilustrado')
+   await tab('Híbrido')
+   await kit.getByLabel('Estilo ilustrado').fill('55')
+   await kit.getByLabel('Turbulencia').fill('110')
+   await page.screenshot({path:testInfo.outputPath('aspecto.png')})
+   await page.getByRole('button',{name:'Equipar',exact:true}).click()
+   await page.evaluate(async()=>{
+      const g=(window as any).game,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      await g.blade.vortex.preload()
+   })
+   await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+   await page.keyboard.press('v')
+   const scars=room.rifts.get('E2E')!
+   await expect.poll(()=>scars.snapshot().fires?.length).toBe(1)
+   const field=scars.snapshot().fires![0]!
+   expect(field.look).toMatchObject({fireStyle:'hybrid',fireMix:55,fireTurbulence:110})
+   const rocks=()=>scars.snapshot().debris?.find(f=>f.id.endsWith('/rocks'))
+   await expect.poll(()=>rocks()?.pose.length).toBe(8*7)
+   const id=rocks()!.id
+   await page.waitForFunction(id=>(window as any).game.rifts.physics.batches.get(id)?.settled,id,{timeout:9500})
+   await connect(late)
+   await late.waitForFunction(id=>(window as any).game.rifts.physics.batches.get(id)?.settled,id,{timeout:4200})
+   const inspect=(p:typeof page)=>p.evaluate(id=>{
+     const g=(window as any).game
+     const m=g.rifts.physics.batches.get(id)
+     const fx:any=Array.from(g.blade.vortex.fire.meshes.values())[0]
+     return {dynamic:m.chunks.some((c:any)=>c.body.isValid()&&c.body.isDynamic()),pose:Array.from(m.mesh.instanceMatrix.array,(x:number)=>Math.round(x*100)||0),clock:fx?.source.start,style:fx?.source.look.fireStyle,passes:fx?.children.length}
+   },id)
+   const owner=await inspect(page)
+   expect(owner).toMatchObject({dynamic:false,style:'hybrid',clock:field.start,passes:3})
+   expect(await inspect(late)).toEqual(owner)
+   await page.evaluate(()=>(window as any).game.rifts.restore())
+   await expect.poll(()=>late.evaluate(()=>(window as any).game.rifts.physics.batches.size)).toBe(0)
+   expect(errors).toEqual([])
+ }finally{close()}
+})

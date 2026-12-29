@@ -4,7 +4,43 @@ import { blastTime, vortexPoint, type Vortex } from './vortex.js';
 // No collision bodies for fire. Clients and server share the same staggered
 // lattice and ignition clock. Heights are in decimetres relative to the impact.
 export type FireCell = Vector3 & { at: number };
+export type FireLook = Pick<
+  Vortex['options'],
+  | 'fireStyle'
+  | 'fireMix'
+  | 'fireHeight'
+  | 'fireSpeedFX'
+  | 'fireTurbulence'
+  | 'fireWind'
+  | 'fireSmoke'
+  | 'fireSparks'
+> & {
+  windX: number;
+  windZ: number;
+};
+// Wind sampled at ignition travels once. Players in different biomes see the
+// same drift and gust phase even after coming back from a hidden tab.
+export function fireLook(o: Vortex['options'], wind?: unknown): FireLook {
+  const component = (i: number) =>
+    Array.isArray(wind) && Number.isFinite(wind[i])
+      ? Math.round(Math.max(-30, Math.min(30, wind[i])) * 10) / 10
+      : 0;
+  const { fireStyle, fireMix, fireHeight, fireSpeedFX, fireTurbulence, fireWind, fireSmoke, fireSparks } = o;
+  return {
+    fireStyle,
+    fireMix,
+    fireHeight,
+    fireSpeedFX,
+    fireTurbulence,
+    fireWind,
+    fireSmoke,
+    fireSparks,
+    windX: component(0),
+    windZ: component(1),
+  };
+}
 export type FireField = {
+  look: FireLook;
   id: string;
   owner: string;
   origin: Vector3;
@@ -34,7 +70,7 @@ export function fireGrid(v: Vortex) {
   }
   return { center, base, radius, step, sites };
 }
-export function buildFire(v: Vortex, samples: unknown): FireField | undefined {
+export function buildFire(v: Vortex, samples: unknown, wind?: unknown): FireField | undefined {
   const o = v.options;
   if (!o.fire || !Array.isArray(samples)) return;
   const { sites, base, step, radius, center } = fireGrid(v);
@@ -77,6 +113,7 @@ export function buildFire(v: Vortex, samples: unknown): FireField | undefined {
   }
   return {
     id: v.id + '-burn',
+    look: fireLook(o, wind),
     owner: v.owner,
     origin: { x: center.x, y: v.landingY, z: center.z },
     start,

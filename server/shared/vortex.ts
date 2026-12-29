@@ -24,6 +24,16 @@ export const vortexControls = {
   objects: [0, 200, 5, 100],
   pause: [0, 2, 0.05, 0.45],
   push: [0, 200, 5, 100],
+  rockCount: [0, 16, 1, 10],
+  rockForce: [0, 180, 5, 100],
+  scree: [0, 180, 5, 100],
+  fireHeight: [35, 220, 5, 100],
+  fireSpeedFX: [25, 200, 5, 100],
+  fireTurbulence: [0, 175, 5, 100],
+  fireWind: [0, 200, 5, 100],
+  fireSmoke: [0, 180, 5, 90],
+  fireSparks: [0, 8, 1, 4],
+  fireMix: [5, 95, 5, 40],
   fire: [0, 12, 0.5, 5],
   fireSpread: [0, 14, 0.5, 6],
   fireSpeed: [1, 15, 0.5, 6],
@@ -34,12 +44,14 @@ export const vortexControls = {
   heat: [0, 150, 5, 90],
 } as const;
 export type VortexOptions = Record<keyof typeof vortexControls, number> & {
+  fireStyle: 'realistic' | 'stylized' | 'hybrid';
   hold: boolean;
   fireStructures: boolean;
   fireSelf: boolean;
 };
 export function vortexOptions(raw?: Partial<VortexOptions>): VortexOptions {
   const result = {
+    fireStyle: raw?.fireStyle === 'realistic' || raw?.fireStyle === 'stylized' ? raw.fireStyle : 'hybrid',
     hold: raw?.hold === true,
     fireStructures: raw?.fireStructures !== false,
     fireSelf: raw?.fireSelf === true,
@@ -227,6 +239,9 @@ export function vortexScar(v: Vortex, phase: number, stage = 3): RiftCast {
   return {
     ...riftSettings({
       damage: 0,
+      rockCount: final ? o.rockCount : 0,
+      rockForce: o.rockForce,
+      scree: o.scree,
       destruction: o.destruction === 1 ? 1 : 2,
       breakProps: true,
       structuralGravity: true,

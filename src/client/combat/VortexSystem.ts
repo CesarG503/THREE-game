@@ -65,6 +65,7 @@ export class VortexSystem {
     });
   }
   preload() {
+    if (!this.loading) this.fire.preload();
     return (this.loading ??= loadArt()
       .then((art) => {
         this.art = art;

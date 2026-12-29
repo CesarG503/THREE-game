@@ -133,10 +133,16 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
       }
   }
   // Rock ledges are decorative and share one draw, including on flat ground.
+  // Clusters combine dust, chips, slabs and isolated boulders. Cap the
+  // contribution of a single long trench regardless of its length.
+  const extra = (c: RiftCast) =>
+    c.destruction === 2
+      ? Math.min(680, Math.floor((c.scree ?? 100) * 0.01 * (42 + 5.8 * c.length + 2.1 * c.width)))
+      : 0;
   const pieces = new T.InstancedMesh(
     new T.DodecahedronGeometry(1),
     rubbleMaterial(0xffffff),
-    cuts.reduce((sum, c) => sum + (c.destruction === 2 ? 8 : 2) * Math.ceil(c.length * 1.6), 0),
+    cuts.reduce((sum, c) => sum + extra(c) + 2 * Math.ceil(c.length * 1.6), 0),
   );
   const block = new T.Object3D();
   let count = 0;
@@ -187,27 +193,43 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         block.updateMatrix();
         pieces.setMatrixAt(count, block.matrix);
         pieces.setColorAt(count++, new T.Color(0x655450).multiplyScalar(0.62 + 0.79 * variation));
-        if (c.destruction !== 2) continue;
-        // Batched scree on the top rim and down inside the crater. No rigid bodies.
-        for (let j = 0; j < 3; j++) {
-          const k = (i + side * 13) * 6.73 + j * 61.41;
-          const s = 0.06 + 0.34 * Math.pow(0.5 + 0.5 * Math.sin(k), 2);
-          const offset =
-            j === 0 ? 0.62 + s + variation * 1.4 : -(0.48 + Math.abs(Math.sin(k * 2.71)) * c.width * 0.22);
-          const p = riftPoint(c, d + 0.3 * Math.cos(k), side * (riftWidth(c, d, side) + offset));
-          if (!inMap(p.x, p.z) || occupied(p.x, p.z, 0)) continue;
-          const y = procedural ? land(p.x, p.z) : offset < 0 ? -c.depth : 0;
-          block.position.set(p.x, y + s * 0.25, p.z);
-          block.rotation.set(k, k * 0.23, k * 7.1);
-          block.scale.set(s * (1 + variation), s * 0.58, s * 0.92);
-          block.updateMatrix();
-          pieces.setMatrixAt(count, block.matrix);
-          pieces.setColorAt(
-            count++,
-            new T.Color(j === 0 ? 0x624339 : 0x493939).multiplyScalar(0.75 + 0.46 * Math.sin(k)),
-          );
-        }
       }
+    const amount = extra(c);
+    if (!amount) continue;
+    let seed = 0x1f317;
+    for (const ch of c.id) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    const tone = new T.Color();
+    let d = 0,
+      across = 0;
+    for (let i = 0; i < amount; i++) {
+      const j = i % 5;
+      if (!j) {
+        d = random() * c.length;
+        const side = random() < 0.5 ? -1 : 1;
+        const w = riftWidth(c, d, side);
+        across =
+          side *
+          (random() < 0.52 ? w + 0.24 + Math.pow(random(), 1.6) * Math.min(c.width * 0.48, 6) : random() * w);
+      }
+      const p = riftPoint(c, d + (random() - 0.5) * 2.7, across + (random() - 0.5) * 2.3);
+      const large = random(),
+        aspect = random(),
+        rot = random() * Math.PI * 2,
+        shade = random();
+      if (!inMap(p.x, p.z)) continue;
+      const y = procedural
+        ? land(p.x, p.z)
+        : (g.rifts?.surfaceY(p.x, p.z) ?? (occupied(p.x, p.z, 0) ? -c.depth : 0));
+      const r =
+        (j === 0 ? 0.23 + large ** 2 * 0.63 : 0.044 + large ** 3 * 0.29) * Math.min(1, 0.45 + c.depth * 0.42);
+      block.position.set(p.x, y + r * 0.19, p.z);
+      block.rotation.set(0.62 * (shade - 0.5), rot, aspect - 0.5, 'YXZ');
+      block.scale.set(r * (0.86 + 0.54 * aspect), r * (0.33 + shade * 0.44), r * (0.62 + large * 0.52));
+      block.updateMatrix();
+      pieces.setMatrixAt(count, block.matrix);
+      pieces.setColorAt(count++, tone.set(j ? 0x795749 : 0x584743).multiplyScalar(0.52 + shade * 0.96));
+    }
   }
   if (count) {
     pieces.count = count;

@@ -956,3 +956,79 @@ test('destruction 2 matches both irregular banks and leaves no internal wall at 
  assert.ok(many.attributes.position.count<80000)
  many.dispose();plane.dispose();geo.dispose();mesh.material.dispose()
 })
+
+test('Fractured terrain throws real rocks with no props, then keeps matching inert poses for late players', async () => {
+  const {RiftPhysics}=await load('src/client/magic/RiftPhysics')
+  const {rockCast,debrisEnd}=await load('server/shared/rift')
+  await RAPIER.init()
+  const room=new RoomRifts()
+  const c=room.cast('one',pos,aim,{breakProps:false,destruction:2,rockCount:12},100,()=>'shot').cuts[0]
+  const end=debrisEnd(rockCast(c))
+  let now=610,accepted=0
+  function peer(playerId){
+    const world=new RAPIER.World({x:0,y:-20,z:0})
+    const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(70,.5,70).setTranslation(0,-.5,0))
+    const scene=new THREE.Scene()
+    const networkManager={playerId,isConnected:true,riftSync:true,riftPhysics:true,socket:{bufferedAmount:0},
+      sendPlayerAction(type,data){
+        assert.equal(type,'riftDebris')
+        const result=room.debris(playerId,data,now)
+        if(result)accepted++
+      }}
+    const physics=new RiftPhysics({world,sceneManager:{scene},networkManager})
+    world.step()
+    return {world,floor,scene,physics}
+  }
+  const a=peer('one'),b=peer('two')
+  assert.equal(a.physics.launchRocks(cast()),false)
+  assert.equal(a.physics.launchRocks(c),true)
+  assert.equal(a.physics.launchRocks(c),false)
+  assert.equal(b.physics.launchRocks(c),false)
+  const batch=a.physics.batches.get(c.id+'/rocks')
+  assert.equal(batch.count,12)
+  assert.ok(new Set(batch.chunks.map(s=>s.scale.x)).size>4)
+  let collision=false,high=0
+  for(let frame=0;frame<=308;frame++){
+    now=610+frame*1000/60
+    a.world.step()
+    const body=batch.chunks[0].body
+    if(body.isValid()){
+      high=Math.max(high,body.translation().y)
+      a.world.contactPair(body.collider(0),a.floor,m=>{if(m.numSolverContacts())collision=true})
+    }
+    a.physics.update(now)
+  }
+  assert.ok(collision&&high>1.5)
+  assert.ok(accepted>3&&accepted<=34)
+  assert.ok(batch.settled)
+  assert.ok(a.world.bodies.len()<=4)
+  const snapshot=room.snapshot(undefined,end+90000)
+  assert.equal(snapshot.debris.length,1)
+  assert.equal(room.debris('one',snapshot.debris[0],end+90000),undefined)
+  b.physics.receive(snapshot.debris[0],snapshot.cuts,end+90000)
+  b.physics.update(end+90000)
+  assert.equal(b.world.bodies.len(),a.world.bodies.len())
+  assert.deepEqual(b.scene.children[0].instanceMatrix.array,a.scene.children[0].instanceMatrix.array)
+  for(const p of [a,b]){
+    p.physics.prune([],now)
+    assert.equal(p.world.bodies.len(),0)
+    assert.equal(p.scene.children.length,0)
+    p.world.free()
+  }
+  assert.deepEqual(room.clear().debris,[])
+})
+
+test('Rock budget is shared across casts and the room only accepts one physics driver',async()=>{
+  const {MAX_ROCKS}=await load('server/shared/rift')
+  const r=new RoomRifts()
+  for(const id of ['a','b','c']) r.cast(id,pos,aim,{rockCount:16,destruction:2},100,()=>id)
+  const cuts=r.snapshot(undefined,600).cuts
+  assert.equal(cuts.reduce((s,c)=>s+c.rockCount,0),MAX_ROCKS)
+  const packet={id:cuts[0].id+'/rocks',pose:[0,50,-420,0,0,0,1000],shape:[80,50,80,0x668833]}
+  assert.equal(r.debris('b',packet,610),undefined)
+  assert.ok(r.debris('a',packet,610))
+  assert.ok(r.transfer('a','b',700).some(f=>f.id===packet.id&&f.driver==='b'))
+  assert.equal(r.debris('a',packet,910),undefined)
+  assert.ok(r.debris('b',packet,910))
+  assert.ok(!r.transfer('b','c',8000).some(f=>f.id===packet.id))
+})

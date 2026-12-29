@@ -29,12 +29,12 @@ export class RoomFire {
     probe.driver = driver;
     return true;
   }
-  accept(id: string, owner: string, samples: unknown, now: number) {
+  accept(id: string, owner: string, samples: unknown, now: number, wind?: unknown) {
     this.expire(now);
     const probe = this.pending.get(id);
     if (!probe || probe.driver !== owner) return;
     const v = probe.v;
-    const field = buildFire(v, samples);
+    const field = buildFire(v, samples, wind);
     if (!field) return;
     this.pending.delete(id);
     if (!field.cells.length) return;

@@ -1,6 +1,9 @@
 // The cut and its optional physical debris are separate. Cosmetic particles stay local.
 export interface RiftSettings {
   destruction: 1 | 2;
+  rockCount: number;
+  rockForce: number;
+  scree: number;
   length: number;
   width: number;
   depth: number;
@@ -69,6 +72,9 @@ export const riftRanges = {
   flash: [0, 100, 70],
   pulse: [0, 100, 65],
   lightning: [0, 100, 85],
+  rockCount: [0, 16, 10],
+  rockForce: [0, 180, 100],
+  scree: [0, 180, 100],
   chips: [0, 16, 7],
   impactDamage: [0, 300, 100],
   impactPush: [0, 300, 100],
@@ -120,6 +126,9 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
     structuralGravity: o?.structuralGravity !== false,
     keepRemnants: o?.keepRemnants !== false,
     impactSelf: o?.impactSelf === true,
+    rockCount: num('rockCount'),
+    rockForce: num('rockForce'),
+    scree: num('scree'),
     chips: num('chips'),
     impactDamage: num('impactDamage'),
     impactPush: num('impactPush'),
@@ -157,6 +166,32 @@ export interface RiftCast extends RiftSettings {
   dx: number;
   dz: number;
   tilt: number;
+}
+// Ground ejecta share the debris codec and ownership transfer, but have
+// their own budget. Their last pose survives as long as the underlying cut.
+export const MAX_ROCKS = 24;
+export const ROCK_SECONDS = 5;
+export function throwsRocks(c: RiftCast) {
+  return c.destruction === 2 && c.rockCount > 0;
+}
+export function rockCast(c: RiftCast): RiftCast {
+  return {
+    ...c,
+    id: c.id + '/rocks',
+    projectileId: undefined,
+    breakProps: true,
+    debrisPhysics: true,
+    debrisCount: c.rockCount,
+    debrisLife: ROCK_SECONDS,
+    impactDamage: 0,
+    impactPush: 0,
+  };
+}
+export function debrisCast(cuts: RiftCast[], id: unknown) {
+  if (typeof id !== 'string') return;
+  if (!id.endsWith('/rocks')) return cuts.find((c) => c.id === id);
+  const cut = cuts.find((c) => c.id === id.slice(0, -6));
+  return cut && throwsRocks(cut) ? rockCast(cut) : undefined;
 }
 export const MAX_RIFT_BODIES = 36;
 export const RIFT_FRAME_MS = 100;

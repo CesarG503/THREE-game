@@ -32,6 +32,7 @@ type Live = {
   chips?: number;
   debris?: { start: number; fx: RiftDebris }[];
   inert?: boolean;
+  ejected?: boolean;
   frames?: FallFrame[];
   cut: RiftCast;
   effect?: RiftEffect;
@@ -541,6 +542,14 @@ export class RiftSystem {
     }
     this.disposeChannel?.();
     this.disposeChannel = active.length ? makeChannel(g, active) : undefined;
+    this.physics.terrainChanged();
+    const now = this.now();
+    for (const cut of active) {
+      const event = this.live.get(cut.id);
+      if (!event || event.inert || event.ejected || document.hidden || now - cut.time > 1300) continue;
+      event.ejected = true;
+      this.physics.launchRocks(cut);
+    }
   }
   setFloorCount(n: number) {
     this.ground.floorCount = n;

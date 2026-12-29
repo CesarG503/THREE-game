@@ -497,3 +497,27 @@ test('only one driver can supply fire heights and a handoff does not change attr
  assert.equal(room.fire.accept(v.id,'b',heights,t+751),undefined)
  assert.deepEqual(room.clear().fires,[])
 })
+
+test('Fire styles preserve propagation, use bounded shared wind and retain the original animation clock',async()=>{
+ const {createVortex,vortexOptions,blastTime}=await load('server/shared/vortex')
+ const {fireGrid,buildFire}=await load('server/shared/vortexFire')
+ const {RoomFire}=await load('server/game/RoomFire')
+ const room=new RoomFire()
+ let baseline
+ for(const fireStyle of ['realistic','stylized','hybrid','unknown']){
+  const o=vortexOptions({fireStyle,fireHeight:900,fireSmoke:0,fireWind:-1,fireSparks:55,fireMix:73})
+  const v=createVortex({id:fireStyle,owner:'owner',stamp:20,origin:{x:0,y:0,z:0},dx:1,dz:0},16,o)
+  const h=fireGrid(v).sites.flatMap(()=>[0,null]),t=blastTime(v)
+  room.queue(v,t)
+  const f=room.accept(v.id,'owner',h,t+90,[500,NaN])
+  assert.equal(f.look.fireStyle,fireStyle==='unknown'?'hybrid':fireStyle)
+  assert.deepEqual([f.look.windX,f.look.windZ,f.look.fireHeight,f.look.fireSmoke,f.look.fireWind,f.look.fireSparks],[30,0,220,0,0,8])
+  baseline??=f.cells
+  assert.deepEqual(f.cells,baseline)
+  assert.equal(buildFire(v,h).damage,f.damage)
+  const late=room.snapshot(t+2000).find(x=>x.id===f.id)
+  assert.deepEqual(JSON.parse(JSON.stringify(late)),f)
+  assert.equal(late.start,t)
+ }
+ room.clear()
+})

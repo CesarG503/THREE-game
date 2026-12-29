@@ -438,7 +438,15 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
       if (update) room.broadcast(roomId, update);
     }
     while (phase < 3 && now >= scarTime(v, phase)) {
-      const update = scars.scar(vortexScar(v, phase++), now);
+      const scar = vortexScar(v, phase++);
+      // The throw survives its owner leaving or hiding the tab mid-flight.
+      if (scar.rockCount && (room.getSocket(roomId, playerId) !== ws || ws.matchHidden)) {
+        scar.debrisDriver = room.getRoomPlayers(roomId).find((p) => {
+          const active = room.getSocket(roomId, p.id);
+          return active && !active.matchHidden && (!match || match.isReady(p.id));
+        })?.id;
+      }
+      const update = scars.scar(scar, now);
       if (update) room.broadcast(roomId, update);
     }
     const wave = Math.floor((now - v.stamp) / PULSE_MS) + (blast ? 1 : 0);
@@ -505,7 +513,7 @@ export function acceptFire({ ws, room, roomId, playerId }: HandlerContext, data:
   const scars = room.rifts.get(roomId),
     match = room.sessions.get(roomId);
   if (!scars || room.getSocket(roomId, playerId) !== ws || typeof data?.id !== 'string') return;
-  const field = scars.fire.accept(data.id, playerId, data.heights, Date.now());
+  const field = scars.fire.accept(data.id, playerId, data.heights, Date.now(), data.wind);
   if (!field) return;
   room.broadcast(roomId, { type: 'vortexFire', field });
   scars.fire.run((now) => {

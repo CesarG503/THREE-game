@@ -140,9 +140,9 @@ export class BladeCombat {
     this.buffered = 0;
     this.delayed = undefined;
   }
-  newRound() {
+  newRound(keepRoomEffects = false) {
     this.reset();
-    this.vortex.clear();
+    if (!keepRoomEffects) this.vortex.clear();
     this.clock = bladeClock();
     this.seen.clear();
   }

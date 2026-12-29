@@ -2,6 +2,14 @@ import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   MAX_RIFT_BODIES,
+  RIFT_IMPACT_MS,
+  MAX_ROCKS,
+  throwsRocks,
+  rockCast,
+  debrisCast,
+  riftPoint,
+  riftMask,
+  riftWidth,
   FALL_MS,
   RIFT_FRAME_MS,
   debrisEnd,
@@ -47,6 +55,10 @@ class RubbleBatch {
   private shapes: number[] = [];
   private lastDraw = -Infinity;
   private resting = false;
+  settled = false;
+  get ground() {
+    return this.cut.id.endsWith('/rocks');
+  }
   constructor(
     private world: RAPIER.World,
     scene: T.Scene,
@@ -60,7 +72,7 @@ class RubbleBatch {
       new T.MeshStandardMaterial({ roughness: 0.87, flatShading: true }),
       count,
     );
-    this.mesh.name = 'RIFT · fragmentos físicos';
+    this.mesh.name = this.ground ? 'Fractura · rocas expulsadas' : 'RIFT · fragmentos físicos';
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.mesh.userData.ignorePlacementRaycast = true;
@@ -73,9 +85,12 @@ class RubbleBatch {
   }
   private add(p: T.Vector3, q: T.Quaternion, scale: T.Vector3, color: number) {
     const c = this.cut;
-    const desc = this.dynamic ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.kinematicPositionBased();
+    const desc = this.dynamic
+      ? RAPIER.RigidBodyDesc.dynamic()
+      : RAPIER.RigidBodyDesc.kinematicPositionBased();
     desc.setTranslation(p.x, p.y, p.z).setRotation(q);
-    if (this.dynamic) desc.setCcdEnabled(true).setLinearDamping(0.2).setAngularDamping(0.62).setCanSleep(true);
+    if (this.dynamic)
+      desc.setCcdEnabled(true).setLinearDamping(0.2).setAngularDamping(0.62).setCanSleep(true);
     const body = this.world.createRigidBody(desc);
     // Ground and authored structures use Rapier's default group. The avatars
     // use bit 2. Replicas do not impart impulses to another driver's debris.
@@ -106,6 +121,96 @@ class RubbleBatch {
     });
     this.shapes.push(Math.round(scale.x * 100), Math.round(scale.y * 100), Math.round(scale.z * 100), color);
     return body;
+  }
+  // Split the impulse between the shoulders of the trench and its centre.
+  // No mesh reads or raycasts per rock while it flies. Rapier owns contact.
+  eject(count: number, g: any) {
+    const c = this.cut;
+    const strength = c.rockForce * 0.01;
+    for (let i = 0; i < count; i++) {
+      const phase = 2.399963 * i + c.x * 0.43 + c.z * 0.76;
+      const side = i % 2 ? 1 : -1;
+      const d = c.length * (0.09 + 0.82 * ((i * 0.618034 + 0.39) % 1));
+      const edge = riftWidth(c, d, side);
+      const outward = i % 3 !== 1;
+      const point = riftPoint(c, d, side * edge * (outward ? 0.81 : 0.29));
+      const terrain = g.proceduralTerrain;
+      const floor = terrain?.settings.enabled ? terrain.field.sample(point.x, point.z).height : 0;
+      const size = (i % 4 === 0 ? 1.12 : i % 3 === 0 ? 0.74 : 0.3) + 0.19 * (0.5 + 0.5 * Math.sin(phase));
+      const scale = new T.Vector3(
+        size,
+        size * (0.48 + 0.26 * Math.abs(Math.sin(phase))),
+        size * (0.74 + 0.29 * Math.cos(phase)),
+      );
+      scale.set(
+        Math.round(scale.x * 100) / 100,
+        Math.round(scale.y * 100) / 100,
+        Math.round(scale.z * 100) / 100,
+      );
+      const pos = new T.Vector3(point.x, floor + 0.12 + size * 0.55, point.z);
+      const q = new T.Quaternion().setFromEuler(
+        new T.Euler(0.38 * Math.sin(phase), phase, 0.48 * Math.cos(phase)),
+      );
+      const b = this.add(pos, q, scale, [0x64473a, 0x997255, 0x544139, 0x786357][i % 4]!);
+      const speed = side * strength * (outward ? 3.8 + 1.9 * Math.sin(phase) : -0.9);
+      const lateral = 2.8 * strength * Math.cos(phase);
+      b.setLinvel(
+        {
+          x: c.dx * lateral - c.dz * speed,
+          y: strength * (7.6 + 2.4 * Math.cos(phase * 1.42)),
+          z: c.dz * lateral + c.dx * speed,
+        },
+        true,
+      );
+      b.setAngvel(
+        { x: strength * 5 * Math.sin(phase), y: side * strength * 4, z: strength * 5 * Math.cos(phase) },
+        true,
+      );
+    }
+  }
+  // All peers, including the driver, use the quantized solver pose. A new
+  // map's broad phase is not ready on the first frame, so do not re-raycast.
+  settle(g: any) {
+    let solids = 0;
+    const o = this.dummy;
+    for (const [i, part] of this.chunks.entries()) {
+      const { body, scale } = part;
+      if (!this.settled && this.dynamic) {
+        if (this.lastPose) unpack(this.cut, this.lastPose, i * 7, part.to, part.rotation);
+        else if (body.isValid()) {
+          part.to.copy(body.translation());
+          part.rotation.copy(body.rotation());
+        }
+      }
+      o.position.copy(part.to);
+      o.quaternion.copy(part.rotation);
+      o.scale.copy(scale);
+      if (scale.x > 0) {
+        const { x, y, z } = part.to;
+        const terrain = g.rifts?.surfaceY(x, z) ?? 0;
+        const dropped = g.rifts?.cuts?.some(
+          (other: RiftCast) => other.time > this.cut.time && riftMask(other, x, z) > 0,
+        );
+        if (y < terrain - 2) o.scale.setScalar(0);
+        else if (dropped && y > terrain + scale.length() * 0.6) o.position.y = terrain + scale.y * 0.45;
+      }
+      o.updateMatrix();
+      this.mesh.setMatrixAt(i, o.matrix);
+      if (!body.isValid()) continue;
+      if (o.scale.x < 0.73 || !this.cut.debrisPlayers || solids >= 4) {
+        this.world.removeRigidBody(body);
+      } else {
+        solids++;
+        body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, false);
+        body.setTranslation(o.position, false);
+        body.setRotation(o.quaternion, false);
+        body.collider(0).setCollisionGroups((rubbleGroup << 16) | playerGroup);
+      }
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.computeBoundingSphere();
+    this.mesh.frustumCulled = true;
+    this.settled = true;
   }
   seed(parts: Break[], count: number) {
     const c = this.cut;
@@ -147,7 +252,11 @@ class RubbleBatch {
       const scale = size
         .multiplyScalar(c.debrisSize * 0.01 * (0.31 + 0.055 * Math.sin(angle)))
         .clampScalar(0.14, 1.45);
-      scale.set(Math.round(100 * scale.x) / 100, Math.round(100 * scale.y) / 100, Math.round(100 * scale.z) / 100);
+      scale.set(
+        Math.round(100 * scale.x) / 100,
+        Math.round(100 * scale.y) / 100,
+        Math.round(100 * scale.z) / 100,
+      );
       const mat = (object as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>).material;
       color.set(mat?.color ?? 0x907764).multiplyScalar(0.74 + 0.2 * Math.cos(angle));
       const body = this.add(p, new T.Quaternion(), scale, color.getHex());
@@ -192,7 +301,12 @@ class RubbleBatch {
       }
       // All zeroes retire a single piece that has fallen out of the world.
       const piece = this.chunks[i];
-      if (!frame.pose[i * 7 + 3] && !frame.pose[i * 7 + 4] && !frame.pose[i * 7 + 5] && !frame.pose[i * 7 + 6]) {
+      if (
+        !frame.pose[i * 7 + 3] &&
+        !frame.pose[i * 7 + 4] &&
+        !frame.pose[i * 7 + 5] &&
+        !frame.pose[i * 7 + 6]
+      ) {
         piece.body.setEnabled(false);
         piece.scale.setScalar(0);
       }
@@ -225,7 +339,12 @@ class RubbleBatch {
           });
           if (!touching) continue;
           contacts.add(victim);
-          report({ id: c.id, shard: i, victim, velocity: incoming.toArray().map((v) => Math.round(v * 100)) });
+          report({
+            id: c.id,
+            shard: i,
+            victim,
+            velocity: incoming.toArray().map((v) => Math.round(v * 100)),
+          });
         }
       }
       incoming.copy(body.linvel());
@@ -236,7 +355,7 @@ class RubbleBatch {
     if (this.dynamic && this.resting && this.chunks.every((p) => p.body.isValid() && p.body.isSleeping()))
       return true;
     const t = clamp((now - this.stamp) / this.interpolation, 0, 1);
-    const publish = this.dynamic && send && now - this.lastSend >= RIFT_FRAME_MS;
+    const publish = this.dynamic && send && now - this.lastSend >= (this.ground ? 150 : RIFT_FRAME_MS);
     const pose = publish ? ([] as number[]) : null;
     const c = this.cut;
     let moving = false;
@@ -319,8 +438,28 @@ export class RiftPhysics {
   constructor(private g: any) {}
   get count() {
     let n = 0;
-    for (const b of this.batches.values()) n += b.count;
+    for (const b of this.batches.values()) if (!b.ground) n += b.count;
     return n;
+  }
+  launchRocks(c: RiftCast) {
+    if (!throwsRocks(c)) return false;
+    const cut = rockCast(c);
+    if (this.batches.has(cut.id)) return false;
+    const net = this.g.networkManager;
+    const driver = cut.debrisDriver ?? cut.owner;
+    if (net?.isConnected && net.riftSync && (!net.riftPhysics || driver !== net.playerId)) return false;
+    let free = MAX_ROCKS;
+    for (const b of this.batches.values()) if (b.ground && !b.settled) free -= b.count;
+    const count = Math.min(free, cut.rockCount);
+    if (count <= 0) return false;
+    const batch = new RubbleBatch(this.g.world, this.g.sceneManager.scene, cut, driver, true, count);
+    batch.eject(count, this.g);
+    this.batches.set(cut.id, batch);
+    return true;
+  }
+  private groundDirty = false;
+  terrainChanged() {
+    this.groundDirty = true;
   }
   launch(c: RiftCast, parts: Break[]) {
     const net = this.g.networkManager;
@@ -333,15 +472,34 @@ export class RiftPhysics {
         return true;
       }
     }
-    const b = new RubbleBatch(this.g.world, this.g.sceneManager.scene, c, c.debrisDriver ?? c.owner, true, count);
+    const b = new RubbleBatch(
+      this.g.world,
+      this.g.sceneManager.scene,
+      c,
+      c.debrisDriver ?? c.owner,
+      true,
+      count,
+    );
     b.seed(parts, count);
     this.batches.set(c.id, b);
     return true;
   }
   receive(frame: DebrisFrame, cuts: RiftCast[], now: number) {
-    const cut = cuts.find((c) => c.id === frame.id);
-    if (!cut || !cut.debrisPhysics || now >= debrisEnd(cut)) return;
+    const cut = debrisCast(cuts, frame.id);
+    const rocks = frame.id.endsWith('/rocks');
+    if (!cut || !cut.debrisPhysics || (!rocks && now >= debrisEnd(cut))) return;
     if (!frame.pose.length) {
+      if (rocks) {
+        const owner = cuts.find((c) => c.id + '/rocks' === frame.id)!;
+        owner.debrisDriver = frame.driver;
+        if (
+          now >= cut.time + RIFT_IMPACT_MS &&
+          now < cut.time + 1900 &&
+          frame.driver === this.g.networkManager.playerId
+        )
+          this.launchRocks(owner);
+        return;
+      }
       cut.debrisDriver = frame.driver;
       const saved = this.pending.get(cut.id);
       if (saved && now < saved.until && frame.driver === this.g.networkManager.playerId) {
@@ -357,14 +515,18 @@ export class RiftPhysics {
       return;
     }
     const count = frame.pose.length / 7;
-    if (!frame.shape || count + this.count - (prior?.count ?? 0) > MAX_RIFT_BODIES) return;
+    if (
+      !frame.shape ||
+      (rocks ? count > cut.rockCount : count + this.count - (prior?.count ?? 0) > MAX_RIFT_BODIES)
+    )
+      return;
     prior?.dispose();
     const b = new RubbleBatch(
       this.g.world,
       this.g.sceneManager.scene,
       cut,
       frame.driver,
-      frame.driver === this.g.networkManager.playerId,
+      now < debrisEnd(cut) && frame.driver === this.g.networkManager.playerId,
       count,
     );
     b.accept(frame, true);
@@ -417,10 +579,18 @@ export class RiftPhysics {
   }
   prune(cuts: RiftCast[], now: number) {
     for (const id of this.applied.keys())
-      if (!cuts.some((c) => (id === 'fall:' + c.id ? now < c.time + FALL_MS : c.id === id && now < debrisEnd(c))))
+      if (
+        !cuts.some((c) =>
+          id === 'fall:' + c.id ? now < c.time + FALL_MS : c.id === id && now < debrisEnd(c),
+        )
+      )
         this.applied.delete(id);
     for (const [id, b] of this.batches)
-      if (now >= debrisEnd(b.cut) || !cuts.some((c) => c.id === id)) {
+      if (
+        b.ground
+          ? !cuts.some((c) => c.id + '/rocks' === id)
+          : now >= debrisEnd(b.cut) || !cuts.some((c) => c.id === id)
+      ) {
         b.dispose();
         this.batches.delete(id);
       }
@@ -428,15 +598,31 @@ export class RiftPhysics {
   update(now: number) {
     for (const [id, p] of this.pending) if (now >= p.until) this.pending.delete(id);
     if (!this.batches.size) return;
+    const changed = this.groundDirty;
+    this.groundDirty = false;
+    if (!changed) {
+      let active = false;
+      for (const b of this.batches.values())
+        if (!b.settled) {
+          active = true;
+          break;
+        }
+      if (!active) return;
+    }
     const net = this.g.networkManager;
     this.victims.clear();
     const add = (id: string, avatar: any) => {
       const col = avatar?.collider;
-      if (col?.isValid() && !avatar.isDead && !avatar.noClip && !col.isSensor()) this.victims.set(col.handle, id);
+      if (col?.isValid() && !avatar.isDead && !avatar.noClip && !col.isSensor())
+        this.victims.set(col.handle, id);
     };
     add(net?.playerId ?? 'self', this.g.character);
     if (net?.isConnected) for (const [id, remote] of net.remotePlayers ?? []) add(id, remote);
     for (const [id, b] of this.batches) {
+      if (b.ground && now >= debrisEnd(b.cut)) {
+        if (!b.settled || changed) b.settle(this.g);
+        continue;
+      }
       const send =
         net?.isConnected && net.riftPhysics && net.socket?.bufferedAmount < 65536
           ? (frame: Partial<DebrisFrame>) => net.sendPlayerAction('riftDebris', frame)

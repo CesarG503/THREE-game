@@ -8,6 +8,10 @@ import {
   debrisImpact,
   RIFT_FRAME_MS,
   MAX_RIFT_BODIES,
+  MAX_ROCKS,
+  ROCK_SECONDS,
+  debrisCast,
+  throwsRocks,
   RIFT_IMPACT_MS,
   debrisEnd,
   riftSettings,
@@ -24,13 +28,21 @@ export class RoomRifts {
   readonly fire = new RoomFire();
   private falls = new RoomFalls();
   readonly vortices = new Map<string, import('../shared/vortex.js').Vortex>();
+  private reserveRocks(cut: RiftCast, now: number) {
+    if (!throwsRocks(cut)) return;
+    let free = MAX_ROCKS;
+    for (const c of this.history)
+      if (throwsRocks(c) && now < c.time + RIFT_IMPACT_MS + ROCK_SECONDS * 1000) free -= c.rockCount;
+    cut.rockCount = Math.max(0, Math.min(cut.rockCount, free));
+  }
   scar(cut: RiftCast, now: number) {
-    const existing = this.history.find(c => c.id === cut.id);
+    const existing = this.history.find((c) => c.id === cut.id);
     if (existing) {
       if (!cut.vortex || existing.vortex !== cut.vortex || existing.width >= cut.width) return;
       this.history[this.history.indexOf(existing)] = cut;
       return this.snapshot(cut.id, now);
     }
+    this.reserveRocks(cut, now);
     this.history.push(cut);
     if (this.history.length > MAX_RIFTS) this.history.shift();
     return this.snapshot(cut.id, now);
@@ -69,7 +81,11 @@ export class RoomRifts {
   private expire(now: number) {
     this.falls.expire(this.history, now);
     for (const [id] of this.frames)
-      if (!this.history.some((c) => c.id === id && now < debrisEnd(c))) {
+      if (
+        !this.history.some(
+          (c) => (c.id === id && now < debrisEnd(c)) || (throwsRocks(c) && id === c.id + '/rocks'),
+        )
+      ) {
         this.frames.delete(id);
         this.hits.delete(id);
       }
@@ -81,7 +97,9 @@ export class RoomRifts {
       cuts: this.history.slice(),
       vortices: [...this.vortices.values()],
       live,
-      ...(!live ? { fires:this.fire.snapshot(now), debris: [...this.frames.values()], falls: this.falls.snapshot() } : {}),
+      ...(!live
+        ? { fires: this.fire.snapshot(now), debris: [...this.frames.values()], falls: this.falls.snapshot() }
+        : {}),
     };
   }
   // Transfer only the last confirmed poses, never a replay of all previous frames.
@@ -90,6 +108,8 @@ export class RoomRifts {
     const updates: (DebrisFrame | FallFrame)[] = this.falls.transfer(from, to, now);
     for (const [id, frame] of this.frames)
       if (frame.driver === from && from !== to) {
+        const cast = debrisCast(this.history, id);
+        if (!cast || now >= debrisEnd(cast)) continue;
         const next = {
           ...frame,
           driver: to,
@@ -103,10 +123,12 @@ export class RoomRifts {
     // create the bodies at impact. Empty poses are server-only driver notices.
     if (from !== to)
       for (const cut of this.history) {
-        if (!cut.breakProps || now - cut.time > FALL_MS) continue;
+        if ((!cut.breakProps && !throwsRocks(cut)) || now - cut.time > FALL_MS) continue;
         if ((cut.debrisDriver ?? cut.owner) !== from) continue;
         cut.debrisDriver = to;
-        if (this.frames.has(cut.id)) continue;
+        if (throwsRocks(cut) && now < cut.time + 1900 && !this.frames.has(cut.id + '/rocks'))
+          updates.push({ type: 'riftDebris', id: cut.id + '/rocks', stamp: now, driver: to, pose: [] });
+        if (this.frames.has(cut.id) || !cut.breakProps) continue;
         updates.push({ type: 'riftDebris', id: cut.id, stamp: now, driver: to, pose: [] });
       }
     return updates;
@@ -114,7 +136,7 @@ export class RoomRifts {
   debris(sender: string, data: unknown, now = Date.now()): DebrisFrame | undefined {
     if (!data || typeof data !== 'object') return;
     const { id, pose, shape } = data as Partial<DebrisFrame>;
-    const cut = this.history.find((c) => c.id === id);
+    const cut = debrisCast(this.history, id);
     if (
       !cut ||
       !cut.debrisPhysics ||
@@ -277,6 +299,7 @@ export class RoomRifts {
       if (free < 1) cut.debrisPhysics = false;
       else cut.debrisCount = Math.min(free, cut.debrisCount);
     }
+    this.reserveRocks(cut, now);
     this.history.push(cut);
     if (this.history.length > MAX_RIFTS) this.history.shift();
     return this.snapshot(cut.id, now);

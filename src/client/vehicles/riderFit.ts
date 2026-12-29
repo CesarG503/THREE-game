@@ -173,6 +173,22 @@ function overlap(a: Box, b: Box): number {
   return depth;
 }
 
+const PADDED = /(asiento|almohad|respaldo|butaca|headrest|seat|banco|cushion)/;
+const NAMED = /(techo|roof|forro|puerta|door|lateral|costado|pared|piso|floor|suelo|tablero|dashboard)/;
+/** What the head goes into when the whole body moves by so much. The body and the pieces are measured once, for whoever asks many times. */
+export function headTouches(definition: VehicleDefinition, seat: VehicleSeatPlace, glb?: THREE.Object3D): (by: THREE.Vector3) => Map<string, number> {
+  const { head } = riderPoints(definition, seat, glb), rest = v(head.center), box: Box = { id: 'head', center: rest.clone(), half: v(head.size).multiplyScalar(0.5), q: orientation(head.rotation) }, reach = box.half.length();
+  const walls = boxesFor(definition, glb).filter((part) => {
+    const label = part.id.toLowerCase(), size = [part.half.x * 2, part.half.y * 2, part.half.z * 2];
+    return !part.control && !PADDED.test(label) && (NAMED.test(label) || (Math.min(...size) <= 0.3 && Math.max(...size) >= 0.4));
+  }).map((part) => ({ part, reach: part.half.length() + reach }));
+  return (by) => {
+    box.center.copy(rest).add(by); const out = new Map<string, number>();
+    for (const wall of walls) if (box.center.distanceToSquared(wall.part.center) < wall.reach * wall.reach) { const depth = overlap(box, wall.part); if (depth) out.set(wall.part.id, Math.max(depth, out.get(wall.part.id) ?? 0)); }
+    return out;
+  };
+}
+
 /** Reports penetrations against solid oriented part boxes or the supplied GLB meshes. */
 export function riderFit(definition: VehicleDefinition, seat: VehicleSeatPlace, glb?: THREE.Object3D): RiderFitIssue[] {
   const points = riderPoints(definition, seat, glb), scale = seat.body?.scale ?? 1, boxes = boxesFor(definition, glb), issues: RiderFitIssue[] = [];
@@ -186,7 +202,7 @@ export function riderFit(definition: VehicleDefinition, seat: VehicleSeatPlace, 
   }
   for (const part of boxes) {
     const label = part.id.toLowerCase();
-    if (part.control || /(asiento|almohad|respaldo|butaca|headrest|seat|banco|cushion)/.test(label)) continue;
+    if (part.control || PADDED.test(label)) continue;
     let surface: RiderFitIssue['surface'] | undefined;
     if (/(techo|roof|forro)/.test(label)) surface = 'roof';
     else if (/(puerta|door|lateral|costado|pared)/.test(label)) surface = 'door';

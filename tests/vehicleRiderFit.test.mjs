@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import * as THREE from 'three';
 
-let server, RiderPose, riderPoints, riderFit, riderWheel, normalizeVehicle, seatFrame, seatPosition, templates;
+let server, RiderPose, headTouches, riderPoints, riderFit, riderWheel, normalizeVehicle, seatFrame, seatPosition, templates;
 before(async () => {
   server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
   ({ RiderPose } = await server.ssrLoadModule('/src/client/vehicles/RiderPose.ts'));
-  ({ riderPoints, riderFit, riderWheel } = await server.ssrLoadModule('/src/client/vehicles/riderFit.ts'));
+  ({ headTouches, riderPoints, riderFit, riderWheel } = await server.ssrLoadModule('/src/client/vehicles/riderFit.ts'));
   ({ normalizeVehicle } = await server.ssrLoadModule('/server/shared/vehicleContract.ts'));
   ({ seatFrame, seatPosition } = await server.ssrLoadModule('/src/client/vehicles/vehicleDefinition.ts'));
   ({ VEHICLE_TEMPLATES: templates } = await server.ssrLoadModule('/src/client/vehicles/vehicleTemplates.ts'));
@@ -115,4 +115,14 @@ test('legacy ride keeps its original lean and arm deformation', () => {
   assert.ok(Math.abs(skin.upperBodyGroup.rotation.x - Math.PI / 6) < 1e-8);
   assert.deepEqual(Array.from(vertices.array), original);
   pose.reset(rider);
+});
+test('asking many times what the head touches answers the same as measuring the whole body each time', () => {
+  for (const { id, definition } of templates) for (const seat of definition.seats.slice(0, 2)) {
+    const touches = headTouches(definition, seat);
+    for (const by of [[0, 0, 0], [0, 0.36, 0], [0.3, 0, 0], [0, -0.1, -0.3]]) {
+      const whole = new Map(); for (const i of riderFit(definition, { ...seat, position: seat.position.map((n, k) => n + by[k]) })) if (i.body === 'head') whole.set(i.part, Math.max(i.depth, whole.get(i.part) ?? 0));
+      const now = touches(new THREE.Vector3(...by)); assert.deepEqual([...now.keys()].sort(), [...whole.keys()].sort(), `${id} ${seat.id} ${by}`);
+      for (const [part, depth] of whole) assert.ok(Math.abs(now.get(part) - depth) < 1e-9);
+    }
+  }
 });

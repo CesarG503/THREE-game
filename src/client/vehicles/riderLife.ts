@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { LIMB } from "../character/emotes/EmotePose";
 import type { SeatLife, SeatPose, SeatReaction, Vec3, VehicleController, VehicleDefinition, VehicleMotion, VehicleSeatPlace } from "../../../server/shared/vehicleContract";
-import { riderFit, type RiderPoints } from "./riderFit";
+import { headTouches, type RiderPoints } from "./riderFit";
 import { motionState, selectMotion, type MotionInput } from "./vehicleMotions";
 
 /**
@@ -42,7 +42,7 @@ export function lifeRoom(definition: VehicleDefinition, seat: VehicleSeatPlace, 
 		near = { ...definition, look: { kind: "parts", parts } };
 	}
 	if (near.look.kind === "glb" ? glb : near.look.kind === "parts" && near.look.parts.length) {
-		const hits = (by: THREE.Vector3) => { by.applyQuaternion(turn); const out = new Map<string, number>(); for (const i of riderFit(near, { ...seat, position: seat.position.map((n, axis) => n + by.getComponent(axis)) as Vec3 }, glb)) if (i.body === "head") out.set(i.part, Math.max(i.depth, out.get(i.part) ?? 0)); return out; };
+		const touches = headTouches(near, seat, glb), hits = (by: THREE.Vector3) => touches(by.applyQuaternion(turn));
 		const rest = hits(new THREE.Vector3()), free = (...by: Vec3) => [...hits(new THREE.Vector3(...by))].every(([part, depth]) => depth <= (rest.get(part) ?? 0) + 0.004);
 		const most = (full: number, steps: number[], ok: (m: number) => boolean) => { for (const s of steps) if (ok(full * s)) return full * s; return 0; };
 		const up = most(OPEN.up, [1, 0.4], (m) => free(0, m, 0)), inside = up < OPEN.up || !free(0, 0.18, 0) || !free(0, 0.36, 0);

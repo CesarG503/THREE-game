@@ -31,3 +31,10 @@ test('a wall, a step too tall and a gap still are what they were', () => {
  const tall = ride(SIZES.original, [[0, -0.25, 0, 12, 0.5, 400], [0, 0.3, -30, 12, 0.6, 20]]); assert.ok(tall.z > -20 && tall.y < 0.1, JSON.stringify(tall));
  const gap = ride(SIZES.original, [[0, -0.25, 5, 12, 0.5, 20], [0, -8, -40, 12, 0.5, 60]], { start: 3 }); assert.ok(gap.y < -5, JSON.stringify(gap));
 });
+test('after a jump the wheels reach the floor at once, only in vehicles of the Studio', () => {
+ const land = (logic) => { const world = new RAPIER.World({ x: 0, y: -22, z: 0 }), size = [0.8, 1.2, 2.2]; world.timestep = 1 / 60; world.createCollider(RAPIER.ColliderDesc.cuboid(20, 0.25, 200).setTranslation(0, -0.25, 0), world.createRigidBody(RAPIER.RigidBodyDesc.fixed()));
+  const bike = new THREE.Object3D(); bike.position.set(0, 0.6 + 1.5, 0); const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, bike.position.y, 0)); world.createCollider(RAPIER.ColliderDesc.cuboid(0.4, 0.6, 1.1), body);
+  bike.userData = { rigidBody: body, originalScale: new THREE.Vector3(...size), logicProperties: logic }; world.step(); const physics = new MotorbikePhysics(world); let speed = 12, vertical = 0, first = -1, floating = 0, low = 1;
+  for (let i = 0; i < 180; i++) { const r = physics.step(bike, speed, vertical, 1 / 60); speed = r.speed; vertical = r.verticalSpeed; world.step(); const y = bike.position.y - 0.6; if (r.grounded && first < 0) first = i; if (first >= 0 && y > 0.05) floating++; low = Math.min(low, y); } world.free(); return { floating, low, speed }; };
+ const studio = land({ vehicle: {} }), original = land({}); assert.ok(studio.floating <= 14 && studio.low > -0.01 && studio.speed > 11.5, JSON.stringify({ studio, original })); assert.ok(original.floating > studio.floating, JSON.stringify({ studio, original })); console.log(JSON.stringify({ studio, original }));
+});

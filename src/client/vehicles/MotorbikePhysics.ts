@@ -211,6 +211,7 @@ export class MotorbikePhysics {
       const normal = new THREE.Vector3();
       const contacts: THREE.Vector3[] = [];
       let surface: RAPIER.Collider | undefined;
+      let gap = Infinity;
       // A small tire footprint averages neighboring triangles and bridges stair
       // edges. Only surfaces within suspension travel may support the wheels.
       for (const wheel of [-1, 1]) {
@@ -240,7 +241,7 @@ export class MotorbikePhysics {
             }
           }
           if (sides.length === 2) closest.normal.copy(sides[0]).add(sides[1]).normalize();
-          contacts.push(closest.point); normal.add(closest.normal);
+          contacts.push(closest.point); normal.add(closest.normal); gap = Math.min(gap, closest.distance - dims.y / 2 - 0.12);
         }
       }
       if (contacts.length) normal.normalize();
@@ -358,6 +359,9 @@ export class MotorbikePhysics {
       // A small compressive contact keeps the sweep aware of the ground, without
       // replacing the launch velocity with a permanently zero vertical speed.
       if (supported) desired.addScaledVector(normal, -22 * h * h);
+      // The wheels find the ground before they touch it. A vehicle of the Studio
+      // finishes the fall instead of gliding down; the sweep still stops it.
+      if (supported && bike.userData.logicProperties?.vehicle && gap > 0.03 && gap < 1) desired.addScaledVector(normal, -(gap - 0.03) * (1 - Math.exp(-14 * h)));
       this.controller.setUp(supported ? normal : gravityUp);
       this.controller.computeColliderMovement(body.collider(0), desired, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, filter);
       const move = new THREE.Vector3().copy(this.controller.computedMovement() as THREE.Vector3);

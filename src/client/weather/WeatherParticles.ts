@@ -1,3 +1,4 @@
+import type { ClimateArea } from '../../../server/shared/impactEnvironment';
 import { Lightning } from './Lightning';
 import * as THREE from 'three';
 import { weatherRandom } from './DynamicWeather';
@@ -6,7 +7,7 @@ import type { BiomeClimateProfile } from './BiomeManager';
 
 const vertexShader = /* glsl */ `
   attribute vec4 scatter;
-  uniform vec4 breeze;
+  uniform vec4 breeze, area;
   uniform vec2 driftVelocity;
   uniform float style, brightness;
   varying vec2 v;
@@ -34,6 +35,7 @@ const vertexShader = /* glsl */ `
     vec4 eye=viewMatrix*vec4(cameraPosition+delta,1.);
     float dist=length(delta);
     opacity=(1.-smoothstep(11.,17.8,dist))*smoothstep(.35,1.9,dist)*(1.-smoothstep(9.,12.,abs(delta.y)));
+    if(area.z>0.) opacity*=1.-smoothstep(area.z*.92,area.z,length(cameraPosition.xz+delta.xz-area.xy));
     tint=vec3(.64,.8,1.)*(.32+.68*brightness);
     if(style<.5){
       vec2 axis=(viewMatrix*vec4(-velocity.x*fall,rate,-velocity.y*fall,0.)).xy;
@@ -89,7 +91,7 @@ export class WeatherParticles {
   private bolt = new Lightning();
   private spray: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   constructor(
-    parent: THREE.Group,
+    parent: THREE.Object3D,
     wind: THREE.Vector4,
     private ground: (x: number, z: number) => number | null,
   ) {
@@ -108,7 +110,13 @@ export class WeatherParticles {
       const geometry = quad();
       geometry.setAttribute('scatter', scatter);
       const material = new THREE.ShaderMaterial({
-        uniforms: { style: { value: i }, driftVelocity: this.drift, breeze: { value: wind }, brightness: this.light },
+        uniforms: {
+          area: { value: new THREE.Vector4(0, 0, 0, 0) },
+          style: { value: i },
+          driftVelocity: this.drift,
+          breeze: { value: wind },
+          brightness: this.light,
+        },
         transparent: true,
         depthWrite: false,
         vertexShader,
@@ -192,14 +200,41 @@ export class WeatherParticles {
     });
     parent.add(this.group);
   }
-  update(camera: THREE.Camera, w: Weather, p: BiomeClimateProfile, seed: number, seconds: number, show: boolean) {
+  update(
+    camera: THREE.Camera,
+    w: Weather,
+    p: BiomeClimateProfile,
+    seed: number,
+    seconds: number,
+    show: boolean,
+    area?: ClimateArea,
+    base?: Weather,
+    drift = p,
+  ) {
     this.group.visible = show;
     if (!show) return;
-    const amounts = [w.rain, w.snow, (p.leaves / 100) * Math.min(1, w.speed * 0.22), w.sand, w.ash, w.ash, w.ash];
+    const amounts = [
+      w.rain,
+      w.snow,
+      (p.leaves / 100) * Math.min(1, w.speed * 0.22),
+      w.sand,
+      w.ash,
+      w.ash,
+      w.ash,
+    ];
     this.light.value = w.daylight + w.flash;
-    const angle = (p.direction * Math.PI) / 180;
-    this.drift.value.set(Math.cos(angle), Math.sin(angle)).multiplyScalar(p.wind);
+    const angle = (drift.direction * Math.PI) / 180;
+    this.drift.value.set(Math.cos(angle), Math.sin(angle)).multiplyScalar(drift.wind);
     this.layers.forEach((mesh, i) => {
+      // Preserve precipitation that already existed outside the impact.
+      const ambient =
+        base && (i === 0 ? base.rain : i === 1 ? base.snow : i === 2 ? 1 : i === 3 ? base.sand : base.ash);
+      mesh.material.uniforms.area!.value.set(
+        area?.x ?? 0,
+        area?.z ?? 0,
+        ambient ? 0 : (area?.radius ?? 0),
+        0,
+      );
       mesh.geometry.instanceCount = Math.round((amounts[i]! * capacities[i]! * p.particles) / 100);
       mesh.visible = mesh.geometry.instanceCount > 0;
     });
@@ -216,7 +251,8 @@ export class WeatherParticles {
       const r = 1 + weatherRandom(seed, tick * 8 + 4 + i) * 9;
       const x = camera.position.x + Math.sin(a) * r,
         z = camera.position.z + Math.cos(a) * r;
-      const y = this.ground(x, z);
+      const y =
+        area && !base?.rain && Math.hypot(x - area.x, z - area.z) > area.radius ? null : this.ground(x, z);
       const j = this.cursor++ % n;
       this.hits.setXYZW(j, x, y === null ? -100000 : y + 0.025, z, r);
     }

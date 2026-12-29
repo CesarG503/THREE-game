@@ -1,3 +1,4 @@
+import { endOfClimate, MAX_CLIMATE_AREAS, type ClimateArea } from '../shared/impactEnvironment.js';
 import { RoomFire } from './RoomFire.js';
 import { RoomFalls } from './RoomFalls.js';
 import { FALL_MS, type FallReport, type FallFrame } from '../shared/rift.js';
@@ -17,6 +18,7 @@ import {
   riftSettings,
   MAX_RIFTS,
   makeRift,
+  climateArea,
   type RiftSync,
   type RiftCast,
   type RiftSettings,
@@ -43,11 +45,21 @@ export class RoomRifts {
       return this.snapshot(cut.id, now);
     }
     this.reserveRocks(cut, now);
-    this.history.push(cut);
-    if (this.history.length > MAX_RIFTS) this.history.shift();
+    this.append(cut);
     return this.snapshot(cut.id, now);
   }
   private history: RiftCast[] = [];
+  // A long-lived climate can outlast its crater. Only send those extra zones on resync.
+  private pastAreas: ClimateArea[] = [];
+  private append(cut: RiftCast) {
+    this.history.push(cut);
+    if (this.history.length <= MAX_RIFTS) return;
+    const area = climateArea(this.history.shift()!);
+    if (area) {
+      this.pastAreas.push(area);
+      if (this.pastAreas.length > MAX_CLIMATE_AREAS) this.pastAreas.shift();
+    }
+  }
   private ready = new Map<string, number>();
   private serial = 0;
   // A transferred wand keeps the settings of the original kit, even in another slot.
@@ -92,8 +104,10 @@ export class RoomRifts {
   }
   snapshot(live?: string, now = Date.now()): RiftSync {
     this.expire(now);
+    this.pastAreas = this.pastAreas.filter((a) => endOfClimate(a) > now);
     return {
       type: 'riftState',
+      ...(!live && this.pastAreas.length ? { pastAreas: this.pastAreas.slice() } : {}),
       cuts: this.history.slice(),
       vortices: [...this.vortices.values()],
       live,
@@ -300,14 +314,14 @@ export class RoomRifts {
       else cut.debrisCount = Math.min(free, cut.debrisCount);
     }
     this.reserveRocks(cut, now);
-    this.history.push(cut);
-    if (this.history.length > MAX_RIFTS) this.history.shift();
+    this.append(cut);
     return this.snapshot(cut.id, now);
   }
   clear() {
     this.fire.clear();
     this.vortices.clear();
     this.history = [];
+    this.pastAreas = [];
     this.falls.clear();
     this.frames.clear();
     this.hits.clear();

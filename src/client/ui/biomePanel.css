@@ -138,3 +138,22 @@
     height: 26px;
   }
 }
+
+.biome-panel.impact-controls:not([hidden]) {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid #335566;
+  background: #0a1822;
+  border-radius: 9px;
+}
+.impact-controls .impact-curve {
+  height: 19px;
+  background: linear-gradient(100deg, #86c9fa, #89f7d7 55%, #81d6bf70);
+}
+.impact-controls .biome-modes { margin: 6px 0 10px; }
+.impact-controls .biome-modes button[aria-pressed='true'] { outline: 1px solid #89f8dc; outline-offset: -1px; background: #154940; }
+.impact-controls .biome-choice input { width: auto; }
+.impact-controls .biome-grid label.biome-range { grid-template-columns: 1fr auto; margin: 0; }
+.impact-controls label.biome-choice { display: flex; margin: 0; }

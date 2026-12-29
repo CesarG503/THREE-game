@@ -105,26 +105,47 @@ export function inspectCell(field:TerrainField, bounds:TerrainBounds|null, x:num
   return {mask,count,points};
 }
 
-/** Ray from above against the very same case triangles, also usable by workers and unloaded sectors. */
-export function terrainSurface(field: TerrainField, bounds: TerrainBounds | null, x: number, z: number, maxY = Infinity) {
-  const {x0,x1,z0,z1} = cellBounds(field,bounds,x,z);
+// A scatter pass may sample hundreds of stones on the same cells. Reuse
+// only the case triangles of that field and release the lookup after the pass.
+function surfaceCell(field:TerrainField, x0:number,x1:number,z0:number,z1:number) {
   const points: {x:number;y:number;z:number}[] = [];
-  let height = -Infinity, dx = 0, dz = 0;
+  const faces:number[]=[];
   polygonize(field,column(field,x0,z0),column(field,x1,z0),column(field,x0,z1),column(field,x1,z1),
-    (x,y,z) => points.push({x,y,z})-1, (i,j,k) => {
+    (x,y,z) => points.push({x,y,z})-1, (i,j,k) => faces.push(i,j,k));
+  return {points,faces};
+}
+type CellCache=Map<string, ReturnType<typeof surfaceCell>>;
+export function terrainSurfaceSampler(field:TerrainField,bounds:TerrainBounds|null) {
+  const cache:CellCache=new Map();
+  return (x:number,z:number)=>terrainSurface(field,bounds,x,z,Infinity,cache);
+}
+
+/** Ray from above against the very same case triangles, also usable by workers and unloaded sectors. */
+export function terrainSurface(field: TerrainField, bounds: TerrainBounds | null, x: number, z: number, maxY = Infinity,cache?:CellCache) {
+  const {x0,x1,z0,z1} = cellBounds(field,bounds,x,z);
+  const key=cache ? x0+','+z0 : '';
+  let cell=cache?.get(key);
+  if(!cell) {
+    cell=surfaceCell(field,x0,x1,z0,z1);
+    cache?.set(key,cell);
+  }
+  const {points,faces}=cell;
+  let height = -Infinity, dx = 0, dz = 0;
+  for(let n=0;n<faces.length;n+=3){
+      const i=faces[n]!,j=faces[n+1]!,k=faces[n+2]!;
       const a = points[i]!, b = points[j]!, c = points[k]!;
       const bx=b.x-a.x, bz=b.z-a.z, cx=c.x-a.x, cz=c.z-a.z;
       const det = bx*cz-bz*cx;
-      if (Math.abs(det) < 1e-12) return;
+      if (Math.abs(det) < 1e-12) continue;
       const u = ((x-a.x)*cz-(z-a.z)*cx)/det, v = ((z-a.z)*bx-(x-a.x)*bz)/det;
-      if (u < -1e-6 || v < -1e-6 || u+v > 1.000001) return;
+      if (u < -1e-6 || v < -1e-6 || u+v > 1.000001) continue;
       const h = a.y + (b.y-a.y)*u + (c.y-a.y)*v;
       if (h <= maxY && h > height) {
         height = h;
         dx = ((b.y-a.y)*cz-(c.y-a.y)*bz)/det;
         dz = ((c.y-a.y)*bx-(b.y-a.y)*cx)/det;
       }
-    });
+  }
   return {height:Number.isFinite(height) ? height : field.height(x,z), dx,dz};
 }
 

@@ -1,4 +1,4 @@
-import {riftPoint, type RiftCast} from '../../../server/shared/rift';
+import {riftMask, riftPoint, type RiftCast} from '../../../server/shared/rift';
 import { WeatherManager } from '../weather/WeatherManager';
 import { surfaceWeather } from '../weather/SurfaceWeather';
 import * as THREE from 'three';
@@ -174,9 +174,10 @@ export class ProceduralTerrain {
     }
   }
   update(camera: { x: number; y: number; z: number }, player = camera, dt = 0, _immediate = false, viewCamera: THREE.Camera | null = null) {
+    this.player.copy(player as THREE.Vector3);
     if (!this.settings.enabled) return;
     const started = performance.now();
-    this.camera.copy(camera as THREE.Vector3); this.player.copy(player as THREE.Vector3); this.hasFocus = true;
+    this.camera.copy(camera as THREE.Vector3); this.hasFocus = true;
     this.time.value = this.weather.seconds!==undefined?this.weather.seconds%3600:this.time.value+Math.min(dt,0.1);
     const s = this.settings, wanted = new Map<string, { x: number; z: number; priority: number }>();
     const add = (focus: { x: number; z: number }, radius: number, priority: number) => {
@@ -257,6 +258,7 @@ export class ProceduralTerrain {
   }
   private rainSurface(x:number,z:number) {
     const s=this.settings;
+    if(!s.enabled) return this.fractures.reduce((y,c)=>riftMask(c,x,z)>0 ? Math.min(y,-c.depth) : y,0);
     if(!this.chunks.has(`${Math.floor(x/s.chunkSize)},${Math.floor(z/s.chunkSize)}`))return null;
     const h=this.surfaceHeight(x,z);
     if(h===null)return null;

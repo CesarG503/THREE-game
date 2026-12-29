@@ -616,7 +616,7 @@ export class SceneManager {
     }
 
     // Check if we need to enable Sky Shader
-    const weatherSky = weather?.profile?.atmosphere && ["day","night","sunset"].includes(skyType);
+    const weatherSky = weather?.atmospheric && ["day","night","sunset"].includes(skyType);
     const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle" || weatherSky);
     const isSkyboxTransitionManaged = !skyOverride && isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
       ? this.updateSkyboxTransition(interpolated.skyTypeFrom, interpolated.skyTypeTo, interpolated.transitionFactor ?? interpolated.factor ?? 0, skyRotRad)

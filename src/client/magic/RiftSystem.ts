@@ -1,8 +1,15 @@
+import {
+  endOfClimate,
+  MAX_CLIMATE_AREAS,
+  rockShape,
+  type ClimateArea,
+} from '../../../server/shared/impactEnvironment';
 import { RiftShake } from './RiftShake';
 import { SWORD_ID } from '../../../server/shared/sword';
 import * as T from 'three';
 import {
   makeRift,
+  climateArea,
   riftMask,
   riftStart,
   riftWidth,
@@ -45,6 +52,7 @@ export class RiftSystem {
   private physics: RiftPhysics;
   private remnants: RiftRemnants;
   private cuts: RiftCast[] = [];
+  climateAreas: ClimateArea[] = [];
   private live = new Map<string, Live>();
   private disposeChannel?: () => void;
   private broken = new Map<T.Object3D, { visible: boolean; restore: () => void }>();
@@ -348,6 +356,15 @@ export class RiftSystem {
     }
     const now = this.now();
     const prior = this.cuts;
+    const areas = new Map<string, ClimateArea>();
+    for (const area of state.live ? this.climateAreas : (state.pastAreas ?? []))
+      if (endOfClimate(area) > now) areas.set(area.id, area);
+    for (const cut of state.cuts) {
+      cut.rocks ??= rockShape();
+      const area = climateArea(cut);
+      if (area && endOfClimate(area) > now) areas.set(area.id, area);
+    }
+    this.climateAreas = [...areas.values()].slice(-MAX_CLIMATE_AREAS);
     this.cuts = state.cuts;
     this.physics.prune(this.cuts, now);
     if (!state.live) {
@@ -593,6 +610,9 @@ export class RiftSystem {
     const now = this.now(),
       sec = (now % 3600000) * 0.001;
 
+    for (let i = this.climateAreas.length - 1; i >= 0; i--)
+      if (endOfClimate(this.climateAreas[i]!) <= now) this.climateAreas.splice(i, 1);
+
     if (equipped) {
       this.display(
         this.holding
@@ -710,8 +730,9 @@ export class RiftSystem {
   mapLoading() {
     const snapshot = this.g.networkManager.isConnected ? this.cuts : [];
     const falls = [...this.live.values()].flatMap((e) => e.frames ?? e.fall?.snapshot() ?? []);
+    const pastAreas = this.climateAreas;
     this.clear(snapshot.length > 0);
-    if (snapshot.length) this.receive({ type: 'riftState', cuts: snapshot, falls });
+    if (snapshot.length) this.receive({ type: 'riftState', cuts: snapshot, falls, pastAreas });
   }
   clear(keepBodies = false) {
     this.shake.power = 0;
@@ -746,6 +767,7 @@ export class RiftSystem {
       }
     }
     this.cuts = [];
+    this.climateAreas = [];
     this.ready = 0;
     this.dirtyAt = Infinity;
     if (this.hud) this.hud.hidden = true;

@@ -1,4 +1,5 @@
-import { basin, triangles } from './RiftBasin';
+import { terrainSurfaceSampler } from '../terrain/TerrainVolume';
+import { basin, triangles, groundBounds } from './RiftBasin';
 import { rubbleMaterial } from './RiftSurface';
 import * as T from 'three';
 import { riftPoint, riftWidth, riftStart, type RiftCast } from '../../../server/shared/rift';
@@ -18,18 +19,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     procedural = terrain.settings.enabled;
   const root = new T.Group();
   root.name = 'RIFT · cauce';
-  const e = g.environmentConfig,
-    cell = e.customCellSize || 10;
-  const grid = e.shapeType === 'custom' ? new Set(e.customGrid) : null;
-  const inMap = (x: number, z: number) => {
-    if (procedural) {
-      const b = terrain.bounds;
-      return !b || (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
-    }
-    if (grid) return grid.has(Math.round(x / cell) + ',' + Math.round(z / cell));
-    if (e.shapeType === 'circle') return Math.hypot(x, z) <= (e.mapSizeX || 100) / 2;
-    return Math.abs(x) <= (e.mapSizeX || 100) / 2 && Math.abs(z) <= (e.mapSizeZ || 100) / 2;
-  };
+  const inMap = groundBounds(g);
   const land = (x: number, z: number) => {
     if (!procedural) return 0;
     const p = terrain.field.sample(x, z);
@@ -139,10 +129,17 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     c.destruction === 2
       ? Math.min(680, Math.floor((c.scree ?? 100) * 0.01 * (42 + 5.8 * c.length + 2.1 * c.width)))
       : 0;
+  // The second layer sits outside the break in scattered fans. Both
+  // decorative layers share the same geometry, material and draw call.
+  const bankCount = (c: RiftCast) =>
+    c.destruction === 2
+      ? Math.min(320, Math.round(c.rocks.bank * 0.01 * (36 + 2.7 * c.length + 1.2 * c.width)))
+      : 0;
+  const sample = procedural ? terrainSurfaceSampler(terrain.field, terrain.bounds) : null;
   const pieces = new T.InstancedMesh(
     new T.DodecahedronGeometry(1),
     rubbleMaterial(0xffffff),
-    cuts.reduce((sum, c) => sum + extra(c) + 2 * Math.ceil(c.length * 1.6), 0),
+    cuts.reduce((sum, c) => sum + extra(c) + bankCount(c) + 2 * Math.ceil(c.length * 1.6), 0),
   );
   const block = new T.Object3D();
   let count = 0;
@@ -194,23 +191,33 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         pieces.setMatrixAt(count, block.matrix);
         pieces.setColorAt(count++, new T.Color(0x655450).multiplyScalar(0.62 + 0.79 * variation));
       }
-    const amount = extra(c);
+    const original = extra(c),
+      amount = original + bankCount(c);
     if (!amount) continue;
     let seed = 0x1f317;
     for (const ch of c.id) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+    const bankSeed = seed ^ 0x7e3af12;
     const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
     const tone = new T.Color();
     let d = 0,
       across = 0;
     for (let i = 0; i < amount; i++) {
-      const j = i % 5;
+      // Changing the inner density must not reshuffle the outer bank.
+      if (i === original) seed = bankSeed;
+      const outer = i >= original;
+      const j = (outer ? i - original : i) % 5;
+      const shape = c.rocks;
       if (!j) {
         d = random() * c.length;
         const side = random() < 0.5 ? -1 : 1;
         const w = riftWidth(c, d, side);
         across =
           side *
-          (random() < 0.52 ? w + 0.24 + Math.pow(random(), 1.6) * Math.min(c.width * 0.48, 6) : random() * w);
+          (outer
+            ? w + 0.35 + Math.sqrt(random()) * shape.scatter
+            : random() < 0.52
+              ? w + 0.24 + Math.pow(random(), 1.6) * shape.scatter
+              : random() * w);
       }
       const p = riftPoint(c, d + (random() - 0.5) * 2.7, across + (random() - 0.5) * 2.3);
       const large = random(),
@@ -218,17 +225,33 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         rot = random() * Math.PI * 2,
         shade = random();
       if (!inMap(p.x, p.z)) continue;
-      const y = procedural
-        ? land(p.x, p.z)
+      const y = sample
+        ? sample(p.x, p.z).height
         : (g.rifts?.surfaceY(p.x, p.z) ?? (occupied(p.x, p.z, 0) ? -c.depth : 0));
       const r =
-        (j === 0 ? 0.23 + large ** 2 * 0.63 : 0.044 + large ** 3 * 0.29) * Math.min(1, 0.45 + c.depth * 0.42);
-      block.position.set(p.x, y + r * 0.19, p.z);
-      block.rotation.set(0.62 * (shade - 0.5), rot, aspect - 0.5, 'YXZ');
-      block.scale.set(r * (0.86 + 0.54 * aspect), r * (0.33 + shade * 0.44), r * (0.62 + large * 0.52));
+        (outer
+          ? j
+            ? 0.07 + large ** 2 * 0.36
+            : 0.36 + large ** 2 * 0.62
+          : j === 0
+            ? 0.23 + large ** 2 * 0.63
+            : 0.044 + large ** 3 * 0.29) *
+        Math.min(1, 0.45 + c.depth * 0.42) *
+        (outer ? shape.outerSize * 0.01 : 1) *
+        shape.chips *
+        0.01;
+      const h = (r * (0.33 + shade * 0.44) * shape.thickness) / 65;
+      block.position.set(p.x, y + h * (0.5 - 0.005 * shape.embed), p.z);
+      block.rotation.set(0.52 * (shade - 0.5), rot, 0.8 * (aspect - 0.5), 'YXZ');
+      block.scale.set(r * (0.86 + 0.54 * aspect), h, (r * (0.62 + large * 0.52) * shape.breadth) / 85);
       block.updateMatrix();
       pieces.setMatrixAt(count, block.matrix);
-      pieces.setColorAt(count++, tone.set(j ? 0x795749 : 0x584743).multiplyScalar(0.52 + shade * 0.96));
+      pieces.setColorAt(
+        count++,
+        tone
+          .set(outer ? (j ? 0x92715b : 0x74574a) : j ? 0x795749 : 0x584743)
+          .multiplyScalar(0.52 + shade * 0.96),
+      );
     }
   }
   if (count) {

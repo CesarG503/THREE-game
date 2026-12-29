@@ -1032,3 +1032,152 @@ test('Rock budget is shared across casts and the room only accepts one physics d
   assert.ok(r.debris('b',packet,910))
   assert.ok(!r.transfer('b','c',8000).some(f=>f.id===packet.id))
 })
+
+test('Impact weather follows the explosion, spatial falloff and server time without mutating the biome', async () => {
+  const { createVortex, vortexScar, blastTime, vortexOptions } = await load('server/shared/vortex');
+  const { climateArea } = await load('server/shared/rift');
+  const { climateWeight, endOfClimate } = await load('server/shared/impactEnvironment');
+  const { impactWeather } = await load('src/client/weather/ImpactWeather');
+  const { climateFor } = await load('src/client/weather/BiomeManager');
+  const { sampleWeather } = await load('src/client/weather/DynamicWeather');
+  const options = vortexOptions({ impactClimate: {
+    radius: 20, feather: 50, delay: 1, fadeIn: 2, hold: 5, fadeOut: 4, profile: { intensity: 100 },
+  }});
+  const v = createVortex({ id:'a', owner:'caster', stamp:1000, origin:pos, dx:1, dz:0 },12,options);
+  assert.equal(climateArea(vortexScar(v,0)), undefined);
+  assert.equal(climateArea(vortexScar(v,1)), undefined);
+  const a = climateArea(vortexScar(v,2));
+  assert.equal(a.profile.mode,'ash');
+  assert.equal(a.start,blastTime(v)+1000);
+  assert.equal(a.x,v.distance);
+  assert.equal(a.z,0);
+  const sample=(time,dist=0)=>climateWeight(a,a.start+time,a.x+dist,a.z);
+  assert.deepEqual([-1,0,1000,2000,7000,9000,11000].map(t=>sample(t)),[0,0,.5,1,1,.5,0]);
+  assert.deepEqual([0,10,15,20,200].map(d=>sample(4000,d)),[1,1,.5,0,0]);
+  const p = climateFor('Pradera',{mode:'rain',intensity:100});
+  const base={p,w:sampleWeather(p,31,180,.4),lighting:1,sky:1};
+  const original=structuredClone(base);
+  const mid=impactWeather([a],a.start+9000,a.x,0,.4,base);
+  assert.equal(mid.w.ash,.5);
+  assert.equal(mid.w.rain,base.w.rain*.5);
+  assert.deepEqual(impactWeather([JSON.parse(JSON.stringify(a))],a.start+9000,a.x,0,.4,base),mid);
+  const snow=structuredClone(a);
+  snow.id='snow';
+  snow.profile.mode='snow';
+  const both=impactWeather([a,snow],a.start+4000,a.x,0,.4,base);
+  assert.equal(both.w.ash,0);
+  assert.equal(both.w.mode,'snow');
+  assert.equal(both.lighting,1);
+  assert.equal(impactWeather([a],endOfClimate(a),a.x,0,.4,base),undefined);
+  assert.deepEqual(base,original);
+});
+
+test('Temporary climate survives displaced craters until expiry, and respects reset and opt-out', async () => {
+  const { climateArea }=await load('server/shared/rift');
+  const { impactClimate,endOfClimate }=await load('server/shared/impactEnvironment');
+  assert.equal(climateArea(cast()),undefined);
+  const room=new RoomRifts();
+  const first=room.cast('caster',pos,aim,{impactClimate:impactClimate()},100,()=>'initial').cuts[0];
+  for(let i=0;i<MAX_RIFTS;i++) room.cast('other'+i,pos,aim,{},200+i,()=>'other');
+  const area=climateArea(first);
+  assert.deepEqual(room.snapshot(undefined,2500).pastAreas,[area]);
+  assert.equal(room.snapshot(undefined,endOfClimate(area)).pastAreas,undefined);
+  assert.equal(room.clear().pastAreas,undefined);
+});
+
+test('Rocks use the actual rotated bottom and stay seated after another trench changes the ground', async () => {
+  const { RiftPhysics }=await load('src/client/magic/RiftPhysics');
+  const { rockShape }=await load('server/shared/impactEnvironment');
+  const shape=rockShape({small:1.3,large:.25,thickness:400,bank:800,embed:-2,outerShare:100});
+  assert.deepEqual([shape.small,shape.large,shape.thickness,shape.bank,shape.embed],[1.3,1.3,120,200,0]);
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-20,z:0});
+  let ground=0;
+  const scene=new THREE.Scene();
+  const physics=new RiftPhysics({world,sceneManager:{scene},rifts:{surfaceY:()=>ground}});
+  const c=cast({destruction:2,rocks:shape,rockCount:6});
+  try {
+    assert.ok(physics.launchRocks(c));
+    const mesh=scene.children[0], positions=mesh.geometry.getAttribute('position');
+    const matrix=new THREE.Matrix4(),vertex=new THREE.Vector3();
+    for(const floor of [0,-7.25,1.5]) {
+      ground=floor;
+      physics.terrainChanged();
+      physics.update(7000);
+      world.step();
+      assert.equal(world.bodies.len(),4);
+      for(let i=0;i<mesh.count;i++){
+        mesh.getMatrixAt(i,matrix);
+        let min=Infinity;
+        for(let j=0;j<positions.count;j++)
+          min=Math.min(min,vertex.fromBufferAttribute(positions,j).applyMatrix4(matrix).y);
+        assert.ok(Math.abs(min-floor)<.00001);
+      }
+      world.forEachRigidBody(b=>{
+        assert.ok(!b.isDynamic());
+        assert.ok(b.translation().y>=floor && b.translation().y<floor+2);
+      });
+    }
+  } finally { physics.clear();world.free(); }
+});
+
+test('The second bank layer adds grounded stones without extra meshes or bodies',async()=>{
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-20,z:0});
+  const scene=new THREE.Scene();
+  const g={world,sceneManager:{scene},environmentConfig:{},proceduralTerrain:{settings:{enabled:false}}};
+  const count=(bank)=>{
+    const dispose=makeChannel(g,cast({destruction:2,scree:0,rocks:{bank}}));
+    const meshes=scene.children[0].children.filter(x=>x.isInstancedMesh);
+    assert.equal(meshes.length,1);
+    const n=meshes[0].count;
+    dispose();
+    assert.equal(world.bodies.len(),0);
+    return n;
+  };
+  try {
+    const bare=count(0), medium=count(100), dense=count(200);
+    assert.ok(medium>bare && dense>medium && dense-bare<=320);
+  }finally{world.free()}
+});
+
+test('The largest landed rocks keep hulls on slopes and the collision count can be zero',async()=>{
+  const { RiftPhysics }=await load('src/client/magic/RiftPhysics');
+  const { terrainSurface }=await load('src/client/terrain/TerrainVolume');
+  await RAPIER.init();
+  const field=new TerrainField(normalizeTerrain({
+    enabled:true, height:0, baseHeight:4, spawnPlateau:0, waterEnabled:false,
+    strokes:[{tool:'ramp',x:-30,z:-60,x2:30,z2:10,radius:12,strength:6,height:1,endHeight:10,blend:1}],
+  }));
+  const terrain={settings:{enabled:true}, field,bounds:null};
+  for (const solids of [0,2,7]) {
+    const world=new RAPIER.World({x:0,y:-20,z:0});
+    const scene=new THREE.Scene();
+    const physics=new RiftPhysics({world,sceneManager:{scene},proceduralTerrain:terrain});
+    const cut=cast({destruction:2,rocks:{solids,embed:0},rockCount:12});
+    try {
+      physics.launchRocks(cut);
+      physics.update(7000);
+      world.step();
+      const batch=physics.batches.get(cut.id+'/rocks');
+      const sorted=[...batch.chunks].sort((a,b)=>
+        b.scale.x*b.scale.y*b.scale.z-a.scale.x*a.scale.y*a.scale.z);
+      assert.equal(world.bodies.len(),solids);
+      sorted.forEach(({body},i)=>{
+        assert.equal(body.isValid(),i<solids);
+        if(i<solids) assert.equal(body.collider(0).shapeType(),RAPIER.ShapeType.ConvexPolyhedron);
+      });
+      const mesh=scene.children[0], positions=mesh.geometry.getAttribute('position');
+      const matrix=new THREE.Matrix4(),p=new THREE.Vector3();
+      for(let i=0;i<mesh.count;i++){
+        mesh.getMatrixAt(i,matrix);
+        let min=Infinity;
+        for(let j=0;j<positions.count;j++){
+          p.fromBufferAttribute(positions,j).applyMatrix4(matrix);
+          min=Math.min(min,p.y-terrainSurface(field,null,p.x,p.z).height);
+        }
+        assert.ok(Math.abs(min)<.0001, 'bottom should touch the terrain, got '+min);
+      }
+    } finally {physics.clear();world.free();}
+  }
+});

@@ -71,17 +71,124 @@ function el<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, 
   parent.append(node);
   return node;
 }
-export class BiomePanel {
+// Both terrain biomes and temporary zones edit the same climate profile.
+let rangeId = 0;
+export class ClimateControls {
+  private open = new Set<string>();
+  constructor(protected root: HTMLElement) {
+    root.classList.add('biome-panel');
+  }
+  protected action(parent: HTMLElement, text: string, click: () => void) {
+    const b = el(parent, 'button', text);
+    b.type = 'button';
+    b.onclick = click;
+    return b;
+  }
+  protected fold(text: string, parent = this.root) {
+    const d = el(parent, 'details');
+    el(d, 'summary', text);
+    d.open = this.open.has(text);
+    d.ontoggle = () => {
+      if (d.isConnected) d.open ? this.open.add(text) : this.open.delete(text);
+    };
+    return el(d, 'div', '', 'biome-grid');
+  }
+  protected check(parent: HTMLElement, label: string, value: boolean, change: (v: boolean) => void) {
+    const row = el(parent, 'label', label, 'biome-choice');
+    const i = el(row, 'input');
+    i.type = 'checkbox';
+    i.checked = value;
+    i.onchange = () => change(i.checked);
+  }
+  protected range(
+    parent: HTMLElement,
+    label: string,
+    value: number,
+    limits: readonly number[],
+    unit: string,
+    change: (n: number) => void,
+    step = 1,
+  ) {
+    const row = el(parent, 'label', '', 'biome-range');
+    el(row, 'span', label);
+    const output = el(row, 'output', value + unit);
+    const i = el(row, 'input');
+    i.type = 'range';
+    row.htmlFor = i.id = 'climate-range-' + ++rangeId;
+    i.setAttribute('aria-label', label);
+    i.min = String(limits[0]);
+    i.max = String(limits[1]);
+    i.step = String(step);
+    i.value = String(value);
+    i.oninput = () => (output.textContent = i.value + unit);
+    i.onchange = () => change(i.valueAsNumber);
+  }
+  protected climate(
+    p: BiomeClimateProfile,
+    change: (delta: Partial<BiomeClimateProfile>) => void,
+    parent = this.root,
+  ) {
+    const grid = el(parent, 'div', '', 'biome-modes');
+    for (const [mode, label] of Object.entries({ auto: 'Automático', ...skies })) {
+      const b = this.action(grid, label, () => change({ mode: mode as Sky | 'auto' }));
+      icon(b, mode as Sky | 'auto');
+      b.setAttribute('aria-pressed', String(mode === p.mode));
+    }
+    const slider = (parent: HTMLElement, k: keyof typeof climateRanges) => {
+      const [name, unit] = climateControls[k]!;
+      this.range(
+        parent,
+        name,
+        p[k],
+        climateRanges[k],
+        unit,
+        (n) => change({ [k]: n }),
+        k === 'wind' ? 0.5 : 1,
+      );
+    };
+    const base = el(parent, 'div', '', 'biome-grid');
+    slider(base, 'intensity');
+    slider(base, 'wind');
+    if (p.mode === 'auto') {
+      const auto = this.fold('Frecuencia y transiciones', parent);
+      slider(auto, 'period');
+      slider(auto, 'transition');
+      el(
+        auto,
+        'small',
+        'Los pesos se reparten proporcionalmente. Cero excluye un estado. Si todos son cero, el cielo queda despejado.',
+      );
+      for (const k of Object.keys(skies) as Sky[])
+        this.range(auto, skies[k], p.probabilities[k], [0, 100], '', (n) =>
+          change({ probabilities: { ...p.probabilities, [k]: n } }),
+        );
+    }
+    const profile = this.fold('Temperatura, humedad y viento', parent);
+    for (const k of ['temperature', 'swing', 'humidity', 'direction', 'gust', 'clouds', 'mist'] as const)
+      slider(profile, k);
+    const fx = this.fold('Cielo, luz y efectos', parent);
+    for (const [k, label] of [
+      ['atmosphere', 'Cielo atmosférico'],
+      ['lighting', 'Iluminación climática'],
+      ['wetSurfaces', 'Charcos y nieve'],
+      ['lightning', 'Rayos y destellos'],
+    ] as const)
+      this.check(fx, label, p[k], (v) => change({ [k]: v }));
+    slider(fx, 'particles');
+    slider(fx, 'leaves');
+    if (p.lightning) slider(fx, 'lightningInterval');
+  }
+}
+export class BiomePanel extends ClimateControls {
   private tab: (typeof tabs)[number] = 'Clima';
   private status?: HTMLElement;
-  private open = new Set<string>();
   private snapshot = '';
   private settings: TerrainSettings;
   constructor(
-    private root: HTMLElement,
+    root: HTMLElement,
     private patch: (delta: Partial<TerrainSettings>) => void,
   ) {
-    root.classList.add('biome-panel');
+    super(root);
   }
   refresh(settings: TerrainSettings) {
     this.settings = settings;
@@ -98,60 +205,16 @@ export class BiomePanel {
     this.snapshot = sig;
     this.draw();
   }
-  report(w?: Weather,location?:string) {
+  report(w?: Weather, location?: string) {
     if (!this.status?.isConnected || !w || !this.root.closest('details')?.open) return;
     const text = [
-      ...(this.settings.world.enabled && location ? ['Aquí · '+location] : []),
+      ...(this.settings.world.enabled && location ? ['Aquí · ' + location] : []),
       skies[w.mode],
       Math.round(w.temperature) + ' °C',
       Math.round(100 * w.humidity) + ' % HR',
       w.speed.toFixed(1) + ' m/s',
     ].join(' · ');
     if (text !== this.status.textContent) this.status.textContent = text;
-  }
-  private action(parent: HTMLElement, text: string, click: () => void) {
-    const b = el(parent, 'button', text);
-    b.type = 'button';
-    b.onclick = click;
-    return b;
-  }
-  private fold(text: string) {
-    const d = el(this.root, 'details');
-    el(d, 'summary', text);
-    d.open = this.open.has(text);
-    d.ontoggle = () => {
-      if (d.isConnected) d.open ? this.open.add(text) : this.open.delete(text);
-    };
-    return el(d, 'div', '', 'biome-grid');
-  }
-  private check(parent: HTMLElement, label: string, value: boolean, change: (v: boolean) => void) {
-    const row = el(parent, 'label', label, 'biome-choice');
-    const i = el(row, 'input');
-    i.type = 'checkbox';
-    i.checked = value;
-    i.onchange = () => change(i.checked);
-  }
-  private range(
-    parent: HTMLElement,
-    label: string,
-    value: number,
-    limits: readonly number[],
-    unit: string,
-    change: (n: number) => void,
-    step = 1,
-  ) {
-    const row = el(parent, 'label', '', 'biome-range');
-    el(row, 'span', label);
-    const output = el(row, 'output', value + unit);
-    const i = el(row, 'input');
-    i.type = 'range';
-    i.setAttribute('aria-label', label);
-    i.min = String(limits[0]);
-    i.max = String(limits[1]);
-    i.step = String(step);
-    i.value = String(value);
-    i.oninput = () => (output.textContent = i.value + unit);
-    i.onchange = () => change(i.valueAsNumber);
   }
   private draw() {
     const s = this.settings,
@@ -196,47 +259,7 @@ export class BiomePanel {
         );
         return;
       }
-      const grid = el(this.root, 'div', '', 'biome-modes');
-      for (const [mode, label] of Object.entries({ auto: 'Automático', ...skies })) {
-        const b = this.action(grid, label, () => change({ mode: mode as Sky | 'auto' }));
-        icon(b, mode as Sky | 'auto');
-        b.setAttribute('aria-pressed', String(mode === p.mode));
-      }
-      const slider = (parent: HTMLElement, k: keyof typeof climateRanges) => {
-        const [name, unit] = climateControls[k]!;
-        this.range(parent, name, p[k], climateRanges[k], unit, (n) => change({ [k]: n }), k === 'wind' ? 0.5 : 1);
-      };
-      const base = el(this.root, 'div', '', 'biome-grid');
-      slider(base, 'intensity');
-      slider(base, 'wind');
-      if (p.mode === 'auto') {
-        const auto = this.fold('Frecuencia y transiciones');
-        slider(auto, 'period');
-        slider(auto, 'transition');
-        el(
-          auto,
-          'small',
-          'Los pesos se reparten proporcionalmente. Cero excluye un estado. Si todos son cero, el cielo queda despejado.',
-        );
-        for (const k of Object.keys(skies) as Sky[])
-          this.range(auto, skies[k], p.probabilities[k], [0, 100], '', (n) =>
-            change({ probabilities: { ...p.probabilities, [k]: n } }),
-          );
-      }
-      const profile = this.fold('Temperatura, humedad y viento');
-      for (const k of ['temperature', 'swing', 'humidity', 'direction', 'gust', 'clouds', 'mist'] as const)
-        slider(profile, k);
-      const fx = this.fold('Cielo, luz y efectos');
-      for (const [k, label] of [
-        ['atmosphere', 'Cielo atmosférico'],
-        ['lighting', 'Iluminación climática'],
-        ['wetSurfaces', 'Charcos y nieve'],
-        ['lightning', 'Rayos y destellos'],
-      ] as const)
-        this.check(fx, label, p[k], (v) => change({ [k]: v }));
-      slider(fx, 'particles');
-      slider(fx, 'leaves');
-      if (p.lightning) slider(fx, 'lightningInterval');
+      this.climate(p, change);
       this.action(this.root, 'Restablecer clima del bioma', () => change(climateFor(key)));
     } else {
       if (!s.foliage || !s.natureDensity)
@@ -276,7 +299,9 @@ export class BiomePanel {
         });
         this.check(this.root, 'Césped 3D', s.grassEnabled, (v) => this.patch({ grassEnabled: v }));
         if (s.grassEnabled)
-          this.range(this.root, 'Cobertura de césped', mix.grass, [0, 100], '%', (grass) => adjust({ grass }));
+          this.range(this.root, 'Cobertura de césped', mix.grass, [0, 100], '%', (grass) =>
+            adjust({ grass }),
+          );
         this.action(this.root, 'Restablecer mezcla', () => adjust({ ...mixtureFor(key), rock: mix.rock }));
       } else {
         const rock = mix.rock;

@@ -7534,6 +7534,14 @@ test('Astral sword holds RIFT on its own key and commits one rough trench on rel
     await kit.getByTitle('Añadir ranura').click()
     await expect(kit.getByLabel('Habilidad de la ranura')).toHaveValue('rift')
     await kit.getByLabel('RIFT · Destrucción').selectOption('2')
+    await kit.getByText('Clima tras el impacto',{exact:true}).click()
+    await kit.getByLabel('Activar clima tras el impacto').check()
+    await kit.getByRole('button',{name:'Ceniza volcánica'}).click()
+    await kit.getByText('Área y tiempos',{exact:true}).click()
+    await kit.getByRole('slider',{name:'Retraso',exact:true}).fill('0')
+    await kit.getByRole('slider',{name:'Aparición',exact:true}).fill('0.5')
+    await kit.getByRole('slider',{name:'Duración plena',exact:true}).fill('1')
+    await kit.getByRole('slider',{name:'Desvanecimiento',exact:true}).fill('1')
     await kit.getByLabel('RIFT · Profundidad · m').fill('2.7')
     await page.screenshot({path:testInfo.outputPath('rift-espada.png')})
     await page.getByRole('button',{name:'Equipar',exact:true}).click()
@@ -7550,9 +7558,13 @@ test('Astral sword holds RIFT on its own key and commits one rough trench on rel
     await page.keyboard.press('r')
     const cuts=room.rifts.get('E2E')!.snapshot().cuts
     expect(cuts.length).toBe(1)
-    expect(cuts[0]).toMatchObject({depth:2.7,destruction:2})
-    await page.waitForTimeout(1500)
+    expect(cuts[0]).toMatchObject({depth:2.7,destruction:2,impactClimate:{hold:1,profile:{enabled:true,mode:'ash'}}})
+    await page.waitForFunction(()=>(window as any).game.proceduralTerrain.weather.current?.ash>.5)
     await page.screenshot({path:testInfo.outputPath('fractura.png')})
+    await page.waitForFunction(()=>{
+      const g=(window as any).game
+      return !g.rifts.climateAreas.length && !g.proceduralTerrain.weather.current && !g.sceneManager.scene.getObjectByName('Clima local')
+    },null,{timeout:4500})
     expect(errors).toEqual([])
   }finally{close()}
 })
@@ -7685,6 +7697,28 @@ test('Vortex hybrid fire and settled ground fragments survive late join without 
    await tab('Terreno')
    await kit.getByLabel('Rocas con física').fill('8')
    await kit.getByLabel('Restos del terreno').fill('140')
+   await kit.getByText('Capas y forma de los escombros',{exact:true}).click()
+   await kit.getByLabel('Capa exterior',{exact:true}).fill('155')
+   await kit.getByRole('slider',{name:'Rocas hacia el borde',exact:true}).fill('75')
+   await kit.getByRole('slider',{name:'Hundimiento',exact:true}).fill('30')
+   await kit.getByRole('slider',{name:'Colisiones en reposo',exact:true}).fill('3')
+   await kit.getByRole('slider',{name:'Escala del borde',exact:true}).fill('125')
+   await page.screenshot({path:testInfo.outputPath('rocas.png')})
+   await tab('Clima')
+   const active=kit.getByLabel('Activar clima tras el impacto')
+   await expect(active).toBeChecked()
+   await active.uncheck()
+   await expect(kit.getByText('Ceniza volcánica',{exact:true})).toHaveCount(0)
+   await active.check()
+   await tab('Nieve')
+   await tab('Ceniza volcánica')
+   await kit.getByText('Área y tiempos',{exact:true}).click()
+   await kit.getByRole('slider',{name:'Radio del clima',exact:true}).fill('125')
+   await kit.getByLabel('Aparición',{exact:true}).fill('1')
+   await kit.getByRole('slider',{name:'Duración plena',exact:true}).fill('25')
+   await kit.getByLabel('Desvanecimiento',{exact:true}).fill('4')
+   await kit.getByLabel('Intensidad',{exact:true}).fill('92')
+   await page.screenshot({path:testInfo.outputPath('clima.png')})
    await tab('Fuego')
    await kit.getByLabel('Fuego temporal').fill('12')
    await tab('Aspecto')
@@ -7694,6 +7728,7 @@ test('Vortex hybrid fire and settled ground fragments survive late join without 
    await tab('Híbrido')
    await kit.getByLabel('Estilo ilustrado').fill('55')
    await kit.getByLabel('Turbulencia').fill('110')
+   await kit.getByLabel('Duración del apagado').fill('3')
    await page.screenshot({path:testInfo.outputPath('aspecto.png')})
    await page.getByRole('button',{name:'Equipar',exact:true}).click()
    await page.evaluate(async()=>{
@@ -7706,7 +7741,10 @@ test('Vortex hybrid fire and settled ground fragments survive late join without 
    const scars=room.rifts.get('E2E')!
    await expect.poll(()=>scars.snapshot().fires?.length).toBe(1)
    const field=scars.snapshot().fires![0]!
-   expect(field.look).toMatchObject({fireStyle:'hybrid',fireMix:55,fireTurbulence:110})
+   expect(field.look).toMatchObject({fireStyle:'hybrid',fireMix:55,fireTurbulence:110,fireFade:3})
+   const final=scars.snapshot().cuts.find(c=>c.id.endsWith('-scar-2'))!
+   expect(final.rocks).toMatchObject({bank:155,outerShare:75,embed:30,solids:3,outerSize:125})
+   expect(final.impactClimate).toMatchObject({radius:125,fadeIn:1,hold:25,fadeOut:4,profile:{mode:'ash',intensity:92}})
    const rocks=()=>scars.snapshot().debris?.find(f=>f.id.endsWith('/rocks'))
    await expect.poll(()=>rocks()?.pose.length).toBe(8*7)
    const id=rocks()!.id
@@ -7717,13 +7755,22 @@ test('Vortex hybrid fire and settled ground fragments survive late join without 
      const g=(window as any).game
      const m=g.rifts.physics.batches.get(id)
      const fx:any=Array.from(g.blade.vortex.fire.meshes.values())[0]
-     return {dynamic:m.chunks.some((c:any)=>c.body.isValid()&&c.body.isDynamic()),pose:Array.from(m.mesh.instanceMatrix.array,(x:number)=>Math.round(x*100)||0),clock:fx?.source.start,style:fx?.source.look.fireStyle,passes:fx?.children.length}
+     return {solids:m.chunks.filter((c:any)=>c.body.isValid()).length,dynamic:m.chunks.some((c:any)=>c.body.isValid()&&c.body.isDynamic()),pose:Array.from(m.mesh.instanceMatrix.array,(x:number)=>Math.round(x*100)||0),clock:fx?.source.start,style:fx?.source.look.fireStyle,passes:fx?.children.length}
    },id)
+   const weather=(p:typeof page)=>p.evaluate(()=>{
+     const g=(window as any).game,w=g.proceduralTerrain.weather
+     return {ash:w.current?.ash, drift:g.sceneManager.scene.getObjectByName('Ceniza')?.visible,areas:g.rifts.climateAreas.length}
+   })
+   await expect.poll(()=>weather(page)).toEqual({ash:.92,drift:true,areas:1})
+   await expect.poll(()=>weather(late)).toEqual({ash:.92,drift:true,areas:1})
    const owner=await inspect(page)
+   expect(owner.solids).toBeLessThanOrEqual(3)
    expect(owner).toMatchObject({dynamic:false,style:'hybrid',clock:field.start,passes:3})
    expect(await inspect(late)).toEqual(owner)
+   await page.screenshot({path:testInfo.outputPath('ceniza.png')})
    await page.evaluate(()=>(window as any).game.rifts.restore())
    await expect.poll(()=>late.evaluate(()=>(window as any).game.rifts.physics.batches.size)).toBe(0)
+   await expect.poll(()=>weather(late)).toMatchObject({areas:0})
    expect(errors).toEqual([])
  }finally{close()}
 })

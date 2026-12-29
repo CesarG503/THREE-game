@@ -1,3 +1,4 @@
+import { impactClimate, rockShape, type ImpactClimate, type RockShape } from './impactEnvironment.js';
 import type { Vector3 } from '../types.js';
 import { riftSettings, riftStart, RIFT_IMPACT_MS, type RiftCast } from './rift.js';
 import type { BladeCue } from './sword.js';
@@ -24,13 +25,14 @@ export const vortexControls = {
   objects: [0, 200, 5, 100],
   pause: [0, 2, 0.05, 0.45],
   push: [0, 200, 5, 100],
-  rockCount: [0, 16, 1, 10],
+  rockCount: [0, 24, 1, 16],
   rockForce: [0, 180, 5, 100],
   scree: [0, 180, 5, 100],
   fireHeight: [35, 220, 5, 100],
   fireSpeedFX: [25, 200, 5, 100],
   fireTurbulence: [0, 175, 5, 100],
   fireWind: [0, 200, 5, 100],
+  fireFade: [0.25, 5, 0.25, 1.75],
   fireSmoke: [0, 180, 5, 90],
   fireSparks: [0, 8, 1, 4],
   fireMix: [5, 95, 5, 40],
@@ -45,6 +47,8 @@ export const vortexControls = {
 } as const;
 export type VortexOptions = Record<keyof typeof vortexControls, number> & {
   fireStyle: 'realistic' | 'stylized' | 'hybrid';
+  impactClimate: ImpactClimate;
+  rocks: RockShape;
   hold: boolean;
   fireStructures: boolean;
   fireSelf: boolean;
@@ -52,6 +56,8 @@ export type VortexOptions = Record<keyof typeof vortexControls, number> & {
 export function vortexOptions(raw?: Partial<VortexOptions>): VortexOptions {
   const result = {
     fireStyle: raw?.fireStyle === 'realistic' || raw?.fireStyle === 'stylized' ? raw.fireStyle : 'hybrid',
+    rocks: rockShape(raw?.rocks),
+    impactClimate: impactClimate(raw?.impactClimate),
     hold: raw?.hold === true,
     fireStructures: raw?.fireStructures !== false,
     fireSelf: raw?.fireSelf === true,
@@ -239,6 +245,8 @@ export function vortexScar(v: Vortex, phase: number, stage = 3): RiftCast {
   return {
     ...riftSettings({
       damage: 0,
+      rocks: o.rocks,
+      impactClimate: final ? o.impactClimate : undefined,
       rockCount: final ? o.rockCount : 0,
       rockForce: o.rockForce,
       scree: o.scree,

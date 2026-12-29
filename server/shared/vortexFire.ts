@@ -12,6 +12,7 @@ export type FireLook = Pick<
   | 'fireSpeedFX'
   | 'fireTurbulence'
   | 'fireWind'
+  | 'fireFade'
   | 'fireSmoke'
   | 'fireSparks'
 > & {
@@ -33,6 +34,7 @@ export function fireLook(o: Vortex['options'], wind?: unknown): FireLook {
     fireSpeedFX,
     fireTurbulence,
     fireWind,
+    fireFade: o.fireFade,
     fireSmoke,
     fireSparks,
     windX: component(0),

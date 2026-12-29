@@ -1,3 +1,4 @@
+import { impactPanel, rockPanel } from './ImpactPanel';
 import { RiftItem } from '../items/RiftItem';
 import { debrisImpact, makeRift, riftRanges, MAX_RIFT_BODIES } from '../../../server/shared/rift';
 export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded: true): HTMLElement;
@@ -25,9 +26,12 @@ export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded = fa
   style.value = String(item.rift.destruction);
   style.style.cssText =
     'width:100%;border:1px solid #426785;border-radius:6px;background:#102339;color:#9ef4ff;padding:7px';
+  const layers = rockPanel(item.rift);
+  layers.hidden = item.rift.destruction !== 2;
   const fractured: HTMLElement[] = [];
   style.onchange = () => {
     item.rift.destruction = style.value === '2' ? 2 : 1;
+    layers.hidden = item.rift.destruction !== 2;
     fractured.forEach((row) => (row.style.display = item.rift.destruction === 2 ? 'grid' : 'none'));
   };
   options.append(style);
@@ -116,6 +120,14 @@ export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded = fa
       'display:grid;grid-template-columns:1fr minmax(50px,40%) 25px;align-items:center;gap:6px;';
     const input = document.createElement('input'),
       n = document.createElement('b');
+    if (key === 'length') {
+      const climate = group(
+        'Clima tras el impacto',
+        'El centro de la zona coincide con el centro de la grieta.',
+      );
+      climate.content.append(impactPanel(item.rift, false));
+      options.append(layers, climate.box);
+    }
     if (['rockCount', 'rockForce', 'scree'].includes(key)) {
       fractured.push(label);
       if (item.rift.destruction !== 2) label.style.display = 'none';
@@ -208,11 +220,11 @@ export function riftPanel(menu: any, item: Pick<RiftItem, 'rift'>, embedded = fa
     ev.dataTransfer?.setData('text/plain', item.id);
   };
   icon.ondragend = () => (menu.draggedItem = null);
-  const [equip, reset] = el.querySelectorAll('button');
+  const [equip, reset] = el.querySelectorAll<HTMLButtonElement>(':scope > div > button');
   for (const b of [equip, reset])
     b.style.cssText =
       'border:1px solid #426785;background:#183348;color:#dcfaff;padding:7px;border-radius:6px;cursor:pointer';
-  const out = el.querySelector('output')!;
+  const out = el.querySelector(':scope > output')!;
   equip.onclick = () => {
     const inv = menu.game.inventoryManager;
     let idx = inv.slots.findIndex((s: any) => s?.id === item.id);

@@ -1,6 +1,9 @@
+import { impactClimate, rockShape, type ImpactClimate, type RockShape } from './impactEnvironment.js';
 // The cut and its optional physical debris are separate. Cosmetic particles stay local.
 export interface RiftSettings {
   destruction: 1 | 2;
+  impactClimate: ImpactClimate;
+  rocks: RockShape;
   rockCount: number;
   rockForce: number;
   scree: number;
@@ -72,7 +75,7 @@ export const riftRanges = {
   flash: [0, 100, 70],
   pulse: [0, 100, 65],
   lightning: [0, 100, 85],
-  rockCount: [0, 16, 10],
+  rockCount: [0, 24, 16],
   rockForce: [0, 180, 100],
   scree: [0, 180, 100],
   chips: [0, 16, 7],
@@ -101,6 +104,8 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
   };
   return {
     destruction: o?.destruction === 2 ? 2 : 1,
+    rocks: rockShape(o?.rocks),
+    impactClimate: impactClimate(o?.impactClimate, false),
     length: num('length'),
     width: num('width'),
     depth: num('depth'),
@@ -183,6 +188,7 @@ export function rockCast(c: RiftCast): RiftCast {
     debrisPhysics: true,
     debrisCount: c.rockCount,
     debrisLife: ROCK_SECONDS,
+    debrisBounce: c.rocks?.bounce ?? 20,
     impactDamage: 0,
     impactPush: 0,
   };
@@ -209,6 +215,7 @@ export interface DebrisFrame {
 }
 export type RiftSync = {
   type: 'riftState';
+  pastAreas?: import('./impactEnvironment.js').ClimateArea[];
   fires?: import('./vortexFire.js').FireField[];
   vortices?: import('./vortex.js').Vortex[];
   cuts: RiftCast[];
@@ -250,6 +257,13 @@ export function makeRift(
 export const riftStart = 3.6;
 export function riftPoint(c: RiftCast, d: number, side = 0) {
   return { x: c.x + c.dx * (d + riftStart) - c.dz * side, z: c.z + c.dz * (d + riftStart) + c.dx * side };
+}
+// Only the final vortex scar carries an enabled climate. The time includes
+// wind-up and the configured pause at the landing site.
+export function climateArea(c: RiftCast) {
+  const o = c.impactClimate;
+  if (!o?.profile.enabled) return;
+  return { ...o, ...riftPoint(c, c.length * 0.5), id: c.id, start: c.time + RIFT_IMPACT_MS + 1000 * o.delay };
 }
 // The outline is a pair of piecewise linear banks. The same samples drive
 // procedural terrain, floor clipping, the wall mesh and support testing.

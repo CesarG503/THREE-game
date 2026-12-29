@@ -8,7 +8,6 @@ import {
   rockCast,
   debrisCast,
   riftPoint,
-  riftMask,
   riftWidth,
   FALL_MS,
   RIFT_FRAME_MS,
@@ -20,6 +19,8 @@ import {
   debrisImpact,
   RIFT_ID,
 } from '../../../server/shared/rift';
+import { groundBounds } from './RiftBasin';
+import { terrainSurfaceSampler } from '../terrain/TerrainVolume';
 import { shardTemplate } from './RiftFracture';
 import type { Break } from './RiftStructures';
 
@@ -122,38 +123,48 @@ class RubbleBatch {
     this.shapes.push(Math.round(scale.x * 100), Math.round(scale.y * 100), Math.round(scale.z * 100), color);
     return body;
   }
-  // Split the impulse between the shoulders of the trench and its centre.
+  // The outer layer erupts from the lip. Its share comes out of the same
+  // per-room budget, leaving the other fragments to fall back into the pit.
   // No mesh reads or raycasts per rock while it flies. Rapier owns contact.
   eject(count: number, g: any) {
     const c = this.cut;
     const strength = c.rockForce * 0.01;
+    const shape = c.rocks;
+    const outer = Math.round((count * shape.outerShare) / 100);
+    const dimension = (n: number) => Math.max(10, Math.min(165, Math.round(n * 100))) / 100;
     for (let i = 0; i < count; i++) {
       const phase = 2.399963 * i + c.x * 0.43 + c.z * 0.76;
       const side = i % 2 ? 1 : -1;
-      const d = c.length * (0.09 + 0.82 * ((i * 0.618034 + 0.39) % 1));
+      const rim = i < outer;
+      const u = (i * 0.618034 + 0.39) % 1;
+      const d = c.length * (0.09 + 0.82 * u);
       const edge = riftWidth(c, d, side);
-      const outward = i % 3 !== 1;
-      const point = riftPoint(c, d, side * edge * (outward ? 0.81 : 0.29));
+      const outward = !rim && i % 3 !== 1;
+      const across = side * (rim ? edge + 0.24 + 0.22 * shape.scatter * u : edge * (outward ? 0.77 : 0.24));
+      const point = riftPoint(c, d, across);
       const terrain = g.proceduralTerrain;
       const floor = terrain?.settings.enabled ? terrain.field.sample(point.x, point.z).height : 0;
-      const size = (i % 4 === 0 ? 1.12 : i % 3 === 0 ? 0.74 : 0.3) + 0.19 * (0.5 + 0.5 * Math.sin(phase));
+      // Stratification avoids a batch with no large stones. Quantize before
+      // creating the collider so the remote proxy has identical dimensions.
+      const mix = ((i * 0.754877666 + 0.947) % 1) ** 1.35;
+      const size = (shape.small + (shape.large - shape.small) * mix) * (rim ? shape.outerSize * 0.01 : 1);
       const scale = new T.Vector3(
-        size,
-        size * (0.48 + 0.26 * Math.abs(Math.sin(phase))),
-        size * (0.74 + 0.29 * Math.cos(phase)),
+        dimension(size),
+        dimension(size * shape.thickness * 0.01 * (0.91 + 0.21 * Math.sin(phase))),
+        dimension(size * shape.breadth * 0.01 * (0.95 + 0.24 * Math.cos(phase))),
       );
-      scale.set(
-        Math.round(scale.x * 100) / 100,
-        Math.round(scale.y * 100) / 100,
-        Math.round(scale.z * 100) / 100,
-      );
-      const pos = new T.Vector3(point.x, floor + 0.12 + size * 0.55, point.z);
+      const pos = new T.Vector3(point.x, floor + 0.12 + scale.length() * 0.5, point.z);
       const q = new T.Quaternion().setFromEuler(
         new T.Euler(0.38 * Math.sin(phase), phase, 0.48 * Math.cos(phase)),
       );
       const b = this.add(pos, q, scale, [0x64473a, 0x997255, 0x544139, 0x786357][i % 4]!);
-      const speed = side * strength * (outward ? 3.8 + 1.9 * Math.sin(phase) : -0.9);
-      const lateral = 2.8 * strength * Math.cos(phase);
+      const reach = rim
+        ? shape.scatter * (0.5 + 0.29 * Math.sin(phase))
+        : outward
+          ? 3.8 + 1.9 * Math.sin(phase)
+          : -0.9;
+      const speed = side * strength * reach;
+      const lateral = strength * (rim && c.round ? reach * (u - 0.5) * 1.8 : 2.8 * Math.cos(phase));
       b.setLinvel(
         {
           x: c.dx * lateral - c.dz * speed,
@@ -171,7 +182,12 @@ class RubbleBatch {
   // All peers, including the driver, use the quantized solver pose. A new
   // map's broad phase is not ready on the first frame, so do not re-raycast.
   settle(g: any) {
-    let solids = 0;
+    const solids: { part: Shard; volume: number }[] = [];
+    const inMap = groundBounds(g);
+    const positions = this.mesh.geometry.getAttribute('position');
+    const vertex = new T.Vector3();
+    const terrain = g.proceduralTerrain;
+    const sample = terrain?.settings.enabled ? terrainSurfaceSampler(terrain.field, terrain.bounds) : null;
     const o = this.dummy;
     for (const [i, part] of this.chunks.entries()) {
       const { body, scale } = part;
@@ -186,26 +202,61 @@ class RubbleBatch {
       o.quaternion.copy(part.rotation);
       o.scale.copy(scale);
       if (scale.x > 0) {
-        const { x, y, z } = part.to;
-        const terrain = g.rifts?.surfaceY(x, z) ?? 0;
-        const dropped = g.rifts?.cuts?.some(
-          (other: RiftCast) => other.time > this.cut.time && riftMask(other, x, z) > 0,
-        );
-        if (y < terrain - 2) o.scale.setScalar(0);
-        else if (dropped && y > terrain + scale.length() * 0.6) o.position.y = terrain + scale.y * 0.45;
+        const { x, z } = part.to;
+        if (!inMap(x, z)) o.scale.setScalar(0);
+        else {
+          // Project the rotated shard onto the actual surface. Cache case triangles
+          // and ignore the opposite bank across a vertical cliff.
+          const floor = sample ? sample(x, z).height : (g.rifts?.surfaceY(x, z) ?? 0);
+          let lift = 0;
+          const radius = scale.length() * 0.5;
+          for (let j = 0; j < positions.count; j++) {
+            vertex.fromBufferAttribute(positions, j).multiply(scale).applyQuaternion(o.quaternion);
+            const px = x + vertex.x,
+              pz = z + vertex.z;
+            if (!inMap(px, pz)) continue;
+            const delta = sample ? sample(px, pz).height - floor : 0;
+            if (Math.abs(delta) <= radius) lift = Math.max(lift, delta - vertex.y);
+          }
+          o.position.y = floor + lift * (1 - this.cut.rocks.embed * 0.01);
+        }
       }
       o.updateMatrix();
       this.mesh.setMatrixAt(i, o.matrix);
       if (!body.isValid()) continue;
-      if (o.scale.x < 0.73 || !this.cut.debrisPlayers || solids >= 4) {
+      if (!o.scale.x || !this.cut.debrisPlayers || !this.cut.rocks.solids) {
         this.world.removeRigidBody(body);
-      } else {
-        solids++;
-        body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, false);
-        body.setTranslation(o.position, false);
-        body.setRotation(o.quaternion, false);
-        body.collider(0).setCollisionGroups((rubbleGroup << 16) | playerGroup);
+        continue;
       }
+      // Use integer dimensions for identical ordering on the driver and replicas.
+      const volume = Math.round(scale.x * 100) * Math.round(scale.y * 100) * Math.round(scale.z * 100);
+      solids.push({ part, volume });
+      body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, false);
+      body.setTranslation(o.position, false);
+      body.setRotation(o.quaternion, false);
+      body.setNextKinematicTranslation(o.position);
+      body.setNextKinematicRotation(o.quaternion);
+    }
+    solids.sort((a, b) => b.volume - a.volume);
+    for (const [rank, { part }] of solids.entries()) {
+      const { body, scale } = part;
+      if (rank >= this.cut.rocks.solids) {
+        this.world.removeRigidBody(body);
+        continue;
+      }
+      if (this.settled) continue;
+      // Only the few permanent obstacles need precise hulls. Empty corners of
+      // the flight proxy shouldn't catch a player after the stone has landed.
+      const points = new Float32Array(positions.count * 3);
+      for (let j = 0; j < positions.count; j++)
+        vertex
+          .fromBufferAttribute(positions, j)
+          .multiply(scale)
+          .toArray(points, 3 * j);
+      const hull = RAPIER.ColliderDesc.convexHull(points);
+      const collider = body.collider(0);
+      if (hull) collider.setShape(hull.shape);
+      collider.setCollisionGroups((rubbleGroup << 16) | playerGroup);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.computeBoundingSphere();
@@ -307,7 +358,7 @@ class RubbleBatch {
         !frame.pose[i * 7 + 5] &&
         !frame.pose[i * 7 + 6]
       ) {
-        piece.body.setEnabled(false);
+        if (piece.body.isValid()) piece.body.setEnabled(false);
         piece.scale.setScalar(0);
       }
     }

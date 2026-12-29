@@ -16,10 +16,10 @@ function plume() {
 
 const base = `
  attribute vec4 site;
- uniform float age,life,scale,height,rate,stylized,swirl,smoke,instances,detail;
+ uniform float age,life,fadeTime,scale,height,rate,stylized,swirl,smoke,instances,detail;
  uniform vec2 breeze;
  varying vec2 v;
- varying float seed,opacity,t,layer;
+ varying float seed,opacity,t,layer,burnout;
  mat2 spin(float a){float s=sin(a),c=cos(a);return mat2(c,s,-s,c);}
  void main(){
   float k=float(gl_InstanceID);
@@ -27,13 +27,19 @@ const base = `
   float elapsed=age-site.w;
   t=elapsed*rate;
   v=uv;
-  opacity=smoothstep(0.,.14,elapsed)*(1.-smoothstep(max(0.,life-.46),life,age));
+  // A moving front of dying cells, evaluated from server age, including on seek.
+  float span=min(fadeTime,max(.01,(life-site.w)*.72));
+  float progress=clamp((age-life+span)/span,0.,1.);
+  float delay=.15+.14*sin(dot(site.xz,vec2(.53,-.32))+site.w)+seed*.2;
+  burnout=smoothstep(delay,.98,progress);
+  opacity=smoothstep(0.,.14,elapsed)*(1.-smoothstep(.80,1.,progress));
   if(opacity<.003){gl_Position=vec4(2.,2.,2.,1.);return;}
   vec3 p=site.xyz;
   float r=clamp(scale,.56,2.65);
   float a=seed*41.5;
   vec2 wind=breeze*(.78+.16*sin(age*2.4+site.x*.27)+.08*cos(age*4.+site.z*.33));
   float fade=smoothstep(.35,2.6,-(modelViewMatrix*vec4(p,1.)).z);
+  float collapse=1.-.83*burnout;
   float flicker=1.+swirl*(.115*sin(t*6.+a)+.074*sin(t*11.-a));
 `;
 const spriteVertex =
@@ -51,26 +57,31 @@ const spriteVertex =
   if(layer>1.5){
     // The near volume is interleaved with a world-space ribbon layer.
     opacity*=1.-stylized*detail*.84;
-    p.y+=r*height*(v.y-.03)*(1.48+seed*1.72+.37*sin(t*2.3+a))*flicker;
+    p.y+=r*height*collapse*(v.y-.03)*(1.48+seed*1.72+.37*sin(t*2.3+a))*flicker;
     p.xz+=wind*v.y*v.y*r;
     vec4 mv=modelViewMatrix*vec4(p,1.);
-    mv.x+=position.x*3.35*r+swirl*v.y*v.y*r*.23*sin(t*2.8+a);
+    mv.x+=position.x*3.35*r*sqrt(collapse)+swirl*v.y*v.y*r*.23*sin(t*2.8+a);
     gl_Position=projectionMatrix*mv;
   }else{
     float u=fract(seed+t*(.32+.12*seed));
-    p.y+=(.47+u*3.27)*r*height;
+    p.y+=(.47+u*3.27+.78*burnout)*r*height;
+    p.xz+=r*burnout*(wind+.32*vec2(cos(a+t),sin(a+t)));
     p.xz+=r*(wind*u*(.3+u*1.55)+.29*swirl*vec2(cos(4.*u+a),sin(5.*u+a)));
     vec4 mv=modelViewMatrix*vec4(p,1.);
-    mv.xy+=spin(a+(seed-.5)*3.*u)*position.xy*r*(1.57+2.28*u)*vec2(1.,.92+.46*seed);
-    opacity*=smoke*.92*sin(3.14159*u)*smoothstep(0.,.52,elapsed);
+    mv.xy+=spin(a+(seed-.5)*3.*u)*position.xy*r*(1.57+2.28*u+burnout*.83)*vec2(1.,.92+.46*seed);
+    opacity*=smoke*(.92+.36*burnout)*sin(3.14159*u)*smoothstep(0.,.52,elapsed);
     gl_Position=projectionMatrix*mv;
   }
  }`;
 const common = `
  ${simplex}
  varying vec2 v;
- varying float seed,opacity,t,layer;
+ varying float seed,opacity,t,layer,burnout;
  uniform float stylized,swirl;
+ // Break the hot core into irregular islands as tongues recede.
+ float dissolve(float h,float grain) {
+   return 1.-smoothstep(.76,1.1,burnout*(1.18+h*.67+.21*grain));
+ }
  vec3 palette(float h){
    return mix(mix(vec3(.56,.045,.008),vec3(1.,.29,.012),smoothstep(.21,.25,h)),
     mix(vec3(1.,.63,.015),vec3(1.,.95,.34),smoothstep(.81,.85,h)),smoothstep(.49,.53,h));
@@ -92,6 +103,7 @@ const spriteFragment =
      if(rr>1.)discard;
      float ash=rr+.16*snoise(q*4.+seed*37.);
      float glow=(1.-smoothstep(.0,.75,rr))*(.67+.19*sin(seed*90.+t*8.));
+     glow*=mix(1.,.28+.19*sin(ash*49.+t*8.),burnout);
      gl_FragColor=vec4(mix(vec3(.035,.009,.004),vec3(1.,.18,.014),glow),.83*opacity*(1.-smoothstep(.38,.94,ash)));
    }else if(layer<1.5){
      if(rr>1.)discard;
@@ -100,15 +112,18 @@ const spriteFragment =
      float d=(1.-smoothstep(.06,1.,rr+.23*n*swirl))*(.79+.33*n);
      vec3 tint=mix(vec3(.095,.072,.077),vec3(.41,.36,.31),.54+.37*n);
      tint+=vec3(.39,.092,.009)*pow(1.-v.y,3.);
-     gl_FragColor=vec4(tint,opacity*d);
+     tint=mix(tint,vec3(.225,.21,.2),burnout);
+     gl_FragColor=vec4(tint,opacity*d*(1.-.35*burnout));
    }else{
      float f=mod(t*(24.+seed*8.)+seed*59.,56.);
      vec2 st=vec2(v.x,1.-v.y);
-     st.x+=swirl*.023*snoise(vec2(seed*19.+v.x*2.,t*-1.8+v.y*3.7));
+     float eddy=snoise(vec2(seed*19.+v.x*2.,t*-1.8+v.y*3.7));
+     st.x+=(swirl*.023+.052*burnout)*eddy;
      vec3 fire=frame(st,floor(f)+8.);
      if(f>48.)fire=mix(fire,frame(st,floor(f)-48.),smoothstep(48.,56.,f));
      float heat=fire.r*.52+fire.g*.35+fire.b*.13;
      float alpha=smoothstep(.016,.49,heat)*smoothstep(.0,.085,v.y)*(1.-smoothstep(.8,1.,v.y));
+     alpha*=dissolve(v.y,eddy);
      if(alpha<.01)discard;
      gl_FragColor=vec4(mix(fire*1.16,palette(heat),stylized),alpha*opacity);
    }
@@ -128,9 +143,9 @@ const tongueVertex =
   float width=(1.-h)*(.75+.17*cos(phase-8.*h))+.045;
   vec2 turn=spin(angle)*vec2((j==1.?-1.:1.)*(.19+.41*h*h*swirl)+swirl*.24*h*wave,
              position.x*width*1.63);
-  p.xz+=r*(turn+wind*h*h);
-  p.y+=r*(.004+height*h*(1.53+.57*sin(phase*.6)+.9*seed)*flicker);
-  p.xz+=r*stylized*swirl*h*h*vec2(cos(phase-5.1*h),sin(phase-5.1*h))*.85;
+  p.xz+=r*(turn+wind*h*h)*sqrt(collapse);
+  p.y+=r*(.004+height*collapse*h*(1.53+.57*sin(phase*.6)+.9*seed)*flicker);
+  p.xz+=r*collapse*stylized*swirl*h*h*vec2(cos(phase-5.1*h),sin(phase-5.1*h))*.85;
   opacity*=fade*(.23+.77*stylized)*detail;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
  }`;
@@ -145,6 +160,7 @@ const tongueFragment =
    float heat=1.-h*.64-edge*.69+swirl*mix(.145,.047,stylized)*rough;
    float width=mix(.32,.046,stylized);
    float alpha=smoothstep(.06,.06+width,heat)*smoothstep(.0,.13,h)*(1.-smoothstep(.81,1.,h));
+   alpha*=dissolve(h,rough);
    if(alpha*opacity<.01)discard;
    vec3 col=mix(vec3(.96,.11,.012),vec3(1.,.94,.55),smoothstep(.08,.88,heat));
    gl_FragColor=vec4(mix(col,palette(heat),stylized),opacity*alpha);
@@ -158,7 +174,8 @@ const sparkVertex =
   float u=fract(t*(.44+.42*s)+s*7.);
   float b=6.28*s+u*(2.+s*4.);
   p.xz+=r*(vec2(cos(b),sin(b))*(.16+.57*s+.23*swirl*sin(t+b))+wind*u*u*1.85);
-  p.y+=r*height*u*(2.15+2.85*s);
+  p.y+=r*height*(u*(2.15+2.85*s)+burnout*.83);
+  opacity*=1.+.65*sin(burnout*3.14159)-.74*burnout;
   vec4 mv=modelViewMatrix*vec4(p,1.);
   mv.xy+=spin(.65*sin(2.*b)+u*1.24)*position.xy*vec2(.042,.14+.11*s)*min(1.75,r);
   opacity*=fade*detail*min(1.,sin(u*3.14159)*1.7);
@@ -192,6 +209,7 @@ export class HybridFire extends T.Group {
     const uniforms = {
       sheet: { value: plume() },
       age: this.time,
+      fadeTime: { value: o.fireFade ?? 1.75 },
       detail: this.detail,
       instances: { value: n },
       life: { value: (source.end - source.start) * 0.001 },

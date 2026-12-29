@@ -1,3 +1,4 @@
+import { impactPanel, rockPanel } from './ImpactPanel';
 import { vortexControls, vortexOptions, type VortexOptions } from '../../../server/shared/vortex';
 import type { SkillKit } from '../../../server/shared/sword';
 
@@ -65,12 +66,14 @@ const sections: [string, [Param, string, string][], string][] = [
       ['fireHeight', 'Altura de llamas', '%'],
       ['fireSpeedFX', 'Ritmo visual', '%'],
       ['fireTurbulence', 'Turbulencia', '%'],
+      ['fireFade', 'Duración del apagado', 's'],
       ['fireSmoke', 'Humo', '%'],
       ['fireSparks', 'Chispas por foco', ''],
       ['fireWind', 'Influencia del viento', '%'],
     ],
     'El viento del bioma al encenderse se comparte en la sala. La altura y el ritmo visual conservan el área de daño y la duración.',
   ],
+  ['Clima', [], ''],
 ];
 
 export function vortexSettings(kit: SkillKit, key: string) {
@@ -101,6 +104,10 @@ export function vortexSettings(kit: SkillKit, key: string) {
     });
     const [, items, hint] = sections[index]!;
     fields.replaceChildren();
+    if (sections[index]![0] === 'Clima') {
+      fields.append(impactPanel(o, true));
+      return;
+    }
     const values = new Map<Param, () => void>();
     if (index === 0) {
       const l = document.createElement('label'),
@@ -201,6 +208,7 @@ export function vortexSettings(kit: SkillKit, key: string) {
       fields.append(label);
     }
     values.forEach((fn) => fn());
+    if (index === 2 && o.destruction === 2) fields.append(rockPanel(o));
     const note = document.createElement('small'),
       reset = document.createElement('button');
     note.textContent =
@@ -217,7 +225,10 @@ export function vortexSettings(kit: SkillKit, key: string) {
       for (const [id] of items) o[id] = defaults[id];
       if (index === 0) o.hold = false;
       if (index === 5) o.fireStyle = defaults.fireStyle;
-      if (index === 2) o.destruction = defaults.destruction;
+      if (index === 2) {
+        o.destruction = defaults.destruction;
+        o.rocks = defaults.rocks;
+      }
       if (index === 4) {
         o.fireStructures = defaults.fireStructures;
         o.fireSelf = defaults.fireSelf;

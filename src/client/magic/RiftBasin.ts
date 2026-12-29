@@ -49,6 +49,44 @@ function rect(x: number, z: number, x1: number, z1: number): Polygon {
     ],
   ];
 }
+// Shared by the decorative banks and the settled collision bodies. Respect
+// clipped corners of custom map tiles, too.
+export function groundBounds(game: any) {
+  const terrain = game.proceduralTerrain;
+  const map = game.environmentConfig;
+  if (terrain?.settings.enabled) {
+    const b = terrain.bounds;
+    return (x: number, z: number) => !b || (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+  }
+  if (!map) return () => true;
+  const halfX = (map.mapSizeX || 100) / 2,
+    halfZ = (map.mapSizeZ || 100) / 2;
+  if (map.shapeType === 'circle') return (x: number, z: number) => Math.hypot(x, z) <= halfX;
+  if (map.shapeType !== 'custom')
+    return (x: number, z: number) => Math.abs(x) <= halfX && Math.abs(z) <= halfZ;
+  const grid = new Set(map.customGrid),
+    size = map.customCellSize || 10;
+  return (x: number, z: number) => {
+    const i = Math.round(x / size),
+      j = Math.round(z / size),
+      key = i + ',' + j;
+    if (!grid.has(key)) return false;
+    const dx = x - i * size,
+      dz = z - j * size;
+    switch (map.customGridShapes?.[key]) {
+      case 'ne':
+        return dz <= dx;
+      case 'se':
+        return dz >= -dx;
+      case 'sw':
+        return dz >= dx;
+      case 'nw':
+        return dz <= -dx;
+      default:
+        return true;
+    }
+  };
+}
 function limits(game: any, shape: Polygon): MultiPolygon {
   const e = game.environmentConfig;
   const t = game.proceduralTerrain;

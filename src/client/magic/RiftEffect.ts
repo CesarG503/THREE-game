@@ -1,3 +1,4 @@
+import { RiftAura } from './RiftAura';
 import * as T from 'three';
 import { riftPoint, riftStart, RIFT_IMPACT_MS, type RiftCast } from '../../../server/shared/rift';
 import { SpellLightning, energyHelix } from './lightning/SpellLightning';
@@ -86,21 +87,7 @@ export class RiftEffect {
       blending: T.AdditiveBlending,
     }),
   );
-  private sparks = new T.Points(
-    new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([-0.62, 0, 0, 0.62, 0, 0], 3)),
-    new T.ShaderMaterial({
-      uniforms: { strength: { value: 0 } },
-      transparent: true,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-      vertexShader: `void main(){vec4 eye=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*eye;
-        gl_PointSize=clamp(470./max(1.,-eye.z),4.,145.);}`,
-      fragmentShader: `uniform float strength;void main(){
-        vec2 d=gl_PointCoord-.5;float r=length(d);
-        float a=exp(-r*8.)*1.75+exp(-abs(d.x*d.y)*450.)*.34;
-        gl_FragColor=vec4(.66,.93,1.,strength*a*(1.-smoothstep(.26,.5,r)));}`,
-    }),
-  );
+  private aura = new RiftAura();
   private dummy = new T.Object3D();
   private center = new T.Vector3();
   private heights = new Float32Array(count);
@@ -124,7 +111,7 @@ export class RiftEffect {
       this.shards,
       this.dust,
       this.flash,
-      this.sparks,
+      this.aura.mesh,
     );
     this.group.traverse((o) => {
       o.userData.ignorePlacementRaycast = true;
@@ -256,16 +243,19 @@ export class RiftEffect {
     const arcPower =
       (c.lightning ?? 85) * 0.01 * (0.19 + 0.83 * f + 0.39 * burst) * (1 - smooth(force, 0.14, 1.18));
     this.storm.update(c, now, arcPower * 1.35);
-    this.sparks.visible = arcPower > 0;
-    this.sparks.position.set(0, c.y - this.group.position.y + 0.64, -riftStart + 0.3);
-    this.sparks.material.uniforms.strength.value =
-      arcPower * (0.74 + 0.13 * Math.sin(now * 22)) * (0.3 + 0.007 * c.flash);
+    this.aura.update(
+      this.g,
+      this.group,
+      c,
+      now,
+      c.aura * 0.01 * (0.18 + 0.82 * f + 0.35 * burst) * (1 - smooth(force, 0.06, 0.68)),
+    );
     if (arcPower > 0) {
       for (let i = 0; i < 4; i++) {
         const side = i % 2 ? 1 : -1;
         const step = Math.floor((now + i * 0.73) * (3.25 + i * 0.47)) * 19.13;
         const depth = 4 + rand(step) * Math.min(20, c.length * 0.65);
-        this.arcs.nodes[2 * i].copy(this.sparks.position).x = side * 0.62;
+        this.arcs.nodes[2 * i].copy(this.aura.palms[i % 2]);
         this.arcs.nodes[2 * i + 1].set(
           side * (0.8 + rand(step + 3) * (i < 2 ? c.width * 0.68 : 6)),
           1 + (i < 2 ? 3 : 19) * (0.23 + rand(step + 7) * 0.87) * (0.34 + 0.66 * f) + force * 5,

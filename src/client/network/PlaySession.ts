@@ -152,6 +152,7 @@ export class PlaySession {
         g.farmingZoneCounts={}
         net.deadPlayerIds.clear()
         net.recentKills.length=0
+        g.blade?.newRound()
         g.rifts?.clear()
         g.paintSystem.reset()
         for(const item of [...g.itemDropManager.droppedItems]) g.itemDropManager.removeItemByDropId(item.dropId)

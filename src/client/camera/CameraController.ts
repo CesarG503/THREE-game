@@ -400,18 +400,20 @@ export class CameraController {
     }
   }
 
+  private get lookSpeed() { return this.rotationSpeed * (this._character?.game?.rifts?.turnScale ?? 1); }
+
   handleTouchLook(deltaX: number, deltaY: number) {
     if (this.isPaused || this.isUIOpen || this.uiCheckCallback?.() || (!deltaX && !deltaY)) return;
     if (this.isFirstPerson) {
       const oldPitch = this.fpPitch;
-      this.fpYaw -= deltaX * this.rotationSpeed * (this.fpInvertAxisX ? -1 : 1);
-      this.fpPitch -= deltaY * this.rotationSpeed * (this.fpInvertAxisY ? -1 : 1);
+      this.fpYaw -= deltaX * this.lookSpeed * (this.fpInvertAxisX ? -1 : 1);
+      this.fpPitch -= deltaY * this.lookSpeed * (this.fpInvertAxisY ? -1 : 1);
       this.fpPitch = Math.max(-this.maxPitch, Math.min(this.maxPitch, this.fpPitch));
       this.manualPitchDelta += this.fpPitch - oldPitch;
     } else {
       const oldPhi = this.phi;
-      if (this.orientationMode !== "locked") this.theta -= deltaX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
-      this.phi += deltaY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
+      if (this.orientationMode !== "locked") this.theta -= deltaX * this.lookSpeed * (this.tpInvertAxisX ? -1 : 1);
+      this.phi += deltaY * this.lookSpeed * (this.tpInvertAxisY ? -1 : 1);
       const minP = this.mode === "free-fly" ? (-Math.PI / 2 + 0.01) : this.minPhi;
       const maxP = this.mode === "free-fly" ? (Math.PI / 2 - 0.01) : this.maxPhi;
       this.phi = Math.max(minP, Math.min(maxP, this.phi));
@@ -530,15 +532,15 @@ export class CameraController {
 
         if (this.isFirstPerson) {
           const oldPitch = this.fpPitch;
-          this.fpYaw -= movementX * this.rotationSpeed * (this.fpInvertAxisX ? -1 : 1);
-          this.fpPitch -= movementY * this.rotationSpeed * (this.fpInvertAxisY ? -1 : 1);
+          this.fpYaw -= movementX * this.lookSpeed * (this.fpInvertAxisX ? -1 : 1);
+          this.fpPitch -= movementY * this.lookSpeed * (this.fpInvertAxisY ? -1 : 1);
           this.fpPitch = Math.max(-this.maxPitch, Math.min(this.maxPitch, this.fpPitch));
           this.manualPitchDelta += this.fpPitch - oldPitch;
           this.enforceYawConstraint();
         } else {
           const oldPhi = this.phi;
-          if (this.orientationMode !== "locked") this.theta -= movementX * this.rotationSpeed * (this.tpInvertAxisX ? -1 : 1);
-          this.phi += movementY * this.rotationSpeed * (this.tpInvertAxisY ? -1 : 1);
+          if (this.orientationMode !== "locked") this.theta -= movementX * this.lookSpeed * (this.tpInvertAxisX ? -1 : 1);
+          this.phi += movementY * this.lookSpeed * (this.tpInvertAxisY ? -1 : 1);
 
           const minP = this.mode === 'free-fly' ? (-Math.PI / 2 + 0.01) : this.minPhi;
           const maxP = this.mode === 'free-fly' ? (Math.PI / 2 - 0.01) : this.maxPhi;

@@ -1,3 +1,5 @@
+import { SWORD_ID } from "../shared/sword.js"
+import { bladeAction, hasBlade, moveBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
@@ -246,6 +248,27 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
+    if(msg.actionType==="bladeStart" || msg.actionType==="bladeContact"){
+      bladeAction({ws,roomId,playerId,room},msg.actionType==="bladeContact",data)
+      return
+    }
+    if(msg.actionType==="riftFall"){
+      const session=room.sessions.get(roomId)
+      if(ws.matchHidden || (session && (session.stage!=="game" || !session.isReady(playerId))))return
+      const result=room.rifts.get(roomId)?.fall(playerId,data,id=>{
+        const target=room.getPlayer(roomId,id), peer=room.getSocket(roomId,id)
+        if(!peer||peer.matchHidden||!target||target.state.motorbike||room.combat.isDead(roomId,id)||(session&&!session.isReady(id)))return
+        return target.position
+      })
+      if(result){
+        room.broadcast(roomId,result.frame,result.frame.done?null:playerId)
+        for(const [id,event] of result.victims){
+          room.combat.recordDebrisHit(roomId,id,result.cut,event.damage)
+          room.sendToPlayer(roomId,id,event)
+        }
+      }
+      return
+    }
     if(msg.actionType==="riftContact"){
       const id=data?.victim
       if(ws.matchHidden || typeof id!=="string" || id.length>128) return
@@ -329,6 +352,8 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     }
 
     if (msg.actionType === "dropItem" && data?.dropId && data?.itemData && data?.position && data?.direction) {
+      const swordRoom = data.itemData.id === SWORD_ID ? room.sessions.get(roomId) : undefined
+      if (swordRoom && !hasBlade(swordRoom, playerId, data.itemData.uid)) return
       const spell = data.itemData.id === RIFT_ID
       if (spell) {
         const uid = data.itemData.uid
@@ -356,6 +381,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
         return
       }
       if (spell) room.rifts.get(roomId)?.drop(data.itemData.uid)
+      if (swordRoom) moveBlade(swordRoom, data.itemData.uid, "")
 
       room.broadcast(roomId, {
         type:       "playerAction",
@@ -383,6 +409,8 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       if (!removed) {
         return
       }
+      const swordRoom = groundItem.itemData.id === SWORD_ID ? room.sessions.get(roomId) : undefined
+      if (swordRoom && groundItem.itemUid) moveBlade(swordRoom, groundItem.itemUid, playerId)
       if (groundItem.itemData.id === RIFT_ID && groundItem.itemUid && room.sessions.has(roomId)) {
         room.rifts.get(roomId)?.pickup(groundItem.itemUid, playerId, groundItem.itemData.rift as RiftSettings)
       }

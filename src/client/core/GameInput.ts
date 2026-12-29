@@ -1,12 +1,14 @@
 import { offersInteraction } from "../input/interactionPrompt";
 import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
+import {SWORD_ID} from "../../../server/shared/sword";
 import { GunItem } from "../items/GunItem";
 import { serializeItemForNetwork } from "../items/ItemNetworkSerializer";
 import type { Game } from "../Game";
 
 export function setupGameInput(this: Game) {
 	this.placementRotationIndex = 0;
+	this.inputManager.shiftActionActive = () => this.inventoryManager?.getCurrentItem()?.id === SWORD_ID;
 	const { signal } = this.inputEvents;
 	window.addEventListener("blur", () => {
 		this.fuelZoneSystem?.interaction.release();
@@ -48,6 +50,10 @@ export function setupGameInput(this: Game) {
 		const key = e.key.toLowerCase();
 		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
 		if (this.interaction?.blocksScene) return;
+		if ((key==="shift" || key==="z") && !e.ctrlKey && !e.metaKey && !e.altKey && this.inventoryManager?.getCurrentItem()?.id===SWORD_ID && !this.interaction?.blocksGameplayActions) {
+			if (!e.repeat) this.blade?.press(key==="shift"?"dash":"rain");
+			return;
+		}
 
 		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
 			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&

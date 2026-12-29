@@ -2,6 +2,7 @@ import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   MAX_RIFT_BODIES,
+  FALL_MS,
   RIFT_FRAME_MS,
   debrisEnd,
   type RiftCast,
@@ -374,11 +375,11 @@ export class RiftPhysics {
       !c ||
       c.id !== hit.id ||
       hit.shard < 0 ||
-      hit.shard >= c.debrisCount ||
+      hit.shard >= (hit.fall ? c.fallBodies : c.debrisCount) ||
       now - hit.stamp > 1000 ||
-      hit.stamp >= debrisEnd(c) ||
-      !c.debrisPlayers ||
-      !c.debrisPhysics
+      (hit.fall
+        ? hit.stamp >= c.time + FALL_MS || !c.fallPhysics || !c.fallPlayers
+        : hit.stamp >= debrisEnd(c) || !c.debrisPlayers || !c.debrisPhysics)
     )
       return;
     const ch = this.g.character;
@@ -394,11 +395,12 @@ export class RiftPhysics {
       return;
     const self = c.owner === (this.g.networkManager?.playerId ?? 'self');
     if (self && !c.impactSelf) return;
-    const entry = this.applied.get(c.id) ?? { seen: 0, last: -Infinity };
+    const token = hit.fall ? 'fall:' + c.id : c.id;
+    const entry = this.applied.get(token) ?? { seen: 0, last: -Infinity };
     if (entry.seen & (1 << hit.shard)) return;
     entry.seen |= 1 << hit.shard;
-    this.applied.set(c.id, entry);
-    if (hit.stamp - entry.last < c.impactInterval) return;
+    this.applied.set(token, entry);
+    if (!hit.fall && hit.stamp - entry.last < c.impactInterval) return;
     entry.last = hit.stamp;
     if (ch.isRespawnProtectionActive?.() && ch.respawnProtectionConfig?.type === 'invulnerability') return;
     const impulse = new T.Vector3().copy(hit.impulse);
@@ -409,13 +411,14 @@ export class RiftPhysics {
         shooterPlayerId: self ? null : c.owner,
         projectileId: self ? null : c.projectileId,
         weaponId: RIFT_ID,
-        weaponLabel: 'RIFT · escombros',
+        weaponLabel: hit.fall ? 'RIFT · derrumbe' : 'RIFT · escombros',
         headshot: false,
       });
   }
   prune(cuts: RiftCast[], now: number) {
     for (const id of this.applied.keys())
-      if (!cuts.some((c) => c.id === id && now < debrisEnd(c))) this.applied.delete(id);
+      if (!cuts.some((c) => (id === 'fall:' + c.id ? now < c.time + FALL_MS : c.id === id && now < debrisEnd(c))))
+        this.applied.delete(id);
     for (const [id, b] of this.batches)
       if (now >= debrisEnd(b.cut) || !cuts.some((c) => c.id === id)) {
         b.dispose();

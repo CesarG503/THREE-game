@@ -40,6 +40,9 @@ import { PlacementManager } from "./editor/PlacementManager";
 import { InventoryManager } from "./items/InventoryManager";
 import { ItemDropManager } from "./items/ItemDropManager";
 import { Item } from "./items/Item";
+import {SwordItem} from "./items/SwordItem";
+import {BladeCombat} from "./combat/BladeCombat";
+import {ImpactFrames} from "./combat/ImpactFrames";
 import {RiftItem} from "./items/RiftItem";
 import {RiftSystem} from "./magic/RiftSystem";
 import { ImpulseItem } from "./items/ImpulseItem";
@@ -98,6 +101,8 @@ import { ObserverCamera } from "./observer/ObserverCamera";
 
 export class Game {
 	rifts: RiftSystem;
+	blade: BladeCombat;
+	impacts: ImpactFrames;
 	paintSystem: PaintSystem;
 	sceneManager: any;
 	rimSystem: RimSystem;
@@ -382,7 +387,11 @@ export class Game {
 			this.checkpointSystem.sync();
 		});
 		this.rifts = new RiftSystem(this);
+		this.impacts = new ImpactFrames(this);
+		this.blade = new BladeCombat(this);
+		this.networkManager.onBlade = event => this.blade.receive(event);
 		this.networkManager.onRifts = state=>this.rifts.receive(state);
+		this.networkManager.onRiftFall = frame=>this.rifts.receiveFall(frame);
 		this.networkManager.onRiftImpact = hit=>this.rifts.receiveImpact(hit);
 		this.networkManager.onRiftDebris = frame=>this.rifts.receiveDebris(frame);
 		this.paintSystem = new PaintSystem(this);
@@ -858,7 +867,7 @@ export class Game {
 
 					let newItem: any;
 
-					if (source instanceof RiftItem) {
+					if (source instanceof RiftItem || source instanceof SwordItem) {
 						newItem = source.clone();
 					} else if (source instanceof GunItem || source.type === "weapon") {
 						if (source.clone) {
@@ -1320,6 +1329,8 @@ export class Game {
 			BallisticRibbon.dispose(this.sceneManager.scene);
 		}
 		this.fxBlasterSystem?.Destroy?.();
+		this.blade?.dispose();
+		this.impacts?.dispose();
 		this.rifts?.dispose();
 		this.proceduralTerrain?.dispose();
 		this.constructionMenu?.terrainPanel?.dispose();

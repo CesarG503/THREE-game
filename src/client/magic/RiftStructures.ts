@@ -173,6 +173,9 @@ export function structuralBreaks(
       };
     });
   if (!shapes.length) return result;
+  const crushed = new Map<string, RiftCast>();
+  for (const { owner } of shapes)
+    for (const id of owner.crushed ?? []) if (!crushed.has(id)) crushed.set(id, owner);
   const parts: Part[] = [];
   const prefabs = new Map<string, Part[]>();
   const objects: T.Object3D[] = [];
@@ -193,6 +196,13 @@ export function structuralBreaks(
     }
     // Fracture foundations. Higher storeys depend on their remaining supports.
     if (p.fixed) continue;
+    const collision = crushed.get(o.userData.uuid);
+    if (collision) {
+      p.owner = p.over = collision;
+      p.hit = { object: o, bounds: p.bounds, owner: collision, collapse: false, solid: p.solid };
+      result.push(p.hit);
+      continue;
+    }
     const { min, max } = p.bounds;
     const hits = shapes.filter(
       (s) =>
@@ -440,8 +450,7 @@ export class RiftDebris {
   readonly mesh: T.InstancedMesh;
   private chunks: { start: T.Vector3; velocity: T.Vector3; scale: T.Vector3; delay: number; spin: number }[] = [];
   private dummy = new T.Object3D();
-  constructor(scene: T.Scene, cut: RiftCast, parts: Break[]) {
-    const limit = Math.min(parts.length * cut.chips, 180);
+  constructor(scene: T.Scene, cut: RiftCast, parts: Break[], limit = Math.min(parts.length * cut.chips, 180)) {
     this.mesh = new T.InstancedMesh(
       shardTemplate(true),
       new T.MeshStandardMaterial({ roughness: 0.91, flatShading: true }),

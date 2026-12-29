@@ -254,11 +254,24 @@ function detach(geo: T.BufferGeometry, part: Break) {
     if (index.length > first) geo.addGroup(first, index.length - first, materialIndex);
   }
   geo.setIndex(index);
+  const b = new T.Box3(),
+    v = new T.Vector3();
+  for (const i of index) b.expandByPoint(v.fromBufferAttribute(pos, i));
+  geo.boundingBox = b;
 }
 
 type Remnant = { key: string; group: T.Group; releaseColliders: () => void; dispose: () => void };
 export class RiftRemnants {
   private pieces = new Map<T.Object3D, Remnant>();
+  private owners = new Map<number, string>();
+  ownerOf(handle: number) {
+    return this.owners.get(handle);
+  }
+  separated(part: Break) {
+    // Invert the triangle selection of a bridge split by a cut. Keep the
+    // supported surface in its original place and move only the loose side.
+    return this.create({ ...part, solid: false, detached: part.supported, supported: part.detached }, 'fall-only');
+  }
   constructor(private g: any) {}
   canBreak(obj: T.Object3D, id: string) {
     const old = this.pieces.get(obj);
@@ -361,10 +374,13 @@ export class RiftRemnants {
       piece.userData.ignorePlacementRaycast = true;
       group.add(piece);
       const collider = part.solid && meshCollider(this.g, geo);
-      if (collider)
+      if (collider) {
+        if (obj.userData.uuid) this.owners.set(collider.handle, obj.userData.uuid);
         colliders.push(() => {
+          this.owners.delete(collider.handle);
           if (collider.isValid()) this.g.world.removeCollider(collider, true);
         });
+      }
       release.push(() => {
         geo.dispose();
         face.dispose();

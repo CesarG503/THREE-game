@@ -6606,6 +6606,10 @@ test('RIFT casts from slot five, cancels, synchronizes real ground with a late e
     await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()});
     await page.getByText("Librería de Objetos",{exact:true}).click();
     await page.getByText("Magia · RIFT",{exact:true}).click();
+    const direct=page.getByLabel("RIFT · Daño",{exact:true});
+    await expect(direct).toHaveAttribute('type','number');
+    await expect(direct).toHaveValue('100');
+    await direct.fill("97");
     await page.getByLabel("RIFT · Longitud · m").fill("29");
     await expect(page.getByText("Río y cascada",{exact:true})).toHaveCount(0);
     await page.getByLabel("RIFT · Profundidad · m").fill("0.1");
@@ -6664,7 +6668,7 @@ test('RIFT casts from slot five, cancels, synchronizes real ground with a late e
       const batch:any=Array.from(r.physics.batches.values())[0];
       const body=batch?.chunks[0].body;
       return {count:r.physics.count,dynamic:body?.isDynamic(),driver:batch?.driver,own:g.networkManager.playerId,
-        depth:r.cuts[0]?.depth,maxDamage:r.cuts[0]?.impactMaxDamage,life:r.cuts[0]?.debrisLife,pulse:r.cuts[0]?.pulse};
+        direct:r.cuts[0]?.damage,depth:r.cuts[0]?.depth,maxDamage:r.cuts[0]?.impactMaxDamage,life:r.cuts[0]?.debrisLife,pulse:r.cuts[0]?.pulse};
     });
     await expect.poll(()=>rubble(page)).toMatchObject({count:4,dynamic:true,life:20,pulse:75});
     const host=await rubble(page);
@@ -6676,7 +6680,7 @@ test('RIFT casts from slot five, cancels, synchronizes real ground with a late e
     });
     await connect(viewer);
     await expect.poll(remoteWall).toEqual([false,false]);
-    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:false,driver:host.own,depth:0.1,maxDamage:22});
+    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:false,driver:host.own,direct:97,depth:0.1,maxDamage:22});
     // Visibility handoff keeps the current chunks, without replaying the explosion.
     await page.evaluate(()=>(window as any).game.networkManager.syncMatch(true));
     await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:true});
@@ -6789,7 +6793,7 @@ test('RIFT charges a repeated debris contact once, with one push and no echo or 
     const victim=await other.evaluate(()=>{
       const g=(window as any).game,ch=g.character;
       ch.noClip=false;
-      ch.currentHealth=100;
+      ch.setStats({maxHealth:100});
       const push=ch.applyImpulse.bind(ch),send=g.networkManager.sendPlayerHit.bind(g.networkManager);
       g.rockHits={push:0,reports:0};
       ch.applyImpulse=(v:any)=>{g.rockHits.push++;push(v)};
@@ -6881,12 +6885,199 @@ test('RIFT drops just the unsupported prefab instance, shatters it and restores 
     const visible=()=>copies.map(list=>list.filter(o=>o.visible&&o.userData.rigidBody.isEnabled()).length);
     const during=visible(),fall=scene.getObjectByName('RIFT · caída de prefab');
     const size=fall?.children.length,initial=fall?.position.y;
-    now+=230;r.update();
+    for(let i=0;i<14;i++){g.world.step();now+=1000/60;r.update()}
     const lowered=fall?.position.y<initial;
-    now+=760;r.update();
+    for(let i=0;i<82;i++){g.world.step();now+=1000/60;r.update()}
     const fragments=r.physics.count;
     r.clear();
     return {during,size,lowered,fragments,restored:visible(),remaining:r.physics.count,removed:!fall?.parent};
   });
   expect(result).toEqual({during:[0,4],size:4,lowered:true,fragments:12,restored:[4,4],remaining:0,removed:true});
 });
+
+test('RIFT moves its light with the hands, slows touch and walking only during charge, and restores camera and speed',async({page})=>{
+  await page.keyboard.press('5');
+  const outcome=await page.evaluate(()=>{
+    const g=(window as any).game,r=g.rifts,cc=g.cameraController,inv=g.inventoryManager;
+    if(g.constructionMenu.isVisible)g.constructionMenu.toggle();
+    inv.selectSlot(4);
+    cc.uiCheckCallback=()=>false;cc.isPaused=false;cc.isUIOpen=false;cc.isFirstPerson=true;
+    const item=inv.getCurrentItem();
+    Object.assign(item.rift,{turnSlow:75,walkSlow:60,shake:100});
+    cc.fpYaw=0;cc.handleTouchLook(15,0);
+    const baseline=cc.fpYaw;
+    cc.fpYaw=0;
+    let now=70000;r.now=()=>now;
+    r.begin(item);now+=1200;r.update();
+    cc.handleTouchLook(15,0);
+    const turn=cc.fpYaw/baseline,walk=r.walkScale;
+    const aura=r.holding.effect.aura;
+    const pulse=aura.palms[0].clone();
+    g.character.polygonModelSkin.leftArmGroup.position.y+=.23;
+    now+=16;r.update();
+    const moves=pulse.distanceTo(aura.palms[0]);
+    const visible=aura.mesh.visible;
+    r.cancel();
+    return {turn,walk,moves,visible,restored:[r.turnScale,r.walkScale],ground:r.cuts.length};
+  });
+  expect(outcome.turn).toBeCloseTo(.25);
+  expect(outcome.walk).toBeCloseTo(.4);
+  expect(outcome.visible).toBe(true);
+  expect(outcome.moves).toBeGreaterThan(.2);
+  expect(outcome.restored).toEqual([1,1]);
+  expect(outcome.ground).toBe(0);
+});
+
+test('RIFT a falling roof physically destroys an adjacent wall outside the trench and restores it on reset',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {makeRift}=await import('/server/shared/rift.ts');
+    const g=(window as any).game,scene=g.sceneManager.scene,r=g.rifts,wall=g.inventoryManager.slots[0];
+    const create=(x:number,y:number,w:number,h:number)=>{
+      wall.scale={x:w,y:h,z:1};
+      wall.spawnObjectFromData(scene,g.world,{x,y,z:-16},{x:0,y:0,z:0});
+      return scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall');
+    };
+    const foundation=create(0,3,1,6),roof=create(4,6.5,10,1),target=create(8,1,1.6,2);
+    g.world.step();
+    let now=500000;r.now=()=>now;
+    const cut=makeRift('chain',g.networkManager.playerId??'self',now,{x:0,y:1,z:0},{dx:0,dz:-1,tilt:0},
+      {damage:0,fallStrength:1,fallDensity:120,debrisPhysics:false});
+    r.receive({type:'riftState',cuts:[cut],live:cut!.id});
+    now+=550;r.update();
+    const before=[foundation.visible,roof.visible,target.visible];
+    for(let i=0;i<110;i++){g.world.step();now+=1000/60;r.update()}
+    const after=[target.visible,target.userData.rigidBody.isEnabled(),cut!.crushed?.includes(target.userData.uuid)];
+    r.clear();
+    return {before,after,restored:[foundation,roof,target].every(o=>o.visible&&o.userData.rigidBody.isEnabled())};
+  });
+  expect(result).toEqual({before:[false,false,true],after:[false,false,true],restored:true});
+});
+
+test('RIFT shares a real roof impact and retains the crushed wall for a late editor',async({page,context})=>{
+  const {connect,room,errors,close}=await dayTestSocket(page);
+  try{
+    await connect(page);
+    const id=await page.evaluate(()=>{
+      const g=(window as any).game,wall=g.inventoryManager.slots[0],scene=g.sceneManager.scene;
+      const create=(x:number,y:number,w:number,h:number)=>{
+        wall.scale={x:w,y:h,z:1};
+        wall.spawnObjectFromData(scene,g.world,{x,y,z:-16},{x:0,y:0,z:0});
+        return scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall').userData.uuid;
+      };
+      create(0,3,1,6);create(4,6.5,10,1);
+      return create(8,1,1.6,2);
+    });
+    const other=await context.newPage();
+    await openEditor(other);await connect(other);
+    const visible=(p:typeof page)=>p.evaluate(id=>{
+      const g=(window as any).game;
+      const obj=g.sceneManager.scene.children.find((m:any)=>m.userData.uuid===id);
+      return [obj?.visible,obj?.userData.rigidBody?.isEnabled()];
+    },id);
+    await expect.poll(()=>visible(other)).toEqual([true,true]);
+    await page.evaluate(()=>{
+      const g=(window as any).game;
+      g.networkManager.sendPlayerAction('riftCast',{dx:0,dz:-1,tilt:0,rift:{fallDensity:120,damage:0,fallStrength:1,debrisPhysics:false}});
+    });
+    await expect.poll(()=>room.rifts.get('E2E')?.snapshot().cuts[0]?.crushed,{timeout:8500}).toContain(id);
+    for(const p of [page,other])await expect.poll(()=>visible(p)).toEqual([false,false]);
+    const late=await context.newPage();
+    await openEditor(late);await connect(late);
+    await expect.poll(()=>visible(late)).toEqual([false,false]);
+    await page.evaluate(()=>(window as any).game.rifts.restore());
+    for(const p of [page,other,late])await expect.poll(()=>visible(p)).toEqual([true,true]);
+    expect(errors).toEqual([]);
+  }finally{close()}
+});
+
+test('Astral sword equips from library, keeps six impact modes, dashes laterally and casts rain',async({page})=>{
+ const errors:string[]=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())});
+ await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()});
+ await page.getByText('Librería de Objetos',{exact:true}).click();
+ await page.getByText('Espada · Filo astral',{exact:true}).click();
+ const panel=page.locator('details').filter({has:page.getByText('Espada · Filo astral',{exact:true})}).last();
+ const select=panel.getByRole('combobox');
+ await expect(select.locator('option')).toHaveCount(9);
+ await select.selectOption('custom');
+ await panel.getByRole('button',{name:'+ Estilo'}).click()
+ await panel.getByLabel('Estilo 3',{exact:true}).selectOption('negative')
+ await expect(panel.getByLabel('Fotogramas 3')).toHaveAttribute('max','2')
+ await panel.getByRole('combobox',{name:'Impact Frames',exact:true}).selectOption('electric');
+ await panel.getByRole('button',{name:'Equipar',exact:true}).click();
+ await page.evaluate(async()=>{
+   const g=(window as any).game;
+   g.constructionMenu.toggle();await g.blade.effects.preload()
+ });
+ await expect(page.getByRole('button',{name:'Lluvia astral'})).toBeVisible();
+ const outcome=await page.evaluate(()=>{
+   const g=(window as any).game,fx=g.impacts,sm=g.sceneManager,c=g.character;
+   const selected=g.inventoryManager.getCurrentItem();
+   const styles=['manga','red','ink','critical','negative','electric']
+   const draws=styles.map(style=>{
+     fx.clear();fx.play({stopMs:45,beats:[{style,frames:3}]});
+     sm.update(false);
+     return fx.uniforms.mode.value
+   })
+   fx.clear();
+   return {draws,style:selected.blade.style,held:c.polygonModelSkin.heldItemMesh.name,restored:sm.renderer.getRenderTarget()===null}
+ });
+ expect(outcome).toEqual({draws:[0,2,5,4,1,3],style:'electric',held:'Filo astral',restored:true});
+ const lateral=await page.evaluate(()=>{
+   const g=(window as any).game;
+   g.inputManager.keys.right=true;
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift',code:'ShiftLeft'}))
+   if(g.inputManager.keys.crouch)throw Error('Shift activated crouch during dash')
+   const v=g.blade.dash.dir.dot(g.cameraController.getRightDirection());
+   g.inputManager.keys.right=false;return v;
+ })
+ expect(lateral).toBeGreaterThan(.98)
+ await page.waitForTimeout(320)
+ await page.keyboard.press('z')
+ await expect.poll(()=>page.evaluate(()=>(window as any).game.blade.effects.pool.some((e:any)=>e.kind==='rain'))).toBeTruthy()
+ expect(errors).toEqual([])
+})
+test('Astral sword sends a confirmed multiplayer cut only once, whiffs have no impact frames',async({page,context})=>{
+ const {connect,errors,close}=await dayTestSocket(page)
+ const other=await context.newPage()
+ try{
+  await connect(page);await openEditor(other);await connect(other)
+  const place=async(tab:typeof page,z:number)=>tab.evaluate((z)=>{
+    const g=(window as any).game,c=g.character,n=g.networkManager;
+    const p={x:0,y:.11,z};c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p);c.noClip=false
+    c.setStats({maxHealth:100})
+    const report=g.impacts.play.bind(g.impacts);g.flashes=0
+    g.impacts.play=(...a:any[])=>{g.flashes++;report(...a)}
+    return n.playerId
+  },z)
+  await page.waitForFunction(()=>(window as any).game.networkManager.remotePlayers.size===1)
+  await place(page,0)
+  const id=await place(other,-2.4)
+  await page.evaluate(async()=>{
+    const g=(window as any).game,m=g.constructionMenu
+    if(m.isVisible)m.toggle()
+    g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone());g.inventoryManager.selectSlot(6)
+    await g.blade.effects.preload()
+    const v=g.character.getPosition().set(0,0,1)
+    g.cameraController.getForwardDirection=()=>v
+  })
+  await page.waitForFunction((id)=>{const g=(window as any).game;return g.blade.available()&&g.networkManager.remotePlayers.get(id)?.targetPosition.z< -2},id)
+  const cut=()=>page.evaluate(()=>{const g=(window as any).game;g.useCurrentItem(false)})
+  await cut()
+  await page.waitForTimeout(580)
+  expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(0)
+  await page.evaluate(()=>{
+    const g=(window as any).game,n=g.networkManager,v=g.character.getPosition().set(0,0,-1)
+    g.cameraController.getForwardDirection=()=>v
+    const send=n.sendPlayerAction.bind(n)
+    n.sendPlayerAction=(type:string,data:any)=>{send(type,data);if(type==='bladeContact')send(type,data)}
+  })
+  await cut()
+  await expect.poll(()=>other.evaluate(()=>(window as any).game.flashes)).toBe(1)
+  const damage=await other.evaluate(()=>{const c=(window as any).game.character;return c.maxHealth-c.currentHealth})
+  expect([18,21]).toContain(damage)
+  expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(1)
+  expect(errors).toEqual([])
+ }finally{close()}
+})

@@ -25,6 +25,7 @@ export interface GroundItemRecord {
 
 // ── Player State ──────────────────────────────────
 export interface PlayerState {
+  equippedWeapon?: string | null
   motorbike?: {uuid:string; seat?:"driver"|"passenger"; position:Vector3; rotation:number[]; fuel?:number; durability?:number} | null
   modelType: "skin" | "glb" | "polygon"
   skinUrl?: string | null
@@ -327,7 +328,10 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | import("./shared/sword.js").BladeCue
+  | import("./shared/sword.js").BladeHit
   | import("./shared/rift.js").RiftSync
+  | import("./shared/rift.js").FallFrame
   | import("./shared/rift.js").DebrisImpact
   | import("./shared/rift.js").DebrisFrame
   | {type:"editorSpaceReady"; space:"game"|"lobby"; serial:number; raceSession?:string; state?:DayState}

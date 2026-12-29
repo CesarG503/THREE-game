@@ -554,7 +554,9 @@ export function animate(this: any) {
 
 	const recovering = this.checkpointSystem?.recovery?.update(rawDt, this.checkpointSystem.testing);
 	if (!this.vehicleSystem?.update(dt, recovering) && !recovering) {
-		this.character.update(dt, this.inputManager, remotePlayers);
+		// Hit stop only arrests local combat motion. Keep remote interpolation,
+		// shared Rapier bodies, controls, scene shaders and UI on their clocks.
+		if (!this.impacts?.stopped) this.character.update(dt, this.inputManager, remotePlayers);
 	}
 	this.deathManager?.holdDeathPose?.();
 
@@ -844,6 +846,7 @@ export function animate(this: any) {
 		}
 	}
 	this.rifts?.update();
+	this.blade?.update();
 	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
 	ribbons.finishFrame(this);
@@ -1098,8 +1101,8 @@ export function animate(this: any) {
 	this.actorView?.beforeRender();
 	this.actorShots?.beforeRender();
 	this.sceneFocus?.beforeRender();
-	try { this.sceneManager.update(cameraPreviewCoversWorld); }
-	finally { this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
+	try { this.rifts?.beforeRender(); this.sceneManager.update(cameraPreviewCoversWorld); }
+	finally { this.rifts?.afterRender(); this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
 	this.observerCamera?.render(rawDt);
 	this.playSession?.renderPortals();
 	this.roomMaps?.renderPortals();

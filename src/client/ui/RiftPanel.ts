@@ -18,6 +18,17 @@ export function riftPanel(menu: any, item: RiftItem) {
     depth: 'Profundidad · m',
     ridgeHeight: 'Altura del surco · m',
     damage: 'Daño',
+    walkSlow: 'Reducir marcha · %',
+    turnSlow: 'Reducir giro · %',
+    aura: 'Aura de manos · %',
+    shake: 'Temblor · %',
+    shakeRadius: 'Alcance del temblor · m',
+    fallDensity: 'Densidad · kg/m³',
+    fallBodies: 'Caídas simultáneas',
+    fallMinHeight: 'Caída mínima · m',
+    fallDamage: 'Daño por caída · %',
+    fallMaxDamage: 'Tope por aplastamiento',
+    fallStrength: 'Resistencia · kJ',
     cooldown: 'Recarga · s',
     flash: 'Distorsión y destello · %',
     pulse: 'Pulso de onda y color · %',
@@ -53,6 +64,14 @@ export function riftPanel(menu: any, item: RiftItem) {
       <div style="display:grid;gap:7px;margin-top:9px"></div><small style="display:block;color:#a7bfd1;margin-top:8px;line-height:1.4">${hint}</small>`;
     return { box, content: box.querySelector('div')! };
   };
+  const windup = group(
+    'Carga y cámara',
+    'Las reducciones solo se aplican mientras mantienes el clic. El temblor disminuye con la distancia a la grieta. Usa 0 % para desactivarlo.',
+  );
+  const collapse = group(
+    'Caída y aplastamiento',
+    'La densidad y el volumen determinan el peso. El daño aumenta con la masa y la altura de caída. Aumenta la resistencia para que cueste más romper otra estructura.',
+  );
   const structure = group(
     'Construcciones y prefabs',
     'Los restos que siguen apoyados conservan su colisión. Las astillas son visuales y desaparecen solas.',
@@ -75,38 +94,60 @@ export function riftPanel(menu: any, item: RiftItem) {
       'display:grid;grid-template-columns:1fr minmax(50px,40%) 25px;align-items:center;gap:6px;';
     const input = document.createElement('input'),
       n = document.createElement('b');
-    input.type = 'range';
-    if (key === 'depth' || key === 'ridgeHeight') input.step = '0.1';
+    input.type = key === 'damage' ? 'number' : 'range';
+    if (key === 'damage') {
+      label.style.gridTemplateColumns = '1fr 40%';
+      n.hidden = true;
+      input.onchange = () => {
+        input.value = String(item.rift.damage);
+      };
+    }
+    if (key === 'depth' || key === 'ridgeHeight' || key === 'fallMinHeight') input.step = '0.1';
     input.min = String(riftRanges[key][0]);
     input.max = String(riftRanges[key][1]);
     input.value = String(item.rift[key]);
     input.style.cssText = 'width:100%;accent-color:#65deef';
+    if (key === 'damage')
+      input.style.cssText +=
+        ';box-sizing:border-box;color:#e1f5ff;border-radius:6px;padding:6px 8px;border:1px solid #42708a;background:#081a29';
     input.setAttribute('aria-label', 'RIFT · ' + fields[key]);
     n.textContent = input.value;
     input.oninput = () => {
-      item.rift[key] = input.valueAsNumber;
+      if (!Number.isFinite(input.valueAsNumber)) return;
+      item.rift[key] =
+        key === 'damage'
+          ? Math.min(riftRanges.damage[1], Math.max(0, Math.round(input.valueAsNumber)))
+          : input.valueAsNumber;
       n.textContent = input.value;
       preview();
     };
     label.append(fields[key], input, n);
-    (key === 'chips'
-      ? structure.content
-      : key.startsWith('impact')
-        ? impacts.content
-        : key.startsWith('debris')
-          ? bodyFields
-          : options
+    (key.startsWith('fall')
+      ? collapse.content
+      : ['shake', 'aura', 'shakeRadius', 'walkSlow', 'turnSlow'].includes(key)
+        ? windup.content
+        : key === 'chips'
+          ? structure.content
+          : key.startsWith('impact')
+            ? impacts.content
+            : key.startsWith('debris')
+              ? bodyFields
+              : options
     ).append(label);
   }
   const switches = {
     breakProps: 'Romper construcciones',
+    chainBreak: 'Destrucción en cadena',
+    fallPlayers: 'Aplastar jugadores',
+    fallPhysics: 'Caída física de estructuras',
     keepRemnants: 'Conservar secciones en pie',
     structuralGravity: 'Derrumbar al perder el apoyo',
-    impactSelf: 'El lanzador también recibe golpes',
+    impactSelf: 'El lanzador también recibe impactos físicos',
     debrisPhysics: 'Activar física de escombros',
     debrisPlayers: 'Colisionar con jugadores',
   };
   function sync() {
+    collapse.box.hidden = !item.rift.breakProps || !item.rift.structuralGravity;
     structure.box.hidden = physical.hidden = !item.rift.breakProps;
     impacts.box.hidden = !item.rift.breakProps || !item.rift.debrisPhysics || !item.rift.debrisPlayers;
     preview();
@@ -124,14 +165,15 @@ export function riftPanel(menu: any, item: RiftItem) {
     };
     input.style.accentColor = '#65deef';
     line.append(input, ' ' + switches[k]);
-    if (k === 'impactSelf') impacts.content.append(line);
+    if (k === 'fallPhysics' || k === 'chainBreak' || k === 'fallPlayers') collapse.content.prepend(line);
+    else if (k === 'impactSelf') structure.content.append(line);
     else if (k === 'keepRemnants' || k === 'structuralGravity') structure.content.prepend(line);
     else if (k === 'debrisPlayers') bodyFields.prepend(line);
     else if (k === 'debrisPhysics') settings.append(line);
     else options.append(line);
   }
   settings.append(bodyFields);
-  options.append(structure.box, physical, impacts.box);
+  options.append(windup.box, structure.box, collapse.box, physical, impacts.box);
   sync();
   const icon = el.querySelector('img')!;
   icon.ondragstart = (ev) => {

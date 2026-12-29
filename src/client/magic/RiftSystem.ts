@@ -1,3 +1,4 @@
+import { RiftShake } from './RiftShake';
 import * as T from 'three';
 import {
   makeRift,
@@ -7,6 +8,9 @@ import {
   RIFT_IMPACT_MS,
   type RiftCast,
   type RiftSync,
+  type FallFrame,
+  FALL_MS,
+  debrisEnd,
   type DebrisFrame,
   type DebrisImpact,
 } from '../../../server/shared/rift';
@@ -22,10 +26,13 @@ import { makeChannel } from './RiftChannel';
 import { structuralBreaks, RiftDebris, type Break } from './RiftStructures';
 type Live = {
   fall?: PrefabFall;
-  delay?: number;
+  chips?: number;
+  debris?: { start: number; fx: RiftDebris }[];
+  inert?: boolean;
+  frames?: FallFrame[];
   cut: RiftCast;
   effect?: RiftEffect;
-  debris?: RiftDebris;
+
   hit: boolean;
 };
 
@@ -50,6 +57,8 @@ export class RiftSystem {
   private unhook?: () => void;
   private dir = new T.Vector3();
   private dirtyAt = Infinity;
+  private structuresDirty = false;
+  private pendingFalls = new Map<string, FallFrame>();
   private grid?: T.Object3D;
   constructor(private g: any) {
     this.ground = new RiftGround(g);
@@ -71,6 +80,23 @@ export class RiftSystem {
       },
       options,
     );
+  }
+  private readonly shake = new RiftShake();
+  get charging() {
+    return !!this.holding;
+  }
+  get walkScale() {
+    return 1 - (this.holding?.item.rift.walkSlow ?? 0) * 0.01;
+  }
+  get turnScale() {
+    return 1 - (this.holding?.item.rift.turnSlow ?? 0) * 0.01;
+  }
+  beforeRender() {
+    if (!this.reducedMotion.matches && !document.hidden && this.shake.power > 0)
+      this.shake.before(this.g.sceneManager.camera, (this.now() % 3600000) * 0.001);
+  }
+  afterRender() {
+    this.shake.after(this.g.sceneManager.camera);
   }
   private now() {
     return this.g.networkManager?.serverNow?.() ?? Date.now();
@@ -125,6 +151,9 @@ export class RiftSystem {
       a.rift.flash,
       a.rift.lightning,
       Math.round(a.rift.ridgeHeight * 10),
+      a.rift.shake,
+      a.rift.shakeRadius,
+      a.rift.aura,
     ];
   }
   ridgeFloor(x: number, z: number) {
@@ -144,34 +173,41 @@ export class RiftSystem {
   private remoteAims(now: number, sec: number, available: number) {
     const remote = this.g.networkManager?.remotePlayers as Map<string, any>;
     if (!remote?.size && !this.previews.size) return;
+    let listener: T.Vector3 | undefined;
     const keep = this.keepPreviews;
     keep.clear();
     if (!document.hidden && remote)
       for (const [id, player] of remote) {
-        if (keep.size >= available) break;
         const data = player.state?.riftAim;
         if (
           player.state?.equippedWeapon !== RIFT_ID ||
           !Array.isArray(data) ||
-          (data.length !== 9 && data.length !== 10) ||
+          (data.length !== 9 && data.length !== 10 && data.length !== 13) ||
           !data.every(Number.isFinite)
         )
           continue;
-        const [start, stamp, dx, dz, tilt, length, width, flash, lightning, ridge = 13] = data;
+        const [start, stamp, dx, dz, tilt, length, width, flash, lightning, ridge = 13, shake, shakeRadius, aura] =
+          data;
         // A suspended client may never send its cancellation packet.
         if (Math.abs(stamp * 250 - now) > 1800) continue;
         if (start > now + 500 || this.cuts.some((c) => c.owner === id && c.time >= start)) continue;
         const p = player.currentPosition;
-        if (!p || this.g.sceneManager.camera.position.distanceToSquared(p) > 100 ** 2) continue;
+        if (!p) continue;
+        const show = keep.size < available && this.g.sceneManager.camera.position.distanceToSquared(p) <= 100 ** 2;
+        // A long cut can reach a player outside the preview's drawing distance.
+        const position = (listener ??= this.g.character.getPosition() as T.Vector3);
+        if (!show && position.distanceToSquared(p) > 170 ** 2) continue;
         const c = makeRift(
           'preview',
           id,
           start,
           p,
           { dx, dz, tilt: tilt * 0.01 },
-          { length, width, flash, lightning, ridgeHeight: ridge / 10 },
+          { length, width, flash, lightning, ridgeHeight: ridge / 10, shake, shakeRadius, aura },
         );
         if (!c) continue;
+        this.shake.add(c, position, 0.27 * T.MathUtils.smoothstep(now - start, 0, 1000));
+        if (!show) continue;
         keep.add(id);
         let fx = this.previews.get(id);
         if (!fx) this.previews.set(id, (fx = new RiftEffect(this.g)));
@@ -211,7 +247,33 @@ export class RiftSystem {
     const c = this.cuts.find((c) => c.id === hit.id);
     if (c && !document.hidden) this.physics.impact(hit, c, this.now());
   }
+  private crush(id: string, ids: string[]) {
+    const cut = this.cuts.find((c) => c.id === id);
+    if (!cut || !ids.length) return;
+    cut.crushed = [...new Set([...(cut.crushed ?? []), ...ids])].slice(0, 96);
+    this.structuresDirty = true;
+  }
+  receiveFall(frame: FallFrame) {
+    const cut = this.cuts.find((c) => c.id === frame.id);
+    if (!cut) return;
+    cut.debrisDriver = frame.driver;
+    if (frame.crushed?.length) this.crush(frame.id, frame.crushed);
+    if (frame.stamp + FALL_MS < this.now() || document.hidden) return;
+    const event = this.live.get(frame.id);
+    if (event?.fall?.has(frame.key)) event.fall.receive(frame);
+    else {
+      this.pendingFalls.set(frame.id + ':' + frame.slot, frame);
+      if (!event) {
+        this.live.set(frame.id, { cut, hit: true, inert: true, frames: [frame] });
+        this.structuresDirty = true;
+      } else if (event.inert && !frame.done) {
+        event.frames = [...(event.frames ?? []).filter((f) => f.key !== frame.key), frame];
+        this.structuresDirty = true;
+      }
+    }
+  }
   receiveDebris(frame: DebrisFrame) {
+    if (!frame.pose.length) this.live.get(frame.id)?.fall?.transfer(frame.driver);
     this.physics.receive(frame, this.cuts, this.now());
   }
   receive(state: RiftSync) {
@@ -223,6 +285,10 @@ export class RiftSystem {
     const prior = this.cuts;
     this.cuts = state.cuts;
     this.physics.prune(this.cuts, now);
+    if (!state.live) {
+      this.structuresDirty = true;
+      this.pendingFalls.clear();
+    }
     if (state.debris) {
       this.physics.clear();
       for (const frame of state.debris) this.physics.receive(frame, this.cuts, now);
@@ -243,14 +309,21 @@ export class RiftSystem {
         this.live.set(cut.id, { cut, hit: false, effect });
       }
     }
+    for (const [k, f] of this.pendingFalls) if (!this.cuts.some((c) => c.id === f.id)) this.pendingFalls.delete(k);
     for (const [id, entry] of this.live) {
       if (!state.live || !this.cuts.some((c) => c.id === id)) {
         entry.effect?.dispose();
-        entry.debris?.dispose();
+        entry.debris?.forEach((d) => d.fx.dispose());
         entry.fall?.dispose();
         this.live.delete(id);
       }
     }
+    if (!state.live && !document.hidden)
+      for (const cut of this.cuts) {
+        const frames = state.falls?.filter((f) => f.id === cut.id);
+        if (frames?.length && now < cut.time + FALL_MS)
+          this.live.set(cut.id, { cut, inert: true, hit: true, frames });
+      }
   }
   private hit(c: RiftCast) {
     const g = this.g,
@@ -272,6 +345,7 @@ export class RiftSystem {
   }
   private reconcileObjects(active: RiftCast[]) {
     const g = this.g;
+    this.structuresDirty = false;
     const restore = new Set(this.broken.keys());
     const debris = new Map<Live, Break[]>();
     const broken = structuralBreaks(
@@ -291,7 +365,7 @@ export class RiftSystem {
       restore.delete(obj);
       const event = this.live.get(part.owner.id);
       const recut = this.remnants.canBreak(obj, part.owner.id);
-      if (event && !event.fall && !event.debris && (obj.visible || recut) && this.now() - event.cut.time < 1900) {
+      if (event && (event.frames?.length || obj.visible || recut) && this.now() - event.cut.time < FALL_MS) {
         if (!debris.has(event)) debris.set(event, []);
         debris.get(event)!.push(part);
       }
@@ -310,10 +384,37 @@ export class RiftSystem {
       });
     }
     for (const [event, parts] of debris) {
-      if (parts.some((p) => p.prefab)) {
-        event.fall = new PrefabFall(g, event.cut, parts, this.remnants);
-        event.delay = event.fall.seconds;
-      } else this.shatter(event, parts);
+      const c = event.cut;
+      const falling = parts.filter(
+        (p) =>
+          (p.collapse || p.detached) && c.fallPhysics && c.structuralGravity && (p.prefab || p.solid !== false),
+      );
+      const fallSet = new Set(falling);
+      const immediate = parts.filter((p) => !fallSet.has(p));
+      if (falling.length) {
+        if (!event.fall)
+          event.fall = new PrefabFall(
+            g,
+            c,
+            falling,
+            this.remnants,
+            {
+              impact: (hit) => this.receiveImpact(hit),
+              crush: (ids) => this.crush(c.id, ids),
+              shatter: (parts) => this.shatter(event, parts),
+            },
+            this.now(),
+            event.frames,
+          );
+        else event.fall.append(falling, event.frames);
+        event.frames = undefined;
+        for (const [key, frame] of this.pendingFalls)
+          if (frame.id === c.id && event.fall.has(frame.key)) {
+            event.fall.receive(frame);
+            this.pendingFalls.delete(key);
+          }
+      }
+      if (immediate.length && !event.inert) this.shatter(event, immediate);
     }
     this.remnants.reconcile(
       broken.filter((b) => this.broken.get(b.object)?.visible && !b.object.userData.invisible),
@@ -324,9 +425,18 @@ export class RiftSystem {
     }
   }
   private shatter(event: Live, parts: Break[]) {
-    this.physics.launch(event.cut, parts);
-    if (event.cut.chips > 0 && event.effect)
-      event.debris = new RiftDebris(this.g.sceneManager.scene, event.cut, parts);
+    const now = this.now();
+    if (document.hidden || now >= event.cut.time + FALL_MS) return;
+    if (now < debrisEnd(event.cut)) this.physics.launch(event.cut, parts);
+    if (event.cut.chips > 0 && this.g.sceneManager.camera.position.distanceToSquared(event.cut) < 180 ** 2) {
+      const count = Math.min(180 - (event.chips ?? 0), parts.length * event.cut.chips);
+      if (count <= 0 || (event.debris?.length ?? 0) >= 8) return;
+      event.chips = (event.chips ?? 0) + count;
+      (event.debris ??= []).push({
+        start: now,
+        fx: new RiftDebris(this.g.sceneManager.scene, event.cut, parts, count),
+      });
+    }
   }
   private apply(active: RiftCast[], key: string) {
     const g = this.g,
@@ -376,6 +486,7 @@ export class RiftSystem {
     this.hud.hidden = false;
   }
   update() {
+    this.shake.power = 0;
     const g = this.g,
       item = g.inventoryManager?.getCurrentItem?.();
     const equipped = item?.id === RIFT_ID && this.allowed();
@@ -417,6 +528,7 @@ export class RiftSystem {
     if (this.holding) {
       const c = makeRift('preview', '', now, g.character.getPosition(), this.aim(item), item.rift);
       const charge = T.MathUtils.clamp((now - this.holding.start) / 1050, 0, 1);
+      if (c) this.shake.add(c, g.character.getPosition(), 0.27 * charge);
       if (c)
         optics(
           this.holding.effect.update(c, -1, charge, sec),
@@ -437,31 +549,34 @@ export class RiftSystem {
       const c = event.cut,
         ms = now - c.time,
         own = c.owner === (g.networkManager.playerId ?? 'self');
+      if (!event.inert && ms < 2200)
+        this.shake.add(
+          c,
+          g.character.getPosition(),
+          ms < RIFT_IMPACT_MS ? 0.27 + (0.29 * ms) / RIFT_IMPACT_MS : Math.exp(-(ms - RIFT_IMPACT_MS) / 350),
+        );
       if (ms >= RIFT_IMPACT_MS && !event.hit) {
         event.hit = true;
         if (ms < 1150 && !document.hidden) this.hit(c);
       }
-      if (event.fall) {
-        const age = (ms - RIFT_IMPACT_MS) * 0.001;
-        if (age >= event.fall.seconds || document.hidden) {
-          event.fall.dispose();
-          if (!document.hidden && ms < 2020) this.shatter(event, event.fall.pieces);
-          event.fall = undefined;
-        } else event.fall.update(age);
-      }
-      if (event.debris) {
-        const age = (ms - RIFT_IMPACT_MS) * 0.001 - (event.delay ?? 0);
-        if (document.hidden || age > 2.5) {
-          event.debris.dispose();
-          event.debris = undefined;
-        } else event.debris.update(age);
-      }
-      if (ms > 4100 || document.hidden) {
-        event.debris?.dispose();
+      if (!document.hidden) event.fall?.update(now);
+      if (event.debris)
+        for (let i = event.debris.length - 1; i >= 0; i--) {
+          const d = event.debris[i],
+            age = (now - d.start) * 0.001;
+          if (document.hidden || age > 2.5) {
+            d.fx.dispose();
+            event.debris.splice(i, 1);
+          } else d.fx.update(age);
+        }
+      if (document.hidden || (!event.debris?.length && ms > (event.fall ? FALL_MS : 4100))) {
+        event.fall?.dispose();
+        event.debris?.forEach((d) => d.fx.dispose());
         event.effect?.dispose();
         this.live.delete(id);
         continue;
       }
+      if (event.inert || ms > 4100) continue;
       if (!event.effect && (own || shown < 4) && g.sceneManager.camera.position.distanceToSquared(c) < 180 ** 2) {
         event.effect = new RiftEffect(g);
         shown++;
@@ -482,6 +597,7 @@ export class RiftSystem {
       for (const c of this.cuts)
         if (c.time + RIFT_IMPACT_MS > now) this.dirtyAt = Math.min(this.dirtyAt, c.time + RIFT_IMPACT_MS);
     }
+    if (this.structuresDirty) this.reconcileObjects(this.cuts.filter((c) => now >= c.time + RIFT_IMPACT_MS));
     this.physics.update(now);
   }
   private removeLens() {
@@ -497,18 +613,22 @@ export class RiftSystem {
   }
   mapLoading() {
     const snapshot = this.g.networkManager.isConnected ? this.cuts : [];
+    const falls = [...this.live.values()].flatMap((e) => e.frames ?? e.fall?.snapshot() ?? []);
     this.clear(snapshot.length > 0);
-    if (snapshot.length) this.receive({ type: 'riftState', cuts: snapshot });
+    if (snapshot.length) this.receive({ type: 'riftState', cuts: snapshot, falls });
   }
   clear(keepBodies = false) {
+    this.shake.power = 0;
     if (!keepBodies) this.physics.clear();
     this.cancel();
     for (const live of this.live.values()) {
       live.effect?.dispose();
-      live.debris?.dispose();
+      live.debris?.forEach((d) => d.fx.dispose());
       live.fall?.dispose();
     }
     this.live.clear();
+    this.pendingFalls.clear();
+    this.structuresDirty = false;
     for (const fx of this.previews.values()) fx.dispose();
     this.previews.clear();
     this.pending?.effect.dispose();

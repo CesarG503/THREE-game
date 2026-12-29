@@ -1,3 +1,5 @@
+import {SwordItem} from "./SwordItem";
+import {SWORD_ID} from "../../../server/shared/sword";
 import {RiftItem} from "./RiftItem";
 import {RIFT_ID} from "../../../server/shared/rift";
 import { bounceLimit, shotLiquid } from "../../../server/shared/shotLiquid";
@@ -106,8 +108,8 @@ export function serializeItemForNetwork(item: ItemLike): Record<string, any> {
 
 export function createItemFromNetworkData(data: any): ItemLike {
   const itemData = data || {};
-  if(itemData.id===RIFT_ID){
-    const spell=new RiftItem(itemData.rift);
+  if(itemData.id===RIFT_ID||itemData.id===SWORD_ID){
+    const spell=itemData.id===SWORD_ID?new SwordItem(itemData.blade):new RiftItem(itemData.rift);
     if(typeof itemData.uid==="string" && itemData.uid)spell.uid=itemData.uid;
     return spell;
   }

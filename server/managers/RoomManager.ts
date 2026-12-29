@@ -406,7 +406,7 @@ export class RoomManager {
     const payload = JSON.stringify(message)
     for (const [id, client] of sockets) {
       if (editorsOnly && !client.editor) continue
-      if (client.matchHidden && (message.type === "riftDebris" || message.type === "riftState" || message.type === "daySignal" || message.type === "dayState" ||
+      if (client.matchHidden && (message.type === "bladeCue" || message.type === "bladeHit" || message.type === "riftFall" || message.type === "riftDebris" || message.type === "riftState" || message.type === "daySignal" || message.type === "dayState" ||
         message.type === "playerUpdate" || message.type === "playerShoot" ||
         message.type === "playerAction" && message.actionType === "spawn-effect")) continue
       if (id !== excludeId && client.readyState === WebSocket.OPEN) {

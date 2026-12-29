@@ -1,3 +1,5 @@
+import { RoomFalls } from './RoomFalls.js';
+import { FALL_MS, type FallReport, type FallFrame } from '../shared/rift.js';
 import type { PlayRoom } from './PlayRoom.js';
 import {
   type DebrisFrame,
@@ -18,6 +20,7 @@ import type { Vector3 } from '../types.js';
 
 // Per-room, bounded, newest cuts replace the oldest. A snapshot is inert on arrival.
 export class RoomRifts {
+  private falls = new RoomFalls();
   private history: RiftCast[] = [];
   private ready = new Map<string, number>();
   private serial = 0;
@@ -42,7 +45,15 @@ export class RoomRifts {
   private frames = new Map<string, DebrisFrame>();
   // Stays in the room across a driver change, never included in late-join snapshots.
   private hits = new Map<string, Map<string, { seen: number; last: number }>>();
+  fall(sender: string, msg: FallReport, player: (id: string) => Vector3 | undefined, now = Date.now()) {
+    const cut = this.history.find((c) => c.id === msg?.id);
+    if (!cut) return;
+    this.expire(now);
+    const result = this.falls.accept(cut, sender, msg, player, now);
+    return result && { cut, ...result };
+  }
   private expire(now: number) {
+    this.falls.expire(this.history, now);
     for (const [id] of this.frames)
       if (!this.history.some((c) => c.id === id && now < debrisEnd(c))) {
         this.frames.delete(id);
@@ -55,13 +66,13 @@ export class RoomRifts {
       type: 'riftState',
       cuts: this.history.slice(),
       live,
-      ...(!live ? { debris: [...this.frames.values()] } : {}),
+      ...(!live ? { debris: [...this.frames.values()], falls: this.falls.snapshot() } : {}),
     };
   }
   // Transfer only the last confirmed poses, never a replay of all previous frames.
   transfer(from: string, to: string, now = Date.now()) {
     this.expire(now);
-    const updates: DebrisFrame[] = [];
+    const updates: (DebrisFrame | FallFrame)[] = this.falls.transfer(from, to, now);
     for (const [id, frame] of this.frames)
       if (frame.driver === from && from !== to) {
         const next = { ...frame, driver: to, stamp: now, velocity: now - frame.stamp > 450 ? [] : frame.velocity };
@@ -72,9 +83,10 @@ export class RoomRifts {
     // create the bodies at impact. Empty poses are server-only driver notices.
     if (from !== to)
       for (const cut of this.history) {
-        if (this.frames.has(cut.id) || !cut.debrisPhysics || !cut.breakProps || now - cut.time > 2100) continue;
+        if (!cut.breakProps || now - cut.time > FALL_MS) continue;
         if ((cut.debrisDriver ?? cut.owner) !== from) continue;
         cut.debrisDriver = to;
+        if (this.frames.has(cut.id)) continue;
         updates.push({ type: 'riftDebris', id: cut.id, stamp: now, driver: to, pose: [] });
       }
     return updates;
@@ -110,7 +122,7 @@ export class RoomRifts {
     if (!Array.isArray(size) || size.length !== (pose.length / 7) * 4) return;
     if (!prev) {
       if (
-        now - cut.time > 2100 ||
+        now - cut.time > (this.falls.has(cut.id) ? FALL_MS : 2100) ||
         !size.every(
           (n, i) => Number.isSafeInteger(n) && (i % 4 === 3 ? n >= 0 && n <= 0xffffff : n >= 10 && n <= 165),
         )
@@ -220,13 +232,26 @@ export class RoomRifts {
     cut.projectileId = shot;
     this.ready.set(owner, now + cut.cooldown * 1000);
     for (const [id, until] of this.ready) if (until <= now) this.ready.delete(id);
+    if (cut.fallPhysics && cut.structuralGravity && cut.breakProps) {
+      const used = this.history.reduce(
+        (n, c) =>
+          n + (c.fallPhysics && c.breakProps && c.structuralGravity && now < c.time + FALL_MS ? c.fallBodies : 0),
+        0,
+      );
+      if (used >= 24) cut.fallPhysics = false;
+      else cut.fallBodies = Math.min(cut.fallBodies, 24 - used);
+    }
     if (cut.debrisPhysics && cut.breakProps) {
       // A miss releases its unused reservation after the initial packet deadline.
       let free = MAX_RIFT_BODIES;
       for (const c of this.history) {
         if (!c.debrisPhysics || !c.breakProps || now >= debrisEnd(c)) continue;
         const frame = this.frames.get(c.id);
-        free -= frame ? frame.pose.length / 7 : now - c.time <= 2100 ? c.debrisCount : 0;
+        free -= frame
+          ? frame.pose.length / 7
+          : now - c.time <= (this.falls.has(c.id) ? FALL_MS : 2100)
+            ? c.debrisCount
+            : 0;
       }
       if (free < 1) cut.debrisPhysics = false;
       else cut.debrisCount = Math.min(free, cut.debrisCount);
@@ -237,6 +262,7 @@ export class RoomRifts {
   }
   clear() {
     this.history = [];
+    this.falls.clear();
     this.frames.clear();
     this.hits.clear();
     this.carried.clear();

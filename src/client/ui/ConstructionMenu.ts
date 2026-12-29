@@ -1,4 +1,6 @@
 // @ts-nocheck
+import {SwordItem} from "../items/SwordItem";
+import {swordPanel} from "./SwordPanel";
 import {RiftItem} from "../items/RiftItem";
 import {riftPanel} from "./RiftPanel";
 import {celestialSettings,lunarPosition,moonPhase} from '../platform/CelestialSettings';
@@ -256,7 +258,7 @@ export class ConstructionMenu {
         this.libraryItems.push(motorbike);
 
         // Add Consumables to Library
-        this.libraryItems.push(new JetpackItem(),new RiftItem());
+        this.libraryItems.push(new JetpackItem(),new RiftItem(),new SwordItem());
     }
 
     generateLogicLibrary() {
@@ -728,7 +730,8 @@ export class ConstructionMenu {
         this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type)));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(sectionWeapons);
-        this.libraryLeftCol.appendChild(riftPanel(this,this.libraryItems.find(i=>i.type==="magic")));
+        this.libraryLeftCol.appendChild(swordPanel(this,this.libraryItems.find(i=>i instanceof SwordItem) as SwordItem));
+        this.libraryLeftCol.appendChild(riftPanel(this,this.libraryItems.find(i=>i instanceof RiftItem)));
         this.libraryLeftCol.appendChild(sectionConsumables);
 
         // Right: Customizer Panel

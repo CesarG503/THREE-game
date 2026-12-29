@@ -1,3 +1,5 @@
+import {SwordItem} from "../items/SwordItem";
+import {SWORD_ID} from "../../../server/shared/sword";
 import {RiftItem} from "../items/RiftItem";
 import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
 import { RiderPose } from "../vehicles/RiderPose";
@@ -291,8 +293,8 @@ export class RemotePlayer {
                     this.glbModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);
-                } else if(state.equippedWeapon==="magic_rift"){
-                    this.currentWeaponInstance=this.weaponsCache.magic_rift??=new RiftItem();
+                } else if(state.equippedWeapon==="magic_rift" || state.equippedWeapon===SWORD_ID){
+                    this.currentWeaponInstance=this.weaponsCache[state.equippedWeapon]??=(state.equippedWeapon===SWORD_ID?new SwordItem():new RiftItem());
                     this.glbModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);
@@ -443,7 +445,7 @@ export class RemotePlayer {
             dt,
             hasInput,
             visualCrouch,
-            (effectivelyAttacking || false),
+            (effectivelyAttacking || !!this.state.riftAim),
             (this.state.isGrounded !== undefined ? this.state.isGrounded : true),
             this.state.verticalVelocity || 0,
             isSuperman,

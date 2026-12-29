@@ -559,14 +559,18 @@ test('RIFT retains the load-bearing ends and real collision of a partly cut pref
   const game={sceneManager:{scene},world,proceduralTerrain:{settings:{enabled:false}}};
   const fall=new PrefabFall(game,last,[{...broken[0],prefab:'house',owner:last,collapse:true}],remains);
   remains.reconcile([]);
-  assert.equal(world.colliders.len(),0);
+  assert.equal(world.colliders.len(),1);
+  assert.equal(world.bodies.len(),1);
   assert.equal(fragment.parent,scene.getObjectByName('RIFT · caída de prefab'));
-  assert.ok(fall.pieces[0].source.max.x<0);
-  assert.ok(fall.pieces[0].fallSpeed>0);
+  const moving=world.bodies.getAll()[0];
+  assert.ok(moving.translation().x<0 && moving.isDynamic());
+  world.step();
+  assert.ok(moving.linvel().y<0);
   let released=0;
   fragment.children[0].geometry.addEventListener('dispose',()=>released++);
   fall.dispose();
   assert.equal(released,1);
+  assert.equal(world.colliders.len(),0);
   assert.equal(scene.children.length,1);
   world.free();
 });
@@ -694,15 +698,19 @@ test('RIFT treats each prefab instance as one building, including loose upper de
   const fallen=hits.filter(h=>h.prefab==='A');
   assert.equal(fallen.length,3);
   assert.ok(fallen.every(h=>h.collapse && h.owner.id==='right'));
-  const game={sceneManager:{scene},world:{gravity:{y:-20}},proceduralTerrain:{settings:{enabled:false}}};
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-20,z:0});
+  const game={sceneManager:{scene},world,proceduralTerrain:{settings:{enabled:false}}};
   const fall=new PrefabFall(game,right,fallen);
   const group=scene.getObjectByName('RIFT · caída de prefab');
   assert.equal(group.children.length,3);
   const y=group.position.y;
-  fall.update(fall.seconds*.5);
+  assert.equal(world.bodies.len(),1);
+  assert.equal(world.colliders.len(),3);
+  for(let i=1;i<=18;i++){world.step();fall.update(8510+i*1000/60)}
   assert.ok(group.position.y<y);
   assert.equal(roof.position.y,3.5);
-  fall.dispose();assert.equal(group.parent,null);
+  fall.dispose();assert.equal(group.parent,null);assert.equal(world.bodies.len(),0);world.free();
   const column=box(5,1.5,1,3,null);
   column.userData.logicProperties={indestructible:true};
   assert.deepEqual(get([left,right]).map(h=>h.object),[a,b]);
@@ -720,6 +728,9 @@ test('RIFT drops only the disconnected half of a split elevated slab',async()=>{
   const broken=structuralBreaks(scene,[cast()],()=>0);
   assert.equal(broken[0].detached.length,1);
   const remains=new RiftRemnants({world,sceneManager:{scene}});
+  const loose=remains.separated(broken[0]);
+  assert.ok(new THREE.Box3().setFromObject(loose.group).min.x>0);
+  loose.dispose();
   remains.reconcile(broken);world.step();
   const solid=x=>!!world.castRay(new RAPIER.Ray({x,y:4,z:-12},{x:0,y:-1,z:0}),10,true);
   assert.deepEqual([-7,0,7].map(solid),[true,false,false]);
@@ -754,15 +765,131 @@ test('RIFT ridge surface follows the same moving profile as the player and reced
   const p=riftPoint(c,20,5.1);
   ridge.update(c,null,0,1,1);
   const first=ridge.lift(p.x,p.z);
-  assert.ok(first>.7 && first<1.65);
+  assert.ok(first>1.45 && first<2.55);
   assert.equal(ridge.lift(0,-20),0);
   assert.equal(ridgeLift({...c,ridgeHeight:0},p.x,p.z,1,1),0);
   ridge.update(c,null,0,1.5,1);
   assert.notEqual(ridge.lift(p.x,p.z),first);
   const rotated=cast({},{dx:1,dz:0,tilt:0});
-  ridge.update(rotated,null,0,1.5,1);
+  const before=ridge.lift(p.x,p.z);
+  ridge.update(rotated,null,0,1.54,1);
+  assert.ok(ridge.lift(p.x,p.z)>0 && ridge.lift(p.x,p.z)<before);
+  const rising=ridge.lift(20,5);
+  assert.ok(rising>0&&rising<.7);
+  ridge.update(rotated,null,0,1.81,1);
   assert.equal(ridge.lift(p.x,p.z),0);
-  assert.ok(ridge.lift(20,5)>0);
-  ridge.update(rotated,null,0,1.5,0);
+  assert.ok(ridge.lift(20,5)>rising);
+  ridge.update(rotated,null,0,1.85,0);
   assert.equal(ridge.lift(20,5),0);
+});
+
+test('RIFT physical collapse strikes an actual player or wall, validates energy, commits once and persists destruction',async()=>{
+  const {PrefabFall}=await load('src/client/magic/RiftCollapse');
+  const {structuralBreaks}=await load('src/client/magic/RiftStructures');
+  const {RiftPhysics}=await load('src/client/magic/RiftPhysics');
+  const {crushImpact}=await load('server/shared/rift');
+  await RAPIER.init();
+  for(const kind of ['wall','player','protected','disabled']){
+    const world=new RAPIER.World({x:0,y:-20,z:0}),scene=new THREE.Scene(),room=new RoomRifts();
+    const cut=room.cast('one',pos,aim,{chainBreak:kind!=='disabled',fallDensity:40,fallStrength:1,fallMaxDamage:500},1000,()=>'shot').cuts[0];
+    const box=(x,y,w,h,id)=>{
+      const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,1),new THREE.MeshStandardMaterial());
+      o.position.set(x,y,-13);
+      o.userData={uuid:id,isEditableMapObject:true,mapObjectType:'wall'};
+      scene.add(o);return o;
+    };
+    const roof=box(8,9,3,1,'roof'),target=box(8,1,2,2,'ground-wall');
+    const body=world.createRigidBody((kind==='player'?RAPIER.RigidBodyDesc.kinematicPositionBased():RAPIER.RigidBodyDesc.fixed()).setTranslation(8,1,-13));
+    const col=world.createCollider(kind==='player'?RAPIER.ColliderDesc.capsule(.55,.45).setCollisionGroups(0x0002fffd):RAPIER.ColliderDesc.cuboid(1,1,.5),body);
+    if(kind==='protected')target.userData.logicProperties={indestructible:true};
+    if(kind!=='player')target.userData.rigidBody=body;
+    let now=1510;
+    const contacts=[],shots=[],broken=[],reports=[];
+    const position=id=>id==='two'?{x:8,y:0,z:-13}:undefined;
+    const net={isConnected:true,riftSync:true,playerId:'one',remotePlayers:new Map(kind==='player'?[['two',{collider:col}]]:[]),
+      sendPlayerAction(action,msg){
+        assert.equal(action,'riftFall');
+        const result=room.fall('one',msg,position,now);
+        assert.ok(result,'valid fall frame '+JSON.stringify(msg));
+        reports.push(result.frame);
+        if(msg.done){
+          contacts.push(msg);
+          assert.equal(room.fall('one',msg,position,now+100),undefined);
+          shots.push(...result.victims.values());
+          broken.push(...(result.frame.crushed??[]));
+        }
+      }
+    };
+    const events={shatter(list){assert.ok(list[0].fallSpeed>7)},crush(){assert.fail()},impact(){assert.fail()}};
+    const rig=new PrefabFall({world,sceneManager:{scene},networkManager:net},cut,[{object:roof,owner:cut,bounds:new THREE.Box3().setFromObject(roof),collapse:true,solid:true}],undefined,events,now);
+    for(let i=1;i<=100;i++){
+      now=1510+Math.round(i*1000/60);
+      world.step();rig.update(now);
+      if(i===15){
+        const replay=room.snapshot(undefined,now);
+        assert.equal(replay.falls.length,1);
+        assert.ok(replay.falls[0].pose[1]<9);
+        assert.equal(room.fall('two',replay.falls[0],position,now),undefined);
+      }
+    }
+    assert.equal(contacts.length,1);
+    assert.ok(reports.length<15);
+    assert.equal(rig.active,false);
+    const late=room.snapshot(undefined,now);
+    assert.equal(late.falls.length,0);
+    assert.deepEqual(broken,kind==='wall'?['ground-wall']:[]);
+    assert.deepEqual(late.cuts[0].crushed??[],broken);
+    assert.equal(structuralBreaks(scene,[cut],()=>0).some(p=>p.object===target),kind==='wall');
+    assert.equal(shots.length,kind==='player'?1:0);
+    if(kind==='player'){
+      const result=shots[0],frame=reports.at(-1);
+      assert.ok(result.damage>0);
+      assert.ok(crushImpact({...cut,fallDensity:80},frame,'two').damage>result.damage);
+      assert.ok(crushImpact(cut,{...frame,pose:[8,6,-13]},'two').damage<result.damage);
+      assert.equal(crushImpact({...cut,fallPlayers:false},frame,'two'),undefined);
+      assert.equal(crushImpact({...cut,fallMinHeight:10},frame,'two'),undefined);
+      const hp=[];
+      const client=new RiftPhysics({character:{takeDamage:n=>hp.push(n)},networkManager:{playerId:'two'}});
+      client.impact(result,cut,result.stamp);client.impact(result,cut,result.stamp);
+      assert.deepEqual(hp,[result.damage]);
+    }
+    rig.dispose();assert.equal(world.bodies.len(),1);
+    world.free();
+  }
+});
+
+test('RIFT falls transfer authority mid-air and reject duplicate, malformed and distant impacts',async()=>{
+  const room=new RoomRifts(),cut=room.cast('a',pos,aim,{},1000,()=>'shot').cuts[0];
+  const at=()=>({x:0,y:0,z:-10});
+  const start={id:cut.id,slot:0,key:'p:house',shape:[0,8,-10,2,2,1,12],pose:[0,8,-10,0,0,0,1,0,0,0],done:false};
+  const end={...start,done:true,pose:[0,4,-10,0,0,0,1,0,-10,0],contacts:[{player:'b',point:[0,2,-10]},{player:'b',point:[0,2,-10]},{player:'c',point:[32,2,-10]}]};
+  assert.equal(room.fall('a',end,at,1510),undefined);
+  assert.ok(room.fall('a',start,at,1510));
+  assert.equal(room.fall('a',end,at,1520),undefined);
+  const updates=room.transfer('a','b',1800);
+  assert.equal(updates.find(u=>u.type==='riftFall').driver,'b');
+  assert.equal(room.fall('a',end,at,2100),undefined);
+  assert.equal(room.fall('b',{...end,shape:[0,8,-10,2,2,1,123]},at,2100),undefined);
+  const result=room.fall('b',end,at,2100);
+  assert.equal(result.victims.size,1);
+  assert.ok(result.victims.get('b').damage>0);
+  assert.equal(room.fall('b',end,at,2200),undefined);
+  room.clear();
+  assert.equal(room.fall('b',start,at,2500),undefined);
+});
+
+test('RIFT shake attenuates along the cut and never changes the actual aim',async()=>{
+  const {RiftShake,shakeAt}=await load('src/client/magic/RiftShake');
+  const camera=new THREE.PerspectiveCamera(),c=cast({shake:100,shakeRadius:20});
+  camera.position.set(0,1,-19);
+  const before=camera.quaternion.clone(),pos=camera.position.clone();
+  assert.equal(shakeAt(c,pos),1);
+  assert.ok(shakeAt(c,new THREE.Vector3(9,1,-19))<1);
+  assert.equal(shakeAt(c,new THREE.Vector3(22,1,-19)),0);
+  assert.equal(shakeAt({...c,shake:0},pos),0);
+  const fx=new RiftShake();
+  fx.add(c,pos,1);fx.before(camera,123);
+  assert.ok(!camera.quaternion.equals(before));
+  fx.after(camera);
+  assert.ok(camera.quaternion.equals(before)&&camera.position.equals(pos));
 });

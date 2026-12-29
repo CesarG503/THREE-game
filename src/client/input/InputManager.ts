@@ -13,6 +13,7 @@ export class InputManager {
   actionCheckCallback: (() => boolean) | null = null;
   lastShiftTime: number = 0;
   doubleShiftTapped: boolean = false;
+  shiftActionActive?: () => boolean;
 
   constructor(options: InputManagerOptions = {}) {
     this.keys = {
@@ -115,6 +116,11 @@ export class InputManager {
         this.keys.jump = true;
         break;
       case "ShiftLeft":
+        if (this.shiftActionActive?.()) {
+          this.lastShiftTime = 0;
+          this.doubleShiftTapped = this.keys.crouch = false;
+          return;
+        }
         if (!this.keys.crouch) {
           const now = Date.now();
           if (now - this.lastShiftTime < 300) {

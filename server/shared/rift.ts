@@ -5,6 +5,20 @@ export interface RiftSettings {
   depth: number;
   cooldown: number;
   damage: number;
+  walkSlow: number;
+  turnSlow: number;
+  shake: number;
+  shakeRadius: number;
+  aura: number;
+  fallDensity: number;
+  fallMinHeight: number;
+  fallDamage: number;
+  fallMaxDamage: number;
+  fallStrength: number;
+  fallBodies: number;
+  chainBreak: boolean;
+  fallPhysics: boolean;
+  fallPlayers: boolean;
   ridgeHeight: number;
   breakProps: boolean;
   flash: number;
@@ -37,9 +51,20 @@ export const riftRanges = {
   length: [12, 65, 40],
   width: [4, 16, 10],
   depth: [0.1, 18, 11],
-  ridgeHeight: [0, 2.5, 1.3],
+  ridgeHeight: [0, 4, 2.1],
   cooldown: [4, 60, 7],
-  damage: [0, 150, 65],
+  damage: [0, 500, 100],
+  walkSlow: [0, 100, 45],
+  turnSlow: [0, 100, 35],
+  shake: [0, 100, 48],
+  shakeRadius: [1, 100, 38],
+  aura: [0, 150, 100],
+  fallDensity: [5, 500, 85],
+  fallMinHeight: [0.1, 12, 0.6],
+  fallDamage: [0, 300, 100],
+  fallMaxDamage: [0, 500, 150],
+  fallStrength: [1, 500, 30],
+  fallBodies: [1, 12, 8],
   flash: [0, 100, 70],
   pulse: [0, 100, 65],
   lightning: [0, 100, 85],
@@ -62,7 +87,7 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
   const num = (k: keyof typeof riftRanges) => {
     const [lo, hi, d] = riftRanges[k],
       v = o?.[k];
-    const step = k === 'depth' || k === 'ridgeHeight' ? 10 : 1;
+    const step = k === 'depth' || k === 'ridgeHeight' || k === 'fallMinHeight' ? 10 : 1;
     return typeof v === 'number' && Number.isFinite(v)
       ? Math.min(hi, Math.max(lo, Math.round(v * step) / step))
       : d;
@@ -73,6 +98,20 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
     depth: num('depth'),
     cooldown: num('cooldown'),
     damage: num('damage'),
+    walkSlow: num('walkSlow'),
+    turnSlow: num('turnSlow'),
+    shake: num('shake'),
+    shakeRadius: num('shakeRadius'),
+    aura: num('aura'),
+    fallDensity: num('fallDensity'),
+    fallMinHeight: num('fallMinHeight'),
+    fallDamage: num('fallDamage'),
+    fallMaxDamage: num('fallMaxDamage'),
+    fallStrength: num('fallStrength'),
+    fallBodies: num('fallBodies'),
+    chainBreak: o?.chainBreak !== false,
+    fallPhysics: o?.fallPhysics !== false,
+    fallPlayers: o?.fallPlayers !== false,
     flash: num('flash'),
     pulse: num('pulse'),
     lightning: num('lightning'),
@@ -101,6 +140,7 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
 }
 export interface RiftCast extends RiftSettings {
   id: string;
+  crushed?: string[];
   projectileId?: string;
   debrisDriver?: string;
   owner: string;
@@ -126,7 +166,13 @@ export interface DebrisFrame {
   shape?: number[];
   velocity?: number[];
 }
-export type RiftSync = { type: 'riftState'; cuts: RiftCast[]; live?: string; debris?: DebrisFrame[] };
+export type RiftSync = {
+  type: 'riftState';
+  cuts: RiftCast[];
+  live?: string;
+  debris?: DebrisFrame[];
+  falls?: FallFrame[];
+};
 export function makeRift(
   id: string,
   owner: string,
@@ -187,6 +233,7 @@ export interface DebrisContact {
 }
 export interface DebrisImpact {
   type: 'riftImpact';
+  fall?: boolean;
   id: string;
   shard: number;
   stamp: number;
@@ -214,5 +261,44 @@ export function debrisImpact(c: RiftCast, hit: DebrisContact, stamp: number): De
     stamp,
     damage,
     impulse: { x: x! * k, y: up * k, z: z! * k },
+  };
+}
+
+// Single-use slots separate structural collisions from the later small shards.
+// Origin, half-extents and solid volume are fixed at release. Units are SI.
+export const FALL_MS = 5500;
+export interface FallFrame {
+  type: 'riftFall';
+  id: string;
+  slot: number;
+  key: string;
+  driver: string;
+  stamp: number;
+  pose: number[];
+  shape: number[];
+  done: boolean;
+  crushed?: string[];
+}
+export type FallReport = Pick<FallFrame, 'id' | 'slot' | 'key' | 'pose' | 'shape' | 'done'> & {
+  contacts?: { player?: string; object?: string; point: number[] }[];
+};
+export function fallEnergy(c: RiftCast, frame: Pick<FallFrame, 'shape' | 'pose'>) {
+  const height = Math.max(0, frame.shape[1]! - frame.pose[1]!);
+  const mass = Math.min(60000, c.fallDensity * frame.shape[6]!);
+  return height < c.fallMinHeight ? 0 : (mass * 9.81 * height) / 1000;
+}
+export function crushImpact(c: RiftCast, frame: FallFrame, victim: string): DebrisImpact | undefined {
+  if (!c.fallPlayers || !c.fallPhysics || !c.structuralGravity || (c.owner === victim && !c.impactSelf)) return;
+  const energy = fallEnergy(c, frame);
+  const damage = Math.min(c.fallMaxDamage, Math.round((energy * c.fallDamage) / 55));
+  if (!damage) return;
+  return {
+    type: 'riftImpact',
+    id: c.id,
+    fall: true,
+    shard: frame.slot,
+    stamp: frame.stamp,
+    damage,
+    impulse: { x: 0, y: 0, z: 0 },
   };
 }

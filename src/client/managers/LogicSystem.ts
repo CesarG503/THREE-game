@@ -561,6 +561,7 @@ export class LogicSystem {
 		this.configRuntime.currentIndex = 0;
 		this.configRuntime.timer = 0;
 		this.configRuntime.totalTime = 0;
+		this.game.blade?.newRound();
 		this.game.rifts?.clear();
 		this.game.raceRuntime?.reset();
 		this.game?.playerConfigManager?.setSequenceCamera?.(null);

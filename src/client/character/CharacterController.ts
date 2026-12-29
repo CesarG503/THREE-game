@@ -608,7 +608,7 @@ export class CharacterController {
     if (armed) this.updateAimAlignment(dt, true);
 
     if (this.noClip) {
-      const speed = this.speed * 2;
+      const speed = this.speed * 2 * (this.game?.rifts?.walkScale ?? 1);
       const moveDir = new THREE.Vector3();
 
       if (this.cameraController) {
@@ -628,13 +628,14 @@ export class CharacterController {
         moveDir.normalize().multiplyScalar(speed * dt);
       }
 
+      this.game?.blade?.displace(moveDir,dt);
       const newPos = this.rigidBody.translation();
       newPos.x += moveDir.x;
       newPos.y += moveDir.y;
       newPos.z += moveDir.z;
 
       this.rigidBody.setNextKinematicTranslation(newPos);
-      if (armed) this.polygonModelSkin.update(dt, false, false, input.keys.attack, true, 0);
+      if (armed) this.polygonModelSkin.update(dt, false, false, input.keys.attack || !!this.game?.rifts?.charging, true, 0);
       this.updateModelVisuals();
       return;
     }
@@ -656,7 +657,7 @@ export class CharacterController {
         this.glbModel.update(dt, hasInput);
         this.polygonModel.update(dt, hasInput);
         this.polygonModelSkin.emotePlayer?.stop();
-        this.polygonModelSkin.update(dt, hasInput, input.keys.crouch, input.keys.attack, false, this.verticalVelocity, false, false, false);
+        this.polygonModelSkin.update(dt, hasInput, input.keys.crouch, input.keys.attack || !!this.game?.rifts?.charging, false, this.verticalVelocity, false, false, false);
         if (this.particleSystem) this.particleSystem.update(dt);
 
         return;
@@ -744,7 +745,7 @@ export class CharacterController {
         .projectOnPlane(up);
 
       if (desiredTranslation.lengthSq() > 0.0001) {
-        desiredTranslation.normalize().multiplyScalar(currentSpeed * dt);
+        desiredTranslation.normalize().multiplyScalar(currentSpeed * dt * (this.game?.rifts?.walkScale ?? 1));
       }
 
       if (shouldAimAlign) {
@@ -787,7 +788,7 @@ export class CharacterController {
     if (this.polygonModelSkin.emotePlayer?.active && (hasInput || input.keys.jump || input.keys.attack || visualCrouch || isSuperman || !isGrounded)) {
       this.polygonModelSkin.emotePlayer.stop();
     }
-    this.polygonModelSkin.update(dt, hasInput, visualCrouch, input.keys.attack, isGrounded, this.verticalVelocity, isSuperman, noPitchTilt, this.isRunning);
+    this.polygonModelSkin.update(dt, hasInput, visualCrouch, input.keys.attack || !!this.game?.rifts?.charging, isGrounded, this.verticalVelocity, isSuperman, noPitchTilt, this.isRunning);
 
     if (this.particleSystem) this.particleSystem.update(dt);
 
@@ -988,6 +989,7 @@ export class CharacterController {
       this.verticalVelocity = -5;
     }
 
+    this.game?.blade?.displace(desiredTranslation,dt);
     desiredTranslation.addScaledVector(up, this.verticalVelocity * dt);
 
     const dampingFactor = Math.exp(-this.momentumDamping * dt);
@@ -1089,7 +1091,7 @@ export class CharacterController {
   handleFlightMovement(dt: number, input: InputManager, moveDir: THREE.Vector3) {
     this.verticalVelocity = 0;
     const desiredTranslation = new THREE.Vector3();
-    const speed = this.speed * 2;
+    const speed = this.speed * 2 * (this.game?.rifts?.walkScale ?? 1);
     const up = this.getGravityUpVector();
 
     if (this.cameraController) {
@@ -1114,6 +1116,7 @@ export class CharacterController {
       desiredTranslation.set(0, 0, 0);
     }
 
+    this.game?.blade?.displace(desiredTranslation,dt);
     try {
       this.characterController.computeColliderMovement(
         this.collider,

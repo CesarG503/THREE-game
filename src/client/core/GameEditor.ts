@@ -156,6 +156,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	for (const p of this.projectiles ?? []) p.destroy();
 	if (this.projectiles) this.projectiles.length = 0;
 	LiquidFX.dispose(this.sceneManager.scene);
+	this.blade?.newRound();
 	this.rifts?.mapLoading();
 	this.paintSystem?.reset(this.networkManager?.isConnected);
 	this.editorExplorer?.prefabPlacement?.cancel();

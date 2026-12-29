@@ -1,6 +1,7 @@
 import { defineVisualComponent } from "@viper/ui-engine/core";
 
 export interface HotbarSlot {
+  uid?: string;
   label?: string;
   iconUrl?: string;
   count?: number;
@@ -69,7 +70,7 @@ export const hotbarDefinition = defineVisualComponent<HotbarState, HotbarProps>(
     ],
   },
   propsSchema: [
-    { key: "slots", label: "Ranuras", type: "range", min: 1, max: 9, step: 1, group: "layout" },
+    { key: "slots", label: "Ranuras", type: "range", min: 1, max: 10, step: 1, group: "layout" },
     { key: "slotSize", label: "Tamaño ranura", type: "number", min: 28, max: 100, group: "layout" },
     { key: "padding", label: "Espaciado", type: "number", min: 2, max: 32, group: "layout" },
     { key: "freeLayout", label: "Diseño libre", type: "boolean", group: "layout" },
@@ -137,7 +138,10 @@ export const hotbarDefinition = defineVisualComponent<HotbarState, HotbarProps>(
       if (mode === "live") {
         slot.draggable = true;
         slot.onclick = () => emit?.("selectSlot", i);
-        slot.ondragstart = () => { drag.from = i; };
+        slot.ondragstart = (event) => {
+          drag.from = i;
+          if (item?.uid) event.dataTransfer?.setData("application/x-viper-inventory-item", item.uid);
+        };
         slot.ondragend = () => { drag.from = null; };
         slot.ondragover = (e) => {
           e.preventDefault();

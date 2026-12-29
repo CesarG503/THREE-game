@@ -1,8 +1,15 @@
 // @ts-nocheck
+import { portalGeometry } from "../editor/PortalSize"
+import { constructionTypes } from "../magic/RiftStructures";
+import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
+import { randomAreaPanel, membership } from "./RandomAreaPanel";
+import { createDoorSection } from "./inspector/DoorSection";
 import { rimInspector } from "./RimPanel";
 import {normalizeSubsurface} from "../fx/SubsurfaceMaterial";
 
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
+import { WorldMotionPicker } from "./WorldMotionPicker";
+import { WORLD_MOTION_LIVE_HUD } from "../fx/WorldMotionTexture";
 import { clearAnimatedPBR } from "../fx/AnimatedTextureRuntime";
 import { installGalleryMaterial } from "../fx/ProceduralGallery";
 import { mapDecal, mapSurface } from "../map/MapZoneTexture";
@@ -16,18 +23,23 @@ import { StairsUtils } from "../utils/StairsUtils"
 import { RampUtils } from "../utils/RampUtils"
 import { renderMapBorder, updateMapBorder, clearMapBorder } from "../utils/MapObjectBorder"
 import {PAINT_AREA,areaControls,updateAreaVisual} from "../paint/PaintArea";
-import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints } from "../checkpoints/CheckpointCircuit"
+import { commitCheckpointRotation, editCheckpointSize, type DimensionsPatch } from "../checkpoints/CheckpointEdit"
+import { CHECKPOINT, circuits, resizeCheckpoint, selectedCheckpoints, type Point } from "../checkpoints/CheckpointCircuit"
 import { LogicItemsManager } from "./logic_items/LogicItemsManager"
-import { listAssets, uploadAsset } from "../platform/api"
-import { normalizeTextureSettings } from "../utils/TextureMapping"
+import { listAssets, uploadAsset, type PlatformAsset } from "../platform/api"
+import { applyMapObjectTexture, normalizeTextureSettings, restoreScreenEmission } from "../utils/TextureMapping"
 import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvature, supportsCurvature, curveAngleRange } from "../utils/CurvatureUtils"
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
+
+type InspectorSection = HTMLDivElement & { _titleElement: HTMLDivElement }
+type NumericControl = ReturnType<ObjectInspector["createNumberInput"]>
 
 export class ObjectInspector {
     game: any;
     selectedObject: any;
     logicContainer: HTMLDivElement;
+    logicSectionWrapper: HTMLDivElement;
     borderControls: HTMLDivElement;
     checkpointSelection: HTMLDivElement;
     colorSection: HTMLElement;
@@ -35,6 +47,96 @@ export class ObjectInspector {
     opacitySlider: HTMLInputElement;
     refreshSubsurface?: () => void;
     refreshRim?: () => void;
+    isVisible: boolean;
+    isCollapsed: boolean;
+    allowDynamicSwitch: boolean;
+    spikeTextureSelectionMode: boolean;
+    transformGizmo: TransformGizmo;
+    worldMotionPicker: WorldMotionPicker;
+    animatedTexturePicker: AnimatedTexturePicker;
+    logicItemsManager: LogicItemsManager;
+    customTextureAssets: PlatformAsset[];
+    fuelActiveSubElement: string;
+    fuelSubElementButtons: Map<string, HTMLButtonElement>;
+    title: HTMLHeadingElement;
+    collapseBtn: HTMLSpanElement;
+    inputSpikeTexture: HTMLSpanElement;
+    container: HTMLDivElement;
+    content: HTMLDivElement;
+    curvatureFields: HTMLDivElement;
+    curvatureStatus: HTMLDivElement;
+    textureGrid: HTMLDivElement;
+    customTextureGrid: HTMLDivElement;
+    fuelSubElementPanels: HTMLDivElement;
+    fuelZoneSectionContent: HTMLDivElement;
+    roadTrackSection: HTMLDivElement;
+    rowBendAngleX: HTMLDivElement;
+    rowBendAngleY: HTMLDivElement;
+    rowLength1: HTMLDivElement;
+    rowLength2: HTMLDivElement;
+    rowRadius: HTMLDivElement;
+    rowSliderBendX: HTMLDivElement;
+    rowSliderBendY: HTMLDivElement;
+    rowSpikeColor: HTMLDivElement;
+    rowSpikeHeight: HTMLDivElement;
+    rowSpikeRadius: HTMLDivElement;
+    rowSpikeSpacing: HTMLDivElement;
+    rowSpikeTexture: HTMLDivElement;
+    rowTubeBends: HTMLDivElement;
+    actionsSection: InspectorSection;
+    curvatureSection: InspectorSection;
+    dimensionsSection: InspectorSection;
+    fuelZoneSection: InspectorSection;
+    identificationSection: InspectorSection;
+    positionSection: InspectorSection;
+    preferenceSection: InspectorSection;
+    rotationSection: InspectorSection;
+    textureSection: InspectorSection;
+    visibilitySection: InspectorSection;
+    inputPosX: NumericControl;
+    inputPosY: NumericControl;
+    inputPosZ: NumericControl;
+    inputRotX: NumericControl;
+    inputRotY: NumericControl;
+    inputRotZ: NumericControl;
+    inputScaleX: NumericControl;
+    inputScaleY: NumericControl;
+    inputScaleZ: NumericControl;
+    curvatureAngle: NumericControl;
+    curvatureOrigin: NumericControl;
+    textureFitModeSelect: HTMLSelectElement;
+    curvatureAxis: HTMLSelectElement;
+    curvatureDirection: HTMLSelectElement;
+    curvatureLayerSelect: HTMLSelectElement;
+    selectSegmentDropdown: HTMLSelectElement;
+    editLogicBtn: HTMLButtonElement;
+    btnSpikeTexture: HTMLButtonElement;
+    btnSpikeTextureClear: HTMLButtonElement;
+    curvatureCircleButton: HTMLButtonElement;
+    curvatureDownButton: HTMLButtonElement;
+    curvatureEditButton: HTMLButtonElement;
+    curvatureOriginButton: HTMLButtonElement;
+    curvatureRemoveButton: HTMLButtonElement;
+    curvatureUpButton: HTMLButtonElement;
+    chkDynamicSwitch: HTMLInputElement;
+    chkEditBends: HTMLInputElement;
+    chkInvisible: HTMLInputElement;
+    curvatureToggle: HTMLInputElement;
+    inputBendAngleX: HTMLInputElement;
+    inputBendAngleY: HTMLInputElement;
+    inputCustomName: HTMLInputElement;
+    inputLength1: HTMLInputElement;
+    inputLength2: HTMLInputElement;
+    inputRadius: HTMLInputElement;
+    inputSpikeColor: HTMLInputElement;
+    inputSpikeHeight: HTMLInputElement;
+    inputSpikeRadius: HTMLInputElement;
+    inputSpikeSpacing: HTMLInputElement;
+    opacityNumber: HTMLInputElement;
+    sliderBendX: HTMLInputElement;
+    sliderBendY: HTMLInputElement;
+    textureSettingInput_patternVariation: HTMLInputElement;
+
     constructor(gameInstance) {
         this.game = gameInstance
         this.isVisible = false
@@ -115,6 +217,10 @@ export class ObjectInspector {
         this.content.style.flexDirection = "column"
         this.content.style.gap = "15px"
         this.container.appendChild(this.content)
+
+        this.checkpointSelection = document.createElement("div")
+        this.checkpointSelection.hidden = true
+        this.content.append(this.checkpointSelection)
 
         // 1. Position Controls
         this.positionSection = this.createSection("Posición", (section) => {
@@ -309,7 +415,7 @@ export class ObjectInspector {
             this.curvatureFields.appendChild(actions)
             const modes = document.createElement('div')
             modes.style.cssText = 'display:flex;gap:5px;margin-top:8px'
-            ;[['translate', 'Mover'], ['scale', 'Escalar'], ['rotate', 'Rotar']].forEach(([mode, title]) => {
+            ;([['translate', 'Mover'], ['scale', 'Escalar'], ['rotate', 'Rotar']] as const).forEach(([mode, title]) => {
                 const b = document.createElement('button')
                 b.textContent = title
                 b.style.cssText = 'flex:1;background:#222;color:#ddd;border:1px solid #555;padding:5px;border-radius:4px;cursor:pointer'
@@ -354,9 +460,10 @@ export class ObjectInspector {
             rRad.input.onchange = (e: any) => {
                 const val = parseFloat(e.target.value);
                 if (!isNaN(val) && val > 0 && this.selectedObject) {
-                    this.selectedObject.userData.originalScale.radius = val;
                     const type = this.selectedObject.userData.mapObjectType;
-                    if (type === "sphere" || (type === CHECKPOINT && this.selectedObject.userData.shapeType === "sphere")) {
+                    if (type === CHECKPOINT) return this.updateDimensions("x", val * 2);
+                    this.selectedObject.userData.originalScale.radius = val;
+                    if (type === "sphere") {
                         this.selectedObject.userData.originalScale.x = val * 2;
                         this.selectedObject.userData.originalScale.y = val * 2;
                         this.selectedObject.userData.originalScale.z = val * 2;
@@ -677,7 +784,7 @@ export class ObjectInspector {
                     const idx = parseInt(this.selectSegmentDropdown.value) || 0;
                     if (segments[idx]) {
                         segments[idx].bendAngleX = val;
-                        if (this.inputBendAngleX) this.inputBendAngleX.value = val;
+                        if (this.inputBendAngleX) this.inputBendAngleX.value = String(val);
                         this.updateDimensions('y', scale.y, true);
                     }
                 }
@@ -708,7 +815,7 @@ export class ObjectInspector {
                     const idx = parseInt(this.selectSegmentDropdown.value) || 0;
                     if (segments[idx]) {
                         segments[idx].bendAngleY = val;
-                        if (this.inputBendAngleY) this.inputBendAngleY.value = val;
+                        if (this.inputBendAngleY) this.inputBendAngleY.value = String(val);
                         this.updateDimensions('y', scale.y, true);
                     }
                 }
@@ -731,8 +838,6 @@ export class ObjectInspector {
 
         // 3. Color Controls
         this.colorSection = this.createSection("Color", (section) => {
-            this.checkpointSelection = document.createElement("div")
-            section.appendChild(this.checkpointSelection)
             const row = document.createElement('div')
             row.style.display = "flex"
             row.style.alignItems = "center"
@@ -768,7 +873,7 @@ export class ObjectInspector {
             this.opacitySlider.addEventListener('input', () => {
                 const val = this.opacitySlider.valueAsNumber
                 this.updateTransparency(val)
-                this.opacityNumber.value = Math.round(val * 100)
+                this.opacityNumber.valueAsNumber = Math.round(val * 100)
             })
 
             opacityContainer.appendChild(opacityLabel)
@@ -788,7 +893,7 @@ export class ObjectInspector {
             this.opacityNumber.value = "100"
 
             this.opacityNumber.addEventListener('input', (e) => {
-                let val = parseInt(e.target.value)
+                let val = parseInt(this.opacityNumber.value)
                 if (isNaN(val)) val = 100
                 if (val < 0) val = 0
                 if (val > 100) val = 100
@@ -848,7 +953,7 @@ export class ObjectInspector {
             fileInput.accept = "image/*"
             fileInput.style.display = "none"
             fileInput.onchange = async (e) => {
-                const file = e.target.files[0]
+                const file = fileInput.files?.[0]
                 if (file) {
                     const originalText = uploadBtn.textContent
                     uploadBtn.textContent = "Subiendo..."
@@ -897,7 +1002,7 @@ export class ObjectInspector {
                 <option value="auto">Repetir por tamaño</option>
                 <option value="stretch">Estirar por cara</option>
             `
-            this.textureFitModeSelect.onchange = (e) => this.updateTextureSetting("fitMode", e.target.value)
+            this.textureFitModeSelect.onchange = (e) => this.updateTextureSetting("fitMode", this.textureFitModeSelect.value)
             modeRow.appendChild(modeLabel)
             modeRow.appendChild(this.textureFitModeSelect)
             settingsPanel.appendChild(modeRow)
@@ -913,7 +1018,7 @@ export class ObjectInspector {
                 if (min !== null) input.min = String(min)
                 input.style.cssText = `width:100%; box-sizing:border-box; background:#222; color:white; border:1px solid #444; border-radius:4px; padding:4px; font-size:11px;`
                 input.onchange = (e) => {
-                    const value = parseFloat(e.target.value)
+                    const value = parseFloat(input.value)
                     if (!isNaN(value)) this.updateTextureSetting(key, value)
                 }
                 wrap.textContent = label
@@ -936,7 +1041,7 @@ export class ObjectInspector {
             patternVariationText.textContent = "Variar patrón por bloque"
             const patternVariationInput = document.createElement('input')
             patternVariationInput.type = "checkbox"
-            patternVariationInput.onchange = (e) => this.updateTextureSetting("patternVariation", e.target.checked)
+            patternVariationInput.onchange = (e) => this.updateTextureSetting("patternVariation", patternVariationInput.checked)
             this.textureSettingInput_patternVariation = patternVariationInput
             patternVariationRow.appendChild(patternVariationText)
             patternVariationRow.appendChild(patternVariationInput)
@@ -954,7 +1059,7 @@ export class ObjectInspector {
             this.chkInvisible.type = 'checkbox'
             this.chkInvisible.id = 'chk-obj-invisible'
             this.chkInvisible.style.transform = "scale(1.2)"
-            this.chkInvisible.onchange = (e) => this.updateInvisible(e.target.checked)
+            this.chkInvisible.onchange = (e) => this.updateInvisible(this.chkInvisible.checked)
 
             const label = document.createElement('label')
             label.textContent = "Invisible (Solo Colisión)"
@@ -990,7 +1095,7 @@ export class ObjectInspector {
             this.chkDynamicSwitch.style.transform = "scale(1.1)"
             this.chkDynamicSwitch.checked = this.allowDynamicSwitch
             this.chkDynamicSwitch.onchange = (e) => {
-                this.allowDynamicSwitch = e.target.checked
+                this.allowDynamicSwitch = this.chkDynamicSwitch.checked
             }
 
             const label = document.createElement('label')
@@ -1016,7 +1121,7 @@ export class ObjectInspector {
             `
             this.inputCustomName.oninput = (e) => {
                 if (this.selectedObject) {
-                    const newName = e.target.value;
+                    const newName = this.inputCustomName.value;
                     this.selectedObject.userData.customName = newName;
                     this.title.textContent = `Propiedades: ${newName || this.selectedObject.userData.mapObjectType || "Objeto"}`;
                 }
@@ -1043,8 +1148,8 @@ export class ObjectInspector {
             ;['mousedown', 'mouseup', 'click', 'wheel', 'keydown', 'keyup'].forEach(eventType => {
                 this.container.addEventListener(eventType, (e) => {
                     const typing = e.target instanceof HTMLInputElement && e.target.type !== 'checkbox' ||
-                        e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || e.target.isContentEditable
-                    if (eventType === 'keydown' && !typing && !e.repeat) {
+                        e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLElement && e.target.isContentEditable
+                    if (e instanceof KeyboardEvent && e.type === 'keydown' && !typing && !e.repeat) {
                         const key = e.key.toLowerCase();
                         if (key === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
                             e.preventDefault();
@@ -1084,7 +1189,7 @@ export class ObjectInspector {
     }
 
     createSection(title, contentBuilder) {
-        const section = document.createElement('div')
+        const section = document.createElement('div') as InspectorSection
         section.style.cssText = `border: 1px solid #333; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.05);`
 
         const lbl = document.createElement('div')
@@ -1113,14 +1218,15 @@ export class ObjectInspector {
 
         const input = document.createElement('input')
         input.type = "number"
+        input.setAttribute("aria-label", label)
         input.step = step.toString()
-        if (min !== -Infinity) input.min = min
+        if (min !== -Infinity) input.min = String(min)
         input.style.cssText = `
             width: 100%; background: #222; color: white; border: 1px solid #444; 
             border-radius: 4px; padding: 4px; font-size: 11px;
         `
         input.onchange = (e) => {
-            const v = parseFloat(e.target.value)
+            const v = parseFloat(input.value)
             if (!isNaN(v)) onChange(v)
         }
 
@@ -1129,11 +1235,22 @@ export class ObjectInspector {
         return { container, input }
     }
 
+    private get editTargets(): any[] {
+        const obj = this.selectedObject;
+        return obj?.userData.mapObjectType === CHECKPOINT ? selectedCheckpoints(this.game, obj) : obj ? [obj] : [];
+    }
+
     renderTextures(container) {
         const sss=document.createElement('details');sss.style.gridColumn='1 / -1';const title=document.createElement('summary');title.textContent='Material translúcido · Subsurface';sss.append(title);
-        const update=(key,value)=>{const obj=this.selectedObject;if(!obj)return;obj.userData.textureSettings={...obj.userData.textureSettings,subsurface:normalizeSubsurface({...obj.userData.textureSettings?.subsurface,[key]:value})};this.game.broadcastObjectUpdate?.(obj);};
+        const update = (key, value) => {
+            for (const obj of this.editTargets) {
+                const settings = obj.userData.textureSettings;
+                obj.userData.textureSettings = { ...settings, subsurface: normalizeSubsurface({ ...settings?.subsurface, [key]: value }) };
+                this.game.broadcastObjectUpdate?.(obj);
+            }
+        };
         const refreshers=[];
-        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['absorption','Absorción de luz','number',0,12,0.1],['distortion','Distorsión de la luz','number',0,1,0.05],['color','Color transmitido','color',0,1,1]]){
+        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['absorption','Absorción de luz','number',0,12,0.1],['distortion','Distorsión de la luz','number',0,1,0.05],['color','Color transmitido','color',0,1,1]] as const){
           const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label+' ';wrap.style.display='block';input.type=type;input.min=String(min);input.max=String(max);input.step=String(step);input.setAttribute('aria-label',label);input.onchange=()=>update(key,type==='checkbox'?input.checked:type==='color'?input.value:Number(input.value));wrap.append(input);sss.append(wrap);refreshers.push(()=>{const c=normalizeSubsurface(this.selectedObject?.userData.textureSettings?.subsurface);if(type==='checkbox')input.checked=c[key];else input.value=String(c[key]);});
         }
         this.refreshSubsurface=()=>refreshers.forEach(fn=>fn());sss.addEventListener('toggle',()=>this.refreshSubsurface());container.append(sss);
@@ -1141,6 +1258,15 @@ export class ObjectInspector {
         this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
         this.animatedTexturePicker.element.style.gridColumn = "1 / -1";
         container.append(this.animatedTexturePicker.element);
+        this.worldMotionPicker = new WorldMotionPicker(path => this.updateTexture(path), () => {
+            const screens = this.game?.constructionMenu?.logicSystem?.gameConfig?.screens || {};
+            const labels = { loadingPresetId: "Carga del mapa", transitionInPresetId: "Transición de entrada", transitionOutPresetId: "Transición de salida" };
+            const own = Object.entries(labels).filter(([key]) => typeof screens[key] === "string" && screens[key]).map(([key, label]) => ({ id: screens[key], label }));
+            // The map's Viper Motion HUD shows live round data (countdown, phase, last signal) on the surface.
+            return screens.hudMotion ? [{ id: WORLD_MOTION_LIVE_HUD, label: "HUD de la partida (datos en vivo)" }, ...own] : own;
+        });
+        this.worldMotionPicker.element.style.gridColumn = "1 / -1";
+        container.append(this.worldMotionPicker.element);
         const textures = [
             { name: "Ninguna", path: null, color: "#333" },
             { name: "Ladrillo", path: "/assets/textures/obj/brick.png" },
@@ -1255,7 +1381,11 @@ export class ObjectInspector {
             }
         }
         if (this.transformGizmo?.target && this.selectedObject !== object) this.transformGizmo.detach()
+        const another = this.selectedObject !== object
         this.selectedObject = object
+        createDoorSection(this)
+        // Another object is read from the top.
+        if (another && this.container.parentElement) this.container.parentElement.scrollTop = this.container.scrollTop = 0
         this.isVisible = true
         this.container.style.display = 'flex'
 
@@ -1360,6 +1490,11 @@ export class ObjectInspector {
         this.checkpointSelection.replaceChildren()
         const isPoint = object.userData.mapObjectType === CHECKPOINT
         const targets = isPoint ? selectedCheckpoints(this.game, object) : [object]
+        this.checkpointSelection.hidden = true
+        if (isPoint) {
+            this.identificationSection.style.display = "none" // Use the circuit’s name field to keep the hierarchy in sync.
+            if (targets.length > 1) this.positionSection.style.display = "none"
+        }
         if (isPoint || isRoadTrack) {
             const all = circuits(this.game.sceneManager.scene).get(isPoint ? object.userData.logicProperties.circuitId : "road:" + object.userData.uuid)
             if (all?.length && this.game.editorSelection) {
@@ -1371,13 +1506,14 @@ export class ObjectInspector {
                     const active = isPoint ? object.userData.uuid : all[0]!.userData.uuid
                     if (grouped) this.game.editorSelection.selectSingle(active, "checkpoint")
                     else this.game.editorSelection.setSelection(all.map(p => p.userData.uuid), active, "checkpoint")
-                    this.colorSection.scrollIntoView({ block: "nearest" })
+                    this.checkpointSelection.scrollIntoView({ block: "start" })
                 }
+                this.checkpointSelection.hidden = false
                 this.checkpointSelection.append(choose)
                 if (targets.length > 1) {
                     const note = document.createElement("div")
-                    note.style.cssText = "color:#99e8d2;font-size:11px;margin-bottom:8px"
-                    note.textContent = targets.length + " puntos · Color, opacidad, borde, detección y activación en conjunto"
+                    note.style.cssText = "color:#a1f4dd;background:#10352f;border-left:3px solid #4ad7b7;padding:8px 10px;font:12px/1.45 system-ui;border-radius:4px"
+                    note.textContent = targets.length + " puntos · Edición conjunta. Cada punto conserva su posición."
                     this.checkpointSelection.append(note)
                 }
             }
@@ -1411,27 +1547,54 @@ export class ObjectInspector {
         // Opacity
         if (this.opacitySlider) {
             this.opacitySlider.value = String(op)
-            if (this.opacityNumber) this.opacityNumber.value = Math.round(op * 100)
+            if (this.opacityNumber) this.opacityNumber.valueAsNumber = Math.round(op * 100)
         }
 
         // Invisible
         this.refreshRim?.();
-        if (object.userData.invisible) {
-            this.chkInvisible.checked = true
-        } else {
-            this.chkInvisible.checked = false
-        }
+        this.chkInvisible.checked = targets.every(t => t.userData.invisible)
+        this.chkInvisible.indeterminate = !this.chkInvisible.checked && targets.some(t => t.userData.invisible)
 
         if (object.userData.mapObjectType !== "tube") {
             this.syncTextureSettingsInputs(texSettings)
         }
 
         // Logic Properties
-        if (!isEnv && object.userData.logicProperties) {
+        this.logicContainer.replaceChildren()
+        const isSpawn=object.userData.mapObjectType==="spawn_point"
+        this.logicSectionWrapper.style.order=isSpawn?"-1":""
+        if(isSpawn)object.userData.logicProperties??={}
+        if(isSpawn && object.userData.logicProperties.spawnMode==="portal")this.dimensionsSection.style.display="none"
+        if (!isEnv && (isSpawn || object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId" && k !== "indestructible"))) {
             this.logicSectionWrapper.style.display = 'block'
             this.renderLogicProperties(object.userData.logicProperties)
         } else {
             this.logicSectionWrapper.style.display = 'none'
+        }
+
+        if (!isEnv && targets.length === 1 && membership(this.game,this.logicContainer,object)) this.logicSectionWrapper.style.display = 'block'
+
+        if (!isEnv) {
+            const members = isGroupPivot ? new Set(this.game.editorHierarchy.getDescendants(object.userData.groupId).map(n => n.id)) : null;
+            const solids = (members ? this.game.sceneManager.scene.children.filter(t => members.has(t.userData.uuid)) : targets)
+                .filter(t => constructionTypes.has(t.userData.mapObjectType));
+            if (solids.length) {
+                const row = document.createElement("label");
+                row.style.cssText = "display:flex;align-items:center;gap:7px;margin:8px 0;color:#b3d7ed";
+                const fixed = document.createElement("input");
+                fixed.type = "checkbox";
+                fixed.checked = solids.every(t => t.userData.logicProperties?.indestructible);
+                fixed.indeterminate = !fixed.checked && solids.some(t => t.userData.logicProperties?.indestructible);
+                fixed.onchange = () => {
+                    for (const t of solids) {
+                        (t.userData.logicProperties ??= {}).indestructible = fixed.checked;
+                        this.game.broadcastObjectUpdate?.(t);
+                    }
+                };
+                row.append(fixed, "Indestructible ante RIFT" + (solids.length > 1 ? ` · ${solids.length} piezas` : ""));
+                this.logicContainer.append(row);
+                this.logicSectionWrapper.style.display = "block";
+            }
         }
 
         // 6. Link to Logic Panel (New)
@@ -1439,7 +1602,7 @@ export class ObjectInspector {
         const hasLogicParams = !isEnv && object.userData.logicProperties && (
             object.userData.logicProperties.waypoints ||
             (Array.isArray(object.userData.logicProperties.sequences) && object.userData.logicProperties.sequences.length > 0) ||
-            object.userData.mapObjectType === CHECKPOINT ||
+            object.userData.mapObjectType === RANDOM_AREA || object.userData.mapObjectType === CHECKPOINT ||
             object.userData.mapObjectType === 'movement_controller' ||
             object.userData.mapObjectType === 'spawn_point' ||
             object.userData.mapObjectType === 'interaction_button' ||
@@ -1517,8 +1680,35 @@ export class ObjectInspector {
         this.updateGizmoAttachment()
         this.syncCurvatureInputs()
 
+        this.logicSectionWrapper?.querySelector("[data-camera-actions]")?.remove()
         if (object.userData.mapObjectType === "logic_camera") {
             this.game?.logicCameraSystem?.showCameraPreview?.(object)
+            const cameraActions = document.createElement("div")
+            cameraActions.dataset.cameraActions = "true"
+            cameraActions.style.cssText = "display:flex; gap:6px; margin-top:8px"
+            const capture = document.createElement("button")
+            capture.textContent = "Capturar encuadre"
+            capture.onclick = () => {
+                const camera = this.game?.sceneManager?.camera
+                if (!camera || !this.selectedObject) return
+                camera.updateMatrixWorld(true); this.selectedObject.parent?.updateMatrixWorld(true)
+                const worldPosition = new THREE.Vector3(); const worldQuaternion = new THREE.Quaternion()
+                camera.getWorldPosition(worldPosition); camera.getWorldQuaternion(worldQuaternion)
+                if (this.selectedObject.parent) { this.selectedObject.parent.worldToLocal(worldPosition); const parentQ = new THREE.Quaternion(); this.selectedObject.parent.getWorldQuaternion(parentQ).invert(); worldQuaternion.premultiply(parentQ) }
+                const object = this.selectedObject
+                const oldPosition = object.position.clone(); const oldQuaternion = object.quaternion.clone()
+                const history = this.game.editorHistory
+                const update = (position, quaternion) => { object.position.copy(position); object.quaternion.copy(quaternion); object.updateMatrixWorld(true); object.userData.rigidBody?.setTranslation?.({ x: position.x, y: position.y, z: position.z }); object.userData.rigidBody?.setRotation?.({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w }); this.refreshPhysicsAndVisuals() }
+                if (history?.execute) history.execute({ name: "Capturar encuadre de cámara", execute: () => update(worldPosition, worldQuaternion), undo: () => update(oldPosition, oldQuaternion) })
+                else { // Gap: this editor instance has no command history wired to the inspector.
+                    update(worldPosition, worldQuaternion)
+                }
+            }
+            const test = document.createElement("button")
+            test.textContent = "Probar"
+            test.onclick = () => this.game?.logicCameraSystem?.activateCamera?.(this.selectedObject)
+            cameraActions.append(capture, test)
+            this.logicSectionWrapper.appendChild(cameraActions)
         } else {
             this.game?.logicCameraSystem?.closeCameraPreview?.()
         }
@@ -1674,11 +1864,22 @@ export class ObjectInspector {
 
         const type = this.selectedObject.userData.mapObjectType;
         if (type === CHECKPOINT) {
+            const targets = this.selectedObject.userData.isGizmoDragging ? [this.selectedObject] : this.editTargets;
+            const mixedSize = (key: string) => targets.some(t => Math.abs(t.userData.originalScale[key] - dims[key]) > 1e-6);
+            for (const [axis, turn, size] of [
+                ["x", this.inputRotX, this.inputScaleX], ["y", this.inputRotY, this.inputScaleY], ["z", this.inputRotZ, this.inputScaleZ]
+            ] as const) {
+                if (mixedSize(axis)) size.input.value = "";
+                if (targets.some(t => Math.abs(t.rotation[axis] - this.selectedObject.rotation[axis]) > 1e-6)) turn.input.value = "";
+                size.input.placeholder = turn.input.placeholder = "Varios";
+            }
             this.logicContainer.querySelectorAll<HTMLInputElement>("[data-checkpoint-size]").forEach(input => {
-                if (input !== document.activeElement) input.value = String(dims[input.dataset.checkpointSize!]);
+                const axis = input.dataset.checkpointSize!;
+                if (input !== document.activeElement) input.value = mixedSize(axis) ? "" : String(dims[axis]);
+                input.placeholder = "Varios";
             });
         }
-        const dimRow = this.dimensionsSection.querySelector("div");
+        const dimRow = this.inputScaleX.container.parentElement;
 
         // Hide spike rows by default
         if (this.rowSpikeRadius) this.rowSpikeRadius.style.display = "none";
@@ -1719,7 +1920,10 @@ export class ObjectInspector {
             if (this.rowLength2) this.rowLength2.style.display = "none";
             if (this.rowBendAngleX) this.rowBendAngleX.style.display = "none";
             if (this.rowBendAngleY) this.rowBendAngleY.style.display = "none";
-            if (this.inputRadius) this.inputRadius.value = dims.radius || dims.x / 2 || 1.0;
+            if (this.inputRadius) {
+                this.inputRadius.placeholder = "Varios";
+                this.inputRadius.value = type === CHECKPOINT && !this.inputScaleX.input.value ? "" : dims.radius || dims.x / 2 || 1.0;
+            }
         } else if (type === "cylinder") {
             if (dimRow) dimRow.style.display = "none";
             if (this.rowRadius) this.rowRadius.style.display = "flex";
@@ -1854,7 +2058,7 @@ export class ObjectInspector {
                 this.opacitySlider.value = String(segOpacity);
             }
             if (this.opacityNumber) {
-                this.opacityNumber.value = Math.round(segOpacity * 100);
+                this.opacityNumber.valueAsNumber = Math.round(segOpacity * 100);
             }
             this.syncTextureSettingsInputs(segTexSettings);
         } else {
@@ -1963,8 +2167,36 @@ export class ObjectInspector {
         }
     }
 
+    private rotateCheckpoints(change: (point: Point) => void, dragStart?: THREE.Quaternion) {
+        for (const point of this.editTargets) {
+            const before = dragStart && point === this.selectedObject ? dragStart : point.quaternion.clone();
+            change(point);
+            commitCheckpointRotation(point, before);
+            this.game.broadcastObjectUpdate?.(point);
+        }
+        this.game.world?.propagateModifiedBodyPositionsToColliders?.();
+        this.syncTransformInputs();
+        this.transformGizmo.update();
+    }
+
+    applyCheckpointGizmoRotation(start: THREE.Quaternion) {
+        const delta = this.selectedObject.quaternion.clone().multiply(start.clone().invert());
+        this.rotateCheckpoints(point => {
+            if (point !== this.selectedObject) point.quaternion.premultiply(delta);
+        }, start);
+    }
+
+    private resizeCheckpoints(patch: DimensionsPatch, previousHeight?: number) {
+        for (const point of this.editTargets) {
+            editCheckpointSize(this.game, point, patch, undefined, point === this.selectedObject ? previousHeight : undefined);
+            this.game.broadcastObjectUpdate?.(point);
+        }
+        this.syncTransformInputs();
+        this.transformGizmo.update();
+    }
+
     applyGizmoDimensions(dimensions, previousDimensions = null) {
-        if (!this.selectedObject || !dimensions) return
+        if (!this.selectedObject || !dimensions || this.selectedObject.userData.mapObjectType === "viper_actor") return
 
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
@@ -1998,11 +2230,25 @@ export class ObjectInspector {
             return;
         }
 
+        if(this.selectedObject.userData.mapObjectType==="spawn_point" && this.selectedObject.userData.logicProperties?.spawnMode==="portal"){
+            this.previewGizmoDimensions(dimensions)
+            this.refreshPhysicsAndVisuals()
+            this.renderLogicProperties(this.selectedObject.userData.logicProperties)
+            return
+        }
         const prev = previousDimensions || this.selectedObject.userData.originalScale || { x: 1, y: 1, z: 1 }
         const next = {
             x: Math.max(0.1, Number(dimensions.x) || prev.x || 1),
             y: Math.max(0.1, Number(dimensions.y) || prev.y || 1),
             z: Math.max(0.1, Number(dimensions.z) || prev.z || 1)
+        }
+
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            const patch: DimensionsPatch = {};
+            for (const axis of ["x", "y", "z"] as const) {
+                if (Math.abs(next[axis] - prev[axis]) > 1e-6) patch[axis] = next[axis];
+            }
+            return this.resizeCheckpoints(patch, prev.y);
         }
 
         this.updateDimensions('x', next.x, false)
@@ -2015,6 +2261,14 @@ export class ObjectInspector {
 
     previewGizmoDimensions(dimensions) {
         if (!this.selectedObject || !dimensions) return
+
+        const data=this.selectedObject.userData
+        if(data.mapObjectType==="spawn_point" && data.logicProperties?.spawnMode==="portal"){
+            for(const axis of ["x","z"])data.originalScale[axis]=THREE.MathUtils.clamp(dimensions[axis],.5,1000)
+            this.selectedObject.geometry.dispose()
+            this.selectedObject.geometry=portalGeometry(data.originalScale)
+            return
+        }
 
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
@@ -2029,6 +2283,13 @@ export class ObjectInspector {
             this.selectedObject.fuelZoneVisual?.update(0, []);
             this.syncTransformInputs(dimensions);
             this.syncFuelZoneUI();
+            return;
+        }
+
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            Object.assign(this.selectedObject.userData.originalScale, dimensions);
+            resizeCheckpoint(this.selectedObject, "x");
+            this.syncTransformInputs();
             return;
         }
 
@@ -2163,8 +2424,10 @@ export class ObjectInspector {
             this.game?.broadcastObjectUpdate?.(this.selectedObject);
             return;
         }
-        // Convert to radians
         const radians = valueDegrees * (Math.PI / 180)
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            return this.rotateCheckpoints(point => { point.rotation[axis] = radians; });
+        }
         this.selectedObject.rotation[axis] = radians
         if (this.selectedObject.userData?.rigidBody) {
             this.selectedObject.userData.rigidBody.setRotation(this.selectedObject.quaternion, true);
@@ -2193,6 +2456,16 @@ export class ObjectInspector {
             this.game?.broadcastObjectUpdate?.(this.selectedObject);
             return;
         }
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            return this.rotateCheckpoints(point => { point.rotation[axis] += THREE.MathUtils.degToRad(amountDegrees); });
+        }
+        if (this.selectedObject.userData.isEditorGroupPivot && this.game?.editorGroupManager) {
+            const input = (this as any)[`inputRot${axis.toUpperCase()}`].input;
+            const degrees = new THREE.Euler().setFromQuaternion(this.selectedObject.quaternion, 'YXZ')[axis] * (180 / Math.PI) + amountDegrees;
+            this.updateRotation(axis, degrees);
+            input.value = degrees.toFixed(1);
+            return;
+        }
         // Add degrees, handle wrapping logic if we want, or just let Three.js handle > 360
         this.selectedObject.rotation[axis] += amountDegrees * (Math.PI / 180)
         if (this.selectedObject.userData?.rigidBody) {
@@ -2211,7 +2484,7 @@ export class ObjectInspector {
     }
 
     updateDimensions(axis, value, shouldRefresh = true) {
-        if (!this.selectedObject) return
+        if (!this.selectedObject || this.selectedObject.userData.mapObjectType === "viper_actor") return
         if (this.selectedObject.userData.mapObjectType === "fuel_zone" && this.fuelActiveSubElement !== "zone") {
             const props = this.selectedObject.userData.logicProperties;
             value = Math.max(0.01, Number(value) || 0.1);
@@ -2246,6 +2519,9 @@ export class ObjectInspector {
         }
         value = Math.max(0.1, Number(value) || 0.1)
 
+        if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
+            return this.resizeCheckpoints({ [axis]: Math.min(value, 10000) });
+        }
         // Update userData dimensions
         if (!this.selectedObject.userData.originalScale) this.selectedObject.userData.originalScale = { x: 1, y: 1, z: 1 }
 
@@ -2292,8 +2568,7 @@ export class ObjectInspector {
 
         let newGeo
         // Detect type (Naively)
-        if (this.selectedObject.userData.mapObjectType === CHECKPOINT ||
-            (this.selectedObject.userData.mapObjectType === 'interactive_collision' && dims.shapeType === 'sphere')) {
+        if ([RANDOM_AREA,'interactive_collision'].includes(this.selectedObject.userData.mapObjectType) && dims.shapeType === 'sphere') {
             resizeCheckpoint(this.selectedObject, axis);
         } else if (this.selectedObject instanceof ShaderProp) {
             this.selectedObject.resize(dims);
@@ -2541,8 +2816,10 @@ export class ObjectInspector {
             this.selectedObject.geometry = newGeo
         }
 
+        if (this.selectedObject.userData.mapObjectType === RANDOM_AREA) radiusGuide(this.selectedObject)
         if (this.selectedObject.userData.mapObjectType !== CHECKPOINT) updateMapBorder(this.selectedObject);
-        if (this.selectedObject.userData.texturePath && !curvedGeometry) {
+        // A tube textures its own segments above, and its reapply comes back here.
+        if (this.selectedObject.userData.texturePath && !curvedGeometry && this.selectedObject.userData.mapObjectType !== "tube") {
             this.reapplySelectedTexture()
         }
         if (this.selectedObject.userData.mapObjectType === "impulse_neon") {
@@ -2575,7 +2852,7 @@ export class ObjectInspector {
 
         const colorNum = parseInt(hex.replace('#', '0x'));
         if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
-            for (const point of selectedCheckpoints(this.game, this.selectedObject)) {
+            for (const point of this.editTargets) {
                 point.userData.color = colorNum;
                 (point.material as THREE.MeshStandardMaterial).color.setHex(colorNum);
                 this.game.broadcastObjectUpdate?.(point);
@@ -2637,6 +2914,7 @@ export class ObjectInspector {
     updateTexture(pathOrDataUrl, assetId = null) {
         if (!this.selectedObject) return
         this.animatedTexturePicker?.refresh(pathOrDataUrl);
+        this.worldMotionPicker?.refresh(pathOrDataUrl);
 
         if (this.spikeTextureSelectionMode) {
             this.selectedObject.userData.originalScale.spikeTexturePath = pathOrDataUrl;
@@ -2689,43 +2967,26 @@ export class ObjectInspector {
             return;
         }
 
-        this.selectedObject.userData.texturePath = pathOrDataUrl
-        this.selectedObject.userData.textureAssetId = assetId
-        this.selectedObject.userData.textureSettings = normalizeTextureSettings(this.selectedObject.userData.textureSettings)
-
-        if (this.selectedObject.userData.mapObjectType === "road_track") {
-            if (typeof this.selectedObject.setCustomTexture === "function") {
-                this.selectedObject.setCustomTexture(pathOrDataUrl, assetId, this.selectedObject.userData.textureSettings);
-            }
-            if (this.game && this.game.broadcastObjectUpdate) {
-                this.game.broadcastObjectUpdate(this.selectedObject);
-            }
-            return;
-        }
-
-        if (pathOrDataUrl || this.selectedObject.userData.mapObjectType === "tube") {
-            this.reapplySelectedTexture()
-        } else {
-            // Remove
-            mapSurface(this.game.sceneManager.scene, this.selectedObject, null, null, null);
-            const remove = (mesh) => {
-                if (mesh.userData.isMapBorder) return;
-                if (mesh.material) {
+        for (const target of this.editTargets) {
+            target.userData.texturePath = pathOrDataUrl;
+            target.userData.textureAssetId = assetId;
+            target.userData.textureSettings = normalizeTextureSettings(target.userData.textureSettings);
+            if (pathOrDataUrl || target.userData.mapObjectType === "road_track") {
+                this.reapplySelectedTexture(target);
+            } else {
+                mapSurface(this.game.sceneManager.scene, target, null, null, null);
+                const remove = (mesh) => {
+                    if (mesh.userData.isMapBorder || !mesh.material) return;
                     clearAnimatedPBR(mesh.material);
                     installGalleryMaterial(mesh.material, null);
-                    mesh.material.map = null
-                    mesh.material.needsUpdate = true
-                }
+                    restoreScreenEmission(mesh.material);
+                    mesh.material.map = null;
+                    mesh.material.needsUpdate = true;
+                };
+                if (target.isGroup) target.traverse(remove);
+                else remove(target);
             }
-            if (this.selectedObject.isGroup) {
-                this.selectedObject.traverse(remove)
-            } else {
-                remove(this.selectedObject)
-            }
-        }
-        
-        if (this.game && this.game.broadcastObjectUpdate) {
-            this.game.broadcastObjectUpdate(this.selectedObject);
+            this.game.broadcastObjectUpdate?.(target);
         }
     }
 
@@ -2740,13 +3001,19 @@ export class ObjectInspector {
                 this.selectedObject.userData.textureSettings = { ...normalized }
             }
         }
-        if (this.textureFitModeSelect) this.textureFitModeSelect.value = normalized.fitMode
+        const peers = this.selectedObject?.userData.mapObjectType === CHECKPOINT
+            ? this.editTargets.map(t => normalizeTextureSettings(t.userData.textureSettings)) : [];
+        if (this.textureFitModeSelect) this.textureFitModeSelect.value = peers.some(p => p.fitMode !== normalized.fitMode) ? "" : normalized.fitMode
         ;["tileSize", "repeatX", "repeatY", "offsetX", "offsetY", "rotation", "globalRotation"].forEach((key) => {
             const input = this[`textureSettingInput_${key}`]
-            if (input) input.value = String(normalized[key])
+            if (input) {
+                input.value = peers.some(p => p[key] !== normalized[key]) ? "" : String(normalized[key]);
+                input.placeholder = "Varios";
+            }
         })
         if (this.textureSettingInput_patternVariation) {
             this.textureSettingInput_patternVariation.checked = normalized.patternVariation
+            this.textureSettingInput_patternVariation.indeterminate = peers.some(p => p.patternVariation !== normalized.patternVariation)
         }
     }
 
@@ -2807,52 +3074,40 @@ export class ObjectInspector {
             return;
         }
 
-        this.selectedObject.userData.textureSettings = normalizeTextureSettings({
-            ...(this.selectedObject.userData.textureSettings || {}),
-            [key]: value
-        })
-        this.syncTextureSettingsInputs(this.selectedObject.userData.textureSettings)
-        if (supportsCurvature(this.selectedObject.userData.mapObjectType) && this.selectedObject.userData.originalScale?.curvature?.enabled) {
-            this.updateDimensions('x', this.selectedObject.userData.originalScale.x, false)
-        }
-        if (this.selectedObject.userData.mapObjectType === "road_track") {
-            if (typeof this.selectedObject.setCustomTexture === "function") {
-                this.selectedObject.setCustomTexture(
-                    this.selectedObject.userData.texturePath,
-                    this.selectedObject.userData.textureAssetId,
-                    this.selectedObject.userData.textureSettings
-                );
+        for (const target of this.editTargets) {
+            target.userData.textureSettings = normalizeTextureSettings({
+                ...target.userData.textureSettings, [key]: value
+            });
+            if (supportsCurvature(target.userData.mapObjectType) && target.userData.originalScale?.curvature?.enabled) {
+                this.updateDimensions('x', target.userData.originalScale.x, false);
             }
-        } else if (this.selectedObject.userData.texturePath) {
-            this.reapplySelectedTexture()
+            this.reapplySelectedTexture(target);
+            this.game.broadcastObjectUpdate?.(target);
         }
-        if (this.game && this.game.broadcastObjectUpdate) {
-            this.game.broadcastObjectUpdate(this.selectedObject)
-        }
+        this.syncTextureSettingsInputs(this.selectedObject.userData.textureSettings);
     }
 
-    reapplySelectedTexture() {
-        if (!this.selectedObject) return;
+    reapplySelectedTexture(target = this.selectedObject) {
+        if (!target) return;
 
-        if (this.selectedObject.userData.mapObjectType === "road_track") {
-            if (typeof this.selectedObject.setCustomTexture === "function") {
-                this.selectedObject.setCustomTexture(
-                    this.selectedObject.userData.texturePath,
-                    this.selectedObject.userData.textureAssetId,
-                    this.selectedObject.userData.textureSettings
+        if (target.userData.mapObjectType === "road_track") {
+            if (typeof target.setCustomTexture === "function") {
+                target.setCustomTexture(
+                    target.userData.texturePath,
+                    target.userData.textureAssetId,
+                    target.userData.textureSettings
                 );
             }
             return;
         }
 
-        if (this.selectedObject.userData.mapObjectType === "tube") {
-            const scale = this.selectedObject.userData.originalScale || {};
+        if (target.userData.mapObjectType === "tube") {
+            const scale = target.userData.originalScale || {};
             this.updateDimensions('y', scale.y, true);
             return;
         }
 
-        if (!this.selectedObject.userData.texturePath) return
-        const target = this.selectedObject
+        if (!target.userData.texturePath) return
         mapSurface(this.game.sceneManager.scene, target, target.userData.texturePath,
             target.userData.originalScale || { x: 1, y: 1, z: 1 }, target.userData.textureSettings);
     }
@@ -2860,7 +3115,7 @@ export class ObjectInspector {
     updateTransparency(opacity) {
         if (!this.selectedObject) return
         if (this.selectedObject.userData.mapObjectType === CHECKPOINT) {
-            for (const point of selectedCheckpoints(this.game, this.selectedObject)) {
+            for (const point of this.editTargets) {
                 point.userData.opacity = opacity;
                 if (!point.userData.invisible) {
                     const material = point.material as THREE.MeshStandardMaterial;
@@ -2935,47 +3190,21 @@ export class ObjectInspector {
     }
 
     updateInvisible(isInvisible) {
-        if (!this.selectedObject) return
-
-        this.selectedObject.userData.invisible = isInvisible
-
-        // Visual Feedback for Editor
-        if (isInvisible) {
-            // User Request: No color, no texture, no shadow, no existence (except collision)
-            // So we hide it completely.
-            this.selectedObject.visible = false
-
-            // Note: InteractionManager/Inspector might lose selection if it relies on Raycast against visible objects.
-            // But user explicitly asked for this behavior.
-        } else {
-            // Restore visibility with custom opacity
-            this.selectedObject.visible = true
-
-            const targetOpacity = (this.selectedObject.userData.opacity !== undefined) ? this.selectedObject.userData.opacity : 1.0
-            const isTransparent = targetOpacity < 1.0
-
-            if (this.selectedObject.material) {
-                this.selectedObject.material.transparent = isTransparent
-                this.selectedObject.material.opacity = targetOpacity
-                this.selectedObject.material.needsUpdate = true
+        for (const target of this.editTargets) {
+            target.userData.invisible = isInvisible;
+            target.visible = !isInvisible;
+            if (!isInvisible) {
+                const opacity = target.userData.opacity ?? 1;
+                const restore = (mesh) => {
+                    if (!mesh.material) return;
+                    mesh.material.transparent = opacity < 1;
+                    mesh.material.opacity = opacity;
+                    mesh.material.needsUpdate = true;
+                };
+                restore(target);
+                if (target.isGroup) target.children.forEach(restore);
             }
-
-            if (this.selectedObject.isGroup) {
-                const targetOpacity = (this.selectedObject.userData.opacity !== undefined) ? this.selectedObject.userData.opacity : 1.0
-                const isTransparent = targetOpacity < 1.0
-
-                this.selectedObject.children.forEach(c => {
-                    if (c.material) {
-                        c.material.transparent = isTransparent
-                        c.material.opacity = targetOpacity
-                        c.material.needsUpdate = true
-                    }
-                })
-            }
-        }
-
-        if (this.game && this.game.broadcastObjectUpdate) {
-            this.game.broadcastObjectUpdate(this.selectedObject);
+            this.game.broadcastObjectUpdate?.(target);
         }
     }
 
@@ -3009,6 +3238,16 @@ export class ObjectInspector {
     }
 
     renderLogicProperties(props) {
+        if (this.selectedObject.userData.mapObjectType === "spawn_point") {
+            this.logicContainer.replaceChildren();
+            this.game.constructionMenu.logicSystem.renderSpawnUI(this.logicContainer,this.selectedObject,props);
+            return;
+        }
+        if (this.selectedObject.userData.mapObjectType === RANDOM_AREA) {
+            this.logicContainer.replaceChildren()
+            randomAreaPanel(this.game,this.logicContainer,props,this.selectedObject)
+            return
+        }
         if(this.selectedObject.userData.mapObjectType===PAINT_AREA){
             this.logicContainer.replaceChildren();
             areaControls(this.game,this.logicContainer,props,this.selectedObject);
@@ -3063,7 +3302,9 @@ export class ObjectInspector {
             }
         }
 
-        this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
+        // A character has its own panel; the generic sections would leave their defaults in its data.
+        if (this.selectedObject?.userData.mapObjectType === "viper_actor") this.logicContainer.replaceChildren();
+        else this.logicItemsManager.renderAll(this.logicContainer, props, updateProp)
         if (this.selectedObject instanceof ShaderProp) {
             for (const { key, label, min, max, initial } of shaderControls(this.selectedObject.userData.mapObjectType)) {
                 const { container, input } = this.createNumberInput(label, value => {
@@ -3133,6 +3374,9 @@ export class ObjectInspector {
 
     deleteSelected() {
         if (!this.selectedObject || !this.game) return
+
+        const explorer = this.game.editorExplorer, node = this.selectedObject.userData.groupId || this.selectedObject.userData.uuid;
+        if (explorer?.deleteNodes && this.game.editorHierarchy?.hasNode(node)) { explorer.deleteNodes([node]); return; }
 
         if (this.selectedObject.userData.isEditorGroupPivot) {
             const groupId = this.selectedObject.userData.groupId;

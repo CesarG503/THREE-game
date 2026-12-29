@@ -508,6 +508,7 @@ export class GameHUDBridge {
     const slots: Array<HotbarSlot | null> = rawSlots.map((item) =>
       item
         ? {
+            uid: this.game?.gameMode === "editor" ? item.uid : undefined,
             label: item.name,
             iconUrl: item.iconPath,
             count: typeof item.count === "number" ? item.count : undefined,

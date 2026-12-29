@@ -13,6 +13,8 @@ export class InputManager {
   actionCheckCallback: (() => boolean) | null = null;
   lastShiftTime: number = 0;
   doubleShiftTapped: boolean = false;
+  lowStance = false;
+  shiftActionActive?: () => boolean;
 
   constructor(options: InputManagerOptions = {}) {
     this.keys = {
@@ -65,6 +67,7 @@ export class InputManager {
   dispose() { this.events.abort(); this.reset(); }
 
   resetMovement() {
+    this.lowStance = false;
     this.keys.forward = false;
     this.keys.backward = false;
     this.keys.left = false;
@@ -114,7 +117,15 @@ export class InputManager {
       case "Space":
         this.keys.jump = true;
         break;
+      case "ShiftRight":
+        this.lowStance = true;
+        break;
       case "ShiftLeft":
+        if (this.shiftActionActive?.()) {
+          this.lastShiftTime = 0;
+          this.doubleShiftTapped = this.keys.crouch = false;
+          return;
+        }
         if (!this.keys.crouch) {
           const now = Date.now();
           if (now - this.lastShiftTime < 300) {
@@ -143,6 +154,9 @@ export class InputManager {
         break;
       case "Space":
         this.keys.jump = false;
+        break;
+      case "ShiftRight":
+        this.lowStance = false;
         break;
       case "ShiftLeft":
         this.keys.crouch = false;

@@ -14,6 +14,8 @@ import { getActiveFarmingGroups } from './GameHUD'
 import { engineConfigToLegacyHudSettings, legacyHudSettingsToEngineConfig } from './GameHUDBridge'
 import { UiPackUploadPanel } from './UiPackUploadPanel'
 import { loadStoredUiPacks } from './UiPackStorage'
+import { roleInventory } from "./RoleInventory"
+import { roleInitialCameraPatch } from "../camera/cameraProfiles";
 import { uploadAsset } from '../platform/api'
 import { GRAVITY_ORIENTATION_OPTIONS } from '../utils/GravityOrientation'
 import { AnimationRegistry } from '../character/models/animations/AnimationSystem'
@@ -162,9 +164,10 @@ export class PlayerConfigPanel {
         parentContainer.appendChild(stats);
 
         // Group by Team
-        const teams = {}; // 0 = Global/No Team
+        const teams = Object.create(null);
         spawns.forEach(s => {
-            const t = (s.userData.logicProperties && s.userData.logicProperties.team) || 1; // Default Team 1
+            const t = s.userData.logicProperties?.team;
+            if (!t || s.userData.logicProperties?.spawnMode==="portal" || s.userData.logicProperties?.enabled === false) return;
             if (!teams[t]) teams[t] = 0;
             teams[t]++;
         });
@@ -206,13 +209,13 @@ export class PlayerConfigPanel {
             teamRow.style.marginBottom = "8px";
 
             const info = document.createElement('div');
-            info.innerHTML = `<strong>Equipo ${teamId}</strong> <span style='color:var(--vp-muted);'>(${teams[teamId]} Spawns)</span>`;
+            info.textContent = `Equipo ${teamId} · ${teams[teamId]} puntos de aparición`;
 
             const actions = document.createElement('div');
             actions.style.display = 'flex';
             actions.style.gap = '10px';
 
-            const currentProfile = this.manager.assignments.teamProfiles[teamId] || 'default';
+            const currentProfile = this.manager.assignments.teamProfiles?.[teamId] || 'default';
             const sel = this.createProfileSelector(currentProfile);
 
             const btn = createVpButton({
@@ -252,6 +255,11 @@ export class PlayerConfigPanel {
         title.style.fontSize = "var(--vp-text-lg)";
         parentContainer.appendChild(title);
 
+        const teamHint = document.createElement("p");
+        teamHint.style.cssText = "color:#b7cbda;font-size:13px;line-height:1.5;margin:0 0 12px";
+        teamHint.textContent = "Asigna el mismo número o nombre a compañeros de equipo antes de Play. Si se deja vacío, se usa el equipo asociado al rol en Puntos de Aparición cuando sea único.";
+        parentContainer.appendChild(teamHint);
+
         const listContainer = document.createElement('div');
         listContainer.style.display = 'flex';
         listContainer.style.flexDirection = 'column';
@@ -273,9 +281,9 @@ export class PlayerConfigPanel {
                     players.push({ id: id, name: p.playerName, isLocal: false });
                 });
             }
-        } else {
-            // Fallback for offline testing
-            players.push({ id: 'local', name: "Tu (Offline)", isLocal: true });
+        }
+        if (!this.game.networkManager?.playerId) {
+            players.unshift({ id: 'local', name: "Tú (local)", isLocal: true });
         }
 
         if (players.length === 0) {
@@ -309,6 +317,23 @@ export class PlayerConfigPanel {
                 currentProfileId = this.manager.assignments.playerProfiles[player.id];
             }
 
+            const team = document.createElement("input");
+            team.type = "text";
+            team.maxLength = 64;
+            team.placeholder = "Por rol";
+            team.value = this.manager.assignments.playerTeams?.[player.id] ?? "";
+            team.style.cssText = "background:#111;color:#fff;border:1px solid #586878;border-radius:4px;padding:7px;width:110px";
+            team.setAttribute("aria-label", "Equipo de " + player.name);
+            team.disabled = !!this.game.roomDay?.linked;
+            team.onchange = () => {
+                team.value = team.value.trim();
+                this.manager.setPlayerTeam(player.id,team.value);
+            };
+            const label = document.createElement("label");
+            label.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px";
+            label.append("Equipo",team);
+            actionsBox.style.flexWrap = "wrap";
+            actionsBox.append(label);
             const sel = this.createProfileSelector(currentProfileId);
 
             const btn = createVpButton({
@@ -1008,6 +1033,28 @@ export class PlayerConfigPanel {
         };
         animContainer.appendChild(systemSelect);
 
+        const motionInfo = document.createElement("div");
+        motionInfo.style.cssText = "background:#112337;border:1px solid #304b68;border-radius:8px;padding:10px;margin:0 0 12px;display:grid;gap:8px;color:#deecff;font-size:12px;line-height:1.45";
+        const swordToggle = document.createElement("label");
+        swordToggle.style.cssText = "display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:600";
+        const automatic = document.createElement("input");
+        automatic.type = "checkbox";
+        automatic.style.cssText = "accent-color:#71e2cb;margin:0";
+        automatic.checked = profile.proceduralSword !== false;
+        automatic.onchange = () => {
+            this.manager.updateProfile(profile.id, { proceduralSword: automatic.checked });
+            this.render();
+        };
+        swordToggle.append(automatic, "Usar combate procedural al equipar espadas");
+        if (profile.animationStyle !== "procedural") motionInfo.appendChild(swordToggle);
+        const help = document.createElement("span");
+        help.style.color = "#b6cde4";
+        help.textContent = profile.animationStyle === "procedural" || automatic.checked
+            ? "La mirada sigue la cámara. Mayús derecha para agacharte y mantenla al avanzar para arrastrarte. Salta junto a un obstáculo bajo para recoger las piernas."
+            : "La espada conservará las animaciones anteriores.";
+        motionInfo.appendChild(help);
+        animContainer.appendChild(motionInfo);
+
         // Limb Bending Selector
         const bendingLabel = document.createElement('label');
         bendingLabel.className = 'vp-field-label';
@@ -1196,7 +1243,36 @@ export class PlayerConfigPanel {
         cameraContainer.appendChild(cameraSelect);
         worldGroup.appendChild(cameraContainer);
 
-        // --- HUD DEL ROL ---
+        const profileLabel = document.createElement('label');
+        profileLabel.textContent = "Cámara del rol";
+        profileLabel.style.cssText = "display:block;color:var(--vp-text);margin:8px 0 5px";
+        const profileSelect = document.createElement('select');
+        profileSelect.className = "vp-select";
+        const gameConfig = this.manager.game.constructionMenu?.logicSystem?.gameConfig ?? this.manager.game.logicSystem?.gameConfig ?? this.manager.game.gameConfig ?? {};
+        const cameraProfiles = Array.isArray(gameConfig.cameraProfiles) ? gameConfig.cameraProfiles : [];
+        const motor = document.createElement('option'); motor.value = ""; motor.textContent = "Motor predeterminado"; profileSelect.appendChild(motor);
+        cameraProfiles.forEach(cameraProfile => { const option = document.createElement('option'); option.value = cameraProfile.id; option.textContent = cameraProfile.name; profileSelect.appendChild(option); });
+        profileSelect.value = profile.cameraProfileId || "";
+        profileSelect.onchange = () => { this.manager.updateProfile(profile.id, roleInitialCameraPatch(profile, profileSelect.value)); };
+        profileLabel.appendChild(profileSelect); extraCol.appendChild(profileLabel);
+
+        const vehicleLabel = document.createElement('label'); vehicleLabel.textContent = "Cámara en vehículo"; vehicleLabel.style.cssText = "display:block;color:var(--vp-text);margin:8px 0 5px";
+        const vehicleSelect = document.createElement('select'); vehicleSelect.className = "vp-select";
+        const vehicleDefault = document.createElement('option'); vehicleDefault.value = ""; vehicleDefault.textContent = "Motor predeterminado"; vehicleSelect.appendChild(vehicleDefault);
+        cameraProfiles.filter(cameraProfile => cameraProfile.style === 'third-person' || cameraProfile.style === 'first-person').forEach(cameraProfile => { const option = document.createElement('option'); option.value = cameraProfile.id; option.textContent = cameraProfile.name; vehicleSelect.appendChild(option); });
+        vehicleSelect.value = profile.vehicleCameraProfileId || "";
+        vehicleSelect.onchange = () => this.manager.updateProfile(profile.id, { vehicleCameraProfileId: vehicleSelect.value });
+        vehicleLabel.appendChild(vehicleSelect); extraCol.appendChild(vehicleLabel);
+        const allowedLabel = document.createElement('div'); allowedLabel.textContent = "Cámaras que puede elegir (Tab)"; allowedLabel.style.cssText = "color:var(--vp-text);margin:8px 0 5px"; extraCol.appendChild(allowedLabel);
+        const allowedIds = Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : [];
+        cameraProfiles.forEach(cameraProfile => {
+            const row = document.createElement('label'); row.style.cssText = "display:block;color:#ccc;font:12px system-ui;margin:3px 0";
+            const checkbox = document.createElement('input'); checkbox.type = "checkbox"; checkbox.className = "vp-check"; checkbox.checked = allowedIds.includes(cameraProfile.id);
+            checkbox.onchange = () => { const next = new Set(Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : []); if (checkbox.checked) next.add(cameraProfile.id); else next.delete(cameraProfile.id); this.manager.updateProfile(profile.id, { allowedCameraProfileIds: [...next] }); };
+            row.append(checkbox, document.createTextNode(` ${cameraProfile.name}`)); extraCol.appendChild(row);
+        });
+
+                // --- HUD DEL ROL ---
         const hudGroup = makeGroup(extraCol, "HUD del Rol", "widget", "var(--vp-cyan)");
 
         // --- HUD CONFIG BUTTON (unified @viper/ui-components editor) ---
@@ -1255,6 +1331,7 @@ export class PlayerConfigPanel {
                 onSave: (config) => {
                     const updated = engineConfigToLegacyHudSettings(config, profile.hudSettings || {});
                     this.manager.updateProfile(profile.id, { hudSettings: updated });
+                    grid.querySelector(".role-inventory")?.replaceWith(roleInventory(this.game, this.manager, this.manager.getProfile(profile.id)));
                     const activeProfile = this.manager.getCurrentProfile?.();
                     if (activeProfile && activeProfile.id === profile.id && this.game?.hud) {
                         this.game.hud.createHUD(updated);
@@ -1312,6 +1389,7 @@ export class PlayerConfigPanel {
         applyGroup.appendChild(applyBtn);
 
         grid.appendChild(extraCol);
+        if (this.game.inventoryManager) grid.append(roleInventory(this.game,this.manager,profile));
         this.contentArea.appendChild(grid);
     }
 

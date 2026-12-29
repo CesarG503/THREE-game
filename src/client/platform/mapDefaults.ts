@@ -1,13 +1,17 @@
 import { normalizeSolarVisualTimeline } from "./solarVisualTimeline";
 import { createDefaultExperienceModes } from "../types/experienceMode.types";
 import type { MapScreensConfig } from "../types/screenExperience.types";
+import { createStandardCameraProfile } from "../../../server/shared/standardCameraProfile";
 
 export interface SavedMapData {
 	gameVersion: string;
 	timestamp: number;
 	objects: unknown[];
+	hierarchy?: unknown[];
+	lobby?: Pick<SavedMapData,"objects"|"hierarchy"|"gameConfig"|"environmentConfig">;
 	gameConfig: {
 		sequences: unknown[];
+		environmentCycle?: { enabled: boolean; startHour: number };
 		experienceModes?: unknown[];
 		activeExperienceModeId?: string;
 		screens?: MapScreensConfig;
@@ -49,8 +53,10 @@ export interface SavedMapData {
 		ceilingGroups?: any[];
 		customGridCeilingGroups?: Record<string, string>;
 		customGridCeilingShapes?: Record<string, string>;
-		dayNightTimeline?: any[];
-		dayNightProfiles?: any[];
+		cameraLayers?: import("../fx/CameraShaderSettings").CameraLayer[];
+		dayCycleMode?: import("../types/game.types").DayCycleMode;
+		dayNightTimeline?: import("./timelineDefaults").TimelineKeyframe[];
+		dayNightProfiles?: import("../types/game.types").DayNightProfile[];
 		activeTimelineProfileId?: string;
 		selectedEnvironmentStateId?: string | null;
 		solarPathEnabled?: boolean;
@@ -65,6 +71,7 @@ export interface SavedMapData {
 		solarVisualNoonSize?: number;
 		solarVisualSunsetSize?: number;
 		solarVisualMoonSize?: number;
+		celestial?: import("./CelestialSettings").CelestialSettings;
 		solarVisualTimeline?: import("./solarVisualTimeline").SolarVisualTimeline;
 		solarVisualSunGlowIntensity?: number;
 		solarVisualSunGlowSize?: number;
@@ -92,9 +99,21 @@ export function createEmptyMapData(): SavedMapData {
 	return {
 		gameVersion: "1.0",
 		timestamp: Date.now(),
-		objects: [],
+		// Give new maps an explicit, editable player start. The runtime player is
+		// spawned here in both editor and play; the marker itself stays editor-only.
+		objects: [{
+			type: "spawn_point",
+			customName: "Inicio",
+			color: 0x00ff00,
+			originalScale: { x: 2, y: 0.05, z: 2, shapeType: "circle" },
+			pos: { x: 0, y: 1.5, z: 0 },
+			rot: { x: 0, y: 0, z: 0 },
+			logicProperties: { team: 1, capacity: 1, order: 1 },
+			invisible: true,
+		}],
 		gameConfig: {
 			sequences: [],
+			cameraProfiles: [createStandardCameraProfile()],
 			experienceModes: defaultModes.modes,
 			activeExperienceModeId: defaultModes.activeModeId,
 		},

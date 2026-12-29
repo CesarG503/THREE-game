@@ -1,3 +1,4 @@
+import { StudioTokens } from "../studio/StudioTokens";
 /**
  * ScreenPresetEditor — focused, intuitive editor for VIPER.IO loading and
  * transition screens (`ScreenExperience` v1).
@@ -24,6 +25,7 @@ import {
 	type PlatformScreenPreset,
 } from "../../platform/api";
 import { getStoredAuth } from "../../platform/auth";
+import { trackEngine } from "../../platform/telemetry";
 import type {
 	ScreenContext,
 	ScreenExperiencePlayer,
@@ -57,6 +59,7 @@ import {
 	type ScreenTemplateDefinition,
 } from "./ScreenTemplates";
 import { buildScreenTrackCatalog } from "./ScreenTrackCatalog";
+import { ScreenThumbnailRegistry } from "./ScreenCards";
 
 export interface ScreenPresetEditorOptions {
 	/** Optional preset id (`template:<name>` or saved preset id) to open directly. */
@@ -139,6 +142,8 @@ export class ScreenPresetEditor {
 	private selectedTrackId: string | null = null;
 
 	private savedPresets: PlatformScreenPreset[] = [];
+	/** Real thumbnails of the gallery (the same poster + hover preview as the map's screen cards). */
+	private galleryThumbs: ScreenThumbnailRegistry | null = null;
 	private presetsLoading = false;
 	private presetsError = "";
 	private selectedGalleryId: string | null = null;
@@ -298,6 +303,8 @@ export class ScreenPresetEditor {
 		}
 		this.stopLivePreview();
 		this.stopFullscreenPreview();
+		this.galleryThumbs?.dispose();
+		this.galleryThumbs = null;
 		if (this.studioEditor) {
 			this.studioEditor.dispose();
 			this.studioEditor = null;
@@ -675,7 +682,8 @@ export class ScreenPresetEditor {
 			}
 		}
 
-		if (this.options.onSelect && this.store.presetId && !this.options.onSaveAndApply) {
+		// A template chosen as-is (read-only) is used with one click; edited screens use "Guardar y aplicar".
+		if (this.options.onSelect && this.store.presetId && (!this.options.onSaveAndApply || this.store.readOnly)) {
 			const useBtn = document.createElement("button");
 			useBtn.type = "button";
 			useBtn.className = "screen-editor-use-btn";
@@ -731,6 +739,8 @@ export class ScreenPresetEditor {
 	private renderBody(): void {
 		if (!this.bodyEl) return;
 		this.disposeGraphEditor();
+		this.galleryThumbs?.dispose();
+		this.galleryThumbs = null;
 		this.bodyEl.replaceChildren();
 
 		const leftPane = document.createElement("div");
@@ -891,6 +901,15 @@ export class ScreenPresetEditor {
 			}
 
 			topRow.append(thumb, meta, badges);
+			card.tabIndex = 0;
+			card.setAttribute("role", "button");
+			card.setAttribute("aria-label", `${tpl.name}: ver en grande`);
+			card.onkeydown = (e) => {
+				if (e.target === card && (e.key === "Enter" || e.key === " ")) {
+					e.preventDefault();
+					this.selectTemplateInGallery(tpl, false);
+				}
+			};
 
 			const actions = document.createElement("div");
 			actions.classList.add("vp-spe-actions");
@@ -1018,7 +1037,8 @@ export class ScreenPresetEditor {
 					};
 					actions.appendChild(editBtn);
 
-					card.append(row, info, actions);
+					const savedThumb = this.galleryThumbnail(extractPresetData(preset)?.motion ?? null, preset.kind, preset.name, undefined, card);
+					card.append(savedThumb, row, info, actions);
 					list.appendChild(card);
 				}
 				scroll.appendChild(list);
@@ -1026,6 +1046,23 @@ export class ScreenPresetEditor {
 		}
 
 		container.appendChild(scroll);
+	}
+
+	/** A 16:9 gallery thumbnail: the composition's real poster, animated while `trigger` is hovered or focused. */
+	private galleryThumbnail(motion: MotionComposition | null, kind: ScreenPresetKind, label: string, backdrop: string | undefined, trigger: HTMLElement): HTMLElement {
+		const host = document.createElement("div");
+		host.style.cssText = `position:relative;width:100%;aspect-ratio:16/9;border-radius:6px;overflow:hidden;background:${backdrop ?? "#0b0e16"};border:1px solid ${StudioTokens.colors.borderNormal};`;
+		this.galleryThumbs ??= new ScreenThumbnailRegistry();
+		const mapName = this.options.previewContext?.mapName || "Arena VIPER";
+		const variables: Record<string, string> = kind === "LOADING"
+			? { map_name: mapName, mode: "Partida", percent: "68", stage: "Cargando objetos", progress_label: "Cargando... 68%" }
+			: { map_name: mapName, from_map: mapName, to_map: "Arena VIPER", mode: "Partida" };
+		// Mounted once the card is in the document, so the registry can size it.
+		queueMicrotask(() => {
+			if (this.disposed || !host.isConnected || !this.galleryThumbs) return;
+			this.galleryThumbs.mountThumbnail(host, { composition: motion, context: kind === "LOADING" ? "loading" : "transition", variables, fallbackLabel: label, fallbackBackdrop: backdrop, interactiveTrigger: trigger });
+		});
+		return host;
 	}
 
 	// ─── Editor Pane (Basic & Advanced Modes) ─────────────────────────────
@@ -1505,7 +1542,7 @@ export class ScreenPresetEditor {
 				this.applySimulatedProgress();
 			}
 		} catch (err) {
-			console.warn("[ScreenPresetEditor] Live preview failed:", err);
+			console.warn("[ScreenPresetEditor] Live preview failed:", err); trackEngine("preview", "preview_failed");
 		}
 	}
 

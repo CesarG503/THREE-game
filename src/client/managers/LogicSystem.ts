@@ -1,4 +1,7 @@
 import { createVpBadge, createVpIcon } from "@viper/ui-components";
+import { spawnSettings } from "../ui/SpawnSettings";
+import { RANDOM_AREA, AREA_TITLE, editableHit, hasRandomAreas } from "../placement/RandomArea";
+import { randomAreaPanel, membership } from "../ui/RandomAreaPanel";
 import { CHECKPOINT } from "../checkpoints/CheckpointCircuit";
 import { CheckpointEditor } from "../checkpoints/CheckpointEditor";
 import { FuelZoneLogic } from '../ui/logic_items/FuelZoneLogic';
@@ -12,6 +15,7 @@ import { DianaLogic } from "../ui/logic_items/DianaLogic";
 import { DamageLogic } from "../ui/logic_items/DamageLogic";
 import { LightLogic } from "../ui/logic_items/LightLogic";
 import { PlayerConfigManager } from "./PlayerConfigManager";
+import { createStandardCameraProfile } from "../camera/cameraPresets";
 import { getActiveFarmingGroups } from "../ui/GameHUD";
 import { WaypointTransformGizmo } from "../editor/WaypointTransformGizmo";
 import { GRAVITY_ORIENTATION_OPTIONS, normalizeGravityOrientation } from "../utils/GravityOrientation";
@@ -110,7 +114,7 @@ export class LogicSystem {
 		}
 
 		// Game Config Runtime State
-		this.gameConfig = { sequences: [] }; // Config Data
+		this.gameConfig = game?.gameConfig ?? { sequences: [], cameraProfiles: [createStandardCameraProfile()] }; // Config Data
 		this.configRuntime = {
 			isPlaying: false,
 			isPaused: false,
@@ -285,18 +289,9 @@ export class LogicSystem {
 			return true;
 		}
 
-		const objectHit = raycaster.intersectObjects(this.game.sceneManager.scene.children, true).find((hit: any) => {
-			let obj = hit.object;
-			while (obj) {
-				if (obj.userData?.isEditableMapObject) return true;
-				obj = obj.parent;
-			}
-			return false;
-		});
-
+		const objectHit = editableHit(raycaster.intersectObjects(this.game.sceneManager.scene.children, true));
 		if (objectHit) {
-			let target = objectHit.object;
-			while (target && !target.userData?.isEditableMapObject) target = target.parent;
+			const {target} = objectHit;
 			if (target === this.editingObject && this.game.objectInspector) {
 				this.game.objectInspector.show(target);
 			}
@@ -540,53 +535,37 @@ export class LogicSystem {
 
 	// --- SIMULATION CONTROLS ---
 
-	playConfig(isFromNetwork = false) {
-		if (this.gameConfig.sequences.length === 0) return;
-		if (!this.configRuntime.hasStarted) {
-			// First Start
-			this.configRuntime.hasStarted = true;
-			this.configRuntime.currentIndex = 0;
-			this.configRuntime.timer = 0;
-			this.configRuntime.totalTime = 0;
-			console.log("Simulation Started");
-		}
-		this.configRuntime.isPlaying = true;
-		this.configRuntime.isPaused = false;
-		if (this.configPanel) this.configPanel.updatePlayState(true, false);
-
-		if (!isFromNetwork && this.game.networkManager) {
-			this.game.networkManager.sendSimulationControl("play", {
-				hasStarted: this.configRuntime.hasStarted,
-				currentIndex: this.configRuntime.currentIndex,
-				timer: this.configRuntime.timer,
-				totalTime: this.configRuntime.totalTime
-			});
+	// Simulación local y multijugador comparten el mismo intérprete de conexiones.
+	playConfig() {
+		const config = this.configPanel?.sequenceConfig ?? this.gameConfig;
+		if (config.environmentCycle?.enabled || config.sequences?.length || this.game.roomDay?.linked || hasRandomAreas(this.game.sceneManager?.scene)) {
+			this.game.roomDay?.control("play", true);
 		}
 	}
 
-	pauseConfig(isFromNetwork = false) {
-		if (this.configRuntime.isPlaying || isFromNetwork) {
-			this.configRuntime.isPlaying = false; // Stop update loop logic
-			this.configRuntime.isPaused = true; // Mark as paused (not stopped)
-			console.log("Simulation Paused");
-			if (this.configPanel) this.configPanel.updatePlayState(true, true); // Playing but Paused
-
-			if (!isFromNetwork && this.game.networkManager) {
-				this.game.networkManager.sendSimulationControl("pause", {
-					currentIndex: this.configRuntime.currentIndex,
-					timer: this.configRuntime.timer,
-					totalTime: this.configRuntime.totalTime
-				});
-			}
-		}
+	pauseConfig() {
+		if (this.game.roomDay?.linked) this.game.roomDay.control("pause", true);
 	}
 
 	stopConfig(isFromNetwork = false) {
+		if (!isFromNetwork && this.game.roomDay?.linked && this.game.roomDay.control("stop", true)) return;
+		if (this.game.dayCycle?.linked) {
+			this.game.dayCycle.reset();
+			this.game.dayCycle = undefined;
+			this.game.environmentConfig.enableDayNightCycle = this.game.environmentConfig.isCycleSimulating = false;
+			this.game.updateEnvironmentLighting?.();
+			this.game.constructionMenu?.refreshSettings?.();
+		}
+		this.configRuntime.isPaused = false;
 		this.configRuntime.isPlaying = false;
 		this.configRuntime.hasStarted = false;
 		this.configRuntime.currentIndex = 0;
 		this.configRuntime.timer = 0;
 		this.configRuntime.totalTime = 0;
+		this.game.blade?.newRound();
+		this.game.rifts?.clear();
+		this.game.raceRuntime?.reset();
+		this.game?.playerConfigManager?.setSequenceCamera?.(null);
 		this.hud.hideTimer();
 		if (this.configPanel) {
 			this.configPanel.highlightBlock(-1); // Clear
@@ -594,167 +573,13 @@ export class LogicSystem {
 			this.configPanel.updatePlayState(false, false);
 		}
 		console.log("Simulation Stopped");
-
-		if (!isFromNetwork && this.game.networkManager) {
-			this.game.networkManager.sendSimulationControl("stop", null);
-		}
-	}
-
-	stepConfig(dir: number, isFromNetwork = false) {
-		if (this.gameConfig.sequences.length === 0) return;
-
-		// If HUD was showing, hide it when stepping away from the block?
-		// Or keep it? Let's hide to reset state visual
-		this.hud.hideTimer();
-
-		let newIdx = this.configRuntime.currentIndex + dir;
-		if (newIdx < 0) newIdx = 0;
-		if (newIdx > this.gameConfig.sequences.length) newIdx = this.gameConfig.sequences.length;
-
-		this.configRuntime.currentIndex = newIdx;
-		this.configRuntime.timer = 0; // Reset timer for new block
-
-		if (this.configPanel) this.configPanel.highlightBlock(this.configRuntime.currentIndex);
-
-		if (!isFromNetwork && this.game.networkManager) {
-			this.game.networkManager.sendSimulationControl("step", { dir: dir, currentIndex: this.configRuntime.currentIndex });
-		}
-	}
-
-	handleSimulationControlMessage(action: any, state: any) {
-		if (state) {
-			if (state.hasStarted !== undefined) this.configRuntime.hasStarted = state.hasStarted;
-			if (state.currentIndex !== undefined) this.configRuntime.currentIndex = state.currentIndex;
-			if (state.timer !== undefined) this.configRuntime.timer = state.timer;
-			if (state.totalTime !== undefined) {
-				this.configRuntime.totalTime = state.totalTime;
-				if (this.configPanel) this.configPanel.updateTotalTime(this.configRuntime.totalTime);
-			}
-		}
-
-		switch (action) {
-			case "play":
-				this.playConfig(true);
-				break;
-			case "pause":
-				this.pauseConfig(true);
-				break;
-			case "stop":
-				this.stopConfig(true);
-				break;
-			case "step":
-				this.stepConfig(0, true); // Force update UI position
-				if (this.configPanel) this.configPanel.highlightBlock(this.configRuntime.currentIndex);
-				break;
-		}
+		this.game?.refreshMotionHud?.();
 	}
 
 	updateGameLogic(dt: number) {
-		// Start logic auto-check removed in favor of explicit Play
-
-		// Highlight UI even if paused/stopped if index exists (Visualization)
-		if (this.configPanel) {
-			this.configPanel.highlightBlock(this.configRuntime.currentIndex);
-		}
-
-		if (!this.configRuntime.isPlaying) return;
-
-		// Update Total Time
-		this.configRuntime.totalTime += dt;
-		if (this.configPanel) {
-			this.configPanel.updateTotalTime(this.configRuntime.totalTime);
-		}
-
-		const seq = this.gameConfig.sequences;
-		if (this.configRuntime.currentIndex >= seq.length) {
-			this.configRuntime.isPlaying = false; // Done
-			this.configRuntime.hasStarted = false; // Reset start flag so Play restarts
-			console.log("Game Sequence Finished");
-			this.stopConfig(); // Auto-stop to reset UI
-			return;
-		}
-
-		const block = seq[this.configRuntime.currentIndex];
-
-		// --- EXECUTE BLOCK ---
-		if (block.type === "start_signal" || block.type === "emit_signal") {
-			const signalName = block.signalName || "signal";
-			console.log("Broadcasting Signal:", signalName);
-			this.broadcastSignal(signalName);
-			this.configRuntime.currentIndex++;
-			this.configRuntime.timer = 0;
-		} else if (block.type === "time_wait") {
-			const prevTime = this.configRuntime.timer;
-			this.configRuntime.timer += dt;
-			const currTime = this.configRuntime.timer;
-
-			// --- 1. Start Signal ---
-			if (prevTime === 0 && block.signalStart) {
-				console.log("Broadcasting Start Signal:", block.signalStart);
-				this.broadcastSignal(block.signalStart);
-			}
-
-			// --- 2. Interval Signals ---
-			if (block.intervalSignals) {
-				block.intervalSignals.forEach((sig: any) => {
-					if (prevTime < sig.time && currTime >= sig.time) {
-						console.log("Broadcasting Interval Signal:", sig.signal);
-						this.broadcastSignal(sig.signal);
-					}
-				});
-			}
-
-			const remaining = Math.max(0, block.duration - currTime);
-
-			if (block.showTimer) {
-				this.hud.updateTimer(remaining, block.timerStyle, block.timerPosition);
-			} else {
-				this.hud.hideTimer();
-			}
-
-			// --- 3. End Signal & Finish ---
-			if (currTime >= block.duration) {
-				console.log("Time Wait Finished");
-
-				if (block.signalEnd) {
-					console.log("Broadcasting End Signal:", block.signalEnd);
-					this.broadcastSignal(block.signalEnd);
-				}
-
-				this.configRuntime.currentIndex++;
-				this.configRuntime.timer = 0;
-				this.hud.hideTimer(); // Clean up when done
-			}
-		} else if (block.type === "kill_player" || block.type === "trap_kill") {
-			console.log("Kill player triggered by sequence logic");
-			if (this.game?.deathManager && this.game?.character && !this.game.character.isDead) {
-				this.game.deathManager.handleDeath({
-					cause: "logic",
-					details: block.message || "Eliminado por lógica de mapa"
-				});
-			}
-			this.configRuntime.currentIndex++;
-			this.configRuntime.timer = 0;
-		} else if (block.type === "checkpoint" || block.type === "set_checkpoint") {
-			console.log("Checkpoint triggered by sequence logic");
-			if (this.game?.deathManager && this.game?.character) {
-				this.game.deathManager.setCheckpoint(this.game.character.getPosition());
-			}
-			this.configRuntime.currentIndex++;
-			this.configRuntime.timer = 0;
-		} else if (block.type === "end_game") {
-			console.log("Game Over Triggered by Logic");
-			this.configRuntime.isPlaying = false;
-			this.hud.hideTimer();
-			alert("¡Fin de la Partida!");
-			this.stopConfig();
-		} else if (block.type === "loop_game") {
-			console.log("Looping Game Sequence");
-			this.configRuntime.currentIndex = 0;
-			this.configRuntime.timer = 0;
-			this.hud.hideTimer();
-		}
+		if (this.game.roomDay?.linked) this.game.roomDay.advanceLocal(dt);
 	}
+
 
 	/**
 	 * Scans the scene for objects that have logic properties.
@@ -778,7 +603,7 @@ export class LogicSystem {
 					const isLogicLight = child.userData.mapObjectType === "logic_light";
 					const isRoadTrack = child.userData.mapObjectType === "road_track";
 
-					if (isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
+					if (child.userData.mapObjectType === RANDOM_AREA || child.userData.mapObjectType === "viper_actor" || isSpawn || isButton || isCollision || isTarget || isLogicCamera || isCameraPanel || isInteractiveZone || hasWaypoints || isDamageController || hasDamage || isLogicLight || isRoadTrack) {
 						logicObjects.push(child);
 					}
 				}
@@ -801,6 +626,12 @@ export class LogicSystem {
 		// Ensure logic props exist
 		if (!object.userData.logicProperties) object.userData.logicProperties = {};
 		const props = object.userData.logicProperties;
+
+		if (object.userData.mapObjectType === RANDOM_AREA) {
+			randomAreaPanel(this.game, container, props, object);
+			return;
+		}
+		membership(this.game, container, object);
 
 		// --- SPECIFIC LOGIC HANDLERS ---
 
@@ -1603,14 +1434,7 @@ export class LogicSystem {
 	}
 
 	renderSpawnUI(container: HTMLElement, object: any, props: any) {
-		if (props.isDefault) {
-			container.append(createVpBadge({
-				text: "Aparición predeterminada", icon: "mapPin", tone: "warning", size: "compact",
-			}));
-		}
-		this.createInput(container, object, "team", props.team || 1, "number", "Equipo");
-		this.createInput(container, object, "capacity", props.capacity || 1, "number", "Capacidad");
-		this.createInput(container, object, "order", props.order || 1, "number", "Orden");
+		spawnSettings(this.game,container,props,()=>this.broadcastObjectLogicUpdate(object),object);
 	}
 
 	renderMovementUI(container: HTMLElement, object: any, props: any, refreshCallback: any) {
@@ -1878,6 +1702,7 @@ export class LogicSystem {
 
 	update(dt: number) {
 		this.checkpointEditor.update();
+		// Races advance wherever their triggers fire (including the editor's play-test), so countdown and timer never freeze.
 		// Run Game Config Logic:
 		if ((!this.isEditingMap && this.game.gameMode !== "editor") || this.configRuntime.isPlaying) {
 			this.updateGameLogic(dt);
@@ -1954,6 +1779,10 @@ export class LogicSystem {
 
 	updateVisualization() {
 		this.clearVisualization();
+		// Movement paths, waypoint arrows and editable ghosts are authoring aids.
+		// Never render them in a public play session: they obscure the map and
+		// the player (especially on maps with several animated objects).
+		if (!this.isEditingMap && !this.sequenceEditor?.currentObject) return;
 
 		const obj = this.editingObject || (this.sequenceEditor && this.sequenceEditor.currentObject);
 		if (!obj) return;
@@ -2172,12 +2001,14 @@ export class LogicSystem {
 
 	getHumanReadableName(type: string) {
 		switch (type) {
+			case "viper_actor": return "Personaje";
 			case "spawn_point": return "Punto de Spawn";
 			case "movement_object": return "Objetos con Movimiento";
 			case "interaction_button": return "Botones Interactivos";
 			case "target": return "Diana Interactiva";
 			case "movement_controller": return "Animador";
 			case "damage_controller": return "Controlador de Daño";
+			case RANDOM_AREA: return AREA_TITLE;
 			case "interactive_collision": return "Colisión Interactiva";
 			case CHECKPOINT: return "Puntos de control";
 			case "logic_camera": return "Camara";

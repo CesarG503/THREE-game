@@ -108,3 +108,31 @@ test("PrefabManager - Instancia prefab y gestiona overrides locales", () => {
   const inst = manager.getInstance(result.instanceId);
   assert.equal(inst.overrides[baseObj.uuid].color, 0xff0000);
 });
+
+test("PrefabManager - Un personaje y su terminal se duplican con lugar, ruta y referencias propias", async () => {
+	const { createDefaultActor } = await server.ssrLoadModule("/server/shared/actorContract.ts");
+	const actor = createDefaultActor();
+	actor.appearance = { kind: "skin", assetId: "skin-1" };
+	const point = (id, more) => ({ id, stop: true, actions: [], ...more });
+	actor.routines[0].points = [
+		point("p1", { kind: "world", pos: { x: 1, y: 0, z: 2 } }),
+		point("p2", { kind: "place", objectId: "term", placeId: "lugar1" }),
+		point("p3", { kind: "place", objectId: "fuera", placeId: "lugar1" }),
+	];
+	const place = { id: "lugar1", name: "Terminal", activity: "work", approach: { x: 0, y: 0, z: 2 }, use: { x: 0, y: 0, z: 1 }, yaw: 0, enabled: true };
+	const node = (id, order) => ({ id, name: id, type: "object", parentId: null, order, isGroup: false });
+	const objects = [
+		{ uuid: "act", type: "viper_actor", pos: { x: 0, y: 0, z: 0 }, logicProperties: { actor } },
+		{ uuid: "term", type: "wall", pos: { x: 4, y: 0, z: 0 }, logicProperties: { places: [place] } },
+	];
+	assert.deepEqual(PrefabSerializer.extractDependencies(objects).assets, ["skin-1"]);
+	const spawned = [];
+	new PrefabManager(new EditorHierarchyModel()).instantiatePrefab({ hierarchy: [node("act", 0), node("term", 1)], objects, pivot: { x: 0, y: 0, z: 0 } }, "pf", 1, { x: 10, y: 0, z: -5 }, null, (data) => spawned.push(data));
+	const [copy, terminal] = spawned, points = copy.logicProperties.actor.routines[0].points;
+	assert.deepEqual(points[0].pos, { x: 11, y: 0, z: -3 });
+	assert.equal(points[1].objectId, terminal.uuid);
+	assert.notEqual(terminal.uuid, "term");
+	assert.equal(points[2].objectId, "fuera");
+	assert.deepEqual(terminal.logicProperties.places, [place]);
+	assert.deepEqual(actor.routines[0].points[0].pos, { x: 1, y: 0, z: 2 });
+});

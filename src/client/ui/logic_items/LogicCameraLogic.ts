@@ -29,7 +29,8 @@ export class LogicCameraLogic extends LogicItem {
         modeSelect.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px;"
         ;[
             { value: "fixed", label: "Fija" },
-            { value: "free_rotation", label: "Libre solo rotacion" }
+            { value: "free_rotation", label: "Libre solo rotacion" },
+            { value: "frame", label: "Encuadrar personajes" }
         ].forEach(opt => {
             const option = document.createElement("option")
             option.value = opt.value
@@ -37,8 +38,30 @@ export class LogicCameraLogic extends LogicItem {
             if ((props.mode || "fixed") === opt.value) option.selected = true
             modeSelect.appendChild(option)
         })
-        modeSelect.onchange = (e) => updateCallback("mode", e.target.value)
+        modeSelect.onchange = (e) => { updateCallback("mode", e.target.value); frameRows.style.display = e.target.value === "frame" ? "contents" : "none" }
         createRow("Modo de Vista", modeSelect)
+
+        // Camera Director: the camera keeps its angle and moves to frame the characters with the chosen shot.
+        const frameRows = document.createElement("div")
+        frameRows.style.display = (props.mode || "fixed") === "frame" ? "contents" : "none"
+        const outer = container
+        container = frameRows
+        const select = (key, value, options) => {
+            const el = document.createElement("select")
+            el.style.cssText = "background:#222; border:1px solid #555; color:white; padding:4px;"
+            options.forEach(([v, label]) => { const o = document.createElement("option"); o.value = v; o.textContent = label; o.selected = value === v; el.appendChild(o) })
+            el.onchange = (e) => updateCallback(key, e.target.value)
+            return el
+        }
+        createRow("A quién encuadrar", select("frameScope", props.frameScope || "self", [["self", "Al jugador"], ["players", "A todos los jugadores"]]))
+        createRow("Plano", select("shot", props.shot || "full", [["full", "Cuerpo entero"], ["torso", "Medio cuerpo"], ["close", "Primer plano"]]))
+        const smooth = document.createElement("input")
+        smooth.type = "range"; smooth.min = "0"; smooth.max = "20"; smooth.step = "1"; smooth.value = props.smoothing ?? 6
+        smooth.setAttribute("aria-label", "Suavizado del seguimiento")
+        smooth.onchange = (e) => updateCallback("smoothing", Math.max(0, Math.min(20, parseFloat(e.target.value) || 0)))
+        createRow("Suavizado (0 = sin suavizar)", smooth)
+        container = outer
+        container.appendChild(frameRows)
 
         const fovInput = document.createElement("input")
         fovInput.type = "number"

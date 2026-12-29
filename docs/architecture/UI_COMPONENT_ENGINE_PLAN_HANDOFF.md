@@ -2,7 +2,9 @@
 
 Empieza aquí si vas a migrar una pantalla, crear un control, ampliar Vanilla o integrar otro tema. El objetivo es que el administrador pueda cambiar la identidad del servicio sin editar las pantallas, alterar datos del mapa ni perder el trabajo abierto. El creador de una experiencia conserva el control de su HUD.
 
-**Estado actual (2026-12-29): Migración completada para el estado actual del proyecto.** El gestor global y el tema Vanilla Toon existen (`20` módulos en `VP_SYSTEM_CSS` + `vanillaThemeCss.ts` para el HUD `UIThemePack`, `90` alias Solar × 3 estilos = `270` iconos offline y `18` widgets HUD). La aplicación instala Vanilla al arrancar. Todas las superficies previstas en este ciclo están migradas y unificadas: Auth/Lobby (`.vp-shell`), Configuración de jugador y partida, Biblioteca y equipamiento, Lógica interactiva, Guardar / Cargar, Forma del mapa, Calles y pistas, Modos y Muerte, Editor rápido y de pantallas, Emotes, Viper Motion, `HUD_EDITOR_CSS`, Ajustes (`Esc`), Explorador (`H` con `createVpActivityBar` y `createVpTreeRow`), Chat (`T`), y el apilado de números de la hotbar. **No hay migraciones obligatorias pendientes** hasta que se agreguen nuevas UIs o se retome la hoja de ruta futura (estilos locales opcionales como `ObjectInspector.ts`/`UIPositionSelector.ts`/`environmentMenu.css`, segundo tema completo en **H** y publicación administrativa en **I**).
+**Integración de main en aparicio (2026-12-29).** Se mantiene el gestor global con Vanilla Toon y el editor HUD por rol. Los menús ya unificados siguen usando las primitivas compartidas. El editor de partida incorpora Cámaras, el grafo de secuencias y los perfiles de servidor. La biblioteca admite miniaturas, recientes y versiones. El inventario inicial copia objetos de la barra del motor y admite hasta diez ranuras.
+
+El tema del servicio agrupa también los estilos de plataforma, descubrimiento, creadores, social, entorno, biomas, cámaras, ciclos, portales, grupos y ajustes de aparición, áreas aleatorias, secuencias e inventario inicial. Al revisar las nuevas superficies, quedan estilos locales en controles de actores, combate y temporizadores. Conserva los colores de datos del mapa y comprueba cada flujo antes de dar por cerrada su revisión visual.
 
 | Para trabajar en… | Lectura |
 | --- | --- |
@@ -114,7 +116,7 @@ Consulta las firmas exportadas en [system/index.ts](../../packages/ui-components
 | Iconos | `createVpIcon` y `VpIconName` | Elige un alias del [subconjunto Solar](../../packages/ui-engine/src/icons/solarSubset.ts) (`90` alias × `3` estilos = `270` iconos offline). Comprueba el icono offline. Un icono decorativo no sustituye la etiqueta accesible. |
 | Iconos sobre un lienzo 2D | `drawVpCanvasIcon(ctx, alias, x, y, tamaño, tono)` de `@viper/ui-engine/core` | Usa coordenadas del centro y tono `light` o `dark`. Registra una vez el evento `vp-icons-change` en el lienzo para redibujar cuando se cargue el icono local o cambie el estilo global. |
 
-El listado completo de los **21** módulos de estilo (`20` en `VP_SYSTEM_CSS` + `vanillaThemeCss.ts` para el HUD) vive en [`.agents/skills/vp-ui-system/references/vp-catalog.md`](../../.agents/skills/vp-ui-system/references/vp-catalog.md).
+La lista vigente de los 36 módulos de estilo del servicio está en [system.ts](../../packages/ui-theme-vanilla/src/system.ts). El CSS base del HUD se mantiene separado en `vanillaThemeCss.ts`.
 
 ### Ejemplo de composición en una pantalla
 

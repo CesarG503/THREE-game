@@ -1,3 +1,4 @@
+import { byKind } from '../map/byKind';
 import { motorbikeBodies, MotorbikePhysics, type BikeControls } from './MotorbikePhysics';
 import { VehicleDamageEffects } from './VehicleDamageEffects';
 import { VehicleDurability, isMotorbikeBroken } from './VehicleDurability';
@@ -19,7 +20,7 @@ import { VehicleStuntTracker } from './VehicleStuntTracker';
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
 
-/** Heading around the current gravity axis, without Euler angle folding. */
+/** Physical model-nose heading from local -Z, independent of signed travel speed. */
 export function getMotorbikeHeading(bike: THREE.Object3D): number {
   return vehicleHeading(bike);
 }
@@ -94,7 +95,7 @@ export class VehicleSystem {
   }
 
   private get bikes(): MotorbikeVisual[] {
-    return this.game.sceneManager.scene.children.filter((obj: THREE.Object3D) => obj.userData.mapObjectType === 'motorbike');
+    return byKind(this.game.sceneManager.scene.children, 'motorbike', this.game.animationFrameId) as MotorbikeVisual[];
   }
   private get paused() {
     return !this.game.inputManager.enabled || this.game.cameraController?.isUIOpen || this.game.cameraController?.isPaused;
@@ -154,6 +155,28 @@ export class VehicleSystem {
       this.show('Moto de pie · Pulsa F otra vez para subir');
       return true;
     }
+    return this.mountBike(bike);
+  }
+
+  // Spawn assignment names the exact vehicle. Never interact with another
+  // player's nearest motorcycle or rely on the proximity/hold UI here.
+  mountAtSpawn(bike: MotorbikeVisual) {
+    if (!bike?.userData.rigidBody?.isValid() || this.mounted || !bike.visible ||
+        bike.userData.vehicleDriver || bike.userData.vehiclePassenger || this.game.character.isDead) return false;
+    this.fall.reset(this.game.character);
+    return this.mountBike(bike);
+  }
+
+  forgetSpawnBike(bike: MotorbikeVisual) {
+    if (this.mounted === bike) this.dismount(true, false, true);
+    if (this.lastDriven === bike) this.lastDriven = null;
+    this.coasting.delete(bike);
+    this.tronWalls.clearBike(bike);
+    this.endBikeTracks(bike);
+  }
+
+  private mountBike(bike: MotorbikeVisual) {
+    const character = this.game.character;
     if (isMotorbikeBroken(bike.userData.logicProperties)) {
       this.show('Motocicleta averiada · Durabilidad 0');
       return false;
@@ -164,6 +187,7 @@ export class VehicleSystem {
       return false;
     }
     this.mounted = bike;
+    this.game.cameraController?.setCollisionIgnoreRoot?.(bike); // the camera arm must not hit the bike it follows
     this.lastSeatSwitchTime = Date.now();
     this.seat = bike.userData.vehicleDriver ? 'passenger' : 'driver';
     if (this.isDriver) this.lastDriven = bike;
@@ -187,6 +211,7 @@ export class VehicleSystem {
     character.isMounted = true;
     this.lastBikeYaw = getMotorbikeHeading(bike);
     if (!this.isPassenger) this.game.cameraController?.setYawConstraint?.(null);
+    this.game.playerConfigManager?.refreshRoleCamera?.();
     character.polygonModelSkin?.update?.(0, false);
     this.syncRider(0);
     this.sendSeat();
@@ -260,7 +285,7 @@ export class VehicleSystem {
     return null;
   }
 
-  dismount(force = false, crashed = false): boolean {
+  dismount(force = false, crashed = false, removing = false): boolean {
     if (!this.mounted) return false;
     const bike = this.mounted;
     const character = this.game.character;
@@ -277,8 +302,8 @@ export class VehicleSystem {
     this.physics.releaseRider(bike, character.collider);
     const field = wasDriver ? 'vehicleDriver' : 'vehiclePassenger';
     if (bike.userData[field] === this.playerId) delete bike.userData[field];
-    if (!bike.userData.vehicleDriver) this.startCoasting(bike, exitSpeed, this.verticalSpeed, !bike.userData.vehiclePassenger);
-    if (finalState && this.game.networkManager?.isConnected) {
+    if (!removing && !bike.userData.vehicleDriver) this.startCoasting(bike, exitSpeed, this.verticalSpeed, !bike.userData.vehiclePassenger);
+    if (!removing && finalState && this.game.networkManager?.isConnected) {
       this.game.networkManager.sendPlayerAction('motorbikePark', finalState);
     }
     if (!bike.userData.vehicleDriver) bike.animateMotorbike?.(0, 0, 0);
@@ -286,6 +311,7 @@ export class VehicleSystem {
     this.isSkidding = false;
     this.speedLines.reset();
     this.mounted = null;
+    this.game.cameraController?.setCollisionIgnoreRoot?.(null);
     this.game.hud?.updateVehicle?.(null);
     this.seat = null;
     character.isMounted = false;
@@ -316,6 +342,7 @@ export class VehicleSystem {
     this.game.cameraController?.setYawConstraint?.(null);
     if (this.hud) this.hud.style.display = 'none';
     this.stunts?.handleDismount(crashed);
+    this.game.playerConfigManager?.refreshRoleCamera?.();
     return true;
   }
 
@@ -352,9 +379,9 @@ export class VehicleSystem {
     gravity.orientation = "down";
     gravity.start = undefined;
     bike.updateMatrixWorld(true);
+    if (repair && landed) this.durability.repairForRecovery(bike);
     if (!park) this.syncRider(dt);
     else if (landed) {
-      if (repair) this.durability.repairForRecovery(bike);
       this.physics.reset(bike, [0, 0, 0]);
       this.startCoasting(bike, 0, 0, true);
       this.game.networkManager?.sendPlayerAction?.("motorbikePark", this.networkStateFor(bike, 0, 0, 0, 0));
@@ -364,7 +391,16 @@ export class VehicleSystem {
 
   /** Returns true while the vehicle owns movement and avatar animation. */
   update(delta: number, recovering = false): boolean {
-    const dt = Number.isFinite(delta) ? Math.min(0.05, Math.max(0, delta)) : 0;
+    // Preserve low-FPS time without feeding a large step to acceleration,
+    // steering, fuel or jump logic. Cap tab-resume stalls to limit catch-up.
+    const elapsed = Number.isFinite(delta) ? Math.min(0.25, Math.max(0, delta)) : 0;
+    const steps = Math.max(1, Math.ceil(elapsed / 0.05));
+    let controlsMovement = false;
+    for (let i = 0; i < steps; i++) controlsMovement = this.updateStep(elapsed / steps, recovering) || controlsMovement;
+    return controlsMovement;
+  }
+
+  private updateStep(dt: number, recovering = false): boolean {
 
     const envConfig = this.game.environmentConfig;
     const fallDeathEnabled = envConfig ? envConfig.fallDeath !== false : true;
@@ -840,6 +876,8 @@ export class VehicleSystem {
         if (Math.abs(deltaBikeYaw) > 0.00001) {
           cameraCtrl.rotateYaw?.(deltaBikeYaw);
         }
+        // The yaw constraint is expressed in subject/body heading; the camera
+        // controller accounts for its opposite viewing direction internally.
         cameraCtrl.setYawConstraint?.(bikeHeading, MAX_PASSENGER_YAW);
       }
 
@@ -1057,6 +1095,7 @@ export class VehicleSystem {
         this.recoverySensors.delete(bike);
       }
       if (owner) {
+        if (bike === this.lastDriven && bike.userData.vehicleDriver) this.lastDriven = null;
         const state = owner.state.motorbike;
         this.durability.receive(bike, state);
         this.coasting.delete(bike);

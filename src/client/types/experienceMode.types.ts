@@ -12,6 +12,7 @@ import {
 	type DeathExperienceTone,
 	type DeathPhase,
 } from "./deathExperience.types";
+import { isPlatformImageUrl } from "../../../server/shared/viperMotionContract.ts";
 
 export type DeathCause = "damage" | "fall" | "logic" | "vehicle" | "custom";
 
@@ -569,22 +570,13 @@ export interface DeathState {
 }
 
 /**
- * Safely sanitizes image URLs, ensuring only safe web protocols or relative assets are used.
+ * Safely sanitizes image URLs, ensuring only platform-managed or relative engine assets are used.
  */
 export function sanitizeImageUrl(url: any): string | undefined {
 	if (typeof url !== "string") return undefined;
 	const trimmed = url.trim();
 	if (!trimmed) return undefined;
-	if (
-		/^https?:\/\//i.test(trimmed) ||
-		/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/i.test(trimmed) ||
-		/^\/?assets\//i.test(trimmed) ||
-		/^\//.test(trimmed) ||
-		/^\.\//.test(trimmed)
-	) {
-		return trimmed;
-	}
-	return undefined;
+	return isPlatformImageUrl(trimmed) ? trimmed : undefined;
 }
 
 /**
@@ -2082,9 +2074,9 @@ export function createDefaultExperienceModes(): ExperienceModesData {
 	const racingMode: ExperienceModeProfile = {
 		id: "mode_racing",
 		name: "Carreras / Parkour",
-		description: "Reaparición rápida en el último marcador o checkpoint al caer.",
+		description: "Reaparición rápida en el último control tras morir por daño o caída.",
 		enabledCauses: {
-			damage: false,
+			damage: true,
 			fall: true,
 			logic: true,
 		},
@@ -2182,8 +2174,16 @@ export function normalizeExperienceModesConfig(rawConfig: any): ExperienceModesD
 	const modes: ExperienceModeProfile[] = rawModes.map((m: any, idx: number) => {
 		const id = typeof m.id === "string" && m.id.trim() ? m.id.trim() : `mode_${Date.now()}_${idx}`;
 		const name = typeof m.name === "string" && m.name.trim() ? m.name.trim() : `Modo ${idx + 1}`;
+		// Old maps serialized the non-lethal racing preset, even when the
+		// author never edited it. Upgrade only the original rule set. The new
+		// description distinguishes subsequent deliberate opt-outs on reload.
+		const legacyRace = id === "mode_racing" && name === "Carreras / Parkour" &&
+			m.description === "Reaparición rápida en el último marcador o checkpoint al caer." &&
+			m.enabledCauses?.damage === false && m.enabledCauses.fall === true && m.enabledCauses.logic === true &&
+			m.respawnPolicy === "checkpoint" && m.respawnDelay === 0.8 && m.respawnDelayBehavior === "auto" &&
+			m.respawns === -1 && m.explodeOnDeath === false && m.respawnProtection?.enabled === false;
 		const enabledCauses = {
-			damage: m.enabledCauses?.damage !== false,
+			damage: legacyRace || m.enabledCauses?.damage !== false,
 			fall: m.enabledCauses?.fall !== false,
 			logic: m.enabledCauses?.logic !== false,
 		};
@@ -2230,7 +2230,8 @@ export function normalizeExperienceModesConfig(rawConfig: any): ExperienceModesD
 		return {
 			id,
 			name,
-			description: typeof m.description === "string" ? m.description : "",
+			description: legacyRace ? defaults.modes.find(mode => mode.id === id)!.description
+				: typeof m.description === "string" ? m.description : "",
 			enabledCauses,
 			respawnPolicy,
 			respawnDelay,

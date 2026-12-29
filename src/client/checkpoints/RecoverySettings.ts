@@ -1,5 +1,9 @@
 export interface RecoverySettings {
     enabled: boolean;
+    onDeath: boolean;
+    onBreak: boolean;
+    onBoth: boolean;
+    raceVehicle: "ride" | "beside" | "player";
     warning: number;
     distance: number;
     delay: number;
@@ -28,6 +32,8 @@ export const recoveryFields = [
 
 export function recoverySettings(value?: Partial<RecoverySettings>): RecoverySettings {
     const settings = {
+        onDeath: value?.onDeath !== false, onBreak: value?.onBreak !== false, onBoth: value?.onBoth !== false,
+        raceVehicle: value?.raceVehicle === "beside" || value?.raceVehicle === "player" ? value.raceVehicle : "ride",
         enabled: value?.enabled === true, helper: value?.helper !== false, repair: value?.repair !== false,
         vehicle: value?.vehicle === "player" || value?.vehicle === "beside" ? value.vehicle : "carry"
     } as RecoverySettings;

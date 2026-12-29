@@ -159,3 +159,11 @@ test('animated surfaces release their material inputs and resume on return',asyn
   assert.equal(mesh.material.map?.userData.animatedPath,path);
   zones.dispose();
 });
+
+test("a map says how far it is drawn, and anything else is the usual distance", async () => {
+	const { mapViewDistance, MAX_MAP_DISTANCE } = await server.ssrLoadModule("/src/client/map/MapVisualZones.ts");
+	assert.equal(mapViewDistance(600), 600);
+	assert.equal(mapViewDistance(5), 40);
+	assert.equal(mapViewDistance(1e9), MAX_MAP_DISTANCE);
+	for (const nothing of [undefined, null, "600", NaN, 0, -20]) assert.equal(mapViewDistance(nothing), undefined);
+});

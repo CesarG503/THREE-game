@@ -108,7 +108,7 @@ export const meterDefinition = defineVisualComponent<MeterState, MeterProps>({
       text.style.display = props.showText ? "flex" : "none";
       text.textContent =
         props.textMode === "ratio"
-          ? `${Math.round(current)} / ${max}`
+          ? `${current > 0 ? Math.max(1, Math.round(current)) : 0} / ${max}`
           : props.textMode === "floor"
             ? String(Math.floor(current))
             : String(Math.round(current));

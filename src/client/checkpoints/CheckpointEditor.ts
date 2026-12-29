@@ -1,9 +1,11 @@
+import { editCheckpointSize, renameCheckpoint, type DimensionsPatch } from "./CheckpointEdit";
+import { syncRaceFlow } from "../roads/RoadRaceFlow";
 import { pointLabel, renderCheckpointRoles, renderCircuitDirection } from "./CheckpointRoles";
 import { renderRecoveryPanel } from "./RecoveryPanel";
 import * as THREE from "three";
 import {
-    CHECKPOINT, CHECKPOINT_WALL, lapTime, normalizeLapGoal, selectedCheckpoints, requiredForLap, circuits,
-    circuitSettings, resizeCheckpoint, reverseAfterStart, setCheckpointOrder, type Point, type CircuitSettings
+    CHECKPOINT, lapTime, normalizeLapGoal, selectedCheckpoints, requiredForLap, circuits,
+    circuitSettings, reverseAfterStart, setCheckpointOrder, type Point, type CircuitSettings
 } from "./CheckpointCircuit";
 import type { CheckpointSystem } from "./CheckpointSystem";
 
@@ -50,6 +52,7 @@ function check(parent: HTMLElement, label: string, checked: boolean, change: (v:
     el.onchange = () => change(el.checked);
     wrap.append(el, label);
     parent.append(wrap);
+    return el;
 }
 
 export class CheckpointEditor {
@@ -98,6 +101,15 @@ export class CheckpointEditor {
         };
         const shared = (patch: Partial<CircuitSettings>) => {
             for (const p of points) Object.assign(p.userData.logicProperties, patch);
+            const cfg = settings?.checkpoints;
+            if (cfg) {
+                if (patch.lapsToWin != null) {
+                    cfg.lapsToWin = patch.lapsToWin;
+                    if (cfg.autoFlow) syncRaceFlow(game, props.roadId!, cfg);
+                } else cfg.options = { ...cfg.options, ...patch };
+                linkedRoad.syncTransformFromMesh(false);
+                game.broadcastObjectUpdate(linkedRoad);
+            }
             commit(points);
         };
         const move = (offset: number) => {
@@ -156,67 +168,108 @@ export class CheckpointEditor {
         content.style.cssText = "display:flex;flex-direction:column;gap:8px";
         box.append(content);
         const drawPoint = () => {
+            const updateRace = () => {
+                if (settings?.checkpoints?.autoFlow) syncRaceFlow(game, props.roadId!, settings.checkpoints);
+            };
             const targets = inspector ? selectedCheckpoints(game, point) : [point];
             const apply = (patch: Partial<Point["userData"]["logicProperties"]>) => {
                 for (const target of targets) Object.assign(target.userData.logicProperties, patch);
                 commit(targets);
             };
             const fields = row(content);
-            field(fields, "Nombre del punto", props.name, value => {
-                props.name = point.userData.customName = value || props.name;
-                const label = list.children[index]?.querySelector("button");
-                if (label) label.textContent = label.title = pointLabel(point, index);
-                commit();
+            const name = field(fields, "Nombre del punto", props.name, value => {
+                for (const target of targets) renameCheckpoint(game, target, value);
+                commit(targets);
+                game.editorExplorer?.renderTree();
+                redraw();
             });
-            field(fields, "Detección", props.detection, value => {
+            if (name instanceof HTMLInputElement && targets.some(t => t.userData.logicProperties.name !== props.name)) {
+                name.value = "";
+                name.placeholder = "Varios nombres";
+            }
+            const detection = field(fields, "Detección", props.detection, value => {
                 apply({ detection: value === "center" ? "center" : "touch" });
             }, [["touch", "Al tocar"], ["center", "Al entrar el centro"]]);
+            if (targets.some(t => t.userData.logicProperties.detection !== props.detection)) detection.value = "";
             const checks = row(content);
-            check(checks, "Activo", props.checkpointEnabled, v => { apply({ checkpointEnabled: v }); redraw(); });
-            check(checks, "Usar para reaparecer", props.isCheckpoint, v => { apply({ isCheckpoint: v }); });
-            renderCheckpointRoles(content, targets, () => { commit(targets); redraw(); });
-            field(content, "Señal adicional al pasar", props.pointSignal, v => { props.pointSignal = v; commit(); });
+            const enabled = check(checks, "Activo", props.checkpointEnabled, v => { apply({ checkpointEnabled: v }); updateRace(); redraw(); });
+            const respawn = check(checks, "Usar para reaparecer", props.isCheckpoint, v => { apply({ isCheckpoint: v }); });
+            enabled.indeterminate = targets.some(t => t.userData.logicProperties.checkpointEnabled !== props.checkpointEnabled);
+            respawn.indeterminate = targets.some(t => t.userData.logicProperties.isCheckpoint !== props.isCheckpoint);
+            renderCheckpointRoles(content, targets, () => { commit(targets); updateRace(); redraw(); });
+            const signal = field(content, "Señal adicional al pasar", props.pointSignal, v => apply({ pointSignal: v }));
+            if (signal instanceof HTMLInputElement && targets.some(t => t.userData.logicProperties.pointSignal !== props.pointSignal)) {
+                signal.value = "";
+                signal.placeholder = "Varias señales";
+            }
             const dims = point.userData.originalScale;
             const sizes = row(content);
-            const sync = (axis: string) => {
-                resizeCheckpoint(point, axis);
-                game.regenerateObjectPhysics(point);
+            sizes.style.cssText += ";display:grid;grid-template-columns:repeat(3,minmax(0,1fr))";
+            const sync = (patch: DimensionsPatch, shape?: string) => {
+                for (const target of targets) editCheckpointSize(game, target, patch, shape);
                 if (game.objectInspector.selectedObject === point) {
                     game.objectInspector.syncTransformInputs();
                     game.objectInspector.updateGizmo();
                 }
-                commit();
+                commit(targets);
             };
-            if (!linkedRoad) field(sizes, "Forma", dims.shapeType || "box", v => {
-                dims.shapeType = point.userData.shapeType = point.userData.logicProperties.shapeType = v;
-                if (v === "wall") Object.assign(dims, CHECKPOINT_WALL);
-                sync("x");
+            const shape = field(sizes, "Forma", dims.shapeType || "box", v => {
+                sync({}, v);
                 redraw();
             }, [["wall", "Pared"], ["box", "Caja"], ["sphere", "Esfera"]]);
+            shape.parentElement!.style.gridColumn = "1 / -1";
+            if (targets.some(t => t.userData.originalScale.shapeType !== dims.shapeType)) shape.value = "";
             const sphere = dims.shapeType === "sphere";
-            for (const axis of linkedRoad ? ["y", "z"] : sphere ? ["x"] : ["x", "y", "z"]) {
+            for (const axis of sphere ? ["x"] : ["x", "y", "z"]) {
                 const input = field(sizes, sphere ? "Radio (m)" : axis.toUpperCase() + " (m)", String(sphere ? dims.radius : dims[axis]), v => {
                     const size = Math.max(0.1, Math.min(10000, Number(v) || 0.1));
-                    dims[axis] = sphere ? size * 2 : size;
                     input.value = String(size);
-                    sync(axis);
+                    sync({ [axis]: sphere ? size * 2 : size });
                 });
+                if (sphere) input.parentElement!.style.gridColumn = "1 / -1";
                 input.dataset.checkpointSize = sphere ? "radius" : axis;
-                if (input instanceof HTMLInputElement) { input.type = "number"; input.step = "0.1"; input.min = "0.1"; }
+                if (input instanceof HTMLInputElement) {
+                    input.type = "number";
+                    input.step = input.min = "0.1";
+                    input.placeholder = "Varios";
+                    if (targets.some(t => Math.abs(t.userData.originalScale[axis] - dims[axis]) > 1e-6)) input.value = "";
+                }
             }
             if (linkedRoad) {
-                content.append("La pista define la posición, el ancho y el orden. Usa Editar pista para cambiar la distribución o quitar puntos manuales.");
+                content.append("La pista define la posición y el orden. El ancho sigue la calzada hasta que lo edites.");
+                const hasSphere = targets.some(t => t.userData.shapeType === "sphere");
+                button(content, hasSphere ? "Usar paredes ajustadas a la pista" : "Recuperar ancho y giro de la pista", () => {
+                    for (const target of targets) {
+                        const logic = target.userData.logicProperties;
+                        if (target.userData.shapeType === "sphere") {
+                            target.userData.shapeType = logic.shapeType = "wall";
+                        }
+                        delete logic.roadWidth;
+                        delete logic.roadRotationOffset;
+                    }
+                    linkedRoad.syncTransformFromMesh();
+                    game.objectInspector.syncTransformInputs();
+                    game.objectInspector.updateGizmo();
+                    commit(targets);
+                    redraw();
+                });
                 return;
             }
             const options = [...groups].map(([key, group]) => [key, group[0]!.userData.logicProperties.circuitName]);
             options.push(["new", "+ Crear otro circuito"]);
-            field(content, "Mover este punto a", id, key => {
+            field(content, targets.length > 1 ? "Mover puntos a" : "Mover este punto a", id, key => {
                 const target = groups.get(key);
                 let n = 1;
                 while (options.some(option => option[1] === `Circuito ${n}`)) n++;
-                Object.assign(props, circuitSettings(target?.[0]?.userData.logicProperties || { circuitName: `Circuito ${n}` }));
-                props.checkpointOrder = (target?.at(-1)?.userData.logicProperties.checkpointOrder || 0) + 1;
-                commit();
+                const destination = circuitSettings(target?.[0]?.userData.logicProperties || { circuitName: `Circuito ${n}` });
+                let order = target?.at(-1)?.userData.logicProperties.checkpointOrder || 0;
+                for (const p of points) {
+                    if (!targets.includes(p)) continue;
+                    Object.assign(p.userData.logicProperties, destination);
+                    setCheckpointOrder(game, p, ++order);
+                }
+                commit(targets);
+                if (inspector) return game.objectInspector.show(point);
                 redraw();
             }, options);
             button(content, "Eliminar este punto", () => {
@@ -247,7 +300,8 @@ export class CheckpointEditor {
             const goal = field(content, "Vueltas para ganar (0 = sin límite)", String(props.lapsToWin), value => {
                 const lapsToWin = normalizeLapGoal(value);
                 goal.value = String(lapsToWin);
-                if (lapsToWin !== props.lapsToWin) shared({ lapsToWin });
+                if (lapsToWin === props.lapsToWin) return;
+                shared({ lapsToWin });
             }) as HTMLInputElement;
             goal.type = "number";
             goal.min = "0";

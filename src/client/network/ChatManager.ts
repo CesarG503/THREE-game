@@ -3,10 +3,12 @@ import { injectVpSystemStyles } from "@viper/ui-components";
 export class ChatManager {
     networkManager: any;
     isChatOpen: boolean;
+    canOpenChat?: () => boolean;
 
-    constructor(networkManager: any) {
+    constructor(networkManager: any, canOpenChat?: () => boolean) {
         this.networkManager = networkManager;
         this.isChatOpen = false;
+        this.canOpenChat = canOpenChat;
         this.setupChatUI();
         this.setupEventListeners();
     }
@@ -60,6 +62,7 @@ export class ChatManager {
             );
             if ((e.key === "t" || e.key === "T") && !typingElsewhere) {
                 if (!this.isChatOpen && document.activeElement !== chatInput) {
+                    if (this.canOpenChat && !this.canOpenChat()) return;
                     e.preventDefault();
                     this.openChat();
                 }

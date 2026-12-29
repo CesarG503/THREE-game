@@ -1,9 +1,15 @@
-import { AssetKind, type Prisma } from "@prisma/client"
+import { AssetKind, Prisma, type Prisma as PrismaTypes } from "@prisma/client"
 import { prisma } from "../db/prisma.js"
 import { assertAssetUsable } from "./AssetService.js"
 import { AuthError } from "./AuthService.js"
 import { assertUiPacksUsableForMap } from "./UiPackService.js"
+import { parseIdentity, readIdentity } from "../platform/GameIdentity.js"
+import { forgetCatalog } from "../platform/catalogSnapshot.js"
 import { validateMapMotion } from "./ViperMotionValidation.js"
+import { createStandardCameraProfile } from "../shared/standardCameraProfile.js"
+
+/** A furnished building is about 1.2 MB: room for a small town. */
+export const MAX_MAP_BYTES = 16 * 1024 * 1024
 
 export interface MapWriteInput {
   name?: unknown
@@ -12,6 +18,7 @@ export interface MapWriteInput {
   data?: unknown
   notes?: unknown
   coverAssetId?: unknown
+  identity?: unknown
 }
 
 export async function listMaps(scope: string | null, userId: string | null) {
@@ -27,11 +34,26 @@ export async function listMaps(scope: string | null, userId: string | null) {
   const maps = await prisma.gameMap.findMany({
     where,
     orderBy: { updatedAt: "desc" },
-    include: mapInclude,
+    include: mapListInclude,
     take: 80,
   })
 
-  return maps.map((map) => toMapDto(map, false))
+  const objectCounts = maps.length
+    ? await prisma.$queryRaw<Array<{ mapId: string; objectCount: number }>>(Prisma.sql`
+      SELECT DISTINCT ON ("mapId")
+        "mapId",
+        CASE
+          WHEN jsonb_typeof("data"->'objects') = 'array' THEN jsonb_array_length("data"->'objects')
+          ELSE 0
+        END AS "objectCount"
+      FROM "GameMapVersion"
+      WHERE "mapId" IN (${Prisma.join(maps.map((map) => map.id))})
+      ORDER BY "mapId", "version" DESC
+    `)
+    : []
+  const objectCountByMapId = new Map(objectCounts.map(({ mapId, objectCount }) => [mapId, Number(objectCount)]))
+
+  return maps.map((map) => toMapDto(map, false, objectCountByMapId.get(map.id) ?? 0))
 }
 
 export async function getMap(identifier: string, userId: string | null) {
@@ -51,11 +73,43 @@ export async function getMap(identifier: string, userId: string | null) {
   return toMapDto(map, true)
 }
 
+/** Latest saved data of a room's map, or null when the room has no saved map. */
+async function getSavedMapData(identifier: string): Promise<Record<string, unknown> | null> {
+  const map = await prisma.gameMap.findFirst({
+    where: { OR: [{ id: identifier }, { slug: identifier }] },
+    include: {
+      versions: {
+        orderBy: { version: "desc" },
+        take: 1,
+        select: { data: true },
+      },
+    },
+  })
+  const data = map?.versions[0]?.data
+  return data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null
+}
+
+/** The objects of a room's saved map, to know its characters. Null when the room has no saved map. */
+export async function getSavedMapObjects(identifier: string, lobby = false): Promise<unknown[] | null> {
+  const data = await getSavedMapData(identifier)
+  if (!data) return null
+  const objects = lobby ? (data.lobby as { objects?: unknown } | undefined)?.objects : data.objects
+  return Array.isArray(objects) ? objects : []
+}
+
+/** Read the saved match rules for a room's map identifier on the server. */
+export async function getSavedMapMatchConfig(identifier: string): Promise<unknown> {
+  const gameConfig = (await getSavedMapData(identifier))?.gameConfig
+  if (!gameConfig || typeof gameConfig !== "object" || Array.isArray(gameConfig)) return null
+  return (gameConfig as Record<string, unknown>).match ?? null
+}
+
 export async function createMap(input: MapWriteInput, ownerId: string) {
   const name = normalizeName(input.name)
   const description = normalizeDescription(input.description)
   const isPublished = normalizeBoolean(input.isPublished, false)
   const data = normalizeMapData(input.data)
+  const identity = input.identity === undefined ? {} : parseIdentity(input.identity)
   const notes = normalizeNotes(input.notes) ?? "Version inicial"
   const coverAssetId = normalizeCoverAssetId(input.coverAssetId)
   const slug = await createUniqueSlug(name)
@@ -74,6 +128,8 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
         ownerId,
         coverAssetId,
         isPublished,
+        publishedAt: isPublished ? new Date() : null,
+        ...identity,
       },
     })
 
@@ -91,12 +147,14 @@ export async function createMap(input: MapWriteInput, ownerId: string) {
       data: { currentVersionId: version.id },
       include: mapInclude,
     })
-  })
+  }, MAP_WRITE_TRANSACTION)
 
+  forgetCatalog()
   return toMapDto(created, true)
 }
 
 export async function updateMap(identifier: string, input: MapWriteInput, ownerId: string) {
+  const saveStartedAt = performance.now()
   const existing = await prisma.gameMap.findFirst({
     where: {
       OR: [
@@ -120,8 +178,12 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
   const description = input.description === undefined ? undefined : normalizeDescription(input.description)
   const isPublished = input.isPublished === undefined ? undefined : normalizeBoolean(input.isPublished, false)
   const coverAssetId = input.coverAssetId === undefined ? undefined : normalizeCoverAssetId(input.coverAssetId)
+  const identity = input.identity === undefined ? {} : parseIdentity(input.identity)
   const shouldCreateVersion = input.data !== undefined
-  const data = shouldCreateVersion ? normalizeMapData(input.data) : null
+  let payloadBytes = 0
+  const normalizeStartedAt = performance.now()
+  const data = shouldCreateVersion ? normalizeMapData(input.data, (size) => { payloadBytes = size }) : null
+  const normalizeMs = performance.now() - normalizeStartedAt
   const notes = normalizeNotes(input.notes)
 
   if (coverAssetId) {
@@ -131,6 +193,7 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
     await assertUiPacksUsableForMap(data, ownerId)
   }
 
+  const transactionStartedAt = performance.now()
   const updated = await prisma.$transaction(async (tx) => {
     let currentVersionId = existing.currentVersionId
 
@@ -147,20 +210,29 @@ export async function updateMap(identifier: string, input: MapWriteInput, ownerI
       currentVersionId = version.id
     }
 
+    if (isPublished) await tx.gameMap.updateMany({ where: { id: existing.id, publishedAt: null }, data: { publishedAt: new Date() } })
+
     return tx.gameMap.update({
       where: { id: existing.id },
       data: {
         ...(name !== undefined ? { name } : {}),
         ...(description !== undefined ? { description } : {}),
         ...(isPublished !== undefined ? { isPublished } : {}),
+        ...identity,
         ...(coverAssetId !== undefined ? { coverAssetId } : {}),
         ...(currentVersionId !== existing.currentVersionId ? { currentVersionId } : {}),
       },
-      include: mapInclude,
+      include: shouldCreateVersion ? mapSaveInclude : mapInclude,
     })
-  })
+  }, MAP_WRITE_TRANSACTION)
 
-  return toMapDto(updated, true)
+  forgetCatalog()
+  const transactionMs = performance.now() - transactionStartedAt
+  const result = shouldCreateVersion
+    ? toMapDto(updated, false, countObjects(data))
+    : toMapDto(updated, true)
+  console.info(`[MapSave] normalize=${normalizeMs.toFixed(1)}ms transaction=${transactionMs.toFixed(1)}ms total=${(performance.now() - saveStartedAt).toFixed(1)}ms bytes=${payloadBytes} objects=${result.objectCount}`)
+  return result
 }
 
 export async function deleteMap(identifier: string, ownerId: string) {
@@ -181,8 +253,15 @@ export async function deleteMap(identifier: string, ownerId: string) {
   assertOwnsMap(map.ownerId, ownerId)
 
   await prisma.gameMap.delete({ where: { id: map.id } })
+  forgetCatalog()
   return { ok: true }
 }
+
+/**
+ * Map versions carry the whole map JSON (hundreds of KB with emotes and screens). Prisma's default 5 s
+ * interactive-transaction timeout failed real saves with HTTP 500 while the database was busy.
+ */
+const MAP_WRITE_TRANSACTION = { maxWait: 5_000, timeout: 15_000 } as const
 
 const mapInclude = {
   owner: {
@@ -221,11 +300,66 @@ const mapInclude = {
   },
 } satisfies Prisma.GameMapInclude
 
-type MapWithInclude = Prisma.GameMapGetPayload<{ include: typeof mapInclude }>
+const mapListInclude = {
+  ...mapInclude,
+  versions: {
+    orderBy: { version: "desc" },
+    take: 1,
+    select: {
+      id: true,
+      version: true,
+      notes: true,
+      createdAt: true,
+    },
+  },
+} satisfies PrismaTypes.GameMapInclude
 
-function toMapDto(map: MapWithInclude, includeData: boolean) {
+// A successful save only needs version metadata. The client already has the snapshot
+// it submitted, so fetching and returning the full JSON document here wastes DB and
+// network time on every save.
+const mapSaveInclude = {
+  owner: {
+    select: {
+      id: true,
+      username: true,
+      displayName: true,
+    },
+  },
+  coverAsset: {
+    select: {
+      id: true,
+      kind: true,
+      mimeType: true,
+      width: true,
+      height: true,
+      publicUrl: true,
+    },
+  },
+  versions: {
+    orderBy: { version: "desc" },
+    take: 1,
+    select: {
+      id: true,
+      version: true,
+      notes: true,
+      createdAt: true,
+    },
+  },
+  _count: {
+    select: {
+      versions: true,
+      matches: true,
+    },
+  },
+} satisfies PrismaTypes.GameMapInclude
+
+type MapWithInclude = PrismaTypes.GameMapGetPayload<{ include: typeof mapInclude }>
+type MapListWithInclude = PrismaTypes.GameMapGetPayload<{ include: typeof mapListInclude }>
+type MapSaveWithInclude = PrismaTypes.GameMapGetPayload<{ include: typeof mapSaveInclude }>
+
+function toMapDto(map: MapWithInclude | MapListWithInclude | MapSaveWithInclude, includeData: boolean, listedObjectCount?: number) {
   const currentVersion = map.versions[0] ?? null
-  const data = currentVersion?.data ?? null
+  const data = currentVersion && "data" in currentVersion ? currentVersion.data : null
 
   return {
     id: map.id,
@@ -233,6 +367,8 @@ function toMapDto(map: MapWithInclude, includeData: boolean) {
     name: map.name,
     description: map.description,
     isPublished: map.isPublished,
+    identity: readIdentity(map),
+    publishedAt: map.publishedAt ?? null,
     ownerId: map.ownerId,
     owner: map.owner,
     coverAssetId: map.coverAssetId,
@@ -246,7 +382,7 @@ function toMapDto(map: MapWithInclude, includeData: boolean) {
     updatedAt: map.updatedAt,
     currentVersionId: map.currentVersionId,
     version: currentVersion?.version ?? 0,
-    objectCount: countObjects(data),
+    objectCount: listedObjectCount ?? countObjects(data),
     matchCount: map._count.matches,
     versionCount: map._count.versions,
     currentVersion: currentVersion
@@ -325,13 +461,13 @@ function normalizeBoolean(value: unknown, fallback: boolean) {
   return value
 }
 
-function normalizeMapData(value: unknown): Prisma.InputJsonValue {
+function normalizeMapData(value: unknown, onSize?: (bytes: number) => void): Prisma.InputJsonValue {
   const defaultSkyboxType = "skybox:/assets/skybox/Cubemap/Cubemap_Sky_04-512x512.png"
   const data = value ?? {
     gameVersion: "1.0",
     timestamp: Date.now(),
     objects: [],
-    gameConfig: { sequences: [] },
+    gameConfig: { sequences: [], cameraProfiles: [createStandardCameraProfile()] },
     environmentConfig: {
       mapSizeX: 100,
       mapSizeZ: 100,
@@ -351,8 +487,10 @@ function normalizeMapData(value: unknown): Prisma.InputJsonValue {
 
   try {
     const json = JSON.stringify(data)
-    if (Buffer.byteLength(json, "utf8") > 1024 * 1024 * 2) {
-      throw new AuthError(413, "Mapa demasiado grande")
+    const bytes = Buffer.byteLength(json, "utf8")
+    onSize?.(bytes)
+    if (bytes > MAX_MAP_BYTES) {
+      throw new AuthError(413, `El mapa pesa ${(bytes / 1024 / 1024).toFixed(1)} MB y el máximo es ${MAX_MAP_BYTES / 1024 / 1024} MB`)
     }
     return JSON.parse(json) as Prisma.InputJsonValue
   } catch (err) {

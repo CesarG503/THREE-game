@@ -1,13 +1,19 @@
-import { DEFAULT_MAP_DISTANCE, MapVisualZones } from "../map/MapVisualZones";
+import {celestialSettings,moonPhase} from '../platform/CelestialSettings';
+import type { WeatherManager } from '../weather/WeatherManager';
+import { shadowCentre, StillShadow } from "../map/StillShadow";
+import { DEFAULT_MAP_DISTANCE, mapViewDistance, MapVisualZones } from "../map/MapVisualZones";
+import { trackEngine } from "../platform/telemetry";
 import {updateSubsurface} from "../fx/SubsurfaceMaterial";
 import { AnimatedTextureRuntime } from "../fx/AnimatedTextureRuntime";
 import * as THREE from "three";
 import { CameraShaderPipeline } from "../fx/CameraShaderPipeline";
+import { readPlayerGraphics, savePlayerGraphics, shadowsFor, type PlayerGraphics } from "./playerGraphics";
 import { Sky } from "three/addons/objects/Sky.js";
 import { SunMoonVisual } from "./SunMoonVisual";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints } from "../platform/solarVisualTimeline";
 import { getSkyboxPresetDefaults } from "../platform/skyboxPresets";
-import { calculateSolarCyclePosition, interpolateTimelineState } from "../platform/timelineDefaults";
+import { sampleCameraLayers } from "../fx/DayCameraLayers";
+import { calculateSolarCyclePosition, interpolateTimelineState, type TimelineKeyframe } from "../platform/timelineDefaults";
 import type { DeathCubeEnvironmentConfig } from "../types/experienceMode.types";
 import { DeathCubeEnvironment } from "../ui/deathScreen/DeathCubeEnvironment";
 import { MapLandscapeLayer } from "../procedural/landscapes/MapLandscape";
@@ -26,11 +32,16 @@ export class SceneManager {
   container: HTMLElement | null;
   scene: THREE.Scene;
   mapZones: MapVisualZones;
-  get mapDistance() { return this.currentRenderDistance ?? DEFAULT_MAP_DISTANCE; }
+  /** The player's own setting, or what the map asks for, or the usual. */
+  get mapDistance() { return this.currentRenderDistance ?? this.savedDistance ?? DEFAULT_MAP_DISTANCE; }
+  private savedDistance: number | undefined;
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
   animatedTextures: AnimatedTextureRuntime;
   cameraShaders: CameraShaderPipeline;
+  private lastCameraLayers?: ReturnType<typeof sampleCameraLayers>;
+  get activeCameraLayers() { return this.lastCameraLayers; }
+  graphics: PlayerGraphics = readPlayerGraphics();
   ambientLight: THREE.AmbientLight;
   dirLight: THREE.DirectionalLight;
   stars: THREE.Points | null;
@@ -65,11 +76,20 @@ export class SceneManager {
   private removeDeathSceneUpdater: (() => void) | null = null;
   private pendingDeathScene: { config: DeathCubeEnvironmentConfig; reducedMotion: boolean; signature: string } | null = null;
   private deathSceneRefreshTimer: number | null = null;
+  private renderScale = 1;
+  private shadowCentre = new THREE.Vector3();
+  private stillShadow: StillShadow | null = null;
+  private frameMsAverage = 16.7;
+  private lastRenderScaleChange = 0;
+  /** A larger image that turned out too heavy is not tried again at once: every change stops the game for a moment. */
+  private lastRaise = -Infinity;
+  private raiseWait = 1200;
 
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
     this.scene = new THREE.Scene();
     this.mapZones = new MapVisualZones(this.scene);
+    this.scene.onAfterRender = (renderer, _scene, camera) => { if (camera === this.camera) this.mapZones.drew(renderer as THREE.WebGLRenderer, camera); };
     this.scene.background = new THREE.Color(0x87ceeb);
     this.scene.fog = new THREE.Fog(0x87ceeb, 10, 50);
     this.scene.environment = null;
@@ -94,8 +114,14 @@ export class SceneManager {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(viewportWidth, viewportHeight);
+    // Replaces Three's own message, so it is written here too.
+    this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+      trackEngine("shaders", "compile_failed");
+      console.error("[Shader]", gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment));
+    };
     this.animatedTextures = new AnimatedTextureRuntime(this.renderer);
     this.cameraShaders = new CameraShaderPipeline(this.renderer, this.scene, this.camera);
+    this.cameraShaders.allow(this.graphics.effects);
     this.renderer.shadowMap.enabled = true;
     if (this.container) {
       this.container.appendChild(this.renderer.domElement);
@@ -132,6 +158,7 @@ export class SceneManager {
     this.createStars();
   }
 
+  private stellarClock={value:new THREE.Vector2()};
   createStars() {
     const starGeometry = new THREE.BufferGeometry();
     const starMaterial = new THREE.PointsMaterial({
@@ -144,13 +171,34 @@ export class SceneManager {
       fog: false
     });
 
+    // Keep stars on the far plane even on small maps with short draw distances.
+    // Point diameter is in screen pixels and the same sky is seen by all peers.
+    starMaterial.onBeforeCompile = shader => {
+      shader.uniforms.stellarClock=this.stellarClock;
+      shader.vertexShader = "uniform vec2 stellarClock; varying float stellar;\n" + shader.vertexShader.replace(
+        "#include <project_vertex>", `
+          #include <project_vertex>
+          gl_Position.z = gl_Position.w;
+          stellar = smoothstep(300., 630., length(position));
+          stellar *= 1.-stellarClock.y*(.5+.5*sin(position.x+stellarClock.x*(1.2+stellar)));
+        `).replace("gl_PointSize = size;", "gl_PointSize = 1.35 + 2.25 * stellar * stellar;");
+      shader.fragmentShader = "varying float stellar;\n"+shader.fragmentShader.replace(
+        "#include <color_fragment>", `
+          vec2 d = gl_PointCoord - 0.5;
+          diffuseColor.a *= (0.35 + 0.65 * stellar) * (1. - smoothstep(.03,.27,dot(d,d)));
+          diffuseColor.rgb *= mix(vec3(.65,.8,1.),vec3(1.,.94,.79),stellar);
+        `);
+    };
+    starMaterial.sizeAttenuation=false;
     const starVertices = [];
+    let seed=49201;
+    const starRandom=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
     for (let i = 0; i < 2500; i++) {
-      const u = Math.random();
-      const v = Math.random();
+      const u = starRandom();
+      const v = starRandom();
       const theta = u * 2.0 * Math.PI;
       const phi = Math.acos(2.0 * v - 1.0);
-      const radius = 300 + Math.random() * 300;
+      const radius = 300 + starRandom() * 300;
       const x = radius * Math.sin(phi) * Math.cos(theta);
       let y = Math.abs(radius * Math.cos(phi)) + 30; // High elevated dome above player
       const z = radius * Math.sin(phi) * Math.sin(theta);
@@ -160,7 +208,8 @@ export class SceneManager {
     starGeometry.setAttribute("position", new THREE.Float32BufferAttribute(starVertices, 3));
     this.stars = new THREE.Points(starGeometry, starMaterial);
     this.stars.visible = false;
-    this.stars.renderOrder = -1;
+    this.stars.renderOrder = -930;
+    this.stars.frustumCulled=false;
     this.scene.add(this.stars);
   }
 
@@ -407,9 +456,22 @@ export class SceneManager {
     return canvas;
   }
 
+  private viewportInsets: { left: number; top: number; right: number; bottom: number } | null = null;
+  private canvasStyle: { position: string; left: string; top: string; width: string; height: string } | null = null;
+  private viewportSize() {
+    const insets = this.viewportInsets;
+    return { width: Math.max(1, (window.visualViewport?.width || window.innerWidth) - (insets?.left || 0) - (insets?.right || 0)), height: Math.max(1, (window.visualViewport?.height || window.innerHeight) - (insets?.top || 0) - (insets?.bottom || 0)) };
+  }
+  setViewportInsets(insets: { left: number; top: number; right: number; bottom: number } | null) {
+    const style = this.renderer.domElement.style;
+    if (insets && !this.canvasStyle) this.canvasStyle = { position: style.position, left: style.left, top: style.top, width: style.width, height: style.height };
+    this.viewportInsets = insets;
+    if (insets) { style.position = "fixed"; style.left = `${insets.left}px`; style.top = `${insets.top}px`; }
+    this.onWindowResize();
+    if (!insets && this.canvasStyle) { Object.assign(style, this.canvasStyle); this.canvasStyle = null; }
+  }
   onWindowResize() {
-    const width = window.visualViewport?.width || window.innerWidth;
-    const height = window.visualViewport?.height || window.innerHeight;
+    const { width, height } = this.viewportSize();
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     if (this.deathScene) {
@@ -417,6 +479,29 @@ export class SceneManager {
       this.deathScene.camera.updateProjectionMatrix();
     }
     this.renderer.setSize(width, height);
+    this.cameraShaders.resize(width, height);
+  }
+
+  /** Adjust only the 3D drawing buffer; DOM controls and HUD keep full resolution. */
+  updateAdaptiveRenderScale(frameSeconds: number) {
+    if (!Number.isFinite(frameSeconds) || frameSeconds <= 0) return;
+    const frameMs = Math.min(500, frameSeconds * 1000);
+    this.frameMsAverage += (frameMs - this.frameMsAverage) * 0.18;
+    const now = performance.now();
+    if (now - this.lastRenderScaleChange < 1200) return;
+    let next = this.renderScale;
+    if (this.frameMsAverage > 100) next = 0.5;
+    else if (this.frameMsAverage > 32) next = Math.max(0.65, Math.round((next - 0.1) * 100) / 100);
+    else if (this.frameMsAverage < 20) next = Math.min(1, Math.round((next + 0.1) * 100) / 100);
+    if (next === this.renderScale) return;
+    if (next > this.renderScale) {
+      if (now - this.lastRenderScaleChange < this.raiseWait) return;
+      this.lastRaise = now;
+    } else this.raiseWait = now - this.lastRaise < 10000 ? Math.min(60000, Math.max(5000, this.raiseWait * 2)) : 1200;
+    this.renderScale = next;
+    this.lastRenderScaleChange = now;
+    this.renderer.setPixelRatio(next);
+    const { width, height } = this.viewportSize();
     this.cameraShaders.resize(width, height);
   }
 
@@ -434,13 +519,32 @@ export class SceneManager {
     }
   }
 
-  updateLightingAndSky(config: any) {
+  /** The player's own limits; `config` is the map's lighting, applied again under them. */
+  setPlayerGraphics(change: Partial<PlayerGraphics>, config: any) {
+    this.graphics = { ...this.graphics, ...change };
+    savePlayerGraphics(this.graphics);
+    this.cameraShaders.allow(this.graphics.effects);
+    this.updateLightingAndSky(config);
+  }
+
+  updateLightingAndSky(config: any, nextMidnight?: TimelineKeyframe, weather?: WeatherManager, seconds=0, day=0) {
     if (!config) return;
+    this.savedDistance = mapViewDistance(config.viewDistance);
     this.savedLandscape = config.landscape3d ?? null;
     this.refreshLandscape();
 
+    const isDynamicCycle = config.timeOfDay !== undefined || !!config.enableDayNightCycle || !!config.isCycleSimulating;
+    const interpolated = isDynamicCycle
+      ? interpolateTimelineState(config.dayNightTimeline, config.timeOfDay ?? 12, nextMidnight, true) : null;
+    const visualConfig = interpolated ? { ...config, ...interpolated } : config;
+    const layers = sampleCameraLayers(config.cameraLayers ?? [], interpolated);
+    if (layers !== this.lastCameraLayers) {
+      this.cameraShaders.configure(layers);
+      this.lastCameraLayers = layers;
+    }
+
     // 1. Shadow Quality configuration (High Performance default)
-    const shadowQuality = config.shadowQuality || "medium";
+    const shadowQuality = shadowsFor(visualConfig.shadowQuality || "medium", this.graphics.shadows);
     const renderDistance = this.currentRenderDistance || 100;
     
     if (shadowQuality !== this.lastShadowQuality || renderDistance !== this.lastFrustumRenderDistance) {
@@ -493,15 +597,6 @@ export class SceneManager {
     }
 
     // 2. Light Mode & Preset Setup
-    const isDynamicCycle = config.timeOfDay !== undefined || !!config.enableDayNightCycle || !!config.isCycleSimulating;
-    let interpolated: any = null;
-
-    if (isDynamicCycle) {
-      const timeOfDay = config.timeOfDay !== undefined ? config.timeOfDay : 12;
-      interpolated = interpolateTimelineState(config.dayNightTimeline, timeOfDay);
-    }
-
-    const visualConfig = isDynamicCycle && interpolated ? { ...config, ...interpolated } : config;
     const lightMode = visualConfig.lightMode || config.lightMode || "day";
     const skyOverride = this.deathSkyOverride;
     const skyType = skyOverride ? `${SKYBOX_PREFIX}${skyOverride}` : (visualConfig.skyType || config.skyType || "day");
@@ -521,7 +616,8 @@ export class SceneManager {
     }
 
     // Check if we need to enable Sky Shader
-    const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle");
+    const weatherSky = weather?.profile?.atmosphere && ["day","night","sunset"].includes(skyType);
+    const isShaderSky = !skyOverride && (skyType === "shader" || lightMode === "cycle" || weatherSky);
     const isSkyboxTransitionManaged = !skyOverride && isDynamicCycle && interpolated && interpolated.transitionMode !== "instant"
       ? this.updateSkyboxTransition(interpolated.skyTypeFrom, interpolated.skyTypeTo, interpolated.transitionFactor ?? interpolated.factor ?? 0, skyRotRad)
       : false;
@@ -710,8 +806,22 @@ export class SceneManager {
     const visualTimeline = normalizeSolarVisualTimeline(config);
     const sunVisual = sampleSolarVisualPoints(visualTimeline.sun, solarTime);
     const moonVisual = sampleSolarVisualPoints(visualTimeline.moon, solarTime);
+    // Apply the transient layer after the timeline resets the lights, never to its saved keyframes.
+    const skyUniforms=this.sunMoonVisual.atmosphere.material.uniforms;
+    skyUniforms.climateSky.value.set(0,0,0,0);
+    skyUniforms.aridity.value=0;
+    if (this.stars) (this.stars.material as THREE.PointsMaterial).opacity=0.85;
+    weather?.update(this,seconds,!!skyOverride);
+    const celestial=celestialSettings(config.celestial);
+    this.stellarClock.value.set(seconds%3600,celestial.twinkle*.01);
+    if(this.stars){
+      (this.stars.material as THREE.PointsMaterial).opacity*=celestial.stars*.01;
+      this.stars.rotation.y=((day+solarTime/24)*.0172+solarTime*Math.PI/12)%(Math.PI*2);
+    }
     this.sunMoonVisual.setState(this.sunVec, {
-      enabled: config.enableSolarVisual !== false,
+      celestial,phase:moonPhase(celestial,day,solarTime),seconds,
+      azimuth:THREE.MathUtils.degToRad(Number(config.solarPathAzimuthStart??90)),
+      enabled: config.enableSolarVisual !== false && visualConfig.showSunMoon !== false,
       useShaderSky: isShaderSky && !isSkyboxTransitionManaged,
       skyTurbidity: visualConfig.skyTurbidity ?? 10,
       skyRayleigh: visualConfig.skyRayleigh ?? 2,
@@ -732,30 +842,25 @@ export class SceneManager {
   updateShadowFollow(playerPos: any) {
     if (!playerPos) return;
 
-    // Follow player with stars dome so stars stay distant overhead in all directions
-    if (this.stars && this.stars.visible) {
-      this.stars.position.set(playerPos.x, playerPos.y, playerPos.z);
-    }
-
-    if (!this.dirLight || !this.dirLight.castShadow) return;
+    if (!this.dirLight) return;
 
     const renderDistance = this.currentRenderDistance || 100;
     const offsetDistance = Math.max(120, renderDistance * 1.5);
     
     let lightDirection = this.sunVec;
     if (this.sunVec.y < 0) {
-      // Invert light direction at night to act as moonlight coming from above ground
-      lightDirection = new THREE.Vector3().copy(this.sunVec).negate();
+      // The authored nocturnal light stays available below the lunar horizon.
+      const lunar=this.sunMoonVisual.moon;
+      lightDirection=lunar.visible&&lunar.direction.y>.06?lunar.direction:this.sunVec.clone().negate();
     }
     
-    this.dirLight.position.copy(lightDirection).multiplyScalar(offsetDistance).add(playerPos);
-    
-    // Ensure dirLight target matches player position
-    this.dirLight.target.position.copy(playerPos);
+    const { shadow } = this.dirLight, centre = !this.dirLight.castShadow ? playerPos : shadowCentre(playerPos, lightDirection, shadow.camera.right - shadow.camera.left, shadow.mapSize.x, this.shadowCentre);
+    this.dirLight.position.copy(lightDirection).multiplyScalar(offsetDistance).add(centre);
+    this.dirLight.target.position.copy(centre);
     this.dirLight.target.updateMatrixWorld();
   }
 
-  update() {
+  update(skipWorldRender = false) {
     if (this.skyboxTransitionMesh && this.skyboxTransitionMesh.visible) {
       this.skyboxTransitionMesh.position.copy(this.camera.position);
     }
@@ -770,19 +875,33 @@ export class SceneManager {
       });
     }
     this.sunMoonVisual.updateCameraPosition();
-    this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld());
+    if(this.stars?.visible)this.stars.position.copy(this.camera.position);
+    if (!this.stillShadow && this.dirLight) {
+      const { still } = this.mapZones, kept = this.stillShadow = new StillShadow(this.renderer, this.dirLight, this.camera, () => still);
+      still.skips = (camera) => kept.skips(camera);
+    }
+    this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld(skipWorldRender));
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }
 
-  private renderWorld() {
+  worldEffect?:(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.Camera)=>boolean;
+  private renderWorld(skipWorldRender = false) {
     this.animatedTextures.update(this.scene);
     updateSubsurface(this.scene);
     this.mapLandscape?.update(this.camera, this.deathSkyOverride !== null);
-    if (this.deathScene?.config.composition === "standalone") {
+    if (skipWorldRender) {
+      // Camera Studio draws the same live map through its preview camera in a
+      // DOM canvas. The game canvas is fully covered by the studio overlay, so
+      // running the normal world post-processing pass here only doubles the
+      // work on large maps while the editor is open.
+      if (this.deathScene) {
+        this.deathScene.syncToGameCamera(this.camera);
+      }
+    } else if (this.deathScene?.config.composition === "standalone") {
       this.renderer.clear(true, true, true);
       this.renderer.render(this.deathScene.scene, this.deathScene.camera);
     } else {
-      this.cameraShaders.render();
+      if(!this.worldEffect?.(this.renderer,this.scene,this.camera))this.cameraShaders.render();
       if (this.deathScene) {
         this.deathScene.syncToGameCamera(this.camera);
         this.renderer.clearDepth();
@@ -924,7 +1043,7 @@ export class SceneManager {
     this.mapLandscape = null;
     window.removeEventListener("resize", this.boundResize);
     window.visualViewport?.removeEventListener("resize", this.boundResize);
-    this.mapZones.dispose();
+    this.mapZones.dispose(); this.stillShadow?.dispose();
     this.animatedTextures.dispose();
     this.cameraShaders.dispose();
     this.sunMoonVisual.dispose();

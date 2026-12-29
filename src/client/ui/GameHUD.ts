@@ -1,3 +1,5 @@
+import { MatchTimers } from "./modules/MatchTimers";
+import { inventoryCount } from "./modules/InventorySlots";
 import type { UIThemePack } from "@viper/ui-engine/core";
 import type { RaceDirection } from "../checkpoints/RaceGuidance";
 import { ensureStaminaHUDDefaults } from "../managers/PlayerConfigManager";
@@ -84,6 +86,8 @@ export class GameHUD {
   } | null = null;
   private lastTimer: { seconds: number; style: string; position: UIPosition } | null = null;
 
+  readonly matchTimers = new MatchTimers();
+
   constructor() {
     this.hideLegacyInventoryContainer();
     this.ensureBridge();
@@ -147,6 +151,7 @@ export class GameHUD {
   createHUD(settings: HUDConfig): void {
     if (this.isDestroyed) return;
     this.settings = settings || {};
+    this.game?.inventoryManager?.setCapacity?.(inventoryCount(this.settings.inventorySlots));
     ensureStaminaHUDDefaults(this.settings);
     this.hideLegacyInventoryContainer();
 
@@ -179,6 +184,7 @@ export class GameHUD {
         this.lastPaintScore.ownId,
       );
     }
+    this.container.append(this.matchTimers.element);
     if (this.lastTimer) {
       bridge.updateTimer(this.lastTimer.seconds, this.lastTimer.style, this.lastTimer.position);
     }
@@ -244,9 +250,14 @@ export class GameHUD {
     this.ensureBridge().updateTimer(timeSeconds, style, position);
   }
 
-  hideTimer(): void {
+  hideRaceTimer(): void {
     this.lastTimer = null;
     this.ensureBridge().hideTimer();
+  }
+
+  hideTimer(): void {
+    this.hideRaceTimer();
+    this.matchTimers.clear();
   }
 
   updateFarmingCounters(game: any): void {
@@ -261,6 +272,7 @@ export class GameHUD {
   destroy(): void {
     if (this.isDestroyed) return;
     this.isDestroyed = true;
+    this.matchTimers.clear();
     this.bridge?.destroy();
     this.bridge = null;
   }

@@ -36,6 +36,9 @@ interface DamageRecord {
   at: number
   projectileId: string
   headshot: boolean
+  debrisOrigin?: Vector3
+  vortexOrigin?: Vector3
+  wave?: number
 }
 
 interface RoomCombatState {
@@ -97,6 +100,31 @@ export class CombatTracker {
     return shot
   }
 
+  // Only invoked by the room after validating and consuming a unique contact.
+  // Debris can outlive the ordinary projectile TTL. Keep its own kill attribution.
+  recordDebrisHit(roomId: string, victimId: string, cut: import("../shared/rift.js").RiftCast, damage:number) {
+    if (!cut.projectileId || cut.owner===victimId || !(damage>0)) return
+    const state=this.room(roomId), at=this.now()
+    if(state.dead.has(victimId)) return
+    const records=(state.damage.get(victimId) ?? []).filter(r=>at-r.at<=DEATH_LIMITS.creditWindowMs)
+    records.push({attackerId:cut.owner,at,amount:damage,projectileId:cut.projectileId,headshot:false,
+      debrisOrigin:{x:cut.x,y:cut.y,z:cut.z}})
+    state.damage.set(victimId,records.slice(-64))
+  }
+
+  // Only the room's active vortex timer calls this. A sustained field can outlive
+  // a projectile and has no finite impact count. Keep just the recent kill window.
+  recordVortexHit(roomId:string, victimId:string, v:import("../shared/vortex.js").Vortex, wave:number, damage:number) {
+    const state=this.room(roomId), at=this.now()
+    if (state.dead.has(victimId) || victimId===v.owner || !(damage>0)) return false
+    const records=(state.damage.get(victimId) ?? []).filter(r=>at-r.at<=DEATH_LIMITS.creditWindowMs)
+    if (records.some(r=>r.projectileId===v.id && r.wave!==undefined && r.wave>=wave)) return false
+    records.push({attackerId:v.owner,at,amount:Math.min(damage,DEATH_LIMITS.maxDamagePerHit),
+      projectileId:v.id,headshot:false,vortexOrigin:v.origin,wave})
+    state.damage.set(victimId,records.slice(-64))
+    return true
+  }
+
   /** Records that `victimId` was hit by a server-issued projectile. */
   recordHit(roomId: string, victimId: string, input: { projectileId: unknown; damage: unknown; headshot: unknown; blastImpact?: unknown }): HitResult {
     const state = this.room(roomId)
@@ -153,7 +181,11 @@ export class CombatTracker {
     if (!killerRecord && cause !== "self") killerRecord = records[records.length - 1]
 
     const killerId = killerRecord?.attackerId ?? null
-    const shot = killerRecord ? state.shots.get(killerRecord.projectileId) : undefined
+    const shot = killerRecord?.vortexOrigin
+      ? {origin:killerRecord.vortexOrigin,weaponId:"magic_astral_blade",weaponLabel:"Vórtice astral"}
+      : killerRecord?.debrisOrigin
+      ? {origin:killerRecord.debrisOrigin,weaponId:"magic_rift",weaponLabel:"RIFT · escombros"}
+      : killerRecord ? state.shots.get(killerRecord.projectileId) : undefined
 
     const byAttacker = new Map<string, number>()
     for (const r of records) byAttacker.set(r.attackerId, (byAttacker.get(r.attackerId) ?? 0) + r.amount)

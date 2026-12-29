@@ -1,3 +1,4 @@
+import type { DayControl, DaySignal, DayState } from "../../../server/shared/daySync";
 import type { ShotLiquid } from "../../../server/shared/shotLiquid";
 import type { ShotBlast } from "../../../server/shared/shotBlast";
 import type { ShotStyle } from "../../../server/shared/shotStyle";
@@ -5,6 +6,10 @@ import * as THREE from "three";
 import { RemotePlayer } from "./RemotePlayer";
 import { randomPlayerNames } from "../data/playerNames";
 import { parsePlayerKilledEvent, type PlayerKilledEvent } from "./deathEventSchema";
+import { parseMatchUpdate, type MatchUpdate } from "./matchEventSchema";
+import { getStoredAuth } from "../platform/auth";
+import { trackEngine } from "../platform/telemetry";
+import type { JoinRejection } from "../../../server/shared/platformContract";
 
 export class NetworkManager {
     scene: any;
@@ -29,9 +34,31 @@ export class NetworkManager {
     onEditorUpdate: any;
     collaborativeMode: boolean;
     editorSession = false;
+    editingLobby = false;
+    private spaceSerial = 0;
+    switchingSpace = false;
+    onEditorPatch?: (message:any)=>void;
+    play?: import("../../../server/shared/playRoom").RoomRules;
+    onRoomEvent?: (event:import("../../../server/shared/playRoom").RoomEvent)=>void;
+    onRoomLost?: ()=>void;
     onGameConfigUpdate: any;
     onPlayerConfigUpdate: any;
     onSimulationControl: any;
+    onDayWelcome?: (snapshot?: DayState) => void;
+    onDayState?: (state: DayState) => void;
+    onDaySignal?: (event: DaySignal) => void;
+    onDayUnavailable?: () => void;
+    onResumePosition?: (p: { x: number; y: number; z: number }) => void;
+    supportsRoomDay = false;
+    supportsFlow = false;
+    flowVersion = 0;
+    private joinSent = 0;
+    private pulseSerial = 0;
+    private syncSerial = 0;
+    private syncSent = 0;
+    private supportsMatchSync = false;
+    private suspended = false;
+    get awaitingMatch() { return this.suspended || this.syncSent > 0; }
     onRequestMapSync: any;
     onMapSyncData: any;
     onPlayerShoot: any;
@@ -42,12 +69,25 @@ export class NetworkManager {
     particleSystem: any;
     reconnectEnabled: boolean;
     localRoleId: any;
+    lastWeapon?:string|null;
+    onBlade?: (event:import("../../../server/shared/sword").BladeCue|import("../../../server/shared/sword").BladeHit)=>void;
+    riftSync=false;
+    riftPhysics=false;
+    onRiftFall?: (frame:import("../../../server/shared/rift").FallFrame)=>void;
+    onRiftImpact?: (hit:import("../../../server/shared/rift").DebrisImpact)=>void;
+    onRiftDebris?: (frame:import("../../../server/shared/rift").DebrisFrame)=>void;
+    onRifts?: (state:import("../../../server/shared/rift").RiftSync)=>void;
     onPaint?: (message:import("../../../server/shared/PaintGrid").PaintMessage)=>void;
     private paintSequence=0;
     /** Server-verified kill events (already validated by parsePlayerKilledEvent). */
     onPlayerKilled: ((event: PlayerKilledEvent) => void) | null = null;
     onPlayerLeft?: (playerId: string) => void;
     onPlayerRespawned: ((playerId: string) => void) | null = null;
+    /** The server refused this room (private, full or unavailable). There is no reconnection after it. */
+    onJoinRejected: ((reason: JoinRejection) => void) | null = null;
+    onMatchUpdate: ((update: MatchUpdate) => void) | null = null;
+    /** Characters of the map (see ActorNet). */
+    onActorMessage: ((message: any) => void) | null = null;
     /** Server-tracked dead players. Never derived from client-reported state. */
     readonly deadPlayerIds = new Set<string>();
     /** Recent verified kills in this room, newest last (for kill feeds). */
@@ -108,7 +148,9 @@ export class NetworkManager {
                         playerName = randomPlayerNames[randomIndex];
                         sessionStorage.setItem("tempPlayerName", playerName);
                     }
-                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName: playerName, editor: this.editorSession }));
+                    this.joinSent = Date.now();
+                    const resumeToken = sessionStorage.getItem("match-resume:" + (this.play?"play:":"") + this.roomId);
+                    this.socket.send(JSON.stringify({ type: "joinRoom", roomId: this.roomId, playerName, editor: this.editorSession, editingLobby:this.editingLobby, play:this.play, resumeToken, token:getStoredAuth()?.session.token }));
                 }
             };
 
@@ -121,7 +163,14 @@ export class NetworkManager {
             socket.onclose = () => {
                 if (this.socket !== socket) return;
                 console.log("[Network] Disconnected from server");
+                if (this.reconnectEnabled) trackEngine("network", this.isConnected ? "disconnected" : "connect_failed");
                 this.isConnected = false;
+                this.switchingSpace = false;
+                this.supportsRoomDay = false;
+                this.suspended = false;
+                this.syncSent = 0;
+                this.onRoomLost?.();
+                this.onDayUnavailable?.();
                 this.playerId = null;
 
                 this.remotePlayers.forEach((player) => {
@@ -143,13 +192,77 @@ export class NetworkManager {
                 console.error("[Network] WebSocket error:", error);
             };
         } catch (error) {
+            this.onDayUnavailable?.();
             console.error("[Network] Failed to connect:", error);
         }
     }
 
+    switchEditorSpace(lobby:boolean,position?:{x:number;y:number;z:number}) {
+        if (!this.editorSession || this.editingLobby===lobby) return;
+        this.editingLobby=lobby;
+        this.resetStagePeers();
+        this.deadPlayerIds.clear();
+        this.recentKills.length=0;
+        this.syncSent=0;
+        this.suspended=false;
+        if (this.isConnected && this.socket?.readyState===WebSocket.OPEN) {
+            this.switchingSpace=true;
+            this.socket.send(JSON.stringify({type:"editorSpace",space:lobby?"lobby":"game",serial:++this.spaceSerial,position}));
+        }
+    }
+
     handleMessage(message: any) {
+        if (this.editorSession) {
+            if (message.type==="editorSpaceReady") {
+                if(message.serial!==this.spaceSerial)return;
+                this.switchingSpace=false;
+                this.raceSession=message.raceSession;
+                this.onDayWelcome?.(message.state);
+                return;
+            }
+            // Edits sent before a switch still belong to the original canvas.
+            if(message.space && message.type!=="playerConfigUpdate" &&
+              (message.type==="broadcastMapSync" || message.type==="editorEnvironment" || message.space!==(this.editingLobby?"lobby":"game"))){
+                this.onEditorPatch?.(message);
+                return;
+            }
+            if(this.switchingSpace && !message.space && !["welcome","requestMapSync","mapSyncData"].includes(message.type))return;
+        }
+        if (this.play && ["editorPlace","editorRemove","editorUpdate","gameConfigUpdate","playerConfigUpdate","broadcastMapSync","mapSyncData"].includes(message.type)) return;
+        if (this.play && ["spawnVehicles","playStage","stagePlan","playStatus","playDenied","portalCorrection"].includes(message.type)) {
+            this.onRoomEvent?.(message);
+            return;
+        }
+        if (this.awaitingMatch && (["bladeCue", "bladeHit", "daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris", "riftImpact", "riftFall"].includes(message.type) ||
+            message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
-            case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
+            case "matchSynced": {
+                if (message.id !== this.syncSerial || this.suspended) return;
+                const now = Date.now();
+                this.serverOffset = message.serverTime - now + Math.min(500, Math.max(0, now - this.syncSent) / 2);
+                this.syncSent = 0;
+                if (message.state) this.onDayState?.(message.state);
+                if (message.rifts) this.onRifts?.(message.rifts);
+                for (const p of message.players) {
+                    if (p.id === this.playerId) {
+                        if (message.state?.plan?.linked) this.onResumePosition?.(p.position);
+                        continue;
+                    }
+                    this.updateRemotePlayer(p.id, p.position, p.rotation, p.state);
+                    const remote = this.remotePlayers.get(p.id);
+                    if (remote) {
+                        remote.currentPosition.copy(remote.targetPosition);
+                        remote.currentRotation = p.rotation;
+                    }
+                }
+                break;
+            }
+            case "bladeCue":case "bladeHit":this.onBlade?.(message);break;
+            case "riftFall":this.onRiftFall?.(message);break;
+            case "riftImpact":this.onRiftImpact?.(message);break;
+            case "riftDebris":this.onRiftDebris?.(message);break;
+            case "riftState":this.onRifts?.(message);break;
+            case "paintErase": case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":
                 this.onPaint?.(message);
                 break;
             case "shotClock": {
@@ -157,23 +270,47 @@ export class NetworkManager {
                 const rtt = now - this.lastClockProbe;
                 if (message.clockProbe === this.lastClockProbe && Number.isFinite(message.serverTime) && rtt >= 0 && rtt < 1000) {
                     const sample = message.serverTime - now + rtt * 0.5;
-                    this.serverOffset = this.serverOffset == null ? sample : this.serverOffset * 0.8 + sample * 0.2;
+                    this.serverOffset = this.serverOffset == null || Math.abs(this.serverOffset - sample) > 1000 ? sample : this.serverOffset * 0.8 + sample * 0.2;
                 }
                 break;
             }
-            case "welcome":
+            case "joinRejected":
+                this.reconnectEnabled = false;
+                this.onJoinRejected?.(message.reason);
+                break;
+            case "welcome": {
+                const now = Date.now();
+                const rtt = now - this.joinSent;
                 this.lastClockProbe = 0;
-                this.serverOffset = null;
+                this.serverOffset = Number.isFinite(message.serverTime)
+                    ? message.serverTime - now + (rtt >= 0 && rtt < 1000 ? rtt / 2 : 0)
+                    : null;
                 this.pendingCircuitStarts.clear();
+                this.riftSync=message.riftSync===true;
+                this.riftPhysics=message.riftPhysics===true;
                 this.circuitTestSessions = message.circuitTestSessions === true;
                 this.playerId = message.playerId;
                 this.playerName = message.playerName;
                 this.raceSession = message.raceSession;
+                this.syncSent = 0;
+                this.suspended = false;
+                if (message.resumeToken && typeof sessionStorage !== "undefined") sessionStorage.setItem("match-resume:" + (this.play?"play:":"") + this.roomId, message.resumeToken);
+                this.supportsRoomDay = message.daySync === true;
+                this.supportsMatchSync = message.matchSync === true;
+                this.flowVersion = message.flowVersion ?? 0;
+                this.supportsFlow = this.flowVersion >= 1;
+                if (this.supportsRoomDay) {
+                    if (message.resumePosition && message.dayState?.plan?.linked) this.onResumePosition?.(message.resumePosition);
+                    this.onDayWelcome?.(message.dayState);
+                    if (typeof document !== "undefined" && document.hidden) this.syncMatch(true);
+                }
+                else this.onDayUnavailable?.();
                 console.log(`[Network] Assigned player ID: ${this.playerId}, Name: ${this.playerName}`);
                 if (this.onConnected) {
                     this.onConnected(this.playerId);
                 }
                 break;
+            }
 
             case "playerJoined":
                 if (message.playerId !== this.playerId) {
@@ -242,6 +379,16 @@ export class NetworkManager {
             case "playerConfigUpdate":
                 if (this.onPlayerConfigUpdate && message.configData) {
                     this.onPlayerConfigUpdate(message.configData);
+                }
+                break;
+
+            case "dayState":
+                if (this.supportsRoomDay) this.onDayState?.(message);
+                break;
+            case "daySignal":
+                if (this.supportsRoomDay) {
+                    if (this.supportsMatchSync && message.serverTime && this.serverNow() - message.serverTime > 2000 && this.isConnected) this.syncMatch(false);
+                    else this.onDaySignal?.(message);
                 }
                 break;
 
@@ -317,6 +464,17 @@ export class NetworkManager {
                 break;
             }
 
+            case "matchUpdate": {
+                const update = parseMatchUpdate(message);
+                if (!update) break;
+                this.onMatchUpdate?.(update);
+                break;
+            }
+
+            case "actor":
+                this.onActorMessage?.(message);
+                break;
+
             case "playerRespawned":
                 if (typeof message.playerId === "string") {
                     this.deadPlayerIds.delete(message.playerId);
@@ -382,6 +540,14 @@ export class NetworkManager {
         this.remotePlayers.set(playerId, remotePlayer);
     }
 
+    resetStagePeers() {
+        for (const id of this.remotePlayers.keys()) {
+            this.removeRemotePlayer(id);
+            this.onPlayerLeft?.(id);
+        }
+        this.pendingCircuitStarts.clear();
+    }
+
     removeRemotePlayer(playerId: any) {
         const player = this.remotePlayers.get(playerId);
         if (player) {
@@ -414,6 +580,7 @@ export class NetworkManager {
         const now = Date.now();
         if (now - this.lastUpdateTime < this.updateRate) return false;
         this.lastUpdateTime = now;
+        this.lastWeapon = state.equippedWeapon;
         const probe = now - this.lastClockProbe >= 5000;
         if (probe) this.lastClockProbe = now;
 
@@ -454,6 +621,7 @@ export class NetworkManager {
     }
 
     disconnect() {
+        this.supportsRoomDay = false;
         this.reconnectEnabled = false;
         if (this.socket) {
             this.socket.close();
@@ -476,10 +644,15 @@ export class NetworkManager {
         this.socket.send(JSON.stringify(message));
     }
 
-    sendEditorPlace(objectData: any) {
+    sendEditorEnvironment(patch:Record<string,unknown>) {
+        if (!this.editorSession || !this.isConnected || this.socket?.readyState!==WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({type:"editorEnvironment",patch}));
+    }
+
+    sendEditorPlace(objectData: any,mainBase=false) {
         if (!this.isConnected || !this.collaborativeMode) return;
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
-        this.socket.send(JSON.stringify({ type: "editorPlace", data: objectData }));
+        this.socket.send(JSON.stringify({ type: "editorPlace", data: objectData, mainBase }));
     }
 
     sendEditorRemove(uuid: any) {
@@ -510,6 +683,33 @@ export class NetworkManager {
             type: "playerConfigUpdate",
             configData: configData
         }));
+    }
+
+    syncMatch(hidden: boolean) {
+        if (!this.supportsMatchSync || !this.supportsRoomDay || !this.isConnected || this.socket?.readyState !== WebSocket.OPEN) return;
+        this.suspended = hidden;
+        this.syncSent = hidden ? 0 : Date.now();
+        this.socket.send(JSON.stringify({ type: "matchSync", id: ++this.syncSerial, hidden }));
+    }
+
+    sendMatchPoint(run: number, point: { x: number; y: number; z: number }) {
+        if (!this.supportsRoomDay || this.awaitingMatch || this.socket?.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "matchPoint", run, point }));
+    }
+
+    sendMatchPulse(run: number, signal: string) {
+        if (!this.supportsRoomDay || this.awaitingMatch || this.socket?.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "matchPulse", run, signal, serial: ++this.pulseSerial }));
+    }
+
+    serverNow() {
+        return Date.now() + (this.serverOffset ?? 0);
+    }
+
+    sendDayControl(message: DayControl) {
+        if (!this.supportsRoomDay || !this.isConnected || this.socket?.readyState !== WebSocket.OPEN) return false;
+        this.socket.send(JSON.stringify(message));
+        return true;
     }
 
     sendSimulationControl(action: any, state: any = null) {
@@ -595,6 +795,11 @@ export class NetworkManager {
     /** Server-tracked life state of a player in this room. */
     isPlayerDead(playerId: string): boolean {
         return this.deadPlayerIds.has(playerId);
+    }
+
+    sendActor(op: Record<string, unknown>) {
+        if (!this.isConnected || !this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        this.socket.send(JSON.stringify({ type: "actor", ...op }));
     }
 
     sendPlayerAction(actionType: any, data: any) {

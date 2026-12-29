@@ -1,8 +1,18 @@
 import * as THREE from "three";
+import { LampPool } from "./LampPool";
+import { StillBatches } from "./StillBatches";
 
 const CELL = 48;
 const KEEP_MS = 3000;
+const CHECK_MS = 100;
 export const DEFAULT_MAP_DISTANCE = 160;
+/** The camera of the game sees no further. */
+export const MAX_MAP_DISTANCE = 1000;
+/** What a map saved as its viewing distance, in metres; undefined when it says nothing usable. */
+export function mapViewDistance(value: unknown): number | undefined {
+  const metres = typeof value === "number" ? value : NaN;
+  return Number.isFinite(metres) && metres > 0 ? Math.min(MAX_MAP_DISTANCE, Math.max(40, metres)) : undefined;
+}
 
 type Bounds = {
   box: THREE.Box3; transform: THREE.Matrix4; geometry?: THREE.BufferGeometry;
@@ -35,14 +45,17 @@ export class MapVisualZones {
   private projection = new THREE.Matrix4();
   private expanded = new THREE.Box3();
   private hidden: THREE.Object3D[] = [];
+  readonly still: StillBatches;
+  private lamps: LampPool;
+  private lampObjects: THREE.Object3D[] = [];
 
-  constructor(private scene: THREE.Scene) { managers.set(scene, this); }
+  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); this.lamps = new LampPool(scene); managers.set(scene, this); }
 
   bind(target: THREE.Object3D, key: string, activate?: Activate) {
     let entries = this.resources.get(target);
     if (!entries) this.resources.set(target, entries = new Map());
     entries.get(key)?.controller?.abort();
-    if (activate) entries.set(key, { activate, lastUsed: 0 });
+    if (activate) { entries.set(key, { activate, lastUsed: 0 }); this.checked = -Infinity; }
     else entries.delete(key);
     if (!entries.size) this.resources.delete(target);
   }
@@ -130,7 +143,13 @@ export class MapVisualZones {
     }
   }
 
+  private checked = -Infinity;
+  private loadedAt = 0;
+  private checkedAt = new THREE.Vector3(Infinity, 0, 0);
   private loadNearby(now: number, distance: number) {
+    // With nothing waiting, ten looks a second are plenty to ask for a texture a whole cell before it is seen.
+    if (now >= this.checked && now - this.checked < CHECK_MS && this.eye.distanceToSquared(this.checkedAt) < CELL) return;
+    this.checkedAt.copy(this.eye);
     const queue: { resource: Resource; distance: number }[] = [];
     for (const [target, entries] of this.resources) {
       let root = target, visible = target.visible;
@@ -163,10 +182,13 @@ export class MapVisualZones {
         }
       }
     }
+    this.checked = queue.length ? -Infinity : now;
     // Limit work after a teleport or a big map load. Reprioritize each frame.
     queue.sort((a,b) => a.distance - b.distance);
-    const deadline = performance.now() + 4;
-    for (const { resource } of queue.slice(0, 16)) {
+    // A share of the frame, as the batches do: at ten frames per second, sixteen a frame left a big map bare for most of a minute.
+    const frame = Math.min(200, Math.max(0, now - this.loadedAt)); this.loadedAt = now;
+    const deadline = performance.now() + Math.max(4, Math.min(20, frame * 0.1));
+    for (const { resource } of queue.slice(0, Math.max(16, Math.round(frame * 0.8)))) {
       resource.controller = new AbortController();
       resource.activate(resource.controller.signal);
       // Procedural textures and grass generation can cost more than a URL request.
@@ -190,15 +212,29 @@ export class MapVisualZones {
         if (object.name === "map-terrain") {
           for (const part of object.children) this.consider(part, distance);
         } else this.consider(object, distance);
+        if (object.visible && object.userData.mapObjectType === "logic_light") this.lampObjects.push(object);
       }
+      this.lamps.prepare(this.lampObjects, this.frustum, this.eye, now);
+      this.still.prepare(this.hidden, now, true);
       draw();
     } finally {
+      this.still.finish();
+      this.lamps.finish();
+      this.lampObjects.length = 0;
       for (const object of this.hidden) object.visible = true;
       this.hidden.length = 0;
     }
   }
 
+  /** The renderer has just drawn the map with this camera. */
+  drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera) { this.lamps.drew(renderer, camera, performance.now()); }
+
+  /** A whole map has just been put in the scene. */
+  mapLoaded() { this.lamps.mapLoaded(); }
+
   dispose() {
+    this.still.dispose();
+    this.lamps.dispose();
     for (const entries of this.resources.values()) {
       for (const resource of entries.values()) resource.controller?.abort();
     }

@@ -9,7 +9,7 @@
  */
 
 import * as THREE from "three";
-import RAPIER from "@dimforge/rapier3d-compat";
+import { createCameraRaycast } from "../../camera/CameraRaycast";
 import { CompositionEngine } from "../../dev/death-lab/studio/CompositionEngine";
 import { ModuleRegistry } from "../../dev/death-lab/studio/ModuleRegistry";
 import { ALL_BUILTIN_MODULES } from "../../dev/death-lab/studio/BuiltinModules";
@@ -64,14 +64,7 @@ export function startGameDeathExperience(game: any, experience: DeathExperience,
 		: (game.character?.getPosition?.()?.clone?.() ?? new THREE.Vector3());
 
 	// Camera collision against physics colliders, ignoring sensors and the dead player's own body.
-	const world = game.world;
-	const ownBody = game.character?.rigidBody ?? undefined;
-	const raycast = world?.castRay
-		? (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => {
-				const hit = world.castRay(new RAPIER.Ray(origin, dir), max, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, ownBody);
-				return hit ? hit.timeOfImpact : null;
-			}
-		: undefined;
+	const raycast = createCameraRaycast(game);
 
 	const stage = new GameDeathStage({ scene: sceneManager.scene, camera, anchor, model, raycast, host: sceneManager, killerPosition: opts.killerPosition });
 	const takeover = new DeathCameraTakeover(camera);

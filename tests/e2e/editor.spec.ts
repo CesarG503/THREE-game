@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
+// In-memory rooms import server validators but do not use the platform database.
+process.env.DATABASE_URL ??= 'postgresql://test:test@127.0.0.1:1/test';
+
 // Full production Game/DOM/Three/Rapier. Only remote services and route bootstrap are isolated.
 const html = readFileSync('index.html', 'utf8').replace(/<script[^>]*src="\/src\/client\/main.ts"[^>]*><\/script>/, `<script type="module">
 import '/packages/ui-theme-vanilla/src/install.ts';
@@ -1046,8 +1049,8 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
       origin: t.field.height(0,0), h: t.field.height(20,20), strokes: t.settings.strokes.length,
       baseGround: g.groundGroup.children.filter((o: any) => o.userData.mapObjectType === 'environment_ground').length };
   });
-  await expect.poll(async ()=>(await inspect()).chunks).toBe(4);
-  expect(await inspect()).toMatchObject({ bounds: {minX:-50,maxX:50,minZ:-50,maxZ:50}, chunks:4, colliders:4, origin:1, baseGround:0 });
+  await expect.poll(async ()=>(await inspect()).chunks,{timeout:30000}).toBe(16);
+  expect(await inspect()).toMatchObject({ bounds: {minX:-50,maxX:50,minZ:-50,maxZ:50}, chunks:16, colliders:16, origin:3, baseGround:0 });
   await panel.getByRole('combobox',{name:'Extensión del terreno'}).selectOption('custom');
   const set = async (name: string, value: string) => { const input=panel.getByRole('spinbutton',{name,exact:true});await input.fill(value);await input.press('Tab'); };
   await set('Ancho del terreno (X)','160'); await set('Largo del terreno (Z)','80');
@@ -1060,7 +1063,7 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
   await canvas.click({position:{x:(await canvas.boundingBox())!.width/2,y:(await canvas.boundingBox())!.height/2}});
   expect((await inspect()).origin).toBeGreaterThan(9);
   await panel.getByRole('button',{name:'Deshacer terreno',exact:true}).click();
-  expect((await inspect()).origin).toBeCloseTo(1,5);
+  expect((await inspect()).origin).toBeCloseTo(3,5);
   await panel.getByRole('button',{name:'Rehacer terreno',exact:true}).click();
   expect((await inspect()).origin).toBeGreaterThan(9);
   const result = await page.evaluate(async () => {
@@ -1069,7 +1072,7 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
     const saved=JSON.parse(JSON.stringify(g.saveMap())), before=g.proceduralTerrain.field.height(0,0);
     g.loadMap(saved);
     const t=g.proceduralTerrain;
-    for(let i=0;i<100&&(t.chunks.size===0||t.stats.pendingSectors);i++)t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    for(let i=0;i<1200&&(t.chunks.size===0||t.stats.pendingSectors);i++)t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
     const collider=[...t.chunks.values()].find((c:any)=>c.collider.castRay(new R.Ray({x:0,y:200,z:0},{x:0,y:-1,z:0}),500,true)>=0)?.collider;
     const hit=collider?.castRay(new R.Ray({x:0,y:200,z:0},{x:0,y:-1,z:0}),500,true);
     g.sceneManager.camera.position.set(110,100,110);g.sceneManager.camera.lookAt(0,0,0);g.sceneManager.update();
@@ -1086,10 +1089,18 @@ test('procedural terrain supports finite bounds, sculpting, water, persistence a
   expect(await page.evaluate(()=>(window as any).game.proceduralTerrain.field.sample(0,0).water)).toBeGreaterThan(0.9);
   await panel.getByRole('combobox',{name:'Extensión del terreno'}).selectOption('infinite');
   const streamed=await page.evaluate(()=>{
-    const g=(window as any).game,t=g.proceduralTerrain,first=t.chunks.size;
+    const g=(window as any).game,t=g.proceduralTerrain;
+    for(let i=0;i<1200;i++){
+      t.update({x:0,y:100,z:0},{x:0,y:20,z:0},0.016);
+      if(!t.stats.pendingSectors)break;
+    }
+    const first=t.chunks.size;
     const old=[...t.chunks.values()].map((c:any)=>c.collider), oldCount=g.world.colliders.len();
-    for(let i=0;i<100;i++)t.update({x:4096,y:100,z:4096},{x:4096,y:20,z:4096},0.016);
-    return {first,oldCount,newCount:g.world.colliders.len(),count:t.chunks.size,has:t.chunks.has('64,64'),oldRemoved:old.every(collider=>!collider.isValid()),height:t.field.height(4096,4096),bounds:t.bounds};
+    for(let i=0;i<1200;i++){
+      t.update({x:4096,y:100,z:4096},{x:4096,y:20,z:4096},0.016);
+      if(!t.stats.pendingSectors)break;
+    }
+    return {first,oldCount,newCount:g.world.colliders.len(),count:t.chunks.size,has:t.chunks.has('128,128'),oldRemoved:old.every(collider=>!collider.isValid()),height:t.field.height(4096,4096),bounds:t.bounds};
   });
   expect(streamed.has).toBe(true);expect(streamed.oldRemoved).toBe(true);expect(streamed.count).toBe(25);expect(streamed.bounds).toBeNull();expect(streamed.newCount).toBe(streamed.oldCount-streamed.first+streamed.count);
   await panel.getByRole('checkbox',{name:'Activar terreno procedural'}).uncheck();
@@ -1109,7 +1120,15 @@ test('terrain noise is deterministic, sector seams match and manual biome masks 
     const n=perlin(3.123,-4.567,77),e=1e-5;
     const derivatives=[(perlin(3.123+e,-4.567,77)[0]-perlin(3.123-e,-4.567,77)[0])/(2*e),(perlin(3.123,-4.567+e,77)[0]-perlin(3.123,-4.567-e,77)[0])/(2*e)];
     const g=(window as any).game;g.updateEnvironmentConfig({proceduralTerrain:s});
-    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    const finishStreaming=()=>{
+      const t=g.proceduralTerrain;
+      for(let i=0;i<1200;i++) {
+        t.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+        if(!t.stats.pendingSectors)return;
+      }
+      throw new Error('Terrain did not finish streaming');
+    };
+    finishStreaming();
     const seams=new Map<string,number[]>();let compared=0,mismatch=0;
     for(const c of g.proceduralTerrain.chunks.values()) {
       const p=c.mesh.geometry.attributes.position,n=c.mesh.geometry.attributes.normal;
@@ -1125,9 +1144,9 @@ test('terrain noise is deterministic, sector seams match and manual biome masks 
     ]});
     const edited=new TerrainField(sculpt), restored=new TerrainField(normalizeTerrain(JSON.parse(JSON.stringify(sculpt))));
     g.updateEnvironmentConfig({proceduralTerrain:sculpt});
-    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    finishStreaming();
     const before=g.world.colliders.len();g.updateEnvironmentConfig({proceduralTerrain:{...sculpt,collision:false}});
-    for(let i=0;i<100;i++)g.proceduralTerrain.update(g.sceneManager.camera.position,g.character.getPosition(),0);
+    finishStreaming();
     const after=g.world.colliders.len(), chunks=g.proceduralTerrain.chunks.size;
     const malformed=normalizeTerrain({height:Infinity,octaves:999,resolution:-1,waterColor:'invalid',strokes:[null,{tool:'raise',x:NaN}]});
     return {same:positions.every(([x,z])=>field.height(x,z)===clone.height(x,z)),different:positions.some(([x,z])=>field.height(x,z)!==different.height(x,z)),
@@ -1140,7 +1159,7 @@ test('terrain noise is deterministic, sector seams match and manual biome masks 
   expect(result.compared).toBeGreaterThan(20);expect(result.mismatch).toBe(0);
   expect(result.edited).toMatchObject({height:-10,water:1,snow:1});expect(result.restored).toEqual(result.edited);expect(result.outside.water).toBe(0);
   expect(result.before-result.after).toBe(result.chunks);
-  expect(result.malformed).toEqual({height:35,octaves:8,resolution:8,waterColor:'#248ca8',strokes:[]});
+  expect(result.malformed).toEqual({height:35,octaves:12,resolution:8,waterColor:'#248ca8',strokes:[]});
   expect(result.customBounds).toEqual({minX:-35,maxX:45,minZ:15,maxZ:65});
 });
 
@@ -1163,7 +1182,7 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
     const tick=()=>{t.update(g.sceneManager.camera.position,{x:0,y:1,z:0},1/60,false,g.sceneManager.camera);g.sceneManager.update();(window as any).grassTestFrame=requestAnimationFrame(tick);};tick();
     return result;
   });
-  expect(initial).toEqual({sectors:0,tiles:0,spacing:0.5,blades:25});
+  expect(initial).toEqual({sectors:0,tiles:0,spacing:0.27,blades:24});
   await expect.poll(()=>page.evaluate(()=>(window as any).game.proceduralTerrain.grass.stats.visibleTiles),{timeout:20000}).toBeGreaterThan(10);
   const measured=await page.evaluate(()=>{
     const g=(window as any).game,t=g.proceduralTerrain,stream=t.grass;
@@ -1171,7 +1190,7 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
     g.updateEnvironmentConfig({proceduralTerrain:{...g.environmentConfig.proceduralTerrain,grassWindSpeed:1.1,grassColorA:'#44aa00'}});
     return {stats:{...stream.stats},sameTerrain:before.every((id,i)=>id===[...t.chunks.values()][i].mesh.geometry.uuid),
       instanced:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.isInstancedBufferGeometry),
-      lowTransfers:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.attributes.aRoot.count<=400)};
+      lowTransfers:[...stream.tiles.values()].every((tile:any)=>tile.mesh.geometry.attributes.aRoot.count<=Math.ceil(8/t.settings.grassSpacing)**2)};
   });
   expect(measured.sameTerrain).toBe(true);expect(measured.instanced).toBe(true);expect(measured.lowTransfers).toBe(true);expect(measured.stats.worker).toBe(true);
   expect(measured.stats.bytes).toBeLessThan(2_000_000);
@@ -1182,13 +1201,13 @@ test('dense terrain grass streams visible instances, grows in, adapts to zoom an
     const pixelCount=()=>{g.sceneManager.update();const gl=r.getContext(),pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);let n=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>40&&pixels[i+1]>pixels[i]*1.4&&pixels[i+1]>pixels[i+2]*1.4)n++;return n;};
     for(const tile of stream.tiles.values()){const born=tile.mesh.geometry.attributes.aBorn;born.array.fill(now);born.needsUpdate=true;}
     stream.material.uniforms.uTime.value=now;const before=pixelCount();stream.material.uniforms.uTime.value=now+1;const after=pixelCount();
-    const near={...stream.stats};g.sceneManager.camera.lookAt(0,8,100);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
+    const near={...stream.stats};g.sceneManager.camera.position.set(0,8,60);g.sceneManager.camera.lookAt(0,8,100);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
     const behind=stream.stats.visibleTiles;
     g.sceneManager.camera.position.set(0,25,50);g.sceneManager.camera.lookAt(0,1,0);g.proceduralTerrain.update(g.sceneManager.camera.position,{x:0,y:1,z:0},0.016,false,g.sceneManager.camera);
     const far={...stream.stats};
     return{before,after,behind,near,far};
   });
-  expect(growth.after).toBeGreaterThan(growth.before+100);expect(growth.behind).toBe(0);expect(growth.far.radius).toBeGreaterThan(growth.near.radius);
+  expect(growth.after).toBeGreaterThan(growth.before+100);expect(growth.behind).toBe(0);expect(growth.near.radius).toBe(40);expect(growth.far.radius).toBe(growth.near.radius);
   expect(growth.far.triangles/Math.max(1,growth.far.visibleTiles)).toBeLessThan(growth.near.triangles/growth.near.visibleTiles);
   await page.evaluate(()=>{
     const g=(window as any).game;
@@ -1214,9 +1233,10 @@ test('terrain rectangle levels the interior and the world sculpt tool edits load
   const bar=page.locator('#terrain-world-tools');await expect(bar).toBeVisible();await expect(menu).toBeHidden();
   await bar.getByLabel('Herramienta 3D').selectOption('mountain');
   await page.evaluate(()=>{const g=(window as any).game;g.cameraController.isPaused=false;g.cameraController.isFirstPerson=false;g.cameraController.thirdPersonDistance=35;g.cameraController.phi=0.8;g.cameraController.theta=0;});
-  await page.mouse.move(640,400);
+  // The default third-person camera faces the horizon. Aim below it at the loaded plateau.
+  await page.mouse.move(640,600);
   await expect(bar.getByText(/^X .* · Z /)).toBeVisible();
-  await page.mouse.click(640,400);
+  await page.mouse.click(640,600);
   await expect.poll(()=>page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(2);
   await bar.getByRole('button',{name:'Deshacer',exact:true}).click();expect(await page.evaluate(()=>(window as any).game.environmentConfig.proceduralTerrain.strokes.length)).toBe(1);
   await bar.getByRole('button',{name:'Rehacer',exact:true}).click();
@@ -1380,7 +1400,7 @@ test('checkpoint walls share H border controls with construction materials', asy
   });
   const toggle = page.getByLabel('Mostrar borde', { exact: true });
   await toggle.check();
-  await page.getByLabel('Grosor del borde').fill('5');
+  await page.getByLabel('Grosor del borde',{exact:true}).fill('5');
   await page.getByLabel('Color del borde', { exact: true }).fill('#fe6622');
   await page.getByLabel('Opacidad del borde').fill('0.5');
   const border = () => page.evaluate(() => {
@@ -1462,6 +1482,169 @@ test('race HUD notices and standings can be dragged and saved for a role', async
   expect(errors).toEqual([]);
 });
 
+test('H edits every road checkpoint in place and retains physics and materials on reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.constructionMenu.createNewRoadTrack({ name: 'Curva', closed: false, width: 10,
+      points: [{ x: -50, y: 0, z: 0 }, { x: 0, y: 0, z: 10 }, { x: 30, y: 5, z: 60 }] });
+  });
+  const editor = page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control', { exact: true }).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  await editor.getByLabel('Cantidad automática').fill('3');
+  await editor.getByLabel('Cantidad automática').press('Tab');
+  await editor.getByRole('button', { name: 'Editar todos en H' }).click();
+  const panel = page.locator('#object-inspector');
+  await panel.getByText('Editar solo este punto', {exact:true}).click();
+  await panel.getByText('Seleccionar todos los puntos (3)').click();
+  const read = () => page.evaluate(() => {
+    const g = (window as any).game;
+    return g.sceneManager.scene.children.filter((o:any) => o.userData.logicProperties?.roadId)
+      .sort((a:any,b:any) => a.userData.uuid.localeCompare(b.userData.uuid))
+      .map((o:any) => {
+        const d = o.userData, c = d.rigidBody.collider(0), h = c.halfExtents();
+        return { pos:o.position.toArray(), rot:o.quaternion.toArray(), y:o.rotation.y,
+          size:[h.x*2,h.y*2,h.z*2], sensor:c.isSensor(), diff:o.position.distanceTo(c.translation()),
+          angle:Math.abs(o.quaternion.dot(o.quaternion.clone().copy(c.rotation()))), hidden:!!d.invisible && !o.visible,
+          rim:d.rimGroupId, path:d.texturePath, map:!!o.material.map, repeat:d.textureSettings.repeatX,
+          signal:d.logicProperties.pointSignal, detection:d.logicProperties.detection };
+      });
+  });
+  const before = await read();
+  expect(before).toHaveLength(3);
+  const change = async (label: string, value: string) => {
+    const input = panel.getByLabel(label, {exact:true});
+    await input.fill(value);
+    await input.press('Tab');
+  };
+  await change('Y°', '30');
+  await change('Ancho', '14');
+  await change('Alto', '6');
+  await change('Z (m)', '2');
+  await panel.getByLabel('Detección').selectOption('center');
+  await change('Señal adicional al pasar', 'meta_test');
+  await panel.locator('[title="Ladrillo"]').click();
+  await change('Repetir U', '3');
+  await panel.getByLabel('Ver con rim').check();
+  await expect.poll(async () => (await read()).filter((p:any) => p.map).length).toBe(3);
+  await panel.getByLabel('Invisible (Solo Colisión)').check();
+  const edited = await read();
+  for (const [i,p] of edited.entries()) {
+    expect(p.pos).toEqual(before[i].pos);
+    expect(p.y).toBeCloseTo(Math.PI / 6);
+    expect(p).toMatchObject({size:[14,6,2],sensor:true,hidden:true,repeat:3,signal:'meta_test',detection:'center'});
+    expect(p.rim).toBeTruthy();
+    expect(p.path).toContain('brick.png');
+    expect(p.angle).toBeCloseTo(1,5);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  const restored = await read();
+  expect(restored).toHaveLength(3);
+  for (const [i,p] of restored.entries()) {
+    expect(p).toMatchObject({size:[14,6,2],sensor:true,hidden:true,repeat:3,signal:'meta_test',
+      detection:'center',rim:edited[i].rim,path:edited[i].path});
+    expect(p.diff).toBeLessThan(0.001);
+    expect(p.angle).toBeCloseTo(1,5);
+    for (let j=0;j<3;j++) expect(p.pos[j]).toBeCloseTo(before[i].pos[j],5);
+    // q and -q encode the same rotation after Euler serialization.
+    const dot = p.rot.reduce((sum:number,v:number,j:number) => sum + v * edited[i].rot[j], 0);
+    expect(Math.abs(dot)).toBeCloseTo(1,5);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const road = g.editableMapObjects.find((o:any) => o.userData.isRoadTrack);
+    road.updateRoad({checkpoints:{...road.roadSettings.checkpoints, enabled:false}});
+    road.updateRoad({checkpoints:{...road.roadSettings.checkpoints, enabled:true}});
+  });
+  const reactivated = await read();
+  expect(reactivated).toHaveLength(3);
+  for (const [i,p] of reactivated.entries()) {
+    expect(p).toMatchObject({size:[14,6,2],hidden:true,repeat:3,rim:edited[i].rim,path:edited[i].path});
+    expect(p.y).toBeCloseTo(Math.PI/6);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const ids = g.sceneManager.scene.children.filter((o:any) => o.userData.logicProperties?.roadId)
+      .map((o:any) => o.userData.uuid);
+    g.editorExplorer.show();
+    g.editorExplorer.switchTab('properties');
+    g.editorSelection.setSelection(ids, ids[0], 'road-checkpoints');
+  });
+  await panel.getByText('Recuperar ancho y giro de la pista').click();
+  await panel.getByLabel('Invisible (Solo Colisión)').uncheck();
+  await expect.poll(async () => (await read()).filter((p:any) => p.map && !p.hidden).length).toBe(3);
+  for (const [i,p] of (await read()).entries()) {
+    expect(p.size[0]).toBeCloseTo(before[i].size[0]);
+    expect(p.y).toBeCloseTo(before[i].y);
+    expect(p.size.slice(1)).toEqual([6,2]);
+    expect(p.repeat).toBe(3);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('H bulk checkpoint shape and radius respect circuit and single selection', async ({page}) => {
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    for (let i=0;i<3;i++) g._loadSingleMapObject({
+      uuid:'gate'+i,type:'checkpoint_collision',color:0xff0000,originalScale:{shapeType:'wall',x:4,y:3,z:1},
+      pos:{x:i*10,y:2,z:-6},rot:{x:0,y:i,z:0},logicProperties:{circuitId:i===2?'other':'race'}
+    });
+    g.editorExplorer.show();
+    g.editorExplorer.selectNode('gate0');
+    g.editorExplorer.switchTab('properties');
+  });
+  const panel = page.locator('#object-inspector');
+  await panel.getByText('Seleccionar todos los puntos (2)').click();
+  await expect(panel.getByLabel('Y°', {exact:true})).toHaveAttribute('placeholder', 'Varios');
+  await expect(panel.getByLabel('Y°', {exact:true})).toHaveValue('');
+  const dragged = await page.evaluate(() => {
+    const g = (window as any).game;
+    const gizmo = g.objectInspector.transformGizmo;
+    for (const mode of ['scale','rotate']) {
+      gizmo.setMode(mode);
+      gizmo.controls.dispatchEvent({type:'mouseDown'});
+      if (mode==='scale') gizmo.proxy.scale.y *= 2;
+      else gizmo.proxy.rotateY(0.2);
+      gizmo.controls.dispatchEvent({type:'objectChange'});
+      gizmo.controls.dispatchEvent({type:'mouseUp'});
+    }
+    return { modes:gizmo.getSupportedModes(), points:[0,1,2].map(i => {
+      const point = g.resolveObject3D('gate'+i);
+      return [point.position.toArray(),point.userData.originalScale.y,point.rotation.y];
+    }) };
+  });
+  expect(dragged.modes).not.toContain('translate');
+  expect(dragged.points[0][1]).toBe(6);
+  expect(dragged.points[1][1]).toBe(6);
+  expect(dragged.points[1][0]).toEqual([10,2,-6]);
+  expect(dragged.points[1][2]).toBeCloseTo(1.2);
+  expect(dragged.points[2]).toEqual([[20,2,-6],3,2]);
+  await panel.getByLabel('Forma').selectOption('sphere');
+  const radius = panel.getByLabel('Radio (m)');
+  await radius.fill('2.5');
+  await radius.press('Tab');
+  await panel.getByLabel('Ver con rim').check();
+  await panel.getByLabel('Invisible (Solo Colisión)').check();
+  await panel.getByLabel('Invisible (Solo Colisión)').uncheck();
+  await panel.locator('[title="Madera"]').click();
+  await panel.locator('[title="Ninguna"]').click();
+  await panel.getByText('Editar solo este punto', {exact:true}).click();
+  await radius.fill('3');
+  await radius.press('Tab');
+  const data = await page.evaluate(() => [0,1,2].map(i => {
+    const o = (window as any).game.resolveObject3D('gate'+i), d = o.userData;
+    return [o.position.x,o.visible,!!d.rimGroupId,!!d.texturePath,!!o.material.map,d.shapeType,
+      d.shapeType==='sphere' ? d.rigidBody.collider(0).radius() : d.originalScale.x];
+  }));
+  expect(data).toEqual([[0,true,true,false,false,'sphere',3],[10,true,true,false,false,'sphere',2.5],
+    [20,true,false,false,false,'wall',4]]);
+});
+
 test('road checkpoints follow the mesh, support manual placement and share H appearance by circuit', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -1523,7 +1706,7 @@ test('road checkpoints follow the mesh, support manual placement and share H app
   await page.getByLabel('Mostrar borde', { exact: true }).uncheck();
   expect((await points()).every(p => p.line === undefined)).toBe(true);
   await page.getByLabel('Mostrar borde', { exact: true }).check();
-  await page.getByLabel('Grosor del borde').fill('4');
+  await page.getByLabel('Grosor del borde',{exact:true}).fill('4');
   expect((await points()).every(p => p.line === 4 && p.color === 'fb4671' && p.opacity === 0.4)).toBe(true);
   await page.evaluate(() => {
     const g = (window as any).game;
@@ -1562,6 +1745,8 @@ test('circuit rescue zones work on foot, animate the provided model and restore 
   const editor = page.locator('#road-track-editor');
   await editor.getByText('Puntos de control', { exact: true }).click();
   await editor.getByLabel('Activar puntos de control').check();
+  // Exercise the independent off-track rules even with a disabled motorcycle.
+  await editor.getByLabel('Solo se destruye la moto').uncheck();
   await editor.getByLabel('Activar recuperación').check();
   await editor.getByLabel('Duración del rescate (s)').fill('5');
   await editor.getByRole('button', { name: 'Colocar zona en el plano' }).click();
@@ -1680,6 +1865,9 @@ test('multiplayer recovery follows each rider over WebSocket without controlling
     const port = (wss.address() as any).port;
     for (const client of [page, peer]) {
       client.on('pageerror', err => errors.push(err.message));
+      // Let the editor's delayed auto-connect run before replacing its socket
+      // with the isolated test server, even on a slow browser.
+      await client.waitForFunction(() => !!(window as any).game.networkManager.serverUrl);
       await client.evaluate(port => {
         const g = (window as any).game;
         g.networkManager.disconnect();
@@ -3809,7 +3997,7 @@ test('experience modes share service controls and keep edited rules across theme
   await page.getByText('Config Partida', { exact: true }).click();
   await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
   const modes = page.locator('.viper-em-panel');
-  await expect(modes.locator('.viper-em-card')).toHaveCount(4);
+  await expect(modes.locator('.viper-em-card')).toHaveCount(5);
   await expect(modes.locator("[data-action=customize]").first()).toBeInViewport({ratio: 1});
   const change = modes.getByRole('button', { name: 'Cambiar pantalla de Muerte' });
   await change.click();
@@ -3997,3 +4185,3596 @@ test('emote wheel exposes the selected style and opens the studio', async ({ pag
   await expect(wheel).toBeHidden();
   await expect(page.locator('#emote-studio')).toBeVisible();
 });
+test('day profiles, state camera overrides and signals follow match simulation', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(msg.text())) errors.push(msg.text()); });
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  const panel = menu.getByRole('region', { name: 'Shaders de cámara' });
+  await panel.getByText('Neón nocturno').click();
+  await menu.getByRole('button', { name: 'Editar shader de Noche' }).click();
+  await panel.getByText('Sin efectos', { exact: true }).click();
+  await expect(menu.getByRole('button', { name: 'Editar shader de Noche' })).toContainText('Propio');
+  await menu.getByRole('button', { name: 'Señales de Noche' }).click();
+  await page.getByPlaceholder('Nombre señal inicio...').fill('noche');
+  await page.getByText('Agregar Señal Intermedia').click();
+  await page.getByPlaceholder('Nombre señal...', { exact: true }).fill('tres');
+  await page.getByPlaceholder('Nombre señal final...').fill('fin-noche');
+  await page.getByText('Guardar y Cerrar', { exact: true }).click();
+  await menu.getByRole('button', { name: 'Duplicar ciclo · Estándar' }).hover();
+  await menu.getByRole('button', { name: 'Duplicar ciclo · Estándar' }).click();
+  await menu.getByRole('button', { name: 'Editar shader de Noche' }).click();
+  await panel.getByText('Volver a global').click();
+  await menu.getByRole('button', { name: 'Ver todos los ciclos' }).click();
+  const planner = page.getByRole('dialog', { name: 'Todos los ciclos' });
+  await planner.getByLabel('Reproducción de días').selectOption('weighted');
+  await planner.getByLabel('Incluir Personalizado').uncheck();
+  await planner.getByLabel('Porcentaje de Estándar').fill('3');
+  await expect(planner.locator('output').first()).toHaveText('75 %');
+  await planner.getByLabel('Reproducción de días').selectOption('ordered');
+  await planner.getByLabel('Señal al iniciar Estándar').fill('dia-1');
+  await planner.getByLabel('Señal al finalizar Estándar').fill('fin-dia');
+  await planner.getByLabel('Señal al iniciar Ciclo de Día 1').fill('dia-2');
+  await page.screenshot({ path: info.outputPath('day-planner.png') });
+  await planner.getByText('Guardar cambios').click();
+  await menu.getByRole('button', { name: 'Estándar', exact: true }).click();
+  await menu.locator('.day-editor').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('day-editor.png') });
+  await page.evaluate(() => {
+    const game = (window as any).game;
+    game.constructionMenu.logicSystem.sequenceEditor.showSignalSelector((selected: any) => {
+      (window as any).chosenSignal = selected.userData.uuid;
+    });
+  });
+  await page.getByText('Señales Globales', { exact: true }).click();
+  await page.getByRole('button', { name: /^tres / }).click();
+  expect(await page.evaluate(() => (window as any).chosenSignal)).toBe('tres');
+  await menu.getByText('Config Partida', { exact: true }).click();
+  await menu.getByLabel('Sincronizar ciclo del entorno').check();
+  await menu.getByLabel('Hora inicial').fill('02:30');
+  await menu.getByLabel('Hora inicial').blur();
+  await page.screenshot({ path: info.outputPath('day-link.png') });
+  const result = await page.evaluate(() => {
+    const game = (window as any).game;
+    const logic = game.constructionMenu.logicSystem;
+    const serialized = JSON.parse(JSON.stringify(game.saveMap()));
+    game.loadMap(serialized);
+    const env = game.environmentConfig;
+    const emitted: string[] = [];
+    const original = game.emitSignal;
+    game.emitSignal = (id: string) => { emitted.push(id); original(id); };
+    env.cycleSpeed = 0.25;
+    const strengths = [0, 3, 6].map(timeOfDay => {
+      game.updateEnvironmentConfig({ timeOfDay });
+      game.sceneManager.update();
+      return game.sceneManager.activeCameraLayers.find((l: any) => l.effect === "bloom")?.strength ?? 0;
+    });
+    logic.gameConfig.sequences = [{ type: 'time_wait', duration: 100, signalStart: 'partida' }];
+    logic.playConfig();
+    const start = env.timeOfDay;
+    logic.updateGameLogic(1);
+    logic.pauseConfig();
+    logic.updateGameLogic(50);
+    const paused = env.timeOfDay;
+    logic.playConfig();
+    logic.updateGameLogic(21);
+    const next = [env.activeTimelineProfileId, env.timeOfDay, game.dayCycle.day];
+    const signals = emitted.slice();
+    const savedHour = game.saveMap().environmentConfig.timeOfDay;
+    logic.stopConfig();
+    const stopped = [env.timeOfDay, env.activeTimelineProfileId, logic.configRuntime.totalTime, env.enableDayNightCycle];
+    logic.playConfig();
+    const restarted = env.timeOfDay;
+    logic.stopConfig();
+    return { start, paused, next, signals, savedHour, stopped, restarted, strengths, global: env.cameraLayers.length,
+      first: env.dayNightProfiles[0].timeline[0].cameraLayers, copy: env.dayNightProfiles[2].timeline[0].cameraLayers,
+      secondId: env.dayNightProfiles[2].id };
+  });
+  expect(result).toMatchObject({ start: 2.5, paused: 3.5, next: [result.secondId, 0.5, 1],
+    signals: ['dia-1', 'noche', 'partida', 'tres', 'fin-noche', 'fin-dia', 'dia-2', 'noche'],
+    strengths: [0, 0.375, 0.75],
+    stopped: [2.5, 'estandar', 0, false], savedHour: 2.5, restarted: 2.5, global: 2, first: [] });
+  expect(result.copy).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+async function dayTestSocket(page:import('@playwright/test').Page) {
+  const { WebSocket, WebSocketServer } = await import('ws');
+  const { once } = await import('node:events');
+  const { RoomManager } = await import('../../server/managers/RoomManager');
+  const { registerHandlers } = await import('../../server/handlers/Handlers');
+  const { MessageRouter } = await import('../../server/handlers/MessageRouter');
+  const { handleJoinRoom } = await import('../../server/handlers/Joinroom');
+  const room = new RoomManager();
+  const router = new MessageRouter();
+  registerHandlers(router);
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  server.on('connection', (ws: any) => {
+    ws.on('message', (data: any) => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'joinRoom') handleJoinRoom(ws, msg, room);
+      else void router.dispatch({ ws, room, playerId: ws.playerId, roomId: ws.roomId }, msg);
+    });
+    ws.on('close', () => room.removePlayer(ws.roomId, ws.playerId));
+  });
+  const url = 'ws://127.0.0.1:' + (server.address() as any).port;
+  const errors: string[] = [];
+  const connect = async (tab: typeof page) => {
+    tab.on('pageerror', err => errors.push(err.message));
+    // Let the automatic connection attempt run before installing the test socket.
+    await tab.waitForFunction(() => !!(window as any).game.networkManager.serverUrl);
+    // The browser fixture intercepts network requests, so bridge its socket to the real WS server.
+    await tab.routeWebSocket('**/test-day', socket => {
+      const peer = new WebSocket(url);
+      const pending: (string | Buffer)[] = [];
+      peer.once('open', () => {
+        for (const data of pending.splice(0)) peer.send(data);
+      });
+      socket.onMessage(data => {
+        if (peer.readyState === WebSocket.OPEN) peer.send(data);
+        else if (peer.readyState === WebSocket.CONNECTING) pending.push(data);
+      });
+      peer.on('message', data => socket.send(data.toString()));
+      socket.onClose(() => peer.close());
+    });
+    await tab.evaluate(url => {
+      const g = (window as any).game;
+      g.networkManager.disconnect();
+      g.signals = [];
+      const emit = g.emitSignal;
+      g.emitSignal = (id: string) => { g.signals.push(id); emit(id); };
+      g.networkManager.connect(url);
+    }, 'ws://127.0.0.1:4178/test-day');
+    await tab.waitForFunction(() => (window as any).game.networkManager.supportsRoomDay);
+  };
+  return {connect,room,errors,close(){
+    for (const socket of server.clients) socket.terminate();
+    for (const d of room.days.values()) d.dispose();
+    server.close();
+  }};
+}
+
+test('a late multiplayer player renders the shared day and shaders without repeating signals', async ({ page, context }) => {
+  const {connect,room,errors,close}=await dayTestSocket(page);
+  try {
+    await connect(page);
+    const viewer = await context.newPage();
+    await viewer.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
+    await viewer.route('**/api/**', route => route.fulfill({ json: {} }));
+    await viewer.route('**/play/E2E', route => route.fulfill({ contentType: 'text/html', body: html.replace("mode: 'editor'", "mode: 'play'") }));
+    await viewer.goto('/play/E2E', { waitUntil: 'domcontentloaded' });
+    await viewer.waitForFunction(() => !!(window as any).game?.environmentConfig);
+    await page.evaluate(() => {
+      const g = (window as any).game;
+      g.loadMap({ objects: [
+        {type:'random_placement_area',uuid:'zone',pos:{x:18,y:2,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:4,z:10},
+          logicProperties:{placementSignal:'noche',surface:'floor'}},
+        {type:'interaction_button',uuid:'moving-button',pos:{x:18,y:1,z:0},rot:{x:0,y:0,z:0},originalScale:{x:1,y:1,z:1},
+          logicProperties:{randomAreaId:'zone'}}
+      ], gameConfig: { sequences: [
+        {type:'fork', next:'timer1', alternate:'pair'},
+        {type:'time_wait', id:'timer1', duration:300, showTimer:true, timerLabel:'Ronda'},
+        {type:'fork', id:'pair', next:'timer2', alternate:'timer3'},
+        {type:'time_wait', id:'timer2', duration:220, showTimer:true, timerLabel:'Salida'},
+        {type:'time_wait', id:'timer3', duration:180, showTimer:true, timerLabel:'Puerta', timerPosition:'bottom-right'}
+      ], environmentCycle: { enabled: true, startHour: 23 + 59/60 } },
+        environmentConfig: {
+          cycleSpeed: 0.025, dayCycleMode: 'ordered', activeTimelineProfileId: 'a',
+          cameraLayers: [{ effect: 'bloom', enabled: true, strength: 0.7 }],
+          dayNightProfiles: [
+            { id: 'a', name: 'Uno', signalStart: 'uno', timeline: [{ id: 'a0', time: 0, signalEnd: 'fin' }] },
+            { id: 'b', name: 'Dos', signalStart: 'dos', timeline: [
+              { id: 'b0', time: 0, signalStart: 'noche', cameraLayers: [
+                { effect: 'chromatic', enabled: true, strength: 0.75, chromatic: { animated: true } },
+                { effect: 'glitch', enabled: true, strength: 0.1 }
+              ] }, { id: 'b1', time: 12 }
+            ] }
+          ]
+        }
+      });
+      g.constructionMenu.logicSystem.playConfig();
+    });
+    await expect.poll(() => page.evaluate(() => (window as any).game.signals)).toEqual(['uno', 'fin', 'dos', 'noche']);
+    await connect(viewer);
+    await viewer.waitForFunction(() => (window as any).game.dayCycle?.day === 1 && (window as any).game.gameConfig?.environmentCycle);
+    await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.pauseConfig());
+    const read = async (tab: typeof page) => {
+      await tab.waitForFunction(() => !(window as any).game.environmentConfig.enableDayNightCycle);
+      return tab.evaluate(() => {
+        const g = (window as any).game;
+        g.sceneManager.update();
+        const shader = g.sceneManager.cameraShaders;
+        const glitch = shader.composer.passes.flatMap((p: any) => p.effects || []).find((e: any) => e.name === 'GlitchEffect');
+        return {
+          glitch: [glitch.uniforms.get('random').value, ...glitch.uniforms.get('seeds').value.toArray()],
+          hour: g.environmentConfig.timeOfDay, profile: g.environmentConfig.activeTimelineProfileId, day: g.dayCycle.day,
+          clocks: Array.from(document.querySelectorAll('.match-clock'), el=>el.textContent),
+          mix: g.sceneManager.activeCameraLayers, elapsed: shader.roomTime, materialTime: shader.composer.passes.at(-1).fullscreenMaterial.time
+        };
+      });
+    };
+    const host = await read(page);
+    expect(host.profile).toBe('b');
+    expect(host.clocks).toHaveLength(3);
+    expect(host.day).toBe(1);
+    expect(host.mix.some((l: any) => l.effect === 'chromatic' && l.strength > 0)).toBe(true);
+    expect(host.materialTime).toBeCloseTo(host.elapsed);
+    expect(await read(viewer)).toEqual(host);
+    const buttonPose = (tab:typeof page) => tab.evaluate(() => {
+      const obj=(window as any).game.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='moving-button')
+      return [...obj.position.toArray(),...obj.quaternion.toArray()]
+    })
+    const moved=await buttonPose(page)
+    expect(moved[1]).toBeCloseTo(0)
+    expect(await buttonPose(viewer)).toEqual(moved)
+    expect(await viewer.evaluate(() => (window as any).game.signals)).toEqual([]);
+    await page.evaluate(() => (window as any).game.constructionMenu.logicSystem.stopConfig());
+    await viewer.waitForFunction(() => !(window as any).game.dayCycle);
+    expect(await viewer.evaluate(() => (window as any).game.environmentConfig.timeOfDay)).toBeCloseTo(23 + 59/60);
+    expect((await buttonPose(viewer)).slice(0,3)).toEqual([18,1,0])
+    // A flow with the solar cycle disabled still runs on the server.
+    await page.evaluate(() => {
+      const g = (window as any).game;
+      const logic = g.constructionMenu.logicSystem;
+      logic.gameConfig.environmentCycle.enabled = false;
+      g.sceneManager.scene.children.find((o:any)=>o.userData.uuid==='zone').userData.logicProperties.placementSignal='efecto_pasado'
+      logic.gameConfig.sequences = [
+        { type: 'wait_signal', listen: 'boton', next: 'save' },
+        { id: 'save', next: 'fx', type: 'checkpoint', checkpointMode: 'fixed', point: { x: 6, y: 7, z: 8 } },
+        { id: 'fx', next: 'pair', type: 'emit_signal', signalName: 'efecto_pasado' },
+        { id: 'timer', type: 'time_wait', duration: 120, showTimer:true, signalStart: 'reloj', next:'race' },
+        { id: 'pair', type:'fork', next:'timer', alternate:'door' },
+        { id: 'door', type:'condition', conditionMode:'wait', listen:'door', timeout:30, showTimer:true, timerLabel:'Acceso', next:'race' },
+        { id:'race', type:'join', joinMode:'any', remaining:'continue', result:'abierto' },
+      ];
+      logic.playConfig();
+    });
+    await viewer.waitForFunction(() => !!(window as any).game.roomDay.flow?.threads.length);
+    const id = await viewer.evaluate(() => {
+      const g = (window as any).game;
+      g.networkManager.syncMatch(true);
+      return g.networkManager.playerId;
+    });
+    await expect.poll(() => room.getSocket('E2E', id)?.matchHidden).toBe(true);
+    await page.evaluate(() => (window as any).game.emitSignal('boton'));
+    await expect.poll(() => page.evaluate(() => (window as any).game.signals.includes('reloj'))).toBeTruthy();
+    await viewer.evaluate(() => (window as any).game.networkManager.syncMatch(false));
+    await viewer.waitForFunction(() => !(window as any).game.networkManager.awaitingMatch);
+    const resumed = await viewer.evaluate(() => {
+      const g = (window as any).game;
+      return { live:g.roomDay.flow.threads[0].index, signals:g.signals, cp:g.deathManager.currentCheckpoint.toArray() };
+    });
+    expect(resumed).toEqual({ live:3, signals:[], cp:[6,7,8] });
+    expect((await buttonPose(page))[1]).toBeCloseTo(0)
+    expect(await buttonPose(viewer)).toEqual(await buttonPose(page))
+    await expect(viewer.locator('.match-clock')).toHaveCount(2);
+    await expect(viewer.locator('.match-clock span')).toHaveText('Acceso');
+    await page.evaluate(()=>(window as any).game.emitSignal('door'));
+    await expect(viewer.locator('.match-clock')).toHaveCount(1);
+    await expect(page.locator('.match-clock')).toHaveCount(1);
+    for (const tab of [page,viewer]) {
+      await expect.poll(()=>tab.evaluate(()=> (window as any).game.signals.filter((s:string)=>s==='abierto').length)).toBe(1);
+    }
+    expect(errors).toEqual([]);
+  } finally { close(); }
+});
+
+test('open world synchronizes a late player with the current weather, painted map and Moon',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page);
+  try {
+    await connect(page);
+    const viewer = await context.newPage();
+    await viewer.routeWebSocket(/:4178\/\?token=/, socket => socket.send(JSON.stringify({ type: 'connected' })));
+    await viewer.route('**/api/**', route => route.fulfill({ json: {} }));
+    await viewer.route('**/play/E2E', route => route.fulfill({ contentType: 'text/html', body: html.replace("mode: 'editor'", "mode: 'play'") }));
+    await viewer.goto('/play/E2E', { waitUntil: 'domcontentloaded' });
+    await viewer.waitForFunction(() => !!(window as any).game?.environmentConfig);
+    await page.evaluate(()=>{
+      const g=(window as any).game;
+      g.loadMap({objects:[],gameConfig:{environmentCycle:{enabled:true,startHour:23.98},
+        sequences:[{type:'time_wait',duration:300,showTimer:true}]},environmentConfig:{
+          celestial:{sun:'anime',moon:'fantasy',phase:64,period:12,rays:false},
+          proceduralTerrain:{
+            enabled:true,mode:'custom',width:80,depth:80,spawnPlateau:54,spawnHeight:0,waterLevel:-4,resolution:24,seed:554,grassEnabled:false,foliage:false,
+            world:{enabled:true,weights:{Desierto:25,'Selva tropical':75},scale:29,warp:71},
+            strokes:[{tool:'biome',landscape:'Desierto',x:32,z:32,radius:12,height:0,strength:10}],
+            climates:{Desierto:{mode:'sand'},'Selva tropical':{mode:'storm'}}
+          },
+          cycleSpeed:.05
+      }});
+      g.constructionMenu.logicSystem.playConfig();
+    });
+    await page.waitForFunction(()=>(window as any).game.dayCycle?.day===1);
+    await connect(viewer);
+    await viewer.waitForFunction(()=>(window as any).game.dayCycle?.day===1);
+    await page.evaluate(()=>(window as any).game.constructionMenu.logicSystem.pauseConfig());
+    const read=async(tab:typeof page)=>{
+      await tab.waitForFunction(()=>(window as any).game.roomDay.status==='paused');
+      return tab.evaluate(()=>{
+        const g=(window as any).game;
+        g.updateEnvironmentLighting();
+        return {
+          world: g.proceduralTerrain.field.regions(32,32)?.map((r:any)=>[r.profile.landscapeName,r.weight]),
+          relief: g.proceduralTerrain.field.height(38,32),
+          weather: g.proceduralTerrain.weather.current?.mode,
+          lunarDirection:g.sceneManager.sunMoonVisual.moon.direction.toArray(),
+          styles:g.environmentConfig.celestial,
+          time:g.roomDay.weatherSeconds,
+          hour:g.environmentConfig.timeOfDay,
+          seed:g.proceduralTerrain.settings.seed,
+          strokes:g.proceduralTerrain.settings.strokes,
+          mix:g.proceduralTerrain.weather.current
+        };
+      });
+    };
+    const host=await read(page);
+    expect(host.world).toEqual([['Desierto',1]]);
+    expect(host.styles).toMatchObject({moon:'fantasy',sun:'anime',rays:false});
+    expect(['storm','sand']).toContain(host.weather);
+    expect(host.seed).toBe(554);
+    expect(host.time).toBeGreaterThan(0);
+    expect(await read(viewer)).toEqual(host);
+    expect(errors).toEqual([]);
+  } finally { close(); }
+});
+
+test('visual match graph edits links, drags, undoes, runs two lanes and saves a checkpoint', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida', { exact: true }).click();
+  const flow = menu.locator('.match-flow');
+  await flow.getByRole('button', { name: /Dos hilos y una meta/ }).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(5);
+  await expect(flow.locator('path')).toHaveCount(5);
+  const listener = flow.locator('.mf-node').filter({ hasText: 'Escuchar' });
+  const rect = (await listener.boundingBox())!;
+  await page.mouse.move(rect.x + 48, rect.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 65, rect.y + 27, { steps: 5 });
+  await page.mouse.up();
+  expect((await listener.boundingBox())!.x).toBeGreaterThan(rect.x + 10);
+  await flow.getByLabel('Señal o identificador').fill('pulsar');
+  await flow.getByLabel('Señal o identificador').press('Tab');
+  await flow.getByRole('button', {name:'Duplicar'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(6);
+  await flow.getByRole('button', {name:'Deshacer'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(5);
+  await flow.getByRole('button', {name:'Conectar Hilo B de 1'}).click();
+  await listener.locator('b').click();
+  await page.screenshot({path:info.outputPath('flow.png')});
+  const config = await page.evaluate(() => {
+    const g = (window as any).game;
+    const data = JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(data);
+    g.signals = [];
+    const original = g.emitSignal;
+    g.emitSignal = (id: string) => { g.signals.push(id); original(id); };
+    return data.gameConfig.sequences;
+  });
+  expect(config[0].alternate).toBe(config[2].id);
+  expect(config[2].listen).toBe('pulsar');
+  await menu.getByTitle('Iniciar Simulación', {exact:true}).click();
+  await expect(flow.locator('[data-running=true]')).toHaveCount(2);
+  await flow.getByRole('button',{name:'Pausar hilo 1'}).click();
+  await expect(flow.getByRole('button',{name:'Pausar hilo 2'})).toBeVisible();
+  await flow.getByRole('button',{name:'Reanudar hilo 1'}).click();
+  await page.screenshot({path:info.outputPath('parallel.png')});
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    g.emitSignal('pulsar');
+    logic.updateGameLogic(16);
+    return { signals:g.signals, status:g.roomDay.status, cp:g.deathManager.currentCheckpoint?.toArray() };
+  });
+  expect(result.signals.filter((s: string) => s === 'meta_guardada')).toHaveLength(1);
+  expect(result.status).toBe('finished');
+  expect(result.cp).toHaveLength(3);
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await expect(flow.getByRole('button', {name:'Ver ejemplos'})).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+test('visual match graph traces only the connected branch including instant signals and clears on stop', async ({page},info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow = menu.locator('.match-flow');
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences = [
+      {type:'time_wait',duration:2,id:'start',next:'end',x:0,y:0},
+      {type:'condition',listen:'boton',id:'decision',next:'yes',alternate:'no',x:260,y:0},
+      {type:'emit_signal',signalName:'cerrar',id:'no',next:'end',x:540,y:155},
+      {type:'emit_signal',signalName:'abrir',id:'yes',next:'end',x:540,y:0},
+      {type:'end_game',id:'end',x:260,y:260}
+    ];
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  await expect(flow.locator('[data-offline=true]')).toHaveCount(3);
+  const play = menu.getByTitle('Iniciar Simulación',{exact:true});
+  const stop = menu.getByTitle('Detener / Reiniciar');
+  await play.click();
+  await expect(flow.locator('[data-running=true]')).toHaveAttribute('data-id','start');
+  await page.evaluate(()=> (window as any).game.constructionMenu.logicSystem.updateGameLogic(2));
+  await expect(flow.locator('.mf-trace button')).toHaveCount(2);
+  await expect(flow.locator('path[data-taken=true]')).toHaveCount(1);
+  await expect(flow.locator('[data-visited=true]')).toHaveCount(2);
+  await expect(flow.locator('.mf-trace')).not.toContainText('Condición');
+  await stop.click();
+  await expect(flow.locator('[data-visited=true]')).toHaveCount(0);
+  await flow.locator('[data-id=start] b').click();
+  await flow.getByLabel('Seguir', {exact:true}).selectOption('decision');
+  await play.click();
+  await page.evaluate(()=> (window as any).game.constructionMenu.logicSystem.updateGameLogic(2));
+  await expect(flow.locator('.mf-trace')).toContainText('No → 03');
+  await expect(flow.locator('.mf-trace')).toContainText('cerrar');
+  await expect(flow.locator('.mf-trace')).not.toContainText('abrir');
+  await expect(flow.locator('path[data-taken=true]')).toHaveCount(3);
+  await page.screenshot({path:info.outputPath('recorrido.png')});
+  await menu.getByTitle('Ver paso anterior del recorrido').click();
+  await expect(flow.locator('.mf-trace .on')).toContainText('Fin de partida');
+  await flow.locator('.mf-trace button').filter({hasText:'cerrar'}).click();
+  await expect(flow.locator('[data-selected=true]')).toHaveAttribute('data-id','no');
+  await expect(flow.locator('.mf-trace button')).toHaveCount(4);
+  await stop.click();
+  await play.click();
+  await page.evaluate(()=> {
+    const g = (window as any).game;
+    g.emitSignal('boton');
+    g.constructionMenu.logicSystem.updateGameLogic(2);
+  });
+  await expect(flow.locator('.mf-trace')).toContainText('Sí → 04');
+  await expect(flow.locator('.mf-trace')).toContainText('abrir');
+  await expect(flow.locator('.mf-trace')).not.toContainText('cerrar');
+  expect(errors).toEqual([]);
+});
+
+test('parallel countdowns keep independent deadlines, stack in one slot and clear on stop', async ({page},info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.waitForFunction(()=> (window as any).game.roomDay.waiting === false);
+  const timers = page.locator('#game-timer-display .match-clock');
+  const read = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences = [
+      {type:'fork',next:'a',alternate:'fork2'},
+      {id:'a',type:'time_wait',duration:65,showTimer:true,timerLabel:'Ronda'},
+      {id:'fork2',type:'fork',next:'b',alternate:'c'},
+      {id:'b',type:'time_wait',duration:35,showTimer:true,timerLabel:'Puerta',timerStyle:'style3'},
+      {id:'c',type:'wait_signal',listen:'boton',timeout:18,showTimer:true,timerLabel:'Activación',timerPosition:'top-right',timerStyle:'style2'},
+    ];
+    const clocks = () => Array.from(document.querySelectorAll('.match-clock strong'), el=>el.textContent);
+    logic.playConfig();
+    logic.updateGameLogic(0.2);
+    const started = clocks();
+    g.roomDay.control('hold',true,1);
+    logic.updateGameLogic(5.2);
+    const held = clocks();
+    g.roomDay.control('release',true,1);
+    logic.updateGameLogic(5);
+    logic.pauseConfig();
+    logic.updateGameLogic(90);
+    return {started,held,paused:clocks()};
+  });
+  expect(read).toEqual({started:['01:05','00:35','00:18'],held:['01:05','00:30','00:13'],paused:['01:00','00:25','00:08']});
+  await expect(timers).toHaveCount(3);
+  await expect(page.locator('[data-position="top-center"] .match-clock')).toHaveCount(2);
+  await expect(page.locator('[data-position="top-right"] .match-clock')).toContainText('Activación');
+  const checkLayout = async () => {
+    const [a,b,c] = await timers.evaluateAll(cards=>cards.map(card=>card.getBoundingClientRect().toJSON()));
+    expect(a.bottom).toBeLessThan(b.top);
+    expect(a.right).toBeLessThan(c.left);
+    expect(b.right).toBeLessThan(c.left);
+    expect(c.left).toBeGreaterThan(page.viewportSize()!.width * 0.65);
+    expect(await timers.evaluateAll(cards=>cards.every(el=>el.scrollWidth <= el.clientWidth+1))).toBeTruthy();
+  };
+  await checkLayout();
+  await page.screenshot({path:info.outputPath('contadores.png')});
+  await page.setViewportSize({width:390,height:844});
+  await checkLayout();
+  await page.setViewportSize({width:1280,height:800});
+  const result = await page.evaluate(() => {
+    const g = (window as any).game;
+    const logic = g.constructionMenu.logicSystem;
+    logic.playConfig();
+    g.emitSignal('boton');
+    const afterSignal = document.querySelectorAll('.match-clock').length;
+    logic.updateGameLogic(26);
+    const last = document.querySelector('.match-clock')?.textContent;
+    logic.stopConfig();
+    return {afterSignal,last};
+  });
+  expect(result).toEqual({afterSignal:2,last:'Ronda00:34'});
+  await expect(timers).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Escuchar exposes a visible optional timer or waits indefinitely and persists the chosen position', async ({page},info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow = menu.locator('.match-flow');
+  await flow.getByRole('button',{name:/Puerta con límite/}).click();
+  const visible = flow.getByLabel('Mostrar contador de espera');
+  const unlimited = flow.getByLabel('Esperar sin límite de tiempo');
+  const limit = flow.getByLabel('Tiempo límite en segundos');
+  await expect(visible).not.toBeChecked();
+  await limit.fill('42');
+  await limit.press('Tab');
+  await visible.check();
+  await flow.getByLabel('Etiqueta del contador').fill('Acceso');
+  await flow.getByLabel('Etiqueta del contador').press('Tab');
+  await flow.getByRole('button',{name:/Posición ·/}).click();
+  await page.getByRole('button',{name:'Abajo izquierda'}).click();
+  await page.screenshot({path:info.outputPath('escuchar.png')});
+  await unlimited.check();
+  await expect(limit).toHaveCount(0);
+  await expect(visible).toHaveCount(0);
+  await expect(flow.getByRole('button',{name:/Conectar Sin señal/})).toHaveCount(1);
+  await unlimited.uncheck();
+  await expect(limit).toHaveValue('42');
+  await expect(visible).toBeChecked();
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    g.signals=[];
+    const emit=g.emitSignal;
+    g.emitSignal=(id:string)=>{g.signals.push(id);emit(id)};
+  });
+  const play = menu.getByTitle('Iniciar Simulación',{exact:true});
+  const stop = menu.getByTitle('Detener / Reiniciar');
+  await play.click();
+  await expect(page.locator('[data-position=bottom-left] .match-clock')).toContainText('Acceso');
+  await page.evaluate(()=> (window as any).game.constructionMenu.logicSystem.updateGameLogic(45));
+  await expect(page.locator('.match-clock')).toHaveCount(0);
+  expect(await page.evaluate(()=> (window as any).game.signals)).toEqual(['tiempo_agotado']);
+  await stop.click();
+  await flow.locator('.mf-node').filter({hasText:'Escuchar'}).locator('b').click();
+  await unlimited.check();
+  await play.click();
+  const result = await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.updateGameLogic(7200);
+    const waiting=g.roomDay.status;
+    const count=document.querySelectorAll('.match-clock').length;
+    g.roomDay.input('boton');
+    return {waiting,count,signals:g.signals,status:g.roomDay.status};
+  });
+  expect(result).toEqual({waiting:'playing',count:0,signals:['tiempo_agotado','boton','abrir_puerta'],status:'finished'});
+  expect(errors).toEqual([]);
+});
+
+test('join editor saves quorum, keeps late lanes and releases its output only once', async ({page},info) => {
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await flow.getByRole('button',{name:/Dos de tres/}).click();
+  await flow.locator('.mf-node b').getByText('Unir',{exact:true}).click();
+  const mode=flow.getByLabel('Continuar cuando lleguen');
+  await mode.selectOption('any');
+  await flow.getByLabel('Hilos restantes').selectOption('cancel');
+  await mode.selectOption('count');
+  await flow.getByLabel('Cantidad de hilos').fill('2');
+  await flow.getByLabel('Cantidad de hilos').press('Tab');
+  await flow.getByLabel('Hilos restantes').selectOption('continue');
+  await flow.getByLabel('Señal al unir').fill('meta');
+  await flow.getByLabel('Señal al unir').press('Tab');
+  await page.screenshot({path:info.outputPath('unir.png')});
+  const data=await page.evaluate(()=>{
+    const g=(window as any).game, logic=g.constructionMenu.logicSystem;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    logic.playConfig();
+    logic.updateGameLogic(4.3);
+    const progress=document.querySelector('.mf-running')?.textContent;
+    logic.updateGameLogic(4);
+    const clocks=document.querySelectorAll('.match-clock').length;
+    logic.updateGameLogic(5);
+    return {progress,clocks,pulses:g.roomDay.flow.heard.map(([id,n]:any)=>[id,n]),status:g.roomDay.status};
+  });
+  expect(data.progress).toContain('1/2 en Unir');
+  expect(data.clocks).toBe(1);
+  expect(data.pulses).toEqual([['meta',1],['abrir_puerta',1]]);
+  expect(data.status).toBe('finished');
+});
+
+test('condition editor selects grouped signals, waits with a countdown or inspects history', async ({ page },info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const g=(window as any).game, scene=g.sceneManager.scene;
+    for (const [mapObjectType,uuid,name] of [['interaction_button','press','Abrir compuerta'],['interactive_collision','zone','Zona azul']]) {
+      const obj=new scene.constructor();
+      obj.userData={mapObjectType,uuid,logicProperties:{name}};
+      scene.add(obj);
+    }
+    const logic=g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'c',type:'condition',x:0,y:40,next:'yes',alternate:'no'},
+      {id:'yes',type:'emit_signal',x:270,y:0,signalName:'aceptada'},
+      {id:'no',type:'emit_signal',x:270,y:150,signalName:'vencida'}
+    ];
+    logic.configPanel.render();
+  });
+  await flow.locator('.mf-node b').getByText('Condición',{exact:true}).click();
+  const mode=flow.getByLabel('Al llegar al bloque');
+  await expect(mode).toHaveValue('check');
+  await mode.selectOption('wait');
+  await flow.getByRole('button',{name:'Fuente de la señal'}).click();
+  const picker=flow.locator('.mf-sources');
+  for (const group of ['Botones','Colisiones','Señales globales','Jugador','Entorno','Circuitos']) await expect(picker).toContainText(group);
+  await picker.locator('summary').filter({hasText:'Colisiones'}).click();
+  await page.screenshot({path:info.outputPath('fuentes.png')});
+  await picker.getByRole('button',{name:/Zona azul · Salida/}).click();
+  const id = flow.getByLabel('Señal o identificador');
+  await expect(id).toHaveValue('zone:exit');
+  await id.click();
+  await id.fill('compuerta');
+  await picker.getByRole('button',{name:/Abrir compuerta/}).click();
+  await expect(id).toHaveValue('press');
+  await flow.getByLabel('Aceptar si ya ocurrió').check();
+  await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(1);
+  await flow.getByLabel('Esperar sin límite de tiempo').uncheck();
+  await flow.getByLabel('Mostrar contador de espera').check();
+  await expect(flow.getByRole('button',{name:'Conectar No de 1'})).toHaveCount(1);
+  const output=await page.evaluate(()=>{
+    const g=(window as any).game, logic=g.constructionMenu.logicSystem;
+    logic.playConfig();
+    logic.updateGameLogic(3.1);
+    const text=document.querySelector('.match-clock strong')?.textContent;
+    g.roomDay.input('press');
+    return {text,heard:g.roomDay.flow.heard.map(([id]:any)=>id),status:g.roomDay.status};
+  });
+  expect(output).toEqual({text:'00:07',heard:['press','aceptada'],status:'finished'});
+  await expect(page.locator('.match-clock')).toHaveCount(0);
+});
+
+test('unlimited condition keeps the No wire after reload and zero takes it immediately', async ({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'cond',type:'condition',conditionMode:'wait',timeout:6,listen:'switch',x:0,y:50,next:'yes',alternate:'no'},
+      {id:'yes',type:'emit_signal',signalName:'ok',x:260,y:0},
+      {id:'no',type:'emit_signal',signalName:'missing',x:260,y:155}
+    ];
+    logic.configPanel.render();
+  });
+  const condition=flow.locator('[data-id=cond] b');
+  const unlimited=flow.getByLabel('Esperar sin límite de tiempo');
+  const limit=flow.getByLabel('Tiempo límite en segundos');
+  const port=flow.getByRole('button',{name:'Conectar No de 1'});
+  await condition.click();
+  await unlimited.check();
+  await expect(port).toHaveText('No → 3');
+  await expect(flow.locator('path[data-edge="0:1"]')).toHaveCount(1);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+  });
+  await condition.click();
+  await expect(unlimited).toBeChecked();
+  await expect(port).toHaveText('No → 3');
+  await page.screenshot({path:info.outputPath('condicion.png')});
+  await unlimited.uncheck();
+  await expect(limit).toHaveValue('6');
+  await limit.fill('0');
+  await limit.press('Tab');
+  await expect(flow.getByLabel('Al llegar al bloque')).toHaveValue('check');
+  await expect(unlimited).not.toBeChecked();
+  await expect(flow.getByLabel('Mostrar contador de espera')).toHaveCount(0);
+  await expect(port).toHaveText('No → 3');
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting);
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.playConfig();
+    g.constructionMenu.logicSystem.updateGameLogic(1/60);
+    return [g.roomDay.status,g.roomDay.flow.heard.map(([id]:any)=>id)];
+  })).toEqual(['finished',['missing']]);
+});
+
+test('signal trap uses the same wait controls and releases on a fresh activation', async ({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[{id:'rescue',type:'logic_trap',x:0,y:0,target:'inactive',listen:'safe',result:'survived'}];
+    logic.configPanel.render();
+  });
+  await flow.locator('[data-id=rescue] b').click();
+  const limit=flow.getByLabel('Tiempo límite en segundos');
+  await expect(limit).toHaveValue('0');
+  await limit.fill('5');
+  await limit.press('Tab');
+  await expect(flow.getByLabel('Al llegar al bloque')).toHaveValue('wait');
+  await expect(flow.getByLabel('Aceptar si ya ocurrió')).not.toBeChecked();
+  await flow.getByLabel('Mostrar contador de espera').check();
+  await page.screenshot({path:info.outputPath('trampa.png')});
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting);
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game,logic=g.constructionMenu.logicSystem;
+    logic.playConfig();
+    logic.updateGameLogic(1);
+    const time=document.querySelector('.match-clock strong')?.textContent;
+    g.roomDay.input('safe');
+    return [time,g.roomDay.status,g.roomDay.flow.eliminated,g.roomDay.flow.heard.map(([id]:any)=>id)];
+  })).toEqual(['00:04','finished',[],['safe','survived']]);
+});
+
+test('random positioning area selects only opted-in objects and follows an Emitir signal, physics and reset',async({page},info)=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.keyboard.press('e')
+  await page.evaluate(()=>(window as any).game.constructionMenu.switchTab('logic'))
+  await expect(page.getByText('Área de posicionamiento aleatorio',{exact:true}).first()).toBeVisible()
+  await page.keyboard.press('e')
+  await page.keyboard.press('h')
+  await page.evaluate(()=>{
+    const g=(window as any).game
+    const add=(uuid:string,type:string,x:number,y:number,z:number,sx:number,sy:number,sz:number)=>
+      g._loadSingleMapObject({uuid,type,color:0x30e2bc,originalScale:{x:sx,y:sy,z:sz},pos:{x,y,z},rot:{x:0,y:0,z:0}})
+    add('zone','random_placement_area',0,13,0,12,6,12)
+    add('wall','wall',0,13,0,.5,6,12)
+    add('button','interaction_button',2,11,2,1,1,1)
+    add('ramp','ramp',3,11,0,1,1,2)
+    add('static','wall',-3,11,0,1,1,1)
+    add('outside','wall',12,11,0,1,1,1)
+    g.constructionMenu.logicSystem.gameConfig.sequences=[
+      {type:'emit_signal',id:'fire',signalName:'recolocar',next:'hold'},
+      {type:'time_wait',id:'hold',duration:60}
+    ]
+    g.showTestObject=(id:string)=>g.objectInspector.show(g.sceneManager.scene.children.find((o:any)=>o.userData.uuid===id))
+    g.showTestObject('outside')
+  })
+  await page.getByTitle('Propiedades (Inspector del objeto)').click()
+  const opt=page.getByLabel('Mover aleatoriamente en el área')
+  await expect(opt).toHaveCount(0)
+  for (const id of ['button','ramp']) {
+    await page.evaluate(id=>(window as any).game.showTestObject(id),id)
+    await expect(opt).not.toBeChecked()
+    await opt.check()
+  }
+  await page.evaluate(()=>(window as any).game.showTestObject('zone'))
+  const panel=page.locator('.random-area:visible')
+  await expect(panel).toContainText('2 vinculados')
+  await panel.getByLabel('Superficies permitidas').selectOption('wall')
+  await panel.getByRole('button',{name:'Fuente de la señal'}).click()
+  await panel.locator('summary').filter({hasText:'Señales globales'}).click()
+  await panel.getByRole('button',{name:/recolocar/}).click()
+  await expect(panel.getByLabel('Señal o identificador')).toHaveValue('recolocar')
+  await panel.getByLabel('Radio de aparición (m)').fill('4')
+  await panel.getByLabel('Radio de aparición (m)').press('Tab')
+  await panel.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await page.screenshot({path:info.outputPath('area.png')})
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting)
+  const data=await page.evaluate(()=>{
+    const g=(window as any).game, logic=g.constructionMenu.logicSystem
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())))
+    const find=(id:string)=>g.sceneManager.scene.children.find((o:any)=>o.userData.uuid===id)
+    const b=find('button'), zone=find('zone'), body=b.userData.rigidBody
+    logic.playConfig()
+    logic.updateGameLogic(.1)
+    const normal=b.position.clone().set(0,1,0).applyQuaternion(b.quaternion)
+    const result={button:b.position.toArray(),normal:normal.toArray(),physics:body.translation(),sensor:zone.userData.rigidBody.collider(0).isSensor(),
+      hidden:!zone.visible,static:find('static').position.toArray(),ramp:find('ramp').position.toArray(),
+      saved:g.saveMap().objects.find((o:any)=>o.uuid==='button').pos,reset:[] as number[],visible:false}
+    logic.stopConfig()
+    result.reset=b.position.toArray()
+    result.visible=zone.visible
+    return result
+  })
+  expect(data.sensor).toBe(true)
+  expect(data.hidden).toBe(true)
+  expect(Math.abs(data.button[0])).toBeCloseTo(.25)
+  expect(data.normal[0]).toBeCloseTo(Math.sign(data.button[0]))
+  expect(Math.hypot(data.button[0],data.button[2])).toBeLessThanOrEqual(4.001)
+  for(const [i,axis] of ['x','y','z'].entries()) expect(data.physics[axis]).toBeCloseTo(data.button[i])
+  expect(data.static).toEqual([-3,11,0])
+  expect(data.ramp).not.toEqual([3,11,0])
+  expect(data.saved).toEqual({x:2,y:11,z:2})
+  expect(data.reset).toEqual([2,11,2])
+  expect(data.visible).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test('right click through a random positioning area opens the enclosed object inspector',async({page})=>{
+  await page.keyboard.press('h')
+  await page.evaluate(()=>{
+    const g=(window as any).game,cam=g.sceneManager.camera
+    g.inventoryManager.selectSlot(8)
+    const pos=cam.position.clone().addScaledVector(cam.getWorldDirection(cam.position.clone()),2)
+    for (const [uuid,type,size] of [['volume','random_placement_area',2.5],['inner','wall',.8]]) {
+      g._loadSingleMapObject({uuid,type,originalScale:{x:size,y:size,z:size},pos,rot:{x:0,y:0,z:0}})
+    }
+    g.sceneManager.scene.updateMatrixWorld(true)
+  })
+  await page.mouse.click(640,400,{button:'right'})
+  await expect(page.getByLabel('Mover aleatoriamente en el área')).toBeVisible()
+  await page.getByLabel('Mover aleatoriamente en el área').check()
+  expect(await page.evaluate(()=>(window as any).game.objectInspector.selectedObject.userData.logicProperties.randomAreaId)).toBe('volume')
+})
+
+test('placing an area from inventory and triggering a button repeatedly works without match blocks',async({page})=>{
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting)
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game, menu=g.constructionMenu, logic=menu.logicSystem
+    const areaItem=menu.logicItems.find((o:any)=>o.type==='random_placement_area')
+    areaItem.logicProperties.placementSignal='press'
+    const get=g.inventoryManager.getCurrentItem
+    g.inventoryManager.getCurrentItem=()=>areaItem
+    g.placementManager.update(areaItem,0,g.character.getPosition())
+    Object.assign(g.placementManager.currentCollisionSize,{x:10,y:5,z:10,shapeType:'box'})
+    g.placementManager.lastValidPosition=g.character.getPosition().set(18,0,0)
+    g.useCurrentItem(false)
+    g.inventoryManager.getCurrentItem=get
+    const scene=g.sceneManager.scene
+    const area=scene.children.find((o:any)=>o.userData.mapObjectType==='random_placement_area')
+    const add=(uuid:string,type:string,x:number,props:any,invisible=false)=>{
+      g._loadSingleMapObject({uuid,type,color:0xff8855,originalScale:{x:1,y:1,z:1},pos:{x,y:2,z:0},
+        rot:{x:0,y:0,z:0},logicProperties:props,invisible})
+      return scene.children.find((o:any)=>o.userData.uuid===uuid)
+    }
+    const button=add('press','interaction_button',5,{})
+    const box=add('box','wall',18,{randomAreaId:area.userData.uuid},true)
+    logic.gameConfig.sequences=[]
+    logic.playConfig()
+    g.emitSignal('irrelevant')
+    const before=box.position.toArray()
+    g.triggerButton(button)
+    const first=box.position.toArray()
+    const visible=box.visible
+    g.triggerButton(button)
+    const second=box.position.toArray()
+    logic.stopConfig()
+    return {before,first,second,visible,reset:box.position.toArray(),hidden:!box.visible}
+  })
+  expect(result.before).toEqual([18,2,0])
+  expect(result.first[1]).toBeCloseTo(.5)
+  expect(result.second[1]).toBeCloseTo(.5)
+  expect(result.first).not.toEqual(result.second)
+  expect(result.visible).toBe(true)
+  expect(result.reset).toEqual(result.before)
+  expect(result.hidden).toBe(true)
+})
+
+test('play starts persist alongside a clock and allow independent victory rules', async ({page},info)=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Jugador',{exact:true}).click();
+  await menu.getByText('Test Aplicar',{exact:true}).click();
+  const team=menu.getByLabel(/Equipo de /).first();
+  await team.fill('Norte');
+  await team.press('Tab');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'clock',type:'time_wait',duration:1,signalEnd:'tick',next:'loop',x:0,y:0},
+      {id:'loop',type:'loop_game',loopMode:'forever',delay:.05,alternate:'clock',x:260,y:0},
+      {id:'win',type:'condition',x:0,y:190,next:'end'},
+      {id:'end',type:'end_game',x:260,y:190}
+    ];
+    logic.configPanel.render();
+  });
+  const win=flow.locator('[data-id=win] b');
+  await win.click();
+  await flow.getByRole('button',{name:'Iniciar Play aquí +',exact:true}).click();
+  await expect(flow.locator('.mf-entry')).toHaveCount(2);
+  await flow.getByLabel('Comprobar',{exact:true}).selectOption('players');
+  await flow.getByRole('button',{name:'Vigilar sin límite'}).click();
+  await expect(flow.getByLabel('Esperar sin límite de tiempo')).toBeChecked();
+  await flow.getByRole('button',{name:'Último equipo vivo'}).click();
+  await expect(flow.getByLabel('Contar',{exact:true})).toHaveValue('aliveTeams');
+  await flow.getByLabel('Agrupar por').selectOption('role');
+  await flow.getByLabel('Comparación').selectOption('!=');
+  await expect(flow.locator('[data-id=win]')).toContainText('≠ 1');
+  await flow.getByLabel('Agrupar por').selectOption('team');
+  await flow.getByRole('button',{name:'Último equipo vivo'}).click();
+  await expect(flow.getByLabel('Equipos vivos para activar')).toHaveValue('2');
+  await flow.getByLabel('Agrupar por').scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('inicios.png')});
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const data=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(data);
+    return {rule:data.gameConfig.sequences[2],teams:g.playerConfigManager.assignments.playerTeams};
+  });
+  expect(saved.rule).toMatchObject({playStart:true,metric:'aliveTeams',compare:'==',count:1,minContenders:2,conditionMode:'wait'});
+  expect(Object.values(saved.teams)).toContain('Norte');
+  await page.waitForFunction(()=>!(window as any).game.roomDay.waiting);
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect(flow.locator('.mf-running')).toContainText('1 ahora');
+  await expect(flow.locator('.mf-running')).toContainText('esperando 2');
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.roomDay.flow.heard.find(([s]:string[])=>s==='tick')?.[1]??0)).toBeGreaterThanOrEqual(2);
+  await expect(flow.locator('.mf-lane')).toHaveCount(2);
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await win.click();
+  await flow.getByRole('button',{name:'Quitar inicio adicional'}).click();
+  await expect(flow.locator('.mf-extra')).toHaveCount(0);
+  await flow.getByRole('button',{name:'Iniciar Play aquí',exact:true}).click();
+  await expect(flow.locator('[data-id=win] .mf-entry')).toContainText('INICIO');
+});
+
+test('play starts can detach the fork from a watcher while keeping its own return path',async({page})=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const logic=(window as any).game.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'fork',type:'fork',next:'clock',alternate:'win',x:0,y:80},
+      {id:'clock',type:'time_wait',duration:5,next:'fork',x:260,y:0},
+      {id:'win',type:'condition',next:'end',alternate:'repeat',x:260,y:180},
+      {id:'end',type:'end_game',x:520,y:80},
+      {id:'repeat',type:'time_wait',duration:1,next:'win',x:520,y:250}
+    ];
+    logic.configPanel.render();
+  });
+  await flow.locator('[data-id=win] b').click();
+  await flow.getByRole('button',{name:'Iniciar Play aquí +',exact:true}).click();
+  await flow.getByRole('button',{name:'Separar entradas externas'}).click();
+  await expect(flow.locator('path[data-edge="0:1"]')).toHaveCount(0);
+  await expect(flow.locator('path[data-edge="4:0"]')).toHaveCount(1);
+  await flow.getByRole('button',{name:'Deshacer'}).click();
+  await expect(flow.locator('path[data-edge="0:1"]')).toHaveCount(1);
+});
+
+test('victory preset runs the clock and watches for a survivor from separate starts',async({page})=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await flow.getByRole('button',{name:/Reloj y último jugador/}).click();
+  await expect(flow.locator('.mf-extra')).toHaveCount(1);
+  await expect(flow.locator('.mf-node')).toHaveCount(4);
+  await expect(flow.locator('[data-offline=true]')).toHaveCount(0);
+  await flow.locator('.mf-extra').locator('..').locator('b').click();
+  await expect(flow.getByLabel('Jugadores vivos para activar')).toHaveValue('2');
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect(flow.locator('[data-running=true]')).toHaveCount(2);
+  await expect(flow.locator('.mf-running')).toContainText('esperando 2');
+  await flow.getByRole('button',{name:'Terminar hilo 1'}).click();
+  await expect(flow.locator('[data-running=true]')).toHaveCount(1);
+  await expect(flow.locator('[data-running=true]')).toContainText('Condición');
+  await menu.getByTitle('Detener / Reiniciar').click();
+});
+
+test('lobby spaces save both scenes, independent flows, role bases and server preview',async({page},info)=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:'2 vs 2'}).click();
+  await expect(ui.locator('tbody tr, table tr')).toHaveCount(5);
+  await expect(ui.locator('td:nth-child(2)')).toHaveText(['Azul','Ámbar','Azul','Ámbar']);
+  await expect(ui.locator('td:nth-child(3)')).toHaveText(['Azul','Ámbar','Azul','Ámbar']);
+  await ui.getByLabel('Esperar al aforo completo').uncheck();
+  await ui.getByLabel('Mínimo para empezar').fill('3');
+  await ui.getByLabel('Mínimo para empezar').press('Tab');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.gameConfig.sequences=[{id:'game',type:'emit_signal',signalName:'game'}];
+    g.environmentConfig.mapSizeX=144;
+  });
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  await expect(ui.getByRole('button',{name:/Volver al mapa principal/})).toBeVisible();
+  expect(await page.evaluate(()=>(window as any).game.saveMap().lobby.objects)).toHaveLength(0);
+  await ui.getByRole('button',{name:'+ Spawn'}).click();
+  await ui.locator('summary').first().click();
+  await ui.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.gameConfig.sequences=[{id:'lobby',type:'emit_signal',signalName:'wait'}];
+    g.environmentConfig.mapSizeX=38;
+  });
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  const saved=await save();
+  expect(saved.objects).toHaveLength(2);
+  expect(saved.gameConfig.serverSettings.minPlayers).toBe(3);
+  expect(saved.gameConfig.sequences[0].id).toBe('game');
+  expect(saved.lobby.gameConfig.sequences[0].id).toBe('lobby');
+  expect(saved.lobby.objects[0].logicProperties.roleId).toBe(saved.objects[0].logicProperties.roleId);
+  expect(saved.environmentConfig.mapSizeX).toBe(144);
+  expect(saved.lobby.environmentConfig.mapSizeX).toBe(38);
+  await ui.getByRole('button',{name:/Volver al mapa principal/}).click();
+  expect((await save()).objects.map((o:any)=>o.uuid)).toEqual(saved.objects.map((o:any)=>o.uuid));
+  await page.evaluate(saved=>(window as any).game.loadMap(saved),saved);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  expect(await page.evaluate(()=>(window as any).game.environmentConfig.mapSizeX)).toBe(38);
+  await ui.getByRole('button',{name:/Volver al mapa principal/}).click();
+  await ui.getByRole('button',{name:'2 vs 2'}).click();
+  await expect(ui.locator('summary')).toHaveCount(2);
+  await page.screenshot({path:info.outputPath('servidor.png')});
+  await ui.getByRole('button',{name:'Mundo abierto'}).click();
+  await expect(ui.getByLabel('Modo Sala',{exact:false})).not.toBeChecked();
+  expect((await save()).lobby.objects).toHaveLength(1);
+});
+
+async function playFixture(page:import('@playwright/test').Page,context:import('@playwright/test').BrowserContext) {
+  const {RoomManager}=await import('../../server/managers/RoomManager');
+  const {registerHandlers}=await import('../../server/handlers/Handlers');
+  const {MessageRouter}=await import('../../server/handlers/MessageRouter');
+  const {handleJoinRoom}=await import('../../server/handlers/Joinroom');
+  const room=new RoomManager(),router=new MessageRouter();
+  registerHandlers(router,async()=>null);
+  const data=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const roles=['Norte','Sur'].map(name=>g.playerConfigManager.addProfile(name).id);
+    const map=g.saveMap();
+    const spawn=(x:number,i:number)=>({type:'spawn_point',uuid:'p'+i,pos:{x,y:.05,z:0},rot:{x:0,y:0,z:0},
+      originalScale:{x:4,y:.05,z:4},logicProperties:{roleId:roles[i],team:String(i+1),capacity:1,order:i}});
+    const flow=(id:string)=>[{type:'emit_signal',id,signalName:id,next:'time'},{id:'time',type:'time_wait',duration:120}];
+    map.objects=[spawn(-7,0),spawn(7,1)];
+    map.gameConfig={cameraProfiles:map.gameConfig.cameraProfiles,sequences:flow('go'),serverSettings:{lobbyMode:true,countdown:1,minPlayers:2,maxPlayersMode:'manual',maxPlayersManualValue:2}};
+    map.lobby={objects:[spawn(3,0)],gameConfig:{sequences:flow('wait')},environmentConfig:map.environmentConfig};
+    return JSON.parse(JSON.stringify(map));
+  });
+  const errors:string[]=[];
+  const join=async()=>{
+    const tab=await context.newPage();
+    tab.on('pageerror',e=>errors.push(e.message));
+    tab.on('console',m=>{if(m.type()==='error' && m.text().includes('Shader Error')) errors.push(m.text())});
+    await tab.routeWebSocket(/:4178\/?\?token=/,socket=>socket.send(JSON.stringify({type:'connected'})));
+    await tab.routeWebSocket('**/ws',socket=>{
+      const ws:any={readyState:1,send:(s:string)=>socket.send(s),close:()=>socket.close()};
+      socket.onMessage(s=>{
+        const msg=JSON.parse(s.toString());
+        if(msg.type==='joinRoom')handleJoinRoom(ws,msg,room);
+        else void router.dispatch({room,ws,playerId:ws.playerId,roomId:ws.roomId},msg);
+      });
+      socket.onClose(()=>room.removePlayer(ws.roomId,ws.playerId));
+    });
+    await tab.route('**/api/**',r=>r.fulfill({json:{id:'arena',slug:'arena',name:'Arena',currentVersion:{id:'v1',data}}}));
+    await tab.route('**/play/arena',r=>r.fulfill({contentType:'text/html',body:html.replace("mode: 'editor', roomId: 'E2E'","mode: 'play', roomId: 'arena'")}));
+    await tab.goto('/play/arena',{waitUntil:'domcontentloaded'});
+    return tab;
+  };
+  return {join,room,errors,data}
+}
+
+test('published Play runs only the lobby while waiting, then one authoritative match on both browsers',async({page,context})=>{
+  const {join,errors}=await playFixture(page,context);
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  await a.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='wait'),null,{timeout:8000});
+  expect(await a.evaluate(()=>(window as any).game.character.startPosition.x)).toBe(3);
+  const b=await join();
+  for(const [tab,x,role] of [[a,-7,'Norte'],[b,7,'Sur']] as const){
+    await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'),null,{timeout:10000});
+    const result=await tab.evaluate(()=>{
+      const g=(window as any).game;
+      return {x:g.character.startPosition.x,role:g.character.activeRoleName,heard:g.roomDay.flow.heard.map(([s,n]:any[])=>[s,n]),n:g.editableMapObjects.length};
+    });
+    expect(result).toEqual({x,role,heard:[['go',1]],n:2});
+    await expect(tab.locator('#play-room-status')).toBeHidden();
+  }
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('teleport editor creates independent spawns and portals with configurable return and visible label',async({page},info)=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:'2 vs 2'}).click();
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  await ui.getByRole('button',{name:'+ Spawn'}).click();
+  await ui.getByRole('button',{name:'+ Zona'}).click();
+  await expect(ui.getByLabel('Cómo iniciar partidas')).toHaveValue('portals');
+  await expect(ui.getByLabel('Volver al lobby al terminar')).toBeChecked();
+  await expect(ui.locator('.rs-demo')).toContainText('0 / 4');
+  await ui.getByLabel('Aforo del lobby').fill('40');
+  await ui.getByLabel('Aforo del lobby').press('Tab');
+  await expect(ui.locator('.rs-summary')).toContainText('10Partidas completas');
+  await ui.getByLabel('Cantidad personalizada').check();
+  await ui.getByLabel('Jugadores por partida').fill('2');
+  await ui.getByLabel('Jugadores por partida').press('Tab');
+  await ui.getByLabel('Visible en Play').uncheck();
+  const data=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(data.lobby.objects.map((o:any)=>o.logicProperties.spawnMode)).toEqual(['zone','portal']);
+  expect(data.lobby.objects[1].logicProperties).toMatchObject({portalPlayers:2,showSpawn:false});
+  expect(data.gameConfig.serverSettings).toMatchObject({matchmaking:'portals',returnToLobby:true,lobbyLimit:40});
+  await page.evaluate(data=>(window as any).game.loadMap(data),data);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  const panel=ui.locator('details.rs-portal');
+  if(!await panel.evaluate(el=>(el as HTMLDetailsElement).open)) await panel.locator('summary').click();
+  await expect(panel.getByLabel('Visible en Play')).not.toBeChecked();
+  await panel.getByLabel('Visible en Play').check();
+  await ui.getByRole('button',{name:'+ Zona'}).click();
+  await expect(ui.locator('details.rs-portal')).toHaveCount(2);
+  await ui.getByRole('button',{name:'+ Zona'}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('editor.png')});
+});
+
+test('teleport Play counts real players on a platform, dispatches, then resets both at the lobby spawn',async({page,context},info)=>{
+  const {data,join,room,errors}=await playFixture(page,context);
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:12,returnToLobby:true,returnDelay:0,countdown:2});
+  data.gameConfig.sequences[1].duration=3;
+  data.gameConfig.sequences[1].next='end';
+  data.gameConfig.sequences.push({type:'end_game',id:'end'});
+  data.lobby.objects[0].logicProperties.capacity=12;
+  data.lobby.objects[0].pos.x=0;
+  for(const [x,name] of [[0,'Duelo'],[-6,'Arena'],[6,'Ronda'],[12,'Oculta']] as const)
+    data.lobby.objects.push({type:'spawn_point',uuid:name,pos:{x,y:.05,z:8},rot:{x:0,y:0,z:0},
+      originalScale:{x:4.8,y:.06,z:4.8,shapeType:'square'},logicProperties:{name,spawnMode:'portal',showSpawn:name!=='Oculta'}});
+  const a=await join();
+  const b=await join();
+  const move=async(tab:typeof page,x:number,z:number)=>tab.evaluate(([x,z])=>{
+    const c=(window as any).game.character;
+    const pos={x,y:.6,z};
+    c.rigidBody.setTranslation(pos,true);
+    c.rigidBody.setNextKinematicTranslation(pos);
+  },[x,z]);
+  try{
+    for(const tab of [a,b]){
+      await expect(tab.locator('#play-room-status')).toContainText('2 presentes');
+      await expect(tab.locator('.portal-badge')).toHaveCount(3);
+    }
+    await b.evaluate(()=>(window as any).game.sceneManager.renderer.setPixelRatio(1));
+    const badge=b.locator('.portal-badge').filter({hasText:'Duelo'});
+    await move(a,-1,8);
+    await expect(badge).toContainText('1 / 2');
+    await expect(badge).toBeVisible();
+    await b.screenshot({path:info.outputPath('portales.png')});
+    await move(b,1,8);
+    await expect(a.locator('#play-room-status')).toContainText('Salida en');
+    await move(a,-1,0);
+    await expect(b.locator('#play-room-status')).not.toContainText('Salida en');
+    await move(a,-1,8);
+    for(const tab of [a,b]){
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'),null,{timeout:10000});
+      await expect(tab.locator('.portal-badge')).toHaveCount(0);
+      expect(await tab.evaluate(()=>(window as any).game.networkManager.remotePlayers.size)).toBe(1);
+    }
+    for(const tab of [a,b]){
+      await expect(tab.locator('#play-room-status')).toContainText('2 presentes');
+      await expect(tab.locator('.portal-badge')).toHaveCount(3);
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='wait'),null,{timeout:8000});
+      expect(await tab.evaluate(()=>(window as any).game.character.startPosition.x)).toBe(0);
+    }
+    expect(room.sessions.size).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {await a.close();await b.close()}
+});
+
+test('portal profiles edit distinct graphs and show the same markers on the lobby canvas',async({page},info)=>{
+  await page.setViewportSize({width:1500,height:1030});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  await ui.getByRole('button',{name:'+ Spawn'}).click();
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  for(const [name,size] of [['1 vs 1',2],['2 vs 2',4],['Todos contra todos',6]] as const){
+    await ui.getByRole('button',{name:'+ Zona'}).click();
+    await expect(ui.getByLabel('Bloquear al llenarse')).toBeChecked();
+    await ui.getByRole('button',{name:'+ '+name,exact:true}).click();
+    await expect(ui.locator('.rs-preview tr')).toHaveCount(size+1);
+    await expect(ui.locator('.rs-demo')).toContainText('0 / '+size);
+    await expect(page.locator('.portal-badge').filter({hasText:name})).toHaveCount(1);
+  }
+  await expect(ui.locator('.rs-combos button')).toHaveCount(3);
+  await ui.getByLabel('Visible en Play').uncheck();
+  await expect(page.locator('.portal-badge')).toHaveCount(2);
+  await ui.getByLabel('Visible en Play').check();
+  await expect(page.locator('.portal-badge')).toHaveCount(3);
+  await expect(ui.locator('.rs-mix p')).toContainText('12 / 32 jugadores');
+  await ui.getByLabel('Partidas de 2 vs 2').fill('2');
+  await ui.getByLabel('Partidas de 2 vs 2').press('Tab');
+  await expect(ui.locator('.rs-mix p')).toContainText('16 plazas libres');
+  await ui.locator('.rs-combos button').first().click();
+  await ui.getByLabel('Equipo de base 1').fill('Mar');
+  await ui.getByLabel('Equipo de base 1').press('Tab');
+  await expect(ui.locator('.rs-preview td:nth-child(2)')).toHaveText(['Mar','Ámbar']);
+  await ui.getByRole('button',{name:'Ver zona llena'}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.roomMaps.preview?.markers.filter(m=>m.wall.visible).length)).toBe(1);
+  await ui.getByRole('button',{name:'Vista normal'}).click();
+  await ui.getByLabel('Equipo de base 1').scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('modos.png')});
+  const data=await save();
+  expect(data.objects.filter(o=>o.logicProperties.matchOnly)).toHaveLength(2);
+  const profiles=data.gameConfig.serverSettings.matchProfiles;
+  expect(profiles.map(p=>p.slots[0].team)).toEqual(['Mar','Azul','']);
+  await ui.getByRole('button',{name:/Editar secuencias/}).click();
+  await expect(page.locator('.portal-badge')).toHaveCount(0);
+  await expect(menu.getByLabel('Secuencias de la configuración')).toHaveValue(profiles[0].id);
+  await expect(menu.locator('.mf-node')).toHaveCount(3);
+  await page.evaluate(()=>(window as any).game.constructionMenu.gameConfigPanel.addBlock('time_wait'));
+  await expect(menu.locator('.mf-node')).toHaveCount(4);
+  await menu.getByLabel('Secuencias de la configuración').selectOption(profiles[1].id);
+  await expect(menu.locator('.mf-node')).toHaveCount(3);
+  await menu.getByRole('button',{name:'Volver al lobby',exact:true}).click();
+  await expect(page.locator('.portal-badge')).toHaveCount(3);
+  const after=await save();
+  expect(after.gameConfig.serverSettings.matchProfiles.map(p=>p.sequences.length)).toEqual([4,3,3]);
+  expect(after.gameConfig.sequences).toEqual(data.gameConfig.sequences);
+  expect(after.lobby.gameConfig.sequences).toEqual(data.lobby.gameConfig.sequences);
+  await page.evaluate(data=>(window as any).game.loadMap(data),after);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  await expect(ui.locator('.rs-combos button')).toHaveCount(3);
+  await expect(ui.locator('.rs-preview td:nth-child(2)')).toHaveText(['Mar','Ámbar']);
+});
+
+test('portal inheritance displays the map, isolates edits and runs victory alongside startup',async({page},info)=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu'), flow=menu.locator('.match-flow');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const ids=await page.evaluate(()=>{
+    const g=(window as any).game,p=g.constructionMenu.gameConfigPanel,c=p.logicSystem.gameConfig;
+    c.sequences=[{id:'play',type:'emit_signal',signalName:'mapa',next:'clock'},
+      {id:'clock',type:'time_wait',duration:90},
+      {id:'more',type:'emit_signal',playStart:true,signalName:'luces',x:0,y:160}];
+    const profiles=c.serverSettings.matchProfiles=['pairs','duel'].map(name=>g.roomMaps.createProfile(name));
+    p.editProfile(profiles[0].id);
+    return profiles.map(m=>m.id);
+  });
+  const pick=menu.getByLabel('Secuencias de la configuración');
+  const timer=flow.locator('[data-id=clock]');
+  await expect(flow.locator('[data-origin=Mapa]')).toHaveCount(3);
+  await expect(flow.locator('[data-origin=Victoria]')).toHaveCount(3);
+  await expect(flow.locator('.mf-extra')).toHaveCount(2);
+  await timer.locator('b').click();
+  await flow.getByLabel('Duración en segundos').fill('43');
+  await flow.getByLabel('Duración en segundos').press('Tab');
+  await expect(timer).toHaveAttribute('data-origin','Ajustado');
+  await expect(timer).toContainText('43 s');
+  await flow.locator('[data-id=victory] b').click();
+  await flow.getByLabel('Comparación').selectOption('==');
+  await page.screenshot({path:info.outputPath('inheritance.png')});
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect(flow.locator('.mf-lane')).toHaveCount(2);
+  expect(await page.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s,n])=>[s,n]))).toEqual(
+    [['mapa',1],['luces',1],['inicio_pairs',1]]);
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await pick.selectOption(ids[1]);
+  await expect(timer).toContainText('90 s');
+  await pick.selectOption('');
+  await expect(timer).toContainText('90 s');
+  await timer.locator('b').click();
+  await flow.getByLabel('Duración en segundos').fill('55');
+  await flow.getByLabel('Duración en segundos').press('Tab');
+  await pick.selectOption(ids[1]);
+  await expect(timer).toContainText('55 s');
+  await pick.selectOption(ids[0]);
+  await expect(timer).toContainText('43 s');
+  await flow.getByRole('button',{name:'Restaurar herencia'}).click();
+  await expect(timer).toContainText('55 s');
+  await flow.locator('[data-id=victory] b').click();
+  await expect(flow.getByLabel('Comparación')).toHaveValue('==');
+  await flow.getByRole('button',{name:'Eliminar',exact:true}).click();
+  await expect(flow.locator('[data-id=end]')).toHaveAttribute('data-offline','true');
+  await flow.getByRole('button',{name:'Deshacer'}).click();
+  await flow.getByRole('button',{name:'Quitar hilo de victoria'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(3);
+  await page.evaluate(ids=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    g.constructionMenu.gameConfigPanel.editProfile(ids[0]);
+  },ids);
+  await expect(flow.locator('.mf-node')).toHaveCount(3);
+  await pick.selectOption(ids[1]);
+  await expect(flow.locator('.mf-node')).toHaveCount(6);
+});
+
+test('portal profiles block an outsider, reopen, then run the map and selected variant with assigned roles',async({page,context},info)=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const slots=data.objects.map((o,i)=>({spawnId:o.uuid,capacity:1,role:data.objects[1-i].logicProperties.roleId,team:'Lado '+i}));
+  const sequences=[{id:'cam',type:'camera_profile',profileId:'standard',next:'a'},{id:'a',type:'emit_signal',signalName:'duelo',next:'b'},{id:'b',type:'time_wait',duration:60}];
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:10,countdown:4,
+    matchProfiles:[{id:'1v1',name:'Duelo',distribution:'balanced',slots,sequences},
+      ...[2,3].map(n=>({id:'size'+n,name:'Grupo '+n,distribution:'balanced',slots:slots.map(s=>({...s,capacity:n})),sequences}))]});
+  data.lobby.objects[0].pos.x=0;
+  data.lobby.objects[0].logicProperties.capacity=10;
+  for(const [name,x] of [['1 vs 1',0],['2 vs 2',6],['Todos contra todos',-6]] as const){
+    data.lobby.objects.push({type:'spawn_point',uuid:name,pos:{x,y:.05,z:8},rot:{x:0,y:0,z:0},
+      originalScale:{x:4.8,y:.06,z:4.8,shapeType:'square'},logicProperties:{name,spawnMode:'portal',profileId:x===0?'1v1':x>0?'size2':'size3'}});
+  }
+  const a=await join(),b=await join(),c=await join();
+  const move=(tab:typeof page,x:number,z:number)=>tab.evaluate(([x,z])=>{
+    const body=(window as any).game.character.rigidBody;
+    body.setTranslation({x,y:.6,z},true);
+    body.setNextKinematicTranslation({x,y:.6,z});
+  },[x,z]);
+  try{
+    await expect(c.locator('#play-room-status')).toContainText('3 presentes');
+    await c.evaluate(()=>(window as any).game.sceneManager.renderer.setPixelRatio(1));
+    await move(a,-1,8);
+    await move(b,1,8);
+    const badge=c.locator('.portal-badge').filter({hasText:'1 vs 1'});
+    await expect(badge).toContainText('Completa');
+    await expect(badge).toBeVisible();
+    await expect(c.locator('.portal-badge').filter({hasText:'Todos contra todos'})).toContainText('0 / 6');
+    await c.screenshot({path:info.outputPath('muro.png')});
+    await c.evaluate(()=>{
+      const body=(window as any).game.character.rigidBody;
+      body.setNextKinematicTranslation({x:0,y:.6,z:8});
+    });
+    await c.waitForFunction(()=>{const z=(window as any).game.character.getPosition().z;return z>5 && z<5.6},null,{timeout:2000});
+    await move(a,-1,1);
+    await expect(badge).toContainText('Falta 1');
+    await move(c,-1,8);
+    await expect(badge).toContainText('Completa');
+    for(const [tab,role] of [[b,'Sur'],[c,'Norte']] as const){
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='duelo'),null,{timeout:9000});
+      expect(await tab.evaluate(()=>(window as any).game.character.activeRoleName)).toBe(role);
+      expect(await tab.evaluate(()=>(window as any).game.roomDay.flow.heard.map(([s]:string[])=>s))).toEqual(['go','duelo']);
+      expect(await tab.evaluate(()=>(window as any).game.playerConfigManager.lastCameraResolution?.source)).toBe('sequence');
+    }
+    await expect(a.locator('#play-room-status')).toContainText('1 partida activa');
+    expect(errors).toEqual([]);
+  } finally {await Promise.all([a.close(),b.close(),c.close()])}
+});
+
+test('group tabs keep separate 2v2 and 4v4 rosters and create their own lobby gates',async({page},info)=>{
+  await page.setViewportSize({width:1500,height:1020});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  const click=(name:string)=>ui.getByRole('button',{name,exact:true}).click();
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  await click('+ Zona');
+  await click('Grupos de spawn');
+  await expect(ui.locator('.rs-member')).toContainText('Zona 1');
+  await click('+ Grupo');
+  await ui.getByLabel('Nombre del grupo').fill('Coliseo');
+  await ui.getByLabel('Nombre del grupo').press('Tab');
+  await click('+ 2 vs 2');
+  await expect(ui.getByLabel('Plazas de base 1')).toHaveValue('2');
+  await click('+ 4 vs 4');
+  await expect(ui.getByLabel('Plazas de base 1')).toHaveValue('4');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(9);
+  await ui.getByLabel('Equipo de base 1').fill('Sol');
+  await ui.getByLabel('Equipo de base 1').press('Tab');
+  await ui.getByRole('tab',{name:'2 vs 2'}).click();
+  await expect(ui.getByLabel('Equipo de base 1')).toHaveValue('Azul');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(5);
+  await ui.getByRole('tab',{name:'4 vs 4'}).click();
+  await expect(ui.getByLabel('Equipo de base 1')).toHaveValue('Sol');
+  await ui.getByRole('tab',{name:'4 vs 4'}).evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:info.outputPath('grupos.png')});
+  await ui.getByRole('button',{name:/Editar secuencias/}).click();
+  await expect(menu.getByLabel('Secuencias de la configuración').locator('option:checked')).toHaveText('Coliseo · 4 vs 4');
+  await menu.getByRole('button',{name:'Volver al grupo'}).click();
+  const moveBase=ui.getByLabel('Mover Coliseo · Base A a otro grupo');
+  await moveBase.selectOption({label:'Grupo principal'});
+  await expect(ui.getByRole('button',{name:'Crear zona en el lobby'})).toBeDisabled();
+  await expect(moveBase).toHaveCount(0);
+  const group=ui.getByLabel('Grupo de aparición',{exact:true});
+  await group.selectOption({label:'Grupo principal'});
+  await moveBase.selectOption({label:'Coliseo'});
+  await group.selectOption({label:'Coliseo'});
+  await expect(ui.getByRole('button',{name:'Crear zona en el lobby'})).toBeEnabled();
+  const data=await save();
+  const settings=data.gameConfig.serverSettings;
+  expect(settings.matchProfiles.map(p=>p.slots.reduce((n,s)=>n+s.capacity,0))).toEqual([4,8]);
+  for(const profile of settings.matchProfiles) for(const slot of profile.slots){
+    expect(data.objects.find(o=>o.uuid===slot.spawnId).logicProperties.spawnGroupId).toBe(settings.spawnGroups[1].id);
+  }
+  await click('Crear zona en el lobby');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(9);
+  await click('Crear zona de Coliseo · 2 vs 2');
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(5);
+  const persisted=await save();
+  expect(persisted.lobby.objects.map(o=>o.logicProperties.profileId)).toEqual(settings.matchProfiles.map(p=>p.id).reverse());
+  await page.evaluate(map=>(window as any).game.loadMap(map),persisted);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  await expect(ui.locator('.rs-combos button')).toHaveCount(2);
+  await expect(ui.locator('.rs-launcher')).toContainText('Coliseo');
+  await ui.locator('.rs-launcher').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:info.outputPath('zonas.png')});
+});
+
+test('split editors meet only on the same canvas and preserve edits in both directions',async({context})=>{
+  const {RoomManager}=await import('../../server/managers/RoomManager');
+  const {registerHandlers}=await import('../../server/handlers/Handlers');
+  const {MessageRouter}=await import('../../server/handlers/MessageRouter');
+  const {handleJoinRoom}=await import('../../server/handlers/Joinroom');
+  const room=new RoomManager(),router=new MessageRouter(),errors:string[]=[];
+  registerHandlers(router);
+  const join=async()=>{
+    const tab=await context.newPage();
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.routeWebSocket('**/ws',socket=>{
+      const ws:any={readyState:1,send:(s:string)=>socket.send(s),close:()=>socket.close()};
+      socket.onMessage(s=>{
+        const msg=JSON.parse(s.toString());
+        if(msg.type==='joinRoom') handleJoinRoom(ws,msg,room);
+        else void router.dispatch({room,ws,playerId:ws.playerId,roomId:ws.roomId},msg);
+      });
+      socket.onClose(()=>room.removePlayer(ws.roomId,ws.playerId));
+    });
+    await openEditor(tab);
+    await tab.waitForFunction(()=>!!(window as any).game.networkManager.playerId);
+    return tab;
+  };
+  const a=await join(),b=await join();
+  const read=(tab:typeof a)=>tab.evaluate(()=>{
+    const g=(window as any).game;
+    const map=g.saveMap();
+    const ids=(objs:any[])=>objs?.map(o=>o.uuid).sort()??[];
+    return {peers:g.networkManager.remotePlayers.size,stage:g.roomMaps.stage,main:ids(map.objects),lobby:ids(map.lobby?.objects),
+      scene:ids(g.sceneManager.scene.children.filter(o=>o.userData.isEditableMapObject).map(o=>o.userData))};
+  });
+  const edit=async(tab:typeof a,stage:string)=>{
+    await tab.evaluate(s=>(window as any).game.roomMaps.edit(s),stage);
+    await tab.waitForFunction(()=>!(window as any).game.networkManager.switchingSpace);
+  };
+  const place=async(tab:typeof a,id:string)=>tab.evaluate(uuid=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({uuid,type:'spawn_point',pos:{x:1,y:.05,z:2},rot:{x:0,y:0,z:0},
+      originalScale:{x:4,y:.05,z:4,shapeType:'square'},logicProperties:{name:uuid,spawnMode:'zone'}});
+    g.broadcastObjectUpdate(g.sceneManager.scene.children.find(o=>o.userData.uuid===uuid));
+  },id);
+  try{
+    await expect.poll(async()=>(await read(a)).peers).toBe(1);
+    await place(a,'main1');
+    await expect.poll(async()=>(await read(b)).scene).toEqual(['main1']);
+    await edit(b,'lobby');
+    await place(b,'gate');
+    await b.evaluate(()=>(window as any).game.roomMaps.renameSpawn('main1','Bastión'));
+    await expect.poll(()=>a.evaluate(()=>(window as any).game.saveMap().objects[0].logicProperties.name)).toBe('Bastión');
+    await a.evaluate(()=>(window as any).game.roomMaps.renameSpawn('main1','Torre'));
+    await expect.poll(()=>b.evaluate(()=>(window as any).game.saveMap().objects[0].logicProperties.name)).toBe('Torre');
+    await b.evaluate(()=>(window as any).game.updateEnvironmentConfig({cycleSpeed:0.37}));
+    await expect.poll(()=>a.evaluate(()=>(window as any).game.saveMap().lobby?.environmentConfig?.cycleSpeed)).toBe(0.37);
+    expect(await a.evaluate(()=>(window as any).game.environmentConfig.cycleSpeed)).not.toBe(0.37);
+    await place(a,'main2');
+    await expect.poll(()=>read(a)).toEqual({peers:0,stage:'game',scene:['main1','main2'],main:['main1','main2'],lobby:['gate']});
+    await expect.poll(()=>read(b)).toEqual({peers:0,stage:'lobby',scene:['gate'],main:['main1','main2'],lobby:['gate']});
+    await edit(a,'lobby');
+    await expect.poll(async()=>(await read(b)).peers).toBe(1);
+    expect(await a.evaluate(()=>(window as any).game.environmentConfig.cycleSpeed)).toBe(0.37);
+    await place(a,'second');
+    await expect.poll(async()=>(await read(b)).scene).toEqual(['gate','second']);
+    const c=await join();
+    await expect.poll(()=>read(c)).toEqual({peers:0,stage:'game',scene:['main1','main2'],main:['main1','main2'],lobby:['gate','second']});
+    await c.evaluate(()=>(window as any).game.networkManager.disconnect());
+    await c.close();
+    await edit(b,'game');
+    await expect.poll(async()=>(await read(a)).peers).toBe(0);
+    await edit(a,'game');
+    await expect.poll(()=>read(b)).toEqual({peers:1,stage:'game',scene:['main1','main2'],main:['main1','main2'],lobby:['gate','second']});
+    expect(errors).toEqual([]);
+  }finally{await a.close();await b.close()}
+});
+
+test('eight spawn points split from the inspector into 2, 4 and 2 destinations and publish their rules in the lobby',async({page},info)=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    for(let i=1;i<=8;i++)g._loadSingleMapObject({
+      uuid:'s'+i,type:'spawn_point',color:0x43cb8d,originalScale:{x:2,y:.05,z:2},
+      pos:{x:5*i,y:.05,z:i%2===1?-3:3},rot:{x:0,y:0,z:0},
+      logicProperties:i===1?{}:{capacity:6,team:i%2?'Azul':'Ámbar'}
+    });
+    g.objectInspector.show(g.sceneManager.scene.children.find(o=>o.userData.uuid==='s1'));
+  });
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const inspector=page.locator('#object-inspector');
+  await expect(inspector.getByLabel('Grupo de spawn',{exact:true}).locator('option:checked')).toHaveText('Grupo principal');
+  await inspector.getByRole('button',{name:'Grupos y reglas de spawn'}).click();
+  const panel=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  const point=(i:number)=>panel.getByRole('button',{name:new RegExp('^Punto '+i+' ·')});
+  await expect(point(1)).toHaveAttribute('aria-pressed','true');
+  const create=async(name:string,indices:number[])=>{
+    for(const i of indices)await point(i).click();
+    await panel.getByLabel('Nombre del nuevo grupo').fill(name);
+    await panel.getByRole('button',{name:'+ Crear grupo'}).click();
+    await expect(panel.getByLabel('Nombre del grupo',{exact:true})).toHaveValue(name);
+  };
+  await create('Mirador',[2]);
+  await expect(panel.locator('.sg-point')).toHaveCount(2);
+  await panel.getByRole('button',{name:/Grupo principal.*6 puntos/}).click();
+  await create('Patio',[3,4,5,6]);
+  await expect(panel.locator('.sg-point')).toHaveCount(4);
+  await panel.getByRole('button',{name:/Grupo principal.*2 puntos/}).click();
+  await create('Puente',[7,8]);
+  await panel.getByRole('button',{name:/Patio.*4 puntos/}).click();
+  await panel.getByRole('button',{name:'Seleccionar grupo'}).click();
+  await page.screenshot({path:info.outputPath('puntos.png')});
+  const tab=(name:string)=>panel.getByRole('tab',{name,exact:true}).click();
+  await tab('Reparto');
+  await expect(panel.locator('.rs-point-list>div')).toHaveCount(4);
+  await tab('Reglas');
+  await panel.getByRole('button',{name:'+ 2 vs 2',exact:true}).click();
+  await expect(panel.getByLabel('Nombre de configuración')).toHaveValue('2 vs 2');
+  await tab('Reparto');
+  await expect(panel.locator('.rs-base')).toHaveCount(4);
+  for(let i=1;i<=4;i++)await expect(panel.getByLabel('Plazas de base '+i)).toHaveValue('1');
+  await panel.getByLabel('Equipo de base 1').fill('Oeste');
+  await panel.getByLabel('Equipo de base 1').press('Tab');
+  await tab('Reglas');
+  await tab('Uno por punto · 4 plazas');
+  await page.screenshot({path:info.outputPath('reglas.png')});
+  await panel.getByRole('button',{name:/Ver en el lobby/}).click();
+  const ui=page.locator('#construction-menu .room-settings');
+  await expect(ui.locator('.rs-launcher button')).toHaveCount(4);
+  for(const [name,n] of [['Mirador',2],['Patio',4],['Puente',2]] as const){
+    await ui.getByRole('button',{name:'Crear zona de '+name+' · Uno por punto',exact:true}).click();
+    await expect(ui.locator('.rs-preview tr')).toHaveCount(n+1);
+  }
+  await ui.locator('.rs-launcher').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:info.outputPath('lobby.png')});
+  const map=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(map.objects).toHaveLength(8);
+  expect(map.lobby.objects).toHaveLength(3);
+  await page.evaluate(map=>(window as any).game.loadMap(map),map);
+  await ui.getByRole('button',{name:/Editar lobby/}).click();
+  await expect(ui.locator('.rs-launcher button')).toHaveCount(4);
+  await expect(ui.locator('.rs-combos button')).toHaveCount(3);
+  for(const [name,n,first] of [['Mirador',2,1],['Patio',4,3],['Puente',2,7]] as const){
+    await ui.locator('.rs-combos').getByRole('button',{name:new RegExp(name)}).click();
+    await expect(ui.locator('.rs-preview td:last-child')).toHaveText(Array.from({length:n},(_,i)=>'Spawn '+(first+i)));
+  }
+});
+
+test('interactive logic moves points between groups and converts automatic seats to a manual rule',async({page})=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('e');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    for(const n of [1,2,3])g._loadSingleMapObject({uuid:'s'+n,type:'spawn_point',color:0x43cb8d,
+      originalScale:{x:2,y:.05,z:2},pos:{x:5*n,y:.05,z:0},rot:{x:0,y:0,z:0},logicProperties:{name:'Sitio '+n}});
+    g.constructionMenu.selectLogicObject(g.sceneManager.scene.children.find(o=>o.userData.uuid==='s3'));
+  });
+  const menu=page.locator('#construction-menu');
+  const open=menu.getByRole('button',{name:'Grupos y reglas de spawn'});
+  await open.click();
+  const dialog=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  const press=(name:string)=>dialog.getByRole('button',{name,exact:true}).click();
+  const tab=(name:string)=>dialog.getByRole('tab',{name,exact:true}).click();
+  await dialog.getByLabel('Nombre del nuevo grupo').fill('Río');
+  await press('+ Crear grupo');
+  await expect(dialog.locator('.sg-point')).toHaveCount(1);
+  await dialog.getByRole('button',{name:/Grupo principal.*2 puntos/}).click();
+  await press('Punto 1 · Sitio 1');
+  await dialog.getByLabel('Grupo de destino').selectOption({label:'Río'});
+  await press('Mover');
+  await tab('Reparto');
+  await expect(dialog.locator('.rs-point-list strong')).toHaveText(['Sitio 1','Sitio 3']);
+  await press('Personalizar plazas, equipos y roles');
+  await dialog.getByLabel('Equipo de base 1').fill('Norte');
+  await dialog.getByLabel('Equipo de base 1').press('Tab');
+  await tab('Puntos');
+  await dialog.getByRole('button',{name:/Grupo principal.*1 punto/}).click();
+  await press('Punto 2 · Sitio 2');
+  await dialog.getByLabel('Grupo de destino').selectOption({label:'Río'});
+  await press('Mover');
+  await tab('Reparto');
+  await expect(dialog.locator('.rs-base')).toHaveCount(2);
+  await expect(dialog.getByLabel('Equipo de base 1')).toHaveValue('Norte');
+  await tab('Reglas');
+  await press('+ Uno por punto');
+  await tab('Reparto');
+  await expect(dialog.locator('.rs-point-list strong')).toHaveText(['Sitio 1','Sitio 2','Sitio 3']);
+  await dialog.locator('.rs-point-list strong').first().dblclick();
+  await dialog.getByLabel('Nombre del spawn 1').fill('Cancelado');
+  await dialog.getByLabel('Nombre del spawn 1').press('Escape');
+  await expect(dialog.locator('.rs-point-list strong').first()).toHaveText('Sitio 1');
+  await dialog.locator('.rs-point-list strong').first().dblclick();
+  await dialog.getByLabel('Nombre del spawn 1').fill('Muelle');
+  await dialog.getByLabel('Nombre del spawn 1').press('Enter');
+  await expect(dialog.locator('.rs-point-list strong').first()).toHaveText('Muelle');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toContainText('Río');
+  await expect(menu.getByLabel('Grupo de spawn',{exact:true}).locator('option:checked')).toHaveText('Río');
+});
+
+test('gravity pad retains its arrow and sensor when saved and reopened in the inspector',async({page})=>{
+  const read=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({type:'gravity_pad',uuid:'gravity',pos:{x:2,y:.2,z:3},rot:{x:0,y:0,z:0},
+      originalScale:{x:4,y:.2,z:4},logicProperties:{gravityOrientation:'up'}});
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const pad=g.sceneManager.scene.children.find(o=>o.userData.uuid==='gravity');
+    g.objectInspector.show(pad);
+    return {arrow:pad.children.some(child=>child.userData.isGravityPadArrow),
+      sensor:pad.userData.rigidBody.collider(0).isSensor(),orientation:pad.userData.logicProperties.gravityOrientation};
+  });
+  expect(read).toEqual({arrow:true,sensor:true,orientation:'up'});
+});
+
+test('spawn role colours, shared names and two opposing bases survive lobby edits',async({page},info)=>{
+  await page.setViewportSize({width:1500,height:1030});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    const azul=g.playerConfigManager.addProfile('Azul');
+    const ambar=g.playerConfigManager.addProfile('Ámbar');
+    azul.teamColor='#378cfa';
+    ambar.teamColor='#ffbc34';
+    for(let n=1;n<=4;n++)g._loadSingleMapObject({
+      uuid:'r'+n,type:'spawn_point',color:0x77c799,originalScale:{x:5,y:.05,z:5},
+      pos:{x:6*n,y:.05,z:0},rot:{x:0,y:0,z:0},logicProperties:{
+        name:'Base '+n,spawnMode:'zone',team:n<3?'Mar':'Sol',capacity:n+1,
+        roleId:n===1?'':n<3?azul.id:ambar.id
+      }
+    });
+    g.objectInspector.show(g.sceneManager.scene.children.find(o=>o.userData.uuid==='r1'));
+  });
+  const colors=()=>page.evaluate(()=>(window as any).game.sceneManager.scene.children
+    .filter(o=>o.userData.mapObjectType==='spawn_point').map(o=>o.material.color.getHexString()));
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const inspector=page.locator('#object-inspector');
+  await inspector.getByRole('tab',{name:'Jugador'}).click();
+  await inspector.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
+  expect(await colors()).toEqual(['378cfa','378cfa','ffbc34','ffbc34']);
+  await inspector.getByLabel('Rol al aparecer').selectOption('');
+  expect((await colors())[0]).toBe('77c799');
+  await inspector.getByLabel('Rol al aparecer').selectOption({label:'Azul'});
+  await page.evaluate(()=>{
+    const m=(window as any).game.playerConfigManager;
+    m.updateProfile(m.profiles.find(r=>r.name==='Azul').id,{teamColor:'#2481ee'});
+  });
+  expect(await colors()).toEqual(['2481ee','2481ee','ffbc34','ffbc34']);
+  await inspector.getByRole('button',{name:'Grupos y reglas de spawn'}).click();
+  const dialog=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  await expect(dialog.locator('.sg-point .rs-role-tag')).toHaveText(['Azul','Azul','Ámbar','Ámbar']);
+  await dialog.getByRole('tab',{name:'Reglas'}).click();
+  await dialog.getByRole('button',{name:'+ 2 vs 2'}).click();
+  await dialog.getByRole('tab',{name:'Reparto'}).click();
+  await expect(dialog.locator('.rs-base')).toHaveCount(2);
+  await dialog.getByLabel('Renombrar spawn 1').click();
+  await dialog.getByLabel('Nombre del spawn 1').fill('Faro');
+  await dialog.getByLabel('Nombre del spawn 1').press('Enter');
+  await expect(dialog.getByLabel('Spawn de base 1').locator('option:checked')).toHaveText('Faro');
+  await dialog.getByRole('button',{name:/Ver en el lobby/}).click();
+  const ui=page.locator('#construction-menu .room-settings');
+  await ui.getByRole('button',{name:'Crear zona de Grupo principal · 2 vs 2'}).click();
+  await expect(ui.locator('.rs-base')).toHaveCount(2);
+  await expect(ui.locator('.rs-preview td:nth-child(3)')).toHaveText(['Azul','Ámbar','Azul','Ámbar']);
+  await ui.getByLabel('Renombrar spawn 2').click();
+  await ui.getByLabel('Nombre del spawn 2').fill('Cancelar');
+  await ui.getByLabel('Nombre del spawn 2').press('Escape');
+  await expect(ui.getByLabel('Spawn de base 2').locator('option:checked')).toHaveText('Base 3');
+  await ui.getByLabel('Renombrar spawn 2').click();
+  await ui.getByLabel('Nombre del spawn 2').fill('Fortín');
+  await ui.getByLabel('Nombre del spawn 2').press('Enter');
+  await ui.getByLabel('Rol de base 2').selectOption({label:'Azul'});
+  await expect(ui.locator('.rs-origin').last()).toContainText('Ámbar');
+  await ui.getByRole('button',{name:/Repartir por roles/}).click();
+  await expect(ui.getByLabel('Rol de base 2').locator('option:checked')).toHaveText('Ámbar');
+  await expect(ui.locator('.rs-origin').last()).toContainText('4 plazas');
+  await expect(ui.locator('.rs-preview td:last-child')).toHaveText(['Faro','Fortín','Faro','Fortín']);
+  await ui.locator('.rs-base-heading').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.screenshot({path:info.outputPath('colores.png')});
+  await ui.getByLabel('Restaurar base 2').click();
+  await expect(ui.getByLabel('Plazas de base 2')).toHaveValue('4');
+  await ui.getByLabel('Plazas de base 2').fill('2');
+  await ui.getByLabel('Plazas de base 2').press('Tab');
+  await ui.getByLabel('Spawn de base 2').selectOption('r2');
+  await expect(ui.getByLabel('Equipo de base 2')).toHaveValue('Mar');
+  await expect(ui.getByLabel('Rol de base 2').locator('option:checked')).toHaveText('Azul');
+  await ui.getByRole('button',{name:/Repartir por roles/}).click();
+  await ui.getByRole('button',{name:'+ 4 vs 4'}).click();
+  await expect(ui.locator('.rs-base')).toHaveCount(2);
+  await expect(ui.locator('.rs-preview tr')).toHaveCount(9);
+  const map=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(map.objects.map(o=>o.logicProperties.name)).toEqual(['Faro','Base 2','Fortín','Base 4']);
+  expect(map.objects.map(o=>o.logicProperties.capacity)).toEqual([2,3,4,5]);
+  expect(map.objects[0].color).toBe(0x77c799);
+  await page.evaluate(data=>(window as any).game.loadMap(data),map);
+  expect(await colors()).toEqual(['2481ee','2481ee','ffbc34','ffbc34']);
+});
+
+test('spawn garage links a bike in H and duplicates the entire folder into the same spawn group',async({page},info)=>{
+  await page.waitForFunction(()=> (window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({uuid:'start',type:'spawn_point',customName:'Salida',originalScale:{x:3,y:.05,z:3},color:0x33ffcc,
+      pos:{x:5,y:.05,z:3},rot:{x:0,y:.3,z:0},logicProperties:{name:'Salida',team:'Mar',spawnMode:'point',capacity:3}});
+    g.editorExplorer.selectNode('start');
+  });
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  const panel=page.locator('#object-inspector');
+  const vehicles=panel.getByRole('tab',{name:'Vehículos'});
+  await vehicles.click();
+  await panel.getByRole('button',{name:'+ Agregar motocicleta'}).click();
+  const seated=panel.getByLabel('Aparecer sentado en el vehículo');
+  await expect(seated).not.toBeChecked();
+  await seated.check();
+  await expect(panel.getByLabel('Aparecer en el centro del spawn')).toBeChecked();
+  await page.screenshot({path:info.outputPath('vehiculos.png')});
+  const save=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  const first=await save();
+  expect(first.objects).toHaveLength(2);
+  expect(first.objects[0].parentId).toBeTruthy();
+  expect(first.objects[0].parentId).toBe(first.objects[1].parentId);
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.sceneManager.scene.children.find(o=>o.userData.mapObjectType==='motorbike').userData.logicProperties.maxSpeed=47;
+  });
+  await panel.getByRole('button',{name:'Grupos y reglas de spawn'}).click();
+  const dialog=page.getByRole('dialog',{name:'Grupos y reglas de spawn'});
+  await dialog.getByLabel('Nombre del nuevo grupo').fill('Circuito');
+  await dialog.getByRole('button',{name:'+ Crear grupo'}).click();
+  await dialog.getByRole('button',{name:'Copiar punto de spawn · Salida'}).click();
+  await expect(dialog.locator('.sg-point')).toHaveCount(2);
+  await expect(dialog.getByRole('tab',{name:'Reparto'})).toBeVisible();
+  const data=await save();
+  const [s1,b1,s2,b2]=data.objects;
+  expect(new Set(data.objects.map(o=>o.uuid)).size).toBe(4);
+  expect(s2.parentId).toBe(b2.parentId);
+  expect(s2.parentId).not.toBe(s1.parentId);
+  expect(s2.logicProperties).toEqual({...s1.logicProperties,name:'Salida · copia'});
+  expect(s2.logicProperties.vehicleSeated).toBe(true);
+  expect(b2.logicProperties).toEqual(b1.logicProperties);
+  expect(s2.pos.x).toBeGreaterThan(s1.pos.x);
+  expect(b2.pos.x-s2.pos.x).toBeCloseTo(b1.pos.x-s1.pos.x);
+  await page.screenshot({path:info.outputPath('copiar.png')});
+  await dialog.getByRole('button',{name:/Colocar copia/}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as any).game.editorSelection.getSelectedIds())).toContain(s2.parentId);
+  await page.screenshot({path:info.outputPath('carpetas.png')});
+  await page.evaluate(({data,id})=>{
+    const g=(window as any).game;
+    g.loadMap(data);
+    g.editorExplorer.selectNode(id);
+  },{data,id:s2.uuid});
+  await page.getByTitle('Propiedades (Inspector del objeto)').click();
+  await vehicles.click();
+  await expect(seated).toBeChecked();
+  await panel.getByRole('button',{name:/Desvincular/}).click();
+  await expect(panel.getByLabel('Vincular vehículo del mapa').locator('option')).toHaveCount(2);
+  await panel.getByLabel('Vincular vehículo del mapa').selectOption(b2.uuid);
+  await expect(seated).toBeChecked();
+  expect((await save()).objects).toHaveLength(4);
+});
+
+test('spawn bikes appear only at occupied starts, auto-seat the driver and stay parked for pedestrians',async({page,context})=>{
+  const {join,data,errors}=await playFixture(page,context);
+  const s=data.gameConfig.serverSettings;
+  Object.assign(s,{lobbyMode:false,allowLateJoin:true});
+  for(let i=0;i<2;i++){
+    const spawn=data.objects[i];
+    spawn.parentId='folder'+i;
+    spawn.logicProperties.vehicleSeated=i===0;
+    data.objects.push({type:'motorbike',uuid:'bike'+i,parentId:spawn.parentId,pos:{x:i?12:-14,y:.68,z:3},
+      rot:{x:0,y:0,z:0},color:0xffffff,originalScale:{x:.85,y:1.25,z:2.4},logicProperties:{}});
+  }
+  const a=await join();
+  const read=(t:typeof a)=>t.evaluate(()=>{
+    const g=(window as any).game;
+    if(!g?.vehicleSystem || !g?.character)return null;
+    return {driver:g.vehicleSystem.mounted?.userData.uuid??null,
+      start:g.character.startPosition.x,
+      bikes:g.sceneManager.scene.children.filter(o=>o.userData.mapObjectType==='motorbike')
+        .map(o=>[o.userData.uuid,Math.round(o.position.x),o.userData.rigidBody.isValid()]).sort()};
+  });
+  await expect.poll(()=>read(a)).toEqual({driver:'bike0',start:-7,bikes:[['bike0',-7,true]]});
+  const b=await join();
+  await expect.poll(()=>read(b)).toEqual({driver:null,start:7,bikes:[['bike0',-7,true],['bike1',12,true]]});
+  await expect.poll(()=>read(a)).toEqual({driver:'bike0',start:-7,bikes:[['bike0',-7,true],['bike1',12,true]]});
+  await b.evaluate(()=>{
+    const net=(window as any).game.networkManager;
+    net.reconnectEnabled=false;
+    net.socket.close();
+  });
+  await expect.poll(()=>read(a)).toEqual({driver:'bike0',start:-7,bikes:[['bike0',-7,true]]});
+  await b.close();
+  await a.close();
+  expect(errors).toEqual([]);
+});
+
+test('H grouping alone activates a vehicle only after the lobby, with one driver per area seat',async({page,context})=>{
+  const {join,data,errors}=await playFixture(page,context);
+  await page.waitForFunction(()=> (window as any).game.interaction.state==='gameplay');
+  await page.keyboard.press('h');
+  page.once('dialog',d=>d.accept('Salida del circuito'));
+  const map=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({uuid:'area',type:'spawn_point',customName:'Área',originalScale:{x:10,y:.05,z:6,shapeType:'square'},
+      pos:{x:5,y:.05,z:0},rot:{x:0,y:0,z:0},color:0x3399ff,
+      logicProperties:{name:'Área',vehicleSeated:true,capacity:2,spawnMode:'zone',scatter:'grid'}});
+    g._loadSingleMapObject({uuid:'moto',type:'motorbike',customName:'Motocicleta',originalScale:{x:.85,y:1.25,z:2.4},
+      pos:{x:13,y:.7,z:0},rot:{x:0,y:0,z:0},color:0xffffff,logicProperties:{}});
+    g.editorSelection.selectSingle('area','explorer');
+    g.editorSelection.toggle('moto','explorer');
+    g.editorExplorer.handleGroupSelection();
+    return JSON.parse(JSON.stringify(g.saveMap()));
+  });
+  expect(map.objects[0].parentId).toBeTruthy();
+  expect(map.objects[1].parentId).toEqual(map.objects[0].parentId);
+  data.objects=map.objects;
+  data.hierarchy=map.hierarchy;
+  data.gameConfig.serverSettings.countdown=0;
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  const vehicles=(tab:typeof a)=>tab.evaluate(()=>{
+    const g=(window as any).game;
+    if(!g?.vehicleSystem)return null;
+    return {driver:g.vehicleSystem.mounted?.userData.uuid??null,
+      spawns:g.sceneManager.scene.children.filter(o=>o.userData.mapObjectType==='motorbike').map(o=>o.userData.uuid).sort()};
+  });
+  expect(await vehicles(a)).toEqual({driver:null,spawns:[]});
+  const b=await join();
+  const spawns=['moto','spawn-bike:1:moto'];
+  await expect.poll(()=>vehicles(a)).toEqual({driver:'moto',spawns});
+  await expect.poll(()=>vehicles(b)).toEqual({driver:'spawn-bike:1:moto',spawns});
+  for(const t of [a,b]){
+    const diff=await t.evaluate(()=>{
+      const g=(window as any).game;
+      return Math.abs(g.character.startPosition.x-g.vehicleSystem.mounted.position.x);
+    });
+    expect(diff).toBeLessThan(.15);
+  }
+  await a.close();await b.close();
+  expect(errors).toEqual([]);
+});
+
+test('road race thread follows the lap settings and keeps the original Play lane intact',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.evaluate(()=>{
+    document.getElementById('viper-route-loading')?.remove();
+    const g=(window as any).game;
+    g.constructionMenu.logicSystem.gameConfig.sequences=[{type:'time_wait',duration:90,id:'main'}];
+    g.constructionMenu.createNewRoadTrack({name:'Circuito Norte',closed:false,width:10,
+      points:[{x:-50,y:0,z:0},{x:50,y:0,z:0}]});
+  });
+  const road=page.locator('#road-track-editor');
+  await road.getByText('Puntos de control',{exact:true}).click();
+  await road.getByLabel('Activar puntos de control').check();
+  const auto=road.getByLabel('Crear hilo automático en Play');
+  await expect(auto).toBeChecked();
+  const graph=()=>page.evaluate(()=>(window as any).game.saveMap().gameConfig.sequences);
+  const first=await graph();
+  expect(first.map(b=>b.type)).toEqual(['time_wait','emit_signal','condition','end_game']);
+  expect(first[0].next).toBeNull();
+  expect(first[1].playStart).toBe(true);
+  expect(first[1].next).toBe(first[2].id);
+  expect(first[2].listen).toBe('win:'+first[1].autoCircuit);
+  expect(first[2].next).toBe(first[3].id);
+  expect(first[2].conditionMode).toBe('wait');
+  const laps=road.getByLabel('Vueltas para ganar');
+  await laps.fill('3');
+  await laps.press('Tab');
+  await road.getByLabel('Victoria',{exact:true}).selectOption('all');
+  expect((await graph())[2].listen).toBe('teamAll:'+first[1].autoCircuit);
+  await auto.uncheck();
+  expect((await graph()).map(b=>b.id)).toEqual(['main']);
+  await page.evaluate(()=>(window as any).game.constructionMenu.roadTrackEditor.undo());
+  await expect(auto).toBeChecked();
+  expect(await graph()).toHaveLength(4);
+  await road.getByLabel('Activar puntos de control').uncheck();
+  expect(await graph()).toHaveLength(1);
+  await road.getByLabel('Activar puntos de control').check();
+  await expect(laps).toHaveValue('3');
+  await road.getByText('Orden, avisos y señales').click();
+  await road.getByLabel('Mostrar clasificación en partida').check();
+  await road.getByLabel('Señal adicional por vuelta').fill('bono');
+  await road.getByLabel('Señal adicional por vuelta').press('Tab');
+  await page.screenshot({path:info.outputPath('carrera.png')});
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,menu=g.constructionMenu;
+    menu.roadTrackEditor.close();
+    const map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    if(!menu.isVisible)menu.toggle();
+    return g.roomDay.buildPlan(true).races;
+  });
+  expect(result).toHaveLength(1);
+  expect(result[0].goal).toBe(3);
+  expect(result[0].onLap).toBe('bono');
+  expect(result[0].wait).toBe(true);
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await flow.getByRole('button',{name:'Encajar flujo'}).click();
+  await expect(flow.locator('.mf-node')).toHaveCount(4);
+  await flow.locator('.mf-node b').getByText('Inicio de carrera',{exact:true}).click();
+  await expect(flow.getByLabel('Iniciar objeto')).toHaveValue(first[1].signalName);
+  await page.screenshot({path:info.outputPath('hilo.png')});
+  await flow.locator('.mf-node b').getByText('Condición',{exact:true}).click();
+  await flow.getByLabel('Fuente de la señal').click();
+  await flow.getByRole('button',{name:/Circuito Norte · Vuelta completa/}).click();
+  const specific=flow.getByLabel('Vuelta concreta (0 = todas)');
+  await specific.fill('2');
+  await specific.press('Tab');
+  expect((await graph())[2].listen).toBe('lap:'+first[1].autoCircuit+'/2');
+  expect(errors).toEqual([]);
+});
+
+test('two drivers of the same role must both finish the circuit before Play ends',async({page,context})=>{
+  const {join,data,errors}=await playFixture(page,context);
+  data.objects[1].logicProperties.roleId=data.objects[0].logicProperties.roleId;
+  data.gameConfig.serverSettings.countdown=0;
+  data.gameConfig.sequences=[
+    {id:'race',type:'emit_signal',signalName:'raceStart:north',next:'win'},
+    {id:'win',type:'condition',listen:'teamAll:north',conditionMode:'wait',next:'end'},
+    {id:'end',type:'end_game'},
+    {id:'bonus',type:'wait_signal',listen:'bonus',playStart:true}
+  ];
+  for(let i=1;i<=2;i++)data.objects.push({type:'checkpoint_collision',uuid:'gate'+i,
+    pos:{x:10*i,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:.2,y:4,z:4,shapeType:'wall'},
+    logicProperties:{circuitId:'north',circuitName:'Norte',checkpointOrder:i,lapsToWin:2,ordered:true,startFinish:i===1,lapSignal:'bonus'}});
+  const a=await join(),b=await join();
+  const drive=async(tab:typeof a,x:number)=>tab.evaluate(x=>{
+    const g=(window as any).game;
+    g.character.rigidBody.setTranslation({x,y:1.5,z:0},true);
+    g.world.propagateModifiedBodyPositionsToColliders();
+    g.checkpointSystem.update(.016);
+  },x);
+  for(const tab of [a,b]) await tab.waitForFunction(()=>(window as any).game.roomDay.raceSession('north'));
+  for(const tab of [a,b]){
+    for(const x of [10,20,10,20,10]) await drive(tab,x);
+    await tab.waitForFunction(()=>(window as any).game.checkpointSystem.local.get('north')?.finishPlace);
+    if(tab===a)for(const client of [a,b]){
+      await client.waitForFunction(()=>(window as any).game.roomDay.flow?.heard.some(([s])=>s==='win:north'));
+      expect(await client.evaluate(()=>(window as any).game.roomDay.status)).toBe('playing');
+    }
+  }
+  for(const tab of [a,b]){
+    await tab.waitForFunction(()=>(window as any).game.roomDay.status==='finished');
+    const counts=await tab.evaluate(()=>Object.fromEntries((window as any).game.roomDay.flow.heard));
+    expect(counts).toMatchObject({'raceStart:north':1,'win:north':1,'lap:north':4,'lap:north/2':2,
+      'finish:north':2,'teamWin:north':1,'teamAll:north':1,bonus:4});
+  }
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('a generated road lane ends simulation only at the final required gate, then resets on replay',async({page})=>{
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.evaluate(()=>{
+    const menu=(window as any).game.constructionMenu;
+    menu.createNewRoadTrack({name:'Sprint',closed:false,width:8,points:[{x:0,y:0,z:0},{x:90,y:0,z:0}]});
+  });
+  const road=page.locator('#road-track-editor');
+  await road.getByText('Puntos de control',{exact:true}).click();
+  await road.getByLabel('Activar puntos de control').check();
+  await road.getByRole('button',{name:'Listo / Guardar'}).click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game,logic=g.constructionMenu.logicSystem;
+    const points=g.sceneManager.scene.children.filter(p=>p.userData.logicProperties?.roadId)
+      .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+    const id=points[0].userData.logicProperties.circuitId;
+    const cross=p=>{
+      g.character.rigidBody.setTranslation(p.position,true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(.016);
+      return g.roomDay.status;
+    };
+    const run=()=>{
+      logic.playConfig();
+      logic.updateGameLogic(.1);
+      const session=g.roomDay.raceSession(id);
+      const early=cross(points.at(-1));
+      const status=points.map(cross);
+      const heard=Object.fromEntries(g.roomDay.flow.heard);
+      const outcome={session,early,status,wins:heard['win:'+id]};
+      logic.stopConfig();
+      return outcome;
+    };
+    return [run(),run()];
+  });
+  expect(result[0].session).toBeTruthy();
+  expect(result[0].session).not.toBe(result[1].session);
+  for(const r of result){
+    expect(r.early).toBe('playing');
+    expect(r.status).toEqual(['playing','finished']);
+    expect(r.wins).toBe(1);
+  }
+});
+
+test('lobby catalogue and H edit team bands and select an individual circuit without changing the main map',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
+  await page.setViewportSize({width:1520,height:1050});
+  await page.waitForFunction(()=>(window as any).game.interaction.state==='gameplay');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Costa',closed:false,width:9,
+      points:[{x:-40,y:0,z:0},{x:40,y:0,z:0}]});
+    g.constructionMenu.roadTrackEditor.close();
+    if(g.constructionMenu.isVisible)g.constructionMenu.toggle();
+  });
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  await menu.getByText('Ajustes de Servidor',{exact:true}).click();
+  const ui=menu.locator('.room-settings');
+  await ui.getByRole('button',{name:/Crear lobby/}).click();
+  const click=(name:string)=>ui.getByRole('button',{name,exact:true}).click();
+  await click('+ Zona');
+  await click('+ 2 vs 2');
+  await ui.getByLabel('Permitir elegir equipo').check();
+  await expect(page.locator('.portal-teams>div')).toHaveCount(2);
+  await expect(ui.locator('.portal-plan>div')).toHaveCount(2);
+  await ui.getByLabel('Ancho de Azul').fill('75');
+  await expect(ui.getByLabel('Ancho de Azul')).toHaveValue('75');
+  await click('+ Zona');
+  await ui.getByRole('tab',{name:'Carreras'}).click();
+  await expect(ui.getByLabel('Pista para la partida')).toContainText('Costa');
+  await click('+ Jugar solo');
+  await expect(ui.locator('.rs-demo')).toContainText('0 / 1');
+  const state=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const map=g.saveMap(), profiles=map.gameConfig.serverSettings.matchProfiles;
+    const id=map.lobby.objects.find(o=>o.logicProperties.profileId===profiles[0].id).uuid;
+    g.constructionMenu.toggle();
+    g.inventoryManager.selectSlot(8);
+    g.sceneManager.renderer.setPixelRatio(1);
+    return {id,listen:profiles[1].sequences[1].listen,road:map.objects.find(o=>o.type==='road_track').uuid};
+  });
+  expect(state.listen).toBe('win:road:'+state.road);
+  await page.keyboard.press('h');
+  const cursor=await page.evaluate(id=>{
+    const g=(window as any).game;
+    const pos=g.resolveObject3D(id).position.clone().project(g.sceneManager.camera);
+    return [(pos.x+1)*innerWidth/2,(1-pos.y)*innerHeight/2];
+  },state.id);
+  await page.mouse.click(cursor[0],cursor[1],{button:'right'});
+  const h=page.locator('#object-inspector');
+  await expect(h.getByLabel('Permitir elegir equipo')).toBeChecked();
+  await h.getByLabel('Ancho de la zona').fill('9');
+  await h.getByLabel('Ancho de la zona').press('Tab');
+  await h.getByLabel('Forma de la zona').selectOption('circle');
+  await h.getByRole('button',{name:/Ámbar · 2/}).click();
+  await h.getByLabel('Fondo de Ámbar').fill('60');
+  await expect.poll(()=>page.evaluate((id)=>{
+    const g=(window as any).game;
+    const gate=g.roomMaps.preview.markers.find(m=>m.p.id===id);
+    return [gate.p.shape,gate.p.width,gate.p.sides[0].weight,gate.p.sides[1].depth,!!gate.hologram,g.resolveObject3D(id).userData.rigidBody.collider(0).isSensor()];
+  },state.id)).toEqual(['circle',9,75,60,true,true]);
+  await h.getByLabel('Fondo de Ámbar').scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('bandas.png')});
+  expect(errors).toEqual([]);
+});
+
+test('two Play clients exchange the reserved side during the same lobby countdown',async({page,context},info)=>{
+  const {data,join,errors}=await playFixture(page,context);
+  data.objects.forEach((base,i)=>{
+    data.playerConfig.profiles.find(r=>r.id===base.logicProperties.roleId).teamColor=i?'#ff9625':'#388cff';
+  });
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:6,countdown:4});
+  data.lobby.objects[0].pos.x=0;
+  data.lobby.objects.push({type:'spawn_point',uuid:'dual',pos:{x:0,y:.05,z:8},rot:{x:0,y:0,z:0},
+    originalScale:{x:6,y:.06,z:5,shapeType:'square'},logicProperties:{name:'Duelo',spawnMode:'portal',teamSelection:true}});
+  const a=await join(),b=await join();
+  const move=(tab:typeof page,x:number)=>tab.evaluate(x=>{
+    const body=(window as any).game.character.rigidBody;
+    body.setTranslation({x,y:.6,z:8},true);
+    body.setNextKinematicTranslation({x,y:.6,z:8});
+  },x);
+  try{
+    await expect(b.locator('#play-room-status')).toContainText('2 presentes');
+    await b.evaluate(()=>(window as any).game.sceneManager.renderer.setPixelRatio(1));
+    await move(a,-1);
+    await expect(a.locator('.portal-badge')).toContainText('Tu equipo · 1');
+    await b.screenshot({path:info.outputPath('equipos.png')});
+    await move(b,-1);
+    await expect(b.locator('.portal-badge')).toContainText('Sin plaza reservada');
+    await move(a,1);
+    await expect(b.locator('.portal-badge')).toContainText('Tu equipo · 1');
+    await expect(a.locator('.portal-badge')).toContainText('Tu equipo · 2');
+    for(const [tab,x,role] of [[a,7,'Sur'],[b,-7,'Norte']] as const){
+      await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'),null,{timeout:10000});
+      expect(await tab.evaluate(()=>{
+        const g=(window as any).game;
+        return [g.character.startPosition.x,g.character.activeRoleName];
+      })).toEqual([x,role]);
+    }
+    expect(errors).toEqual([]);
+  }finally{await Promise.all([a.close(),b.close()])}
+});
+
+test('solo lobby template activates a bare road only for its runner and ends at the last gate',async({page,context})=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const {road,profile,experienceModes}=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Costa',closed:false,width:10,
+      points:[{x:0,y:0,z:30},{x:0,y:0,z:90}]});
+    const road=g.saveMap().objects.find(o=>o.type==='road_track');
+    const profile=g.roomMaps.createProfile('single');
+    return JSON.parse(JSON.stringify({road,profile,experienceModes:g.saveMap().gameConfig.experienceModes}));
+  });
+  data.gameConfig.experienceModes=experienceModes;
+  data.playerConfig.profiles.find(r=>r.id===data.objects[0].logicProperties.roleId).initialInventory={
+    slots:[{type:"consumable",itemClass:"JetpackItem",id:"jetpack",name:"Jetpack"}],restock:true};
+  profile.slots=[{spawnId:'p0',capacity:1,role:data.objects[0].logicProperties.roleId,team:''}];
+  data.objects.push(road);
+  Object.assign(data.gameConfig.serverSettings,{matchmaking:'portals',lobbyLimit:8,countdown:0,matchProfiles:[profile]});
+  data.lobby.objects.push({type:'spawn_point',uuid:'entry',pos:{x:0,y:.05,z:8},rot:{x:0,y:0,z:0},
+    originalScale:{x:5,y:.06,z:5,shapeType:'square'},logicProperties:{name:'Solo',spawnMode:'portal',profileId:profile.id}});
+  const tab=await join();
+  try{
+    await expect(tab.locator('#play-room-status')).toContainText('1 presente');
+    await tab.evaluate(()=>{
+      const body=(window as any).game.character.rigidBody;
+      body.setTranslation({x:0,y:1,z:8},true);
+      body.setNextKinematicTranslation({x:0,y:1,z:8});
+    });
+    const id='road:'+road.uuid;
+    await tab.waitForFunction(id=>(window as any).game.roomDay.raceSession(id),id,{timeout:9000});
+    const originalKit=await tab.evaluate(()=>{
+      const inv=(window as any).game.inventoryManager;
+      const uid=inv.slots[0].uid;
+      inv.slots[0].consumableUse=0;
+      return uid;
+    });
+    const before=await tab.evaluate(id=>{
+      const g=(window as any).game,c=g.character;
+      const gate=g.sceneManager.scene.children.find(o=>o.userData.logicProperties?.circuitId===id &&
+        o.userData.logicProperties.checkpointOrder===1);
+      c.rigidBody.setTranslation(gate.position,true);
+      g.world.propagateModifiedBodyPositionsToColliders();
+      g.checkpointSystem.update(.016);
+      c.rigidBody.setTranslation(c.startPosition,true);
+      c.rigidBody.setNextKinematicTranslation(c.startPosition);
+      c.setStats({maxHealth:100});
+      let deaths=0;
+      c.on('died',()=>deaths++);
+      c.takeDamage(99);
+      const lastHP=c.currentHealth;
+      c.takeDamage(1);
+      c.takeDamage(100);
+      return {mode:g.deathManager.getActiveMode().id,lastHP,health:c.currentHealth,dead:c.isDead,
+        deaths,normalCheckpoint:!!gate.userData.logicProperties.isCheckpoint};
+    },id);
+    expect(before).toEqual({mode:'mode_racing',lastHP:1,health:0,dead:true,deaths:1,normalCheckpoint:false});
+    await tab.waitForFunction(id=>{
+      const g=(window as any).game;
+      const gate=g.sceneManager.scene.children.find(o=>o.userData.logicProperties?.circuitId===id &&
+        o.userData.logicProperties.checkpointOrder===1);
+      return !g.character.isDead && g.character.currentHealth===100 && !g.checkpointSystem.recovery.suppressHits &&
+        g.character.getPosition().distanceTo(gate.position)<2;
+    },id,{timeout:6000});
+    const kit=await tab.evaluate(()=>{
+      const inv=(window as any).game.inventoryManager;
+      return {uid:inv.slots[0].uid,fuel:inv.slots[0].consumableUse,count:inv.slots.filter(Boolean).length};
+    });
+    expect(kit.uid).not.toBe(originalKit);
+    expect(kit.fuel).toBeGreaterThan(0);
+    expect(kit.count).toBe(1);
+    const gates=await tab.evaluate(id=>{
+      const g=(window as any).game;
+      const list=g.sceneManager.scene.children.filter(o=>o.userData.logicProperties?.circuitId===id);
+      for(const p of list.sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder)){
+        g.character.rigidBody.setTranslation(p.position,true);
+        g.world.propagateModifiedBodyPositionsToColliders();
+        g.checkpointSystem.update(.016);
+      }
+      return list.length;
+    },id);
+    expect(gates).toBe(4);
+    await tab.waitForFunction(()=>(window as any).game.roomDay.status==='finished',null,{timeout:6000});
+    const counts=await tab.evaluate(()=>Object.fromEntries((window as any).game.roomDay.flow.heard));
+    expect(counts['win:'+id]).toBe(1);
+    expect(errors).toEqual([]);
+  }finally{await tab.close()}
+});
+
+test('race recovery keeps the last gate through driver death, bike destruction and lethal blast', async ({ page }) => {
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Rescate en carrera',closed:false,width:10,
+      points:[{x:-40,y:0,z:0},{x:120,y:0,z:0}]});
+  });
+  const editor=page.locator('#road-track-editor');
+  await editor.getByText('Puntos de control',{exact:true}).click();
+  await editor.getByLabel('Activar puntos de control').check();
+  await expect(editor.getByLabel('Solo muere el piloto')).toBeChecked();
+  await expect(editor.getByLabel('Muere el piloto y se destruye la moto')).toBeChecked();
+  await expect(editor.getByLabel('Solo se destruye la moto')).toBeChecked();
+  await expect(editor.getByLabel('Al volver en carrera')).toHaveValue('ride');
+  await editor.getByLabel('Al volver en carrera').selectOption('beside');
+  await editor.getByRole('button',{name:'Listo / Guardar'}).click();
+  const result=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.loadMap(JSON.parse(JSON.stringify(g.saveMap())));
+    const gates=g.sceneManager.scene.children.filter(o=>o.userData.mapObjectType==='checkpoint_collision')
+      .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+    const s=g.checkpointSystem, v=g.vehicleSystem, ch=g.character, dm=g.deathManager;
+    const id=gates[0].userData.logicProperties.circuitId;
+    s.toggleTest(id);
+    const persisted=gates.every(o=>o.userData.logicProperties.recovery.raceVehicle==='beside');
+    const configure=(patch)=>gates.forEach(o=>Object.assign(o.userData.logicProperties.recovery,patch));
+    configure({raceVehicle:'ride'});
+    const mode={...dm.getActiveMode(),respawnPolicy:'start',respawns:-1,respawnDelay:10,allowSkipRespawnDelay:false,explodeOnDeath:false,
+      enabledCauses:{damage:true,logic:true,fall:true}};
+    dm.getActiveMode=()=>mode;
+    ch.noClip=false;
+    ch.endRespawnProtection();
+    g._loadSingleMapObject({type:'motorbike',uuid:'race-bike',originalScale:{x:.85,y:1.25,z:2.4},
+      pos:{x:-44,y:1,z:0},rot:{x:0,y:0,z:0},logicProperties:{durabilityEnabled:true,maxDurability:100,durability:100}});
+    const bike=g.resolveObject3D('race-bike'), props=bike.userData.logicProperties;
+    const mounted=v.mountAtSpawn(bike);
+    let hits=0;
+    s.addEventListener('checkpoint',()=>hits++);
+    const tick=()=>{g.world.propagateModifiedBodyPositionsToColliders();s.recovery.update(.016,s.testing);s.update(.016)};
+    const move=(x)=>{const p=bike.position.clone().set(x,1,0);v.moveRecoveryBike(bike,p,bike.quaternion,0);tick()};
+    move(gates[0].position.x);
+    move(gates[1].position.x);
+    const last=gates[1].position;
+    const home=()=>v.mounted===bike && !ch.isDead && props.durability===100 && bike.position.distanceTo(last)<1.6 &&
+      v.speed===0 && !bike.userData.rigidBody.collider(0).isSensor() && ch.collider.isSensor();
+    const crash=()=>v.durability.damage(bike,100);
+    const revive=()=>{dm.executeRespawn({fromTimer:true});ch.endRespawnProtection();tick();tick()};
+    move(last.x+4);
+    crash();tick();
+    const broken=home();
+    move(last.x+4);
+    dm.handleDeath({cause:'logic'});tick();
+    const waiting=ch.isDead && !v.mounted && !dm.canRespawnNow();
+    revive();
+    const dead=home();
+    move(last.x+4);
+    Object.assign(props,{explosionDamageEnabled:true,explosionDamage:9999,explosionRadius:5});
+    crash();tick();
+    const killed=ch.isDead && !v.mounted && props.durability===0;
+    revive();
+    const both=home();
+    const cursor=s.standings(gates)[0].visited.length;
+    props.explosionDamageEnabled=false;
+    move(last.x+4);
+    dm.handleDeath({cause:'logic'});
+    crash();tick();revive();
+    const delayed=home();
+    move(last.x+4);
+    v.dismount(true);
+    dm.handleDeath({cause:'logic'});tick();revive();
+    const onFoot=home();
+    configure({raceVehicle:'beside'});
+    move(last.x+4);crash();tick();
+    const beside=!v.mounted && !ch.collider.isSensor() && props.durability===100 &&
+      Math.abs(ch.getPosition().distanceTo(bike.position)-2)<.3;
+    v.mountAtSpawn(bike);
+    configure({onBreak:false});
+    move(last.x+4);crash();tick();
+    const disabled=props.durability===0 && bike.position.x>last.x+3;
+    configure({raceVehicle:'player',onBreak:true});
+    v.durability.repairForRecovery(bike);tick();
+    crash();tick();tick();
+    const playerOnly=!v.mounted && ch.getPosition().distanceTo(last)<1.7 && bike.position.x>last.x+3 && props.durability===0;
+    return {persisted,mounted,broken,waiting,dead,killed,both,cursor,hits,beside,disabled,delayed,onFoot,playerOnly};
+  });
+  expect(result).toEqual({persisted:true,mounted:true,broken:true,waiting:true,dead:true,killed:true,both:true,
+    cursor:2,hits:2,beside:true,disabled:true,delayed:true,onFoot:true,playerOnly:true});
+  expect(errors).toEqual([]);
+});
+
+test('two Play racers see the same repaired spawn bike after a checkpoint return',async({page,context})=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const {road,profile}=await page.evaluate(()=>{
+    const g=(window as any).game;
+    g.constructionMenu.createNewRoadTrack({name:'Ruta',closed:false,width:12,
+      points:[{x:0,y:0,z:30},{x:0,y:0,z:120}]});
+    const road=g.saveMap().objects.find(o=>o.type==='road_track');
+    const profile=g.roomMaps.createProfile('single');
+    return JSON.parse(JSON.stringify({road,profile}));
+  });
+  road.logicProperties.checkpoints={enabled:true,manual:[],count:4,margin:.5,lapsToWin:1};
+  data.objects[0].parentId='start';
+  data.objects[0].logicProperties.vehicleSeated=true;
+  data.objects.push(road,{type:'motorbike',uuid:'race-bike',parentId:'start',pos:{x:-7,y:.68,z:0},
+    rot:{x:0,y:0,z:0},color:0xffffff,originalScale:{x:.85,y:1.25,z:2.4},
+    logicProperties:{durabilityEnabled:true,maxDurability:100,durability:100}});
+  data.gameConfig.sequences=profile.sequences;
+  Object.assign(data.gameConfig.serverSettings,{lobbyMode:false,allowLateJoin:true});
+  const id='road:'+road.uuid;
+  const a=await join(),b=await join();
+  try{
+    for(const tab of [a,b])await tab.waitForFunction(id=>(window as any).game?.roomDay?.raceSession(id),id,{timeout:9000});
+    const last=await a.evaluate(id=>{
+      const g=(window as any).game,s=g.checkpointSystem,v=g.vehicleSystem;
+      const list=g.sceneManager.scene.children.filter(o=>o.userData.logicProperties?.circuitId===id)
+        .sort((a,b)=>a.userData.logicProperties.checkpointOrder-b.userData.logicProperties.checkpointOrder);
+      const bike=v.mounted;
+      for(const gate of list.slice(0,2)){
+        v.moveRecoveryBike(bike,gate.position,gate.quaternion,0);
+        g.world.propagateModifiedBodyPositionsToColliders();
+        s.update(.016);
+      }
+      const crash=bike.position.clone();
+      crash.x+=4;
+      v.moveRecoveryBike(bike,crash,bike.quaternion,0);
+      v.durability.damage(bike,100);
+      return list[1].position.z;
+    },id);
+    for(const [tab,riding] of [[a,true],[b,false]] as const){
+      await expect.poll(()=>tab.evaluate(z=>{
+        const g=(window as any).game;
+        const bikes=g.sceneManager.scene.children.filter(o=>o.userData.uuid==='race-bike');
+        return [bikes.length,g.vehicleSystem.mounted===bikes[0],bikes[0]?.userData.logicProperties.durability,
+          Math.abs(bikes[0]?.position.z-z)<1 && Math.abs(bikes[0]?.position.x)<1];
+      },last)).toEqual([1,riding,100,true]);
+    }
+    expect(errors).toEqual([]);
+  }finally{await Promise.all([a.close(),b.close()])}
+});
+
+test('role inventory travels from the editor to the assigned Play spawn',async({page,context})=>{
+  const {join,errors,data}=await playFixture(page,context);
+  const role=data.objects[0].logicProperties.roleId;
+  await page.keyboard.press('e');
+  await page.evaluate(id=>{
+    const cm=(window as any).game.constructionMenu;
+    cm.playerConfigPanel.selectedProfileId=id;
+    cm.tabPlayerConfig.click();
+  },role);
+  const panel=page.getByRole('region',{name:'Inventario inicial'});
+  await panel.scrollIntoViewIfNeeded();
+  const list=page.getByLabel('Objeto del inventario inicial');
+  await list.selectOption({label:'Jetpack'});
+  await panel.getByRole('button',{name:'Casilla 2 · Vacía'}).click();
+  await list.selectOption(await list.locator('optgroup[label=Biblioteca] option').first().getAttribute('value') as string);
+  data.playerConfig=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap().playerConfig)));
+  const kit=data.playerConfig.profiles.find((r:any)=>r.id===role).initialInventory;
+  expect(kit.slots.map((s:any)=>s.type)).toEqual(['consumable','weapon']);
+  expect(kit.slots[0].uid).toBeUndefined();
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  const slots=(tab:any)=>tab.evaluate(()=>(window as any).game.inventoryManager.slots.filter(Boolean).map((i:any)=>i.id));
+  expect(await slots(a)).toEqual([]);
+  const b=await join();
+  for(const tab of [a,b]) await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.heard?.some(([s]:string[])=>s==='go'));
+  expect(await slots(a)).toEqual(kit.slots.map((i:any)=>i.id));
+  expect(await slots(b)).toEqual([]);
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('paint actions and readings work through the visual flow editor',async({page})=>{
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Partida',{exact:true}).click();
+  const flow=menu.locator('.match-flow');
+  await page.evaluate(()=>{
+    const g=(window as any).game;
+    g._loadSingleMapObject({type:'paint_area',uuid:'arena',pos:{x:0,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:.05,z:10}});
+    const logic=g.constructionMenu.logicSystem;
+    logic.gameConfig.sequences=[
+      {id:'erase',type:'emit_signal',next:'read'},
+      {id:'read',type:'query',next:'test'},
+      {id:'test',type:'condition',next:'ok',alternate:'bad'},
+      {id:'ok',type:'emit_signal',signalName:'ganador'},
+      {id:'bad',type:'emit_signal',signalName:'error'}
+    ];
+    logic.configPanel.render();
+  });
+  const select=(id:string)=>flow.locator('[data-id="'+id+'"] b').click();
+  await select('erase');
+  await flow.getByLabel('Objeto de la señal').selectOption('paint:arena');
+  await flow.getByLabel('Afectar a').selectOption('default');
+  await flow.getByLabel('Acción de pintura').selectOption('random');
+  await expect(flow.getByLabel('Porcentaje a quitar')).toHaveValue('50');
+  await select('read');
+  await flow.getByLabel('Consultar datos de').selectOption('paint:arena');
+  await select('test');
+  await flow.getByLabel('Comprobar',{exact:true}).selectOption('query');
+  await flow.getByLabel('Ámbito').selectOption('default');
+  await flow.getByLabel('Dato',{exact:true}).selectOption('leads');
+  const before=await page.evaluate(()=>{
+    const g=(window as any).game;
+    const map=JSON.parse(JSON.stringify(g.saveMap()));
+    g.loadMap(map);
+    const grid=g.paintSystem.grid;
+    grid.apply({x:0,y:0,z:0,role:'default',radius:1,splatter:0,color:'#2299aa',expires:0,floor:true});
+    return grid.totals.get('default');
+  });
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.roomDay.flow?.heard.map(([id]:any)=>id))).toEqual(['pintura_actualizada','ganador']);
+  expect(await page.evaluate(()=>(window as any).game.paintSystem.grid.totals.get('default'))).toBe(Math.floor(before/2));
+  await select('read');
+  await expect(flow.locator('.mf-reading')).toContainText('★');
+});
+
+test('Play shares paint erasure and both query snapshots across two peers',async({page,context})=>{
+  const {data,room,join,errors}=await playFixture(page,context);
+  const role=data.objects[0].logicProperties.roleId;
+  data.objects.push({type:'paint_area',uuid:'arena',pos:{x:0,y:0,z:0},rot:{x:0,y:0,z:0},originalScale:{x:10,y:.05,z:10}});
+  const query={source:'paint',id:'arena'};
+  data.gameConfig.sequences=[
+    {id:'before',type:'query',query,next:'wait'},
+    {id:'wait',type:'condition',condition:'query',conditionMode:'wait',queryId:'before',field:'participates',role,next:'clean'},
+    {id:'clean',type:'emit_signal',signalName:'clean',paint:{area:'arena',role,percent:50},next:'after'},
+    {id:'after',type:'query',query,next:'stay'},
+    {id:'stay',type:'time_wait',duration:120}
+  ];
+  const a=await join();
+  await expect(a.locator('#play-room-status')).toContainText('mínimo 2');
+  const b=await join();
+  for(const tab of [a,b]) await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.readings?.length===1);
+  await a.evaluate(()=>{
+    const socket=(window as any).game.networkManager.socket;
+    socket.send(JSON.stringify({type:'playerShoot',projectileType:'liquid',paintRole:'wrong',paintShot:50,
+      startPos:{x:0,y:1,z:0},direction:{x:0,y:-1,z:0},liquid:{radius:1,splatter:0},damage:0}));
+    socket.send(JSON.stringify({type:'paintContact',paintShot:50,ordinal:1,x:0,y:0,z:0,nx:0,ny:1,nz:0,floor:true}));
+  });
+  const check=async(tab:typeof a)=>{
+    await tab.waitForFunction(()=>(window as any).game.roomDay.flow?.readings?.length===2);
+    return tab.evaluate(()=>{
+      const g=(window as any).game;
+      return {readings:g.roomDay.flow.readings,heard:g.roomDay.flow.heard,totals:[...g.paintSystem.grid.totals],
+        mask:[...g.paintSystem.grid.tiles.values()].map((t:any)=>t.cells.map(Boolean))};
+    });
+  };
+  const before=await check(a);
+  expect(await check(b)).toEqual(before);
+  const first=before.readings[0][1].values.area*64;
+  expect(first).toBeGreaterThan(0);
+  expect(before.totals).toEqual([[role,Math.floor(first/2)]]);
+  expect(before.readings[1][1].values.area*64).toBe(Math.floor(first/2));
+  expect(before.heard.map(([s,n]:any)=>[s,n])).toEqual([['clean',1]]);
+  expect([...room.paint.get('<Play>arena')!.grid.totals]).toEqual(before.totals);
+  expect(errors).toEqual([]);
+  await a.close();await b.close();
+});
+
+test('dragging real items copies exact properties to role slots and follows HUD capacity', async ({page,context},info)=>{
+  const {data,join,errors}=await playFixture(page,context);
+  const role=data.objects[0].logicProperties.roleId;
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.keyboard.press('e');
+  const original=await page.evaluate(id=>{
+    const g=(window as any).game,cm=g.constructionMenu;
+    const base=cm.libraryItems.find((i:any)=>i.id==='gun_pistol');
+    for (let i=5;i<=6;i++) {
+      const gun=base.clone();
+      gun.damage=31+i;
+      gun.projectileType='liquid';
+      gun.liquid={...gun.liquid,color:'#3399ff',radius:1.75,splatter:.85};
+      gun.handOffset.set(.5,1,2);
+      g.inventoryManager.setItem(i,gun);
+    }
+    g.inventoryManager.slots[0].logicProperties={triggerSignals:[{name:'puerta'}],speed:4};
+    cm.playerConfigPanel.selectedProfileId=id;
+    cm.tabPlayerConfig.click();
+    return [g.inventoryManager.slots[6].uid,g.inventoryManager.slots[0].uuid];
+  },role);
+  const panel=page.getByRole('region',{name:'Inventario inicial'});
+  const bar=page.locator('.vp-hotbar-slot');
+  const slots=panel.locator('.inventory-slot');
+  const resize=async(n:number)=>{
+    await page.getByRole('button',{name:'Editar HUD e Inventario'}).click();
+    const editor = page.locator('.vp-hud-window');
+    await editor.locator('.vp-hud-layer').filter({hasText:'Inventario'}).first().click({timeout:4000});
+    const count=editor.getByRole('slider',{name:'Ranuras'});
+    await count.fill(String(n),{timeout:4000});
+    await expect(page.locator('[data-ui-stage=preview] .vp-hotbar-slot')).toHaveCount(n);
+    await page.getByRole('button',{name:'Guardar y Salir'}).click();
+    await expect(slots).toHaveCount(n);
+    await panel.scrollIntoViewIfNeeded();
+  };
+  await resize(10);
+  await expect(bar).toHaveCount(9);
+  await bar.nth(6).dragTo(slots.nth(9),{timeout:5000});
+  await expect(slots.nth(9).locator('img')).toHaveCount(1);
+  await bar.first().dragTo(slots.nth(1),{timeout:5000});
+  await expect(panel.locator('output')).toHaveText('2 / 10');
+  expect(await slots.evaluateAll(cells=>new Set(cells.map(c=>(c as HTMLElement).offsetTop)).size)).toBe(1);
+  await expect(slots.nth(1)).toHaveClass(/active/);
+  await page.screenshot({path:info.outputPath('role-inventory.png')});
+  await bar.nth(6).dragTo(slots.first());
+  await expect(panel.locator('output')).toHaveText('3 / 10');
+  await panel.getByRole('button',{name:'Quitar'}).click();
+  await expect(slots.first().locator('img')).toHaveCount(0);
+  await resize(3);
+  await expect(panel.locator('output')).toHaveText('1 / 3');
+  await resize(10);
+  await expect(slots.nth(9).locator('img')).toHaveCount(1);
+  const saved=await page.evaluate(()=>{
+    const g=(window as any).game,src=g.inventoryManager.slots;
+    src[6].liquid.radius=.15;
+    src[0].logicProperties.triggerSignals[0].name='cambiado';
+    return {config:JSON.parse(JSON.stringify(g.saveMap().playerConfig)),ids:[src[6].uid,src[0].uuid]};
+  });
+  expect(saved.ids).toEqual(original);
+  data.playerConfig=saved.config;
+  const kit=data.playerConfig.profiles.find(r=>r.id===role).initialInventory.slots;
+  expect(kit[9]).toMatchObject({damage:37,liquid:{radius:1.75,splatter:.85,color:'#3399ff'},handOffset:{x:.5,y:1,z:2}});
+  expect(kit[1]).toMatchObject({type:'wall',logicProperties:{triggerSignals:[{name:'puerta'}]}});
+  expect(kit[1].uuid).toBeUndefined();
+  Object.assign(data.gameConfig.serverSettings,{lobbyMode:false,minPlayers:1});
+  const tab=await join();
+  await tab.waitForFunction(()=>(window as any).game?.roomDay?.flow?.heard?.some(([id]:any)=>id==='go'),null,{timeout:10000});
+  await expect(tab.locator('.vp-hotbar-slot')).toHaveCount(10);
+  await tab.keyboard.press('0');
+  const result=await tab.evaluate(()=>{
+    const inv=(window as any).game.inventoryManager,gun=inv.getCurrentItem(),wall=inv.slots[1];
+    return {size:inv.capacity,index:inv.currentSlotIndex,damage:gun.damage,radius:gun.liquid?.radius,
+      hand:gun.handOffset?.toArray(),gunUid:gun.uid,wall:wall.logicProperties.triggerSignals[0].name,wallId:wall.uuid};
+  });
+  expect(result).toMatchObject({size:10,index:9,damage:37,radius:1.75,hand:[.5,1,2],wall:'puerta'});
+  expect(result.gunUid).not.toEqual(original[0]);
+  expect(result.wallId).not.toEqual(original[1]);
+  expect(errors).toEqual([]);
+  await tab.close();
+});
+
+test('camera block selects a studio profile and restores the role on Stop', async ({page}) => {
+  await page.waitForFunction(() => (window as any).game.interaction.state === 'gameplay');
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Partida', {exact:true}).click();
+  const flow = menu.locator('.match-flow');
+  await flow.getByRole('button', {name:'Cámara',exact:true}).click();
+  await flow.getByLabel('Perfil de cámara').selectOption('standard');
+  await flow.getByRole('button',{name:'Abrir Cámaras'}).click();
+  await expect(menu.getByRole('button',{name:'Cámaras',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Volver al mapa',exact:true}).click();
+  await menu.getByRole('button',{name:'Secuencias Lógicas'}).click();
+  await expect(flow.getByLabel('Perfil de cámara')).toHaveValue('standard');
+  await flow.getByRole('button',{name:'Tiempo',exact:true}).click();
+  await menu.getByTitle('Iniciar Simulación',{exact:true}).click();
+  const camera = () => page.evaluate(() => (window as any).game.playerConfigManager.lastCameraResolution?.source);
+  await expect.poll(camera).toBe('sequence');
+  await menu.getByTitle('Detener / Reiniciar').click();
+  await expect.poll(camera).not.toBe('sequence');
+});
+
+test('biome weather and rock settings round trip through the editor and Play without rebuilding terrain', async ({page,context})=>{
+  const errors:string[]=[];
+  const listen=(tab:import('@playwright/test').Page)=>{
+    tab.on('pageerror',e=>errors.push(e.message));
+    tab.on('console',m=>{if(/\[Shader\]|VALIDATE_STATUS|INVALID_FRAMEBUFFER|Shader Error/.test(m.text()))errors.push(m.text());});
+  };
+  listen(page);
+  await page.keyboard.press('e');
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Terreno procedural'});
+  await panel.getByLabel('Paisaje predefinido').selectOption('Selva tropical');
+  await panel.getByRole('button',{name:'Aplicar paisaje'}).click();
+  await panel.getByText('Clima y naturaleza por bioma',{exact:true}).click();
+  const biome=panel.locator('.biome-panel');
+  await expect(biome.getByLabel('Activar clima del bioma')).toBeChecked();
+  await page.waitForFunction(()=> (window as any).game.proceduralTerrain.chunks.size>0);
+  await page.evaluate(()=>{
+    const t=(window as any).game.proceduralTerrain;
+    (window as any).firstChunk=[...t.chunks.values()][0];
+  });
+  await biome.getByRole('button',{name:'Tormenta eléctrica'}).click();
+  await page.waitForFunction(()=> (window as any).game.proceduralTerrain.weather.current?.mode==='storm');
+  expect(await page.evaluate(()=>{
+    const t=(window as any).game.proceduralTerrain;
+    return [...t.chunks.values()].includes((window as any).firstChunk) && t.weather.surface.value.x>0 &&
+      t.group.getObjectByName('Lluvia')?.visible;
+  })).toBe(true);
+  await biome.getByRole('button',{name:'Mezcla',exact:true}).click();
+  await biome.getByRole('slider',{name:'Bambú'}).fill('61');
+  await biome.getByRole('button',{name:'Rocas',exact:true}).click();
+  await biome.getByLabel('Caras por roca').selectOption('180');
+  const saved=await page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap())));
+  expect(saved.environmentConfig.proceduralTerrain.mixtures['Selva tropical']).toMatchObject({bamboo:61,rock:{faces:180}});
+  await biome.getByRole('button',{name:'Clima',exact:true}).click();
+  await biome.getByLabel('Activar clima del bioma').uncheck();
+  await page.waitForFunction(()=>{
+    const g=(window as any).game;
+    return !g.proceduralTerrain.group.getObjectByName('Clima local') && !g.sceneManager.skyMesh.material.uniforms.climateSky.value.x;
+  });
+  const viewer=await context.newPage();
+  listen(viewer);
+  await viewer.routeWebSocket(/:4178\/\?token=/, socket=>socket.send(JSON.stringify({type:'connected'})));
+  await viewer.route('**/api/**',route=>route.fulfill({json:{}}));
+  await viewer.route('**/play/E2E',r=>r.fulfill({contentType:'text/html',body:html.replace("mode: 'editor'","mode: 'play'")}));
+  await viewer.goto('/play/E2E',{waitUntil:'domcontentloaded'});
+  await viewer.waitForFunction(()=>!!(window as any).game?.environmentConfig);
+  await viewer.evaluate(data=>(window as any).game.loadMap(data),saved);
+  await viewer.waitForFunction(()=>{
+    const t=(window as any).game.proceduralTerrain;
+    return t.weather.current?.mode==='storm'&&t.group.getObjectByName('bamboo')&&t.group.getObjectByName('Lluvia')?.visible;
+  });
+  expect(errors).toEqual([]);
+});
+
+test('open world paints weighted regions, supports 3D and saves independent celestial styles', async ({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(/VALIDATE_STATUS|Shader Error|INVALID_OPERATION/.test(m.text()))errors.push(m.text())});
+  // Direct setup avoids racing the editor's initial keyboard focus under load.
+  const openSettings=()=>page.evaluate(()=>{
+    const menu=(window as any).game.constructionMenu;
+    if(!menu.isVisible)menu.toggle();
+  });
+  await openSettings();
+  const menu=page.locator('#construction-menu');
+  await menu.getByText('Config Entorno',{exact:true}).click();
+  const panel=menu.getByRole('region',{name:'Terreno procedural'});
+  await panel.getByLabel('Paisaje predefinido').selectOption('Desierto');
+  await panel.getByRole('button',{name:'Aplicar paisaje'}).click();
+  await expect(panel.getByLabel('Rodadoras con viento fuerte o tormenta')).toBeChecked();
+  await panel.getByLabel('Mundo abierto',{exact:true}).check();
+  await panel.getByLabel('Selva tropical',{exact:true}).check();
+  await panel.getByLabel('Peso de Selva tropical').fill('90');
+  await panel.getByLabel('Peso de Selva tropical').press('Tab');
+  await panel.getByLabel('Bioma del pincel').selectOption('Selva tropical');
+  await panel.getByRole('button',{name:'Pintar en mapa'}).click();
+  const canvas=panel.locator('canvas').first();
+  await canvas.click();
+  const read=()=>page.evaluate(()=>JSON.parse(JSON.stringify((window as any).game.saveMap().environmentConfig)));
+  const map=await read();
+  expect(map.proceduralTerrain.world.weights['Selva tropical']).toEqual(90);
+  expect(map.proceduralTerrain.strokes.at(-1)).toMatchObject({tool:'biome',landscape:'Selva tropical'});
+  await panel.getByRole('button',{name:'Pintar en 3D'}).click();
+  await expect(page.getByLabel('Bioma 3D',{exact:true})).toHaveValue('Selva tropical');
+  await page.getByLabel('Bioma 3D',{exact:true}).selectOption('Desierto');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#terrain-world-tools')).toHaveCount(0);
+  await openSettings();
+  const sun=menu.getByLabel('Estilo del Sol',{exact:true});
+  await sun.evaluate(el=>{for(let p=el.parentElement;p;p=p.parentElement)if(p instanceof HTMLDetailsElement)p.open=true});
+  for(const style of ['poly','anime','fantasy','realistic']){
+    await sun.selectOption(style);
+    await menu.getByLabel('Estilo de la Luna').selectOption(style);
+    await page.waitForFunction(s=>(window as any).game.environmentConfig.celestial.sun===s,style);
+  }
+  await menu.getByLabel('Rayos solares',{exact:true}).uncheck();
+  await menu.getByLabel('Fases con los días del juego').uncheck();
+  await menu.getByLabel('Fase inicial (%)').fill('25');
+  const saved=await read();
+  expect(saved.celestial).toMatchObject({sun:'realistic',phase:25,rays:false,autoPhase:false});
+  expect(saved.proceduralTerrain.strokes).toEqual(map.proceduralTerrain.strokes);
+  expect(errors).toEqual([]);
+});
+
+test('RIFT casts from slot five, cancels, synchronizes real ground with a late editor and resets',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page);
+  try{
+    await connect(page);
+    const read=(p:typeof page)=>p.evaluate(()=>{
+      const g=(window as any).game;
+      return {active:!!g.rifts.holding,cuts:g.rifts.cuts.length,keys:g.rifts.key,fx:g.rifts.live.size,
+        channel:!!g.sceneManager.scene.getObjectByName("RIFT · cauce"),floor:g.groundColliders[0]?.isEnabled(),
+        limit:g.inventoryManager.getCurrentItem()?.rift?.length,
+        saved:g.saveMap().environmentConfig.proceduralTerrain.strokes.length}
+    })
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()});
+    await page.getByText("Librería de Objetos",{exact:true}).click();
+    await page.getByText("Magia · RIFT",{exact:true}).click();
+    const direct=page.getByLabel("RIFT · Daño",{exact:true});
+    await expect(direct).toHaveAttribute('type','number');
+    await expect(direct).toHaveValue('100');
+    await direct.fill("97");
+    await page.getByLabel("RIFT · Longitud · m").fill("29");
+    await expect(page.getByText("Río y cascada",{exact:true})).toHaveCount(0);
+    await page.getByLabel("RIFT · Profundidad · m").fill("0.1");
+    await page.getByText("Impactos en jugadores",{exact:true}).click();
+    await page.getByLabel("RIFT · Tope de daño por golpe").fill("22");
+    await page.getByText('Escombros físicos',{exact:true}).click();
+    await page.getByLabel("RIFT · Duración · s").fill("20");
+    await page.getByLabel("RIFT · Máx. de fragmentos").fill("4");
+    await page.getByLabel("RIFT · Pulso de onda y color · %").fill("75");
+    await page.getByRole('button',{name:"Equipar",exact:true}).first().click();
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()});
+    await page.keyboard.press("5");
+    expect((await read(page)).limit).toBe(29);
+    const kit=await page.evaluate(async()=>{
+      const g=(window as any).game;
+      const {itemTemplate,equipInitialInventory}=await import('/src/client/items/InitialInventory.ts');
+      const {roomRules}=await import('/src/client/platform/roomMaps.ts');
+      const equipped=g.inventoryManager.getCurrentItem();
+      const role={id:"mage",initialInventory:{slots:[null,null,null,null,itemTemplate(equipped)],restock:true}};
+      const rules=roomRules({objects:[],playerConfig:{profiles:[role]}});
+      const inventoryManager={slots:Array(5).fill(null),updateUI(){}};
+      equipInitialInventory({gameMode:"play",playerConfigManager:{getProfile:()=>role},inventoryManager});
+      const spell=inventoryManager.slots[4];
+      return {role:rules.riftKits?.[0]?.role,slot:rules.riftKits?.[0]?.slot,length:rules.riftKits?.[0]?.settings.length,
+        independent:spell.uid!==equipped.uid,canCast:typeof spell.use==="function",equipped:spell.rift.length};
+    });
+    expect(kit).toEqual({role:"mage",slot:4,length:29,independent:true,canCast:true,equipped:29});
+    const click=(button:number,down:boolean)=>page.evaluate(({button,down})=>{
+      const g=(window as any).game;
+      g.sceneManager.renderer.domElement.dispatchEvent(new MouseEvent(down?'mousedown':'mouseup',{bubbles:true,button,clientX:640,clientY:400}));
+    },{button,down});
+    await click(0,true);
+    expect((await read(page)).active).toBe(true);
+    await click(2,true);await click(2,false);await click(0,false);
+    expect(await read(page)).toMatchObject({active:false,cuts:0,floor:true});
+    await page.evaluate(()=>{
+      const g=(window as any).game;
+      const dir=g.sceneManager.camera.getWorldDirection(g.character.getPosition()).setY(0).normalize();
+      const p=g.character.getPosition().addScaledVector(dir,13).setY(1);
+      const scene=g.sceneManager.scene;
+      g.inventoryManager.slots[0].spawnObjectFromData(scene,g.world,p,{x:0,y:0,z:0});
+      g.testWall=scene.children.findLast((o:any)=>o.userData.mapObjectType==="wall");
+    });
+    const wall=()=>page.evaluate(()=>{
+      const w=(window as any).game.testWall;
+      return [w.visible,w.userData.rigidBody.isEnabled()];
+    });
+    expect(await wall()).toEqual([true,true]);
+    await click(0,true);await click(0,false);
+    await page.waitForFunction(()=>(window as any).game.rifts.key!=='');
+    const first=await read(page);
+    expect(first).toMatchObject({cuts:1,channel:true,floor:false,saved:0});
+    expect(await wall()).toEqual([false,false]);
+    const rubble=(p:typeof page)=>p.evaluate(()=>{
+      const g=(window as any).game,r=g.rifts;
+      const batch:any=Array.from(r.physics.batches.values())[0];
+      const body=batch?.chunks[0].body;
+      return {count:r.physics.count,dynamic:body?.isDynamic(),driver:batch?.driver,own:g.networkManager.playerId,
+        direct:r.cuts[0]?.damage,depth:r.cuts[0]?.depth,maxDamage:r.cuts[0]?.impactMaxDamage,life:r.cuts[0]?.debrisLife,pulse:r.cuts[0]?.pulse};
+    });
+    await expect.poll(()=>rubble(page)).toMatchObject({count:4,dynamic:true,life:20,pulse:75});
+    const host=await rubble(page);
+    const viewer=await context.newPage();
+    await openEditor(viewer);
+    const remoteWall=()=>viewer.evaluate(()=>{
+      const w=(window as any).game.sceneManager.scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall');
+      return [w?.visible,w?.userData.rigidBody?.isEnabled()];
+    });
+    await connect(viewer);
+    await expect.poll(remoteWall).toEqual([false,false]);
+    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:false,driver:host.own,direct:97,depth:0.1,maxDamage:22});
+    // Visibility handoff keeps the current chunks, without replaying the explosion.
+    await page.evaluate(()=>(window as any).game.networkManager.syncMatch(true));
+    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:true});
+    await page.evaluate(()=>(window as any).game.networkManager.syncMatch(false));
+    await expect.poll(()=>rubble(page)).toMatchObject({count:4,dynamic:false});
+    await expect.poll(async()=>await read(viewer)).toMatchObject({cuts:1,keys:first.keys,fx:0,channel:true,floor:false,saved:0});
+    await page.evaluate(()=>(window as any).game.rifts.restore());
+    await expect.poll(wall).toEqual([true,true]);
+    await expect.poll(remoteWall).toEqual([true,true]);
+    for(const tab of [page,viewer])await expect.poll(()=>rubble(tab)).toMatchObject({count:0});
+    await expect.poll(async()=>await read(viewer)).toMatchObject({cuts:0,fx:0,channel:false,floor:true});
+    expect(errors).toEqual([]);
+  }finally{close()}
+});
+
+test('RIFT broadcasts held aim, cancels it without digging and keeps one shared intersection',async({page,context})=>{
+  test.setTimeout(90000);
+  const {connect,errors,close}=await dayTestSocket(page);
+  const other=await context.newPage();
+  try{
+    const graphics:string[]=[];
+    for(const tab of [page,other])tab.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID/.test(m.text()))graphics.push(m.text())});
+    await connect(page);
+    await openEditor(other);
+    await connect(other);
+    await other.waitForFunction(()=>(window as any).game.networkManager.remotePlayers.size===1);
+    for(const tab of [page,other]){
+      await tab.keyboard.press('5');
+      await tab.evaluate(()=>{
+        const g=(window as any).game;
+        g.inventoryManager.selectSlot(4);
+        g.constructionMenu.isVisible&&g.constructionMenu.toggle();
+      });
+    }
+    const action=(tab:typeof page,key:string)=>tab.evaluate(key=>{
+      const g=(window as any).game;
+      g.rifts[key](g.inventoryManager.getCurrentItem());
+    },key);
+    const state=(tab:typeof page)=>tab.evaluate(()=>{
+      const g=(window as any).game,r=g.rifts;
+      return {aim:r.previews.size,held:!!r.holding, lens:!!r.lens, keys:r.key,
+        channels:g.sceneManager.scene.children.filter((m:any)=>m.name==='RIFT · cauce').length};
+    });
+    await action(page,'begin');
+    await expect.poll(()=>state(other)).toMatchObject({aim:1,held:false,lens:false,keys:''});
+    await action(page,'cancel');
+    await expect.poll(()=>state(other)).toMatchObject({aim:0,keys:''});
+    await action(page,'begin');
+    await expect.poll(()=>state(other)).toMatchObject({aim:1});
+    await action(page,'release');
+    await expect.poll(()=>state(other)).toMatchObject({aim:0,channels:1});
+    // Another player can release while the first one's presentation is still running.
+    await action(other,'begin');
+    await action(other,'release');
+    await page.waitForFunction(()=>(window as any).game.rifts.key.split(',').length===2);
+    const final=await state(page);
+    await expect.poll(()=>state(other)).toMatchObject({keys:final.keys,channels:1,aim:0});
+    await action(page,'restore');
+    await expect.poll(()=>state(other)).toMatchObject({keys:'',channels:0,lens:false});
+    expect(errors).toEqual([]);
+    expect(graphics).toEqual([]);
+  }finally{close()}
+});
+
+test('RIFT keeps the caster pixels intact through the impact and pulses only the surroundings',async({page})=>{
+  await page.keyboard.press('5');
+  const result=await page.evaluate(async()=>{
+    const {RiftLens}=await import('/src/client/magic/RiftShaders.ts');
+    const g=(window as any).game,sm=g.sceneManager,r=sm.renderer,cam=sm.camera;
+    const avatar=g.character.getActiveModelGroup(),parent=avatar.parent;
+    const center=avatar.position.clone();center.y+=1.28;
+    cam.position.copy(center);cam.position.z+=4;cam.lookAt(center);cam.updateMatrixWorld();
+    const lens=new RiftLens(g),gl=r.getContext(),w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+    const frame=()=>{
+      const data=new Uint8Array(w*h*4);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+      return data;
+    };
+    const render=(time:number,clock:number,pulse:number)=>{
+      r.clear();r.render(sm.scene,cam);
+      const before=frame();
+      lens.set(center.clone().project(cam),time,1,clock,pulse);
+      lens.render(r,cam.aspect);
+      return {before,after:frame()};
+    };
+    const hit=render(.57,30,.8);
+    const a=render(-1,30,.9),b=render(-1,30.42,.9),c=render(-1,30,0),d=render(-1,30.42,0);
+    let altered=0,waves=0,steady=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      if(Math.abs(x-w/2)<3&&Math.abs(y-h/2)<3)
+        for(let j=i;j<i+3;j++)if(hit.before[j]!==hit.after[j])altered++;
+      if(Math.abs(a.after[i]-b.after[i])>2)waves++;
+      if(Math.abs(c.after[i]-d.after[i])>2)steady++;
+    }
+    lens.dispose();
+    return {altered,waves,steady,attached:avatar.parent===parent,valid:avatar.visible&&!!parent};
+  });
+  expect(result).toMatchObject({altered:0,steady:0,attached:true,valid:true});
+  expect(result.waves).toBeGreaterThan(100);
+});
+
+test('RIFT charges a repeated debris contact once, with one push and no echo or replay',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page);
+  const other=await context.newPage();
+  try{
+    await connect(page);
+    await openEditor(other);
+    await connect(other);
+    const victim=await other.evaluate(()=>{
+      const g=(window as any).game,ch=g.character;
+      ch.noClip=false;
+      ch.setStats({maxHealth:100});
+      const push=ch.applyImpulse.bind(ch),send=g.networkManager.sendPlayerHit.bind(g.networkManager);
+      g.rockHits={push:0,reports:0};
+      ch.applyImpulse=(v:any)=>{g.rockHits.push++;push(v)};
+      g.networkManager.sendPlayerHit=(...args:any[])=>{g.rockHits.reports++;send(...args)};
+      return g.networkManager.playerId;
+    });
+    await page.waitForFunction(id=>(window as any).game.networkManager.remotePlayers.has(id),victim);
+    await page.evaluate(()=>{
+      const net=(window as any).game.networkManager;
+      net.sendPlayerAction('riftCast',{dx:0,dz:-1,tilt:0,rift:{damage:0,debrisMass:4,impactMaxDamage:9}});
+    });
+    await page.waitForFunction(()=>(window as any).game.rifts.key!=='');
+    await page.evaluate(id=>{
+      const g=(window as any).game,net=g.networkManager,cut=g.rifts.cuts[0];
+      const p=net.remotePlayers.get(id).targetPosition;
+      net.sendPlayerAction('riftDebris',{id:cut.id,pose:[Math.round(100*(p.x-cut.x)),Math.round(100*(p.y+.9-cut.y)),Math.round(100*(p.z-cut.z)),0,0,0,1000],shape:[50,50,50,1]});
+      for(let i=0;i<3;i++)net.sendPlayerAction('riftContact',{id:cut.id,shard:0,victim:id,velocity:[1000,0,0]});
+    },victim);
+    const health=()=>other.evaluate(()=>{
+      const g=(window as any).game;
+      return {...g.rockHits,hp:g.character.currentHealth};
+    });
+    await expect.poll(health).toEqual({hp:91,push:1,reports:0});
+    await other.evaluate(()=>{
+      const n=(window as any).game.networkManager;
+      n.syncMatch(true);n.syncMatch(false);
+    });
+    await other.waitForFunction(()=>!(window as any).game.networkManager.awaitingMatch);
+    expect(await health()).toEqual({hp:91,push:1,reports:0});
+    expect(errors).toEqual([]);
+  }finally{close()}
+});
+
+test('RIFT raises a walking player on the moving preview and lowers them when aim turns',async({page})=>{
+  await page.keyboard.press('5');
+  const paths=await page.evaluate(async()=>{
+    const g=(window as any).game,player=g.character,rift=g.rifts;
+    g.inventoryManager.selectSlot(4);
+    if(g.constructionMenu.isVisible)g.constructionMenu.toggle();
+    player.noClip=false;player.isFlying=false;
+    const {RiftRidge}=await import('/src/client/magic/RiftRidge.ts');
+    const {makeRift}=await import('/server/shared/rift.ts');
+    const ridge=new RiftRidge();
+    const c=makeRift('preview','peer',0,{x:0,y:0,z:0},{dx:0,dz:-1,tilt:0},{ridgeHeight:1.5})!;
+    rift.previews.set('peer',{ridge,dispose(){}});
+    const body=player.rigidBody;
+    const start={x:5.1,y:0.05,z:-23.5};
+    body.setTranslation(start,true);body.setNextKinematicTranslation(start);
+    const heights=[];
+    for(let i=0;i<100;i++){
+      if(i===45){c.dx=1;c.dz=0;}
+      ridge.update(c,null,0,i/60,1);
+      player.update(1/60,g.inputManager,[]);
+      g.world.step();heights.push(body.translation().y);
+    }
+    rift.previews.clear();
+    return [Math.max(...heights.slice(0,45)),heights[99],rift.cuts.length];
+  });
+  expect(paths[0]).toBeGreaterThan(1);
+  expect(paths[1]).toBeLessThan(.15);
+  expect(paths[2]).toBe(0);
+});
+
+test('RIFT drops just the unsupported prefab instance, shatters it and restores its original bodies',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {makeRift}=await import('/server/shared/rift.ts');
+    const g=(window as any).game,scene=g.sceneManager.scene,r=g.rifts,wall=g.inventoryManager.slots[0];
+    const objects=[[-3,1.5,1,3],[3,1.5,1,3],[0,3.5,9,1],[0,5.5,1,1]].map(([x,y,w,h],i)=>({
+      uuid:'piece-'+i,parentId:'root',type:'wall',pos:{x,y,z:0},scale:{x:w,y:h,z:1}
+    }));
+    const hierarchy=[{id:'root',name:'House',type:'group',order:0,isGroup:true},
+      ...objects.map((o,order)=>({id:o.uuid,name:o.uuid,type:o.type,order,parentId:'root',isGroup:false}))];
+    const copies=[0,15].map(x=>{
+      const meshes:any[]=[];
+      g.prefabManager.instantiatePrefab({objects,hierarchy,name:'House'},'house',1,{x,y:0,z:-18},null,(part:any)=>{
+        wall.scale=part.scale;
+        wall.spawnObjectFromData(scene,g.world,part.pos,{x:0,y:0,z:0});
+        const mesh=scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall');
+        mesh.userData.uuid=part.uuid;
+        meshes.push(mesh);
+      });
+      return meshes;
+    });
+    let now=300000;
+    r.now=()=>now;
+    const cut=makeRift('house-hit',g.networkManager.playerId??'self',now,{x:0,y:1,z:0},{dx:0,dz:-1,tilt:0},{damage:0});
+    r.receive({type:'riftState',cuts:[cut],live:cut!.id});
+    now+=540;r.update();
+    const visible=()=>copies.map(list=>list.filter(o=>o.visible&&o.userData.rigidBody.isEnabled()).length);
+    const during=visible(),fall=scene.getObjectByName('RIFT · caída de prefab');
+    const size=fall?.children.length,initial=fall?.position.y;
+    for(let i=0;i<14;i++){g.world.step();now+=1000/60;r.update()}
+    const lowered=fall?.position.y<initial;
+    for(let i=0;i<82;i++){g.world.step();now+=1000/60;r.update()}
+    const fragments=r.physics.count;
+    r.clear();
+    return {during,size,lowered,fragments,restored:visible(),remaining:r.physics.count,removed:!fall?.parent};
+  });
+  expect(result).toEqual({during:[0,4],size:4,lowered:true,fragments:12,restored:[4,4],remaining:0,removed:true});
+});
+
+test('RIFT moves its light with the hands, slows touch and walking only during charge, and restores camera and speed',async({page})=>{
+  await page.keyboard.press('5');
+  const outcome=await page.evaluate(()=>{
+    const g=(window as any).game,r=g.rifts,cc=g.cameraController,inv=g.inventoryManager;
+    if(g.constructionMenu.isVisible)g.constructionMenu.toggle();
+    inv.selectSlot(4);
+    cc.uiCheckCallback=()=>false;cc.isPaused=false;cc.isUIOpen=false;cc.isFirstPerson=true;
+    const item=inv.getCurrentItem();
+    Object.assign(item.rift,{turnSlow:75,walkSlow:60,shake:100});
+    cc.fpYaw=0;cc.handleTouchLook(15,0);
+    const baseline=cc.fpYaw;
+    cc.fpYaw=0;
+    let now=70000;r.now=()=>now;
+    r.begin(item);now+=1200;r.update();
+    cc.handleTouchLook(15,0);
+    const turn=cc.fpYaw/baseline,walk=r.walkScale;
+    const aura=r.holding.effect.aura;
+    const pulse=aura.palms[0].clone();
+    g.character.polygonModelSkin.leftArmGroup.position.y+=.23;
+    now+=16;r.update();
+    const moves=pulse.distanceTo(aura.palms[0]);
+    const visible=aura.mesh.visible;
+    r.cancel();
+    return {turn,walk,moves,visible,restored:[r.turnScale,r.walkScale],ground:r.cuts.length};
+  });
+  expect(outcome.turn).toBeCloseTo(.25);
+  expect(outcome.walk).toBeCloseTo(.4);
+  expect(outcome.visible).toBe(true);
+  expect(outcome.moves).toBeGreaterThan(.2);
+  expect(outcome.restored).toEqual([1,1]);
+  expect(outcome.ground).toBe(0);
+});
+
+test('RIFT a falling roof physically destroys an adjacent wall outside the trench and restores it on reset',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {makeRift}=await import('/server/shared/rift.ts');
+    const g=(window as any).game,scene=g.sceneManager.scene,r=g.rifts,wall=g.inventoryManager.slots[0];
+    const create=(x:number,y:number,w:number,h:number)=>{
+      wall.scale={x:w,y:h,z:1};
+      wall.spawnObjectFromData(scene,g.world,{x,y,z:-16},{x:0,y:0,z:0});
+      return scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall');
+    };
+    const foundation=create(0,3,1,6),roof=create(4,6.5,10,1),target=create(8,1,1.6,2);
+    g.world.step();
+    let now=500000;r.now=()=>now;
+    const cut=makeRift('chain',g.networkManager.playerId??'self',now,{x:0,y:1,z:0},{dx:0,dz:-1,tilt:0},
+      {damage:0,fallStrength:1,fallDensity:120,debrisPhysics:false});
+    r.receive({type:'riftState',cuts:[cut],live:cut!.id});
+    now+=550;r.update();
+    const before=[foundation.visible,roof.visible,target.visible];
+    for(let i=0;i<110;i++){g.world.step();now+=1000/60;r.update()}
+    const after=[target.visible,target.userData.rigidBody.isEnabled(),cut!.crushed?.includes(target.userData.uuid)];
+    r.clear();
+    return {before,after,restored:[foundation,roof,target].every(o=>o.visible&&o.userData.rigidBody.isEnabled())};
+  });
+  expect(result).toEqual({before:[false,false,true],after:[false,false,true],restored:true});
+});
+
+test('RIFT shares a real roof impact and retains the crushed wall for a late editor',async({page,context})=>{
+  const {connect,room,errors,close}=await dayTestSocket(page);
+  try{
+    await connect(page);
+    const id=await page.evaluate(()=>{
+      const g=(window as any).game,wall=g.inventoryManager.slots[0],scene=g.sceneManager.scene;
+      const create=(x:number,y:number,w:number,h:number)=>{
+        wall.scale={x:w,y:h,z:1};
+        wall.spawnObjectFromData(scene,g.world,{x,y,z:-16},{x:0,y:0,z:0});
+        return scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall').userData.uuid;
+      };
+      create(0,3,1,6);create(4,6.5,10,1);
+      return create(8,1,1.6,2);
+    });
+    const other=await context.newPage();
+    await openEditor(other);await connect(other);
+    const visible=(p:typeof page)=>p.evaluate(id=>{
+      const g=(window as any).game;
+      const obj=g.sceneManager.scene.children.find((m:any)=>m.userData.uuid===id);
+      return [obj?.visible,obj?.userData.rigidBody?.isEnabled()];
+    },id);
+    await expect.poll(()=>visible(other)).toEqual([true,true]);
+    await page.evaluate(()=>{
+      const g=(window as any).game;
+      g.networkManager.sendPlayerAction('riftCast',{dx:0,dz:-1,tilt:0,rift:{fallDensity:120,damage:0,fallStrength:1,debrisPhysics:false}});
+    });
+    await expect.poll(()=>room.rifts.get('E2E')?.snapshot().cuts[0]?.crushed,{timeout:8500}).toContain(id);
+    for(const p of [page,other])await expect.poll(()=>visible(p)).toEqual([false,false]);
+    const late=await context.newPage();
+    await openEditor(late);await connect(late);
+    await expect.poll(()=>visible(late)).toEqual([false,false]);
+    await page.evaluate(()=>(window as any).game.rifts.restore());
+    for(const p of [page,other,late])await expect.poll(()=>visible(p)).toEqual([true,true]);
+    expect(errors).toEqual([]);
+  }finally{close()}
+});
+
+test('Astral sword equips from library, keeps six impact modes, dashes laterally and casts rain',async({page})=>{
+ const errors:string[]=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())});
+ await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()});
+ await page.getByText('Librería de Objetos',{exact:true}).click();
+ await page.getByText('Espada · Defensa astral',{exact:true}).click();
+ const panel=page.locator('details').filter({has:page.getByText('Espada · Defensa astral',{exact:true})}).last();
+ const select=panel.getByRole('combobox',{name:'Impact Frames',exact:true});
+ await expect(select.locator('option')).toHaveCount(9);
+ await select.selectOption('custom');
+ await panel.getByRole('button',{name:'+ Estilo'}).click()
+ await panel.getByLabel('Estilo 3',{exact:true}).selectOption('negative')
+ await expect(panel.getByLabel('Fotogramas 3')).toHaveAttribute('max','2')
+ await panel.getByRole('combobox',{name:'Impact Frames',exact:true}).selectOption('electric');
+ await panel.getByRole('button',{name:'Equipar',exact:true}).click();
+ await page.evaluate(async()=>{
+   const g=(window as any).game;
+   g.constructionMenu.toggle();await g.blade.effects.preload()
+ });
+ await expect(page.getByRole('button',{name:'Lluvia astral'})).toBeVisible();
+ const outcome=await page.evaluate(()=>{
+   const g=(window as any).game,fx=g.impacts,sm=g.sceneManager,c=g.character;
+   const selected=g.inventoryManager.getCurrentItem();
+   const styles=['manga','red','ink','critical','negative','electric']
+   const draws=styles.map(style=>{
+     fx.clear();fx.play({stopMs:45,beats:[{style,frames:3}]});
+     sm.update(false);
+     return fx.uniforms.mode.value
+   })
+   fx.clear();
+   return {draws,style:selected.blade.style,held:c.polygonModelSkin.heldItemMesh.name,restored:sm.renderer.getRenderTarget()===null}
+ });
+ expect(outcome).toEqual({draws:[0,2,5,4,1,3],style:'electric',held:'Defensa astral',restored:true});
+ const lateral=await page.evaluate(()=>{
+   const g=(window as any).game;
+   g.character.noClip=false;
+   g.character.isFlying=false;
+   // Use the playable role speed on this 100 m platform. Admin flight
+   // speeds carry the test character beyond its edge before the run ends.
+   g.character.setStats({speed:10,runSpeed:15});
+   g.startSprint=g.character.getPosition().clone();
+   g.inputManager.keys.right=true;
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift',code:'ShiftLeft'}))
+   if(g.inputManager.keys.crouch)throw Error('Shift activated crouch during dash')
+   if(!g.blade.dash.roll)throw Error('Expected a roll before the lateral sprint')
+   const v=g.blade.dash.dir.dot(g.cameraController.getRightDirection());
+   g.inputManager.keys.right=false;return v;
+ })
+ expect(lateral).toBeGreaterThan(.98)
+ await page.waitForFunction(()=>!(window as any).game.blade.running)
+ const travel=await page.evaluate(()=>{
+   const g=(window as any).game;
+   const delta=g.character.getPosition().clone().sub(g.startSprint);
+   return {x:delta.dot(g.cameraController.getRightDirection()),y:delta.y,dead:g.character.isDead}
+ })
+ expect(travel.x).toBeGreaterThan(3)
+ expect(Math.abs(travel.y)).toBeLessThan(.5)
+ expect(travel.dead).toBe(false)
+ await page.keyboard.press('z')
+ await expect.poll(()=>page.evaluate(()=>(window as any).game.blade.effects.pool.some((e:any)=>e.kind==='rain'))).toBeTruthy()
+ expect(errors).toEqual([])
+})
+test('Astral sword sends a confirmed multiplayer cut only once, whiffs have no impact frames',async({page,context})=>{
+ const {connect,errors,close}=await dayTestSocket(page)
+ const other=await context.newPage()
+ try{
+  await connect(page);await openEditor(other);await connect(other)
+  const place=async(tab:typeof page,z:number)=>tab.evaluate((z)=>{
+    const g=(window as any).game,c=g.character,n=g.networkManager;
+    const p={x:0,y:.11,z};c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p);c.noClip=false
+    c.setStats({maxHealth:100})
+    const report=g.impacts.play.bind(g.impacts);g.flashes=0
+    g.impacts.play=(...a:any[])=>{g.flashes++;report(...a)}
+    return n.playerId
+  },z)
+  await page.waitForFunction(()=>(window as any).game.networkManager.remotePlayers.size===1)
+  await place(page,0)
+  const id=await place(other,-2.4)
+  await page.evaluate(async()=>{
+    const g=(window as any).game,m=g.constructionMenu
+    if(m.isVisible)m.toggle()
+    g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone());g.inventoryManager.selectSlot(6)
+    await g.blade.effects.preload()
+    const v=g.character.getPosition().set(0,0,1)
+    g.cameraController.getForwardDirection=()=>v
+  })
+  await page.waitForFunction((id)=>{const g=(window as any).game;return g.blade.available()&&g.networkManager.remotePlayers.get(id)?.targetPosition.z< -2},id)
+  const cut=()=>page.evaluate(()=>{const g=(window as any).game;g.useCurrentItem(false)})
+  await cut()
+  await page.waitForTimeout(580)
+  expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(0)
+  await page.evaluate(()=>{
+    const g=(window as any).game,n=g.networkManager,v=g.character.getPosition().set(0,0,-1)
+    g.cameraController.getForwardDirection=()=>v
+    const send=n.sendPlayerAction.bind(n)
+    n.sendPlayerAction=(type:string,data:any)=>{send(type,data);if(type==='bladeContact')send(type,data)}
+  })
+  await cut()
+  await expect.poll(()=>other.evaluate(()=>(window as any).game.flashes)).toBe(1)
+  const damage=await other.evaluate(()=>{const c=(window as any).game.character;return c.maxHealth-c.currentHealth})
+  expect([18,14,32]).toContain(damage)
+  expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(1)
+  // The server times all eight waves independently of the render loop. The
+  // entire volley gets one screen impact, even for the receiving player.
+  await other.evaluate(()=>{
+    const g=(window as any).game,n=g.networkManager,receive=n.onBlade
+    g.character.setStats({maxHealth:500});g.character.currentHealth=500
+    g.waves=[]
+    n.onBlade=(e:any)=>{if(e.type==='bladeHit'&&e.move==='barrage')g.waves.push(e.wave);receive(e)}
+  })
+  await page.waitForTimeout(700)
+  await page.evaluate(()=>(window as any).game.useCurrentItem(true))
+  await expect(page.locator('[data-timing=combat]')).toBeVisible()
+  await page.waitForTimeout(420)
+  await cut()
+  await expect.poll(()=>other.evaluate(()=>(window as any).game.waves.length)).toBe(8)
+  expect(await other.evaluate(()=>(window as any).game.waves)).toEqual([0,1,2,3,4,5,6,7])
+  expect(await other.evaluate(()=>(window as any).game.flashes)).toBe(2)
+  expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(2)
+  expect(errors).toEqual([])
+ }finally{close()}
+})
+
+test('Astral sword can exchange key assignments and time the defense with a real wall in the lane',async({page})=>{
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+ await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+ await page.getByText('Librería de Objetos',{exact:true}).click()
+ await page.getByText('Espada · Defensa astral',{exact:true}).click()
+ const kit=page.locator('.blade-kit')
+ await kit.getByRole('button',{name:'Lluvia astral · Z'}).click()
+ await kit.getByLabel('Habilidad de la ranura').selectOption('guard')
+ await kit.getByText('Barra de ritmo · Ajustes').click()
+ await kit.getByLabel('Dificultad').selectOption('Experto')
+ await expect(kit.getByLabel('Zona verde')).toHaveValue('14')
+ await kit.getByLabel('Dificultad').selectOption('Normal')
+ await page.getByRole('button',{name:'Equipar',exact:true}).click()
+ await page.evaluate(async()=>{
+   const g=(window as any).game;g.constructionMenu.toggle()
+   await g.blade.effects.preload()
+   const path=performance.getEntriesByType('resource').find(e=>e.name.includes('@dimforge_rapier3d-compat.js'))!.name
+   const {default:R}=await import(path)
+   g.wall=g.world.createCollider(R.ColliderDesc.cuboid(2,3,.35).setTranslation(0,1,-4))
+   const f=g.character.getPosition().set(0,0,-1)
+   g.cameraController.getForwardDirection=()=>f
+ })
+ await expect(page.getByRole('button',{name:'Defensa astral · Z'})).toBeVisible()
+ await page.keyboard.press('z')
+ await expect(page.locator('[data-timing=combat]')).toBeVisible()
+ await page.evaluate(()=>{const g=(window as any).game;g.useCurrentItem(false)})
+ await expect(page.locator('[data-timing=combat]')).toHaveCount(0)
+ const result=await page.evaluate(()=>{
+   const g=(window as any).game,b=g.blade,n=g.networkManager,a=b.motion.get(b.own)?.cue
+   return {lanes:b.lanes(a.dx,a.dz),move:a?.move,guard:b.guarding}
+ })
+ expect(result).toMatchObject({move:'barrage',guard:false})
+ expect(result.lanes).toHaveLength(9)
+ for(const distance of result.lanes)expect(distance).toBeCloseTo(3.65,1)
+ await page.waitForTimeout(700)
+ expect(errors).toEqual([])
+})
+
+test('Procedural combat switches per role and sword, preserves legacy styles, crawls and reads obstacles', async ({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror', e=>errors.push(e.message))
+  await page.keyboard.press('e')
+  await page.evaluate(()=>{
+    const g=(window as any).game,cm=g.constructionMenu
+    cm.playerConfigPanel.selectedProfileId=g.character.activeRoleId
+    cm.tabPlayerConfig.click()
+  })
+  const style=page.getByLabel('Estilo de Animación',{exact:true})
+  const automatic=page.getByRole('checkbox',{name:'Usar combate procedural al equipar espadas'})
+  await expect(automatic).toBeChecked()
+  await automatic.uncheck()
+  await style.selectOption('procedural')
+  await expect(page.getByText('Paso direccional',{exact:false}).first()).toBeVisible()
+  const status=()=>page.evaluate(()=>{
+    const g=(window as any).game,c=g.character,skin=c.polygonModelSkin
+    return {active:!!skin.motion.frame,style:skin.animationStyle,auto:skin.motion.autoSword,
+      stance:c.lowStance,contact:skin.motion.contact,roll:g.blade.running,dead:c.isDead}
+  })
+  await expect.poll(status).toMatchObject({active:true,style:'procedural'})
+  await style.selectOption('stylized')
+  await expect.poll(status).toMatchObject({active:false,style:'stylized',auto:false})
+  await automatic.check()
+  await page.evaluate(async()=>{
+    const g=(window as any).game,c=g.character,m=g.constructionMenu
+    m.toggle()
+    const sword=m.libraryItems.find((i:any)=>i.id==='magic_astral_blade')
+    g.inventoryManager.setItem(6,sword.clone()); g.inventoryManager.selectSlot(6)
+    await g.blade.effects.preload()
+    c.noClip=false;c.isFlying=false;c.setStats({speed:5,runSpeed:7})
+  })
+  await expect.poll(status).toMatchObject({active:true,style:'stylized',auto:true})
+  await page.keyboard.down('ShiftRight')
+  await expect.poll(status).toMatchObject({stance:true,roll:false})
+  await page.keyboard.down('w')
+  await expect.poll(status).toMatchObject({contact:'crawl',roll:false})
+  await page.keyboard.up('ShiftRight')
+  await page.keyboard.up('w')
+  const result=await page.evaluate(async()=>{
+    const g=(window as any).game,c=g.character,skin=c.polygonModelSkin
+    const path=performance.getEntriesByType('resource').find(e=>e.name.includes('@dimforge_rapier3d-compat.js'))!.name
+    const {default:R}=await import(path)
+    const p={x:0,y:.02,z:0}
+    c.rigidBody.setTranslation(p,true); c.rigidBody.setNextKinematicTranslation(p)
+    const low=g.world.createCollider(R.ColliderDesc.cuboid(2,.33,.23).setTranslation(0,.33,.64))
+    g.world.step()
+    const up=c.getGravityUpVector(),dir=up.clone().set(0,0,.18)
+    const probe=(jump:boolean)=>{
+      c.characterController.computeColliderMovement(c.collider,dir,R.QueryFilterFlags.EXCLUDE_SENSORS,c.collider.collisionGroups())
+      c.wasJumpDown=false;c.vaultTime=c.braceTime=c.crawlingTime=0
+      c.updateMotionContact(1/60,{keys:{jump}},true,true,up,dir)
+      return skin.motion.contact
+    }
+    const vault=probe(true)
+    g.world.removeCollider(low,true)
+    const wall=g.world.createCollider(R.ColliderDesc.cuboid(2,2,.23).setTranslation(0,2,.64))
+    g.world.step()
+    const brace=probe(false), high=probe(true)
+    g.world.removeCollider(wall,true)
+    g.world.step()
+    const clear=probe(true)
+    g.inventoryManager.selectSlot(0)
+    return {vault,brace,high,clear}
+  })
+  expect(result).toEqual({vault:'vault',brace:'wall',high:'wall',clear:undefined})
+  await expect.poll(status).toMatchObject({active:false,style:'stylized',dead:false})
+  expect(errors).toEqual([])
+})
+
+test('Procedural combat sends the equipped stance, crawl and guard to the other client',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page)
+  const peer=await context.newPage()
+  try{
+    await connect(page);await openEditor(peer);await connect(peer)
+    await page.waitForFunction(()=>(window as any).game.networkManager.remotePlayers.size===1)
+    const owner=await page.evaluate(async()=>{
+      const g=(window as any).game,c=g.character,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false;c.setStats({speed:5,runSpeed:7})
+      g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone())
+      g.inventoryManager.selectSlot(6)
+      await g.blade.effects.preload()
+      return g.networkManager.playerId
+    })
+    const remote=()=>peer.evaluate(id=>{
+      const player=(window as any).game.networkManager.remotePlayers.get(id)
+      const motion=player?.polygonModelSkin.motion
+      return [motion?.frame?.sword,motion?.contact,motion?.attack?.cue.move]
+    },owner)
+    await expect.poll(remote).toEqual([true,undefined,undefined])
+    await page.keyboard.down('ShiftRight');await page.keyboard.down('w')
+    await expect.poll(remote).toEqual([true,'crawl',undefined])
+    await page.keyboard.up('w');await page.keyboard.up('ShiftRight')
+    await page.evaluate(()=>(window as any).game.useCurrentItem(true))
+    await expect.poll(remote).toEqual([true,undefined,'guard'])
+    await page.evaluate(()=>(window as any).game.inventoryManager.selectSlot(0))
+    await expect.poll(remote).toEqual([undefined,undefined,undefined])
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Mario from Escape uses the actual sword hand, cycles jumps and returns to the original GLB', async ({page}) => {
+  const errors:string[]=[]
+  page.on('pageerror', e=>errors.push(e.message))
+  await page.evaluate(async()=>{
+    const g=(window as any).game,c=g.character,m=g.constructionMenu
+    if(m.isVisible)m.toggle()
+    c.noClip=false;c.canFly=false;c.isFlying=false;c.setStats({speed:5,jumpForce:14})
+    g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone())
+    g.inventoryManager.selectSlot(6)
+    await g.blade.effects.preload()
+  })
+  const menu=page.getByLabel('Tipo de Modelo',{exact:true})
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  await menu.selectOption('mario')
+  await expect(page.locator('#char-model-status')).toContainText('MatiasH290')
+  await page.locator('#resume-btn').click()
+  await page.waitForFunction(()=>{
+    const g=(window as any).game,c=g.character,m=c.glbModel
+    return c.selectedModel==='mario' && m.model.visible && !c.polygonModelSkin.model.visible &&
+      m.swordHand?.name==='RightHand' && g.blade.fallback.get(c)?.grip.parent===m.swordHand
+  })
+  await page.waitForFunction(()=>(window as any).game.character.grounded)
+  await page.keyboard.down('w')
+  await page.keyboard.down('Space')
+  await page.waitForFunction(()=>(window as any).game.character.polygonModelSkin.motion.jump===3)
+  await page.keyboard.up('w')
+  await page.keyboard.down('a')
+  await page.keyboard.down('s')
+  await page.waitForFunction(()=>(window as any).game.character.polygonModelSkin.motion.jump===4)
+  await page.keyboard.up('Space')
+  await page.keyboard.up('a')
+  await page.keyboard.up('s')
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  await menu.selectOption('glb')
+  await expect.poll(()=>page.evaluate(()=>{
+    const c=(window as any).game.character
+    return [c.selectedModel,c.glbModel.model?.visible, c.glbModel.model?.name==='Mario',c.polygonModelSkin.motion.needsPose]
+  })).toEqual(['glb',true,false,false])
+  await menu.selectOption('skin')
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.character.polygonModelSkin.model.visible)).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test('Mario shares a moving jump and sword pose with a late peer, then switches back',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page)
+  const peer=await context.newPage()
+  try {
+    await connect(page)
+    const owner=await page.evaluate(async()=>{
+      const g=(window as any).game,c=g.character,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false;c.canFly=false;c.setStats({speed:4,jumpForce:16})
+      await c.setModelType('mario')
+      g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone())
+      g.inventoryManager.selectSlot(6)
+      await g.blade.effects.preload()
+      return g.networkManager.playerId
+    })
+    await page.keyboard.down('d')
+    await page.keyboard.down('Space')
+    await page.waitForFunction(()=>(window as any).game.character.polygonModelSkin.motion.jump>0)
+    await openEditor(peer)
+    await connect(peer)
+    const remote=()=>peer.evaluate(id=>{
+      const g=(window as any).game,p=g.networkManager.remotePlayers.get(id)
+      return [p?.currentType,p?.glbModel.isMario,p?.polygonModelSkin.motion.jump,
+        p?.glbModel.swordHand?.name,g.blade.fallback.get(p)?.grip?.parent?.name]
+    },owner)
+    await expect.poll(remote).toEqual(['glb',true,expect.any(Number),'RightHand','RightHand'])
+    const first=(await remote())[2]
+    await expect.poll(async()=>{const n=(await remote())[2];return n>0 && n!==first}).toBe(true)
+    await page.keyboard.up('Space')
+    await page.keyboard.up('d')
+    await page.evaluate(()=>(window as any).game.character.setModelType('skin'))
+    await expect.poll(async()=> (await remote()).slice(0,3)).toEqual(['skin',false,0])
+    expect(errors).toEqual([])
+  } finally {close()}
+})
+
+test('Mario loading respects newer choices and keeps the prior character on failure',async({page})=>{
+  let release!:()=>void
+  const waiting=new Promise<void>(resolve=>{release=resolve})
+  const pattern='**/assets/mario_obj.glb'
+  await page.route(pattern,async route=>{await waiting;await route.continue()})
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  const menu=page.getByLabel('Tipo de Modelo',{exact:true})
+  await page.evaluate(()=>{
+    const c=(window as any).game.character
+    const change=c.setModelType.bind(c)
+    c.setModelType=(model:string)=>{
+      const result=change(model)
+      if(model==='mario')c.pendingSelection=result
+      return result
+    }
+  })
+  const sent=page.waitForRequest(pattern)
+  await menu.selectOption('mario')
+  await sent
+  await menu.selectOption('polygon')
+  release()
+  await page.evaluate(()=>(window as any).game.character.pendingSelection)
+  await expect.poll(()=>page.evaluate(()=>{
+    const c=(window as any).game.character
+    return [c.selectedModel,c.polygonModel.model.visible,c.glbModel.isMario]
+  })).toEqual(['polygon',true,false])
+  await page.unroute(pattern)
+  await page.route(pattern,route=>route.abort())
+  await page.reload()
+  await page.waitForFunction(()=>!!(window as any).game?.constructionMenu)
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  await menu.selectOption('mario')
+  await expect(page.locator('#char-model-status')).toContainText('No se pudo cargar')
+  await expect(menu).toHaveValue('skin')
+  expect(await page.evaluate(()=>(window as any).game.character.polygonModelSkin.model.visible)).toBe(true)
+})
+
+test('Astral sword resizes its kit, captures keyboard and mouse controls and chains a strike while running',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',err=>errors.push(err.message))
+  await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+  await page.getByText('Librería de Objetos',{exact:true}).click()
+  await page.getByText('Espada · Defensa astral',{exact:true}).click()
+  const kit=page.locator('.blade-kit')
+  await kit.getByTitle('Añadir ranura').click()
+  await expect(kit.locator('[data-row] button')).toHaveCount(6)
+  await kit.getByTitle('Quitar última ranura').click()
+  await kit.getByTitle('Quitar última ranura').click()
+  await kit.getByTitle('Quitar última ranura').click()
+  await expect(kit.locator('[data-row] button')).toHaveCount(3)
+  await kit.getByTitle('Añadir ranura').click()
+  await kit.locator('[data-key]').click()
+  await page.keyboard.press('g')
+  await expect(kit.getByRole('button',{name:'Vórtice astral · G'})).toBeVisible()
+  await kit.getByRole('button',{name:'Carrera astral · SHIFT'}).click()
+  await expect(kit.getByLabel('Permitir otros combos durante la habilidad')).toBeChecked()
+  await kit.locator('[data-key]').click()
+  await page.mouse.click(60,60,{button:'middle'})
+  await expect(kit.getByRole('button',{name:'Carrera astral · MED'})).toBeVisible()
+  await page.getByRole('button',{name:'Equipar',exact:true}).click()
+  await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()})
+  await page.mouse.click(600,400,{button:'middle'})
+  await page.waitForFunction(()=>(window as any).game.blade.running)
+  await page.waitForTimeout(250)
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;g.useCurrentItem(false)
+    return [g.blade.running,g.blade.motion.get(g.blade.own)?.cue.move]
+  })).toEqual([true,'cut'])
+  expect(errors).toEqual([])
+})
+
+test('Vortex lifts and protects the caster, pulls once per wave, releases early and persists only scars for late peers',async({page,context})=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  const other=await context.newPage()
+  try{
+    for(const p of [page,other]){
+      p.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+      if(p!==page)await openEditor(p)
+      await connect(p)
+    }
+    await other.evaluate(async()=>{
+      const g=(window as any).game,c=g.character,n=g.networkManager,receive=n.onBlade
+      const point={x:3,y:.12,z:-2}
+      c.rigidBody.setTranslation(point,true);c.rigidBody.setNextKinematicTranslation(point);c.noClip=false;c.isFlying=false
+      c.setStats({maxHealth:500});c.currentHealth=500
+      g.waves=[]
+      n.onBlade=(e:any)=>{if(e.type==='bladeHit'&&e.move==='vortex')g.waves.push(e.wave);receive(e)}
+      await g.blade.vortex.preload()
+    })
+    await page.evaluate(async()=>{
+      const g=(window as any).game,m=g.constructionMenu,c=g.character
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false;c.setStats({maxHealth:500});c.currentHealth=500
+      g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone());g.inventoryManager.selectSlot(6)
+      await g.blade.vortex.preload()
+      const dir=c.getPosition().set(0,0,-1)
+      g.cameraController.getForwardDirection=()=>dir
+    })
+    await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+    await page.keyboard.press('v')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.charging)
+    await page.waitForFunction(()=>(window as any).game.character.getPosition().y>1.1)
+    expect(await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character
+      c.takeDamage(100,{shooterPlayerId:'other',weaponId:'test'})
+      return c.currentHealth
+    })).toBe(500)
+    await page.waitForTimeout(385)
+    await page.keyboard.press('v')
+    await expect.poll(()=>room.rifts.get('E2E')?.snapshot().cuts.length,{timeout:6500}).toBe(3)
+    const stamps=room.rifts.get('E2E')!.snapshot().cuts.map(c=>c.time)
+    expect(stamps[2]-stamps[0]).toBeLessThan(4190)
+    const seen=await other.evaluate(()=>{
+      const g=(window as any).game;return {waves:g.waves,health:g.character.currentHealth}
+    })
+    expect(seen.waves.length).toBeGreaterThan(0)
+    expect(seen.waves.length).toBe(new Set(seen.waves).size)
+    expect(seen.health).toBeLessThan(500)
+    const late=await context.newPage()
+    await openEditor(late);await connect(late)
+    await expect.poll(()=>late.evaluate(()=>{
+      const g=(window as any).game;return [g.rifts.cuts.length,g.blade.vortex.casts.size,g.rifts.live.size]
+    })).toEqual([3,0,0])
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Vortex settings allow indefinite flight until keyup, a pause, then fire that extinguishes',async({page},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+  try {
+    await connect(page)
+    await page.evaluate(()=>{
+      const g=(window as any).game,m=g.constructionMenu
+      if(!m.isVisible)m.toggle()
+      g.character.noClip=false;g.character.isFlying=false
+    })
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    await kit.getByRole('button',{name:'Vórtice astral · V'}).click()
+    await kit.getByLabel('Mantener sin límite hasta soltar').check()
+    await expect(kit.getByLabel('Tiempo en el aire')).toBeDisabled()
+    await kit.getByLabel('Movilidad aérea').fill('3')
+    await kit.getByRole('button',{name:'Gravedad',exact:true}).click()
+    await kit.getByLabel('Control al resistir').fill('80')
+    await kit.getByRole('button',{name:'Terreno',exact:true}).click()
+    await kit.getByLabel('Radio del suelo').fill('11')
+    await kit.getByRole('button',{name:'Estallido',exact:true}).click()
+    await kit.getByLabel('Pausa al impactar').fill('0.7')
+    await kit.getByLabel('Fuego temporal').fill('3')
+    await page.screenshot({path:testInfo.outputPath('ajustes.png')})
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    await page.evaluate(async()=>{
+      const g=(window as any).game,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      await g.blade.vortex.preload()
+    })
+    await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+    await page.keyboard.down('v')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.charging)
+    await page.waitForTimeout(5400)
+    const v=[...room.rifts.get('E2E')!.vortices.values()][0]
+    expect(v.launch).toBe(Number.MAX_SAFE_INTEGER)
+    expect(v.options).toMatchObject({airSpeed:3,resistance:80,ground:11,pause:.7,fire:3})
+    expect(room.rifts.get('E2E')!.snapshot().cuts.map(c=>c.width)).toEqual([22])
+    await page.screenshot({path:testInfo.outputPath('vuelo.png')})
+    await page.keyboard.up('v')
+    await expect.poll(()=>v.launch).toBeLessThan(Number.MAX_SAFE_INTEGER)
+    await expect.poll(()=>room.rifts.get('E2E')!.snapshot().cuts.length).toBe(3)
+    expect(Date.now()-v.launch).toBeGreaterThanOrEqual(2150)
+    await page.waitForFunction(()=>[...(window as any).game.blade.vortex.casts.values()].some((c:any)=>!!c.visual?.blast?.sparks))
+    await page.waitForTimeout(180)
+    await page.screenshot({path:testInfo.outputPath('estallido.png')})
+    await page.waitForTimeout(850)
+    await page.screenshot({path:testInfo.outputPath('fuego.png')})
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.casts.size===0,undefined,{timeout:6500})
+    expect(await page.evaluate(()=>(window as any).game.blade.vortex.embers.free.length)).toBe(1)
+    expect(errors).toEqual([])
+  }finally{close()}
+})

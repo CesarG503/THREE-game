@@ -1,6 +1,7 @@
+import { SWORD_ID, GUARD_FACTOR } from "../../../server/shared/sword";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLBModel } from "./models/glb/GLBModel";
+import { GLBModel, selectPlayerModel } from "./models/glb/GLBModel";
 import { PolygonModel } from "./models/polygon/PolygonModel";
 import { PolygonModelSkin } from "./models/polygon/PolygonModelSkin";
 import { ParticleSystem } from "../effects/ParticleSystem";
@@ -40,10 +41,15 @@ export class CharacterController {
   runningIgnoresShift: boolean;
   jumpForce: number;
   grounded: boolean;
+  private onRiftRidge = false;
   verticalVelocity: number;
   collider: RAPIER.Collider | null;
   ladders: LadderObject[];
   isClimbing: boolean;
+  lowStance = false;
+  private crawlingTime = 0;
+  private vaultTime = 0;
+  private braceTime = 0;
   rotationSmoothness: number;
   currentRotation: number;
   headPitch: number;
@@ -117,6 +123,7 @@ export class CharacterController {
     // One emote player for both rigs: the wheel and the studio keep working when the GLB model is shown.
     this.glbModel.emotePlayer = this.polygonModelSkin.emotePlayer;
     this.polygonModel.emotePlayer = this.polygonModelSkin.emotePlayer;
+    this.glbModel.avatarMotion = this.polygonModel.avatarMotion = this.polygonModelSkin.motion;
     this.currentType = "skin";
 
     this.rigidBody = null;
@@ -235,7 +242,7 @@ export class CharacterController {
   }
 
   isHoldingAimWeapon() {
-    return !!(this.equippedItem && this.equippedItem.type === "weapon");
+    return !!(this.equippedItem && ["weapon","magic"].includes(this.equippedItem.type));
   }
 
   getAimPitch() {
@@ -264,7 +271,7 @@ export class CharacterController {
     const targetBodyRot = this.getAimYaw() + Math.PI;
     // An equipped weapon shares the camera's continuous yaw. Delaying the
     // torso until the neck hits its limit makes it jump during fast turns.
-    if (this.isHoldingAimWeapon()) {
+    if (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose) {
       this.currentRotation = targetBodyRot;
       this.headYaw = 0;
       this.polygonModelSkin.setHeadRotation(this.headPitch, 0);
@@ -289,21 +296,12 @@ export class CharacterController {
     this.headYaw = angleDiff;
   }
 
+  get selectedModel() {
+    return this.glbModel.isMario ? "mario" : this.currentType;
+  }
+
   setModelType(type: string) {
-    console.log("Setting Model Type:", type);
-    this.currentType = type;
-
-    this.glbModel.setVisible(false);
-    this.polygonModel.setVisible(false);
-    this.polygonModelSkin.setVisible(false);
-
-    if (type === "glb") {
-      this.glbModel.setVisible(true);
-    } else if (type === "polygon") {
-      this.polygonModel.setVisible(true);
-    } else if (type === "skin") {
-      this.polygonModelSkin.setVisible(true);
-    }
+    return selectPlayerModel(this, type);
   }
 
   initPhysics() {
@@ -529,7 +527,40 @@ export class CharacterController {
     }
   }
 
+  // Use the actual character sweep for wall contact. The two additional
+  // probes run only at takeoff, so a low ledge differs from a tall wall.
+  private updateMotionContact(dt: number, input: InputManager, moving: boolean, ground: boolean, up: THREE.Vector3, travel: THREE.Vector3) {
+    const motion = this.polygonModelSkin.motion;
+    this.vaultTime = Math.max(0, this.vaultTime - dt);
+    this.braceTime = Math.max(0, this.braceTime - dt);
+    if (!motion?.enabled(this.polygonModelSkin)) return;
+    if (ground && moving && this.characterController) {
+      for (let i = 0; i < this.characterController.numComputedCollisions(); ++i) {
+        const hit = this.characterController.computedCollision(i);
+        if (!hit || hit.collider?.parent()?.isKinematic()) continue;
+        if (Math.abs(up.dot(hit.normal1 as THREE.Vector3)) < .35 && travel.dot(hit.normal1 as THREE.Vector3) < -.001) {
+          this.braceTime = .115;
+          break;
+        }
+      }
+      if (input.keys.jump && !this.isFlying && travel.lengthSq() > 1e-8) {
+        const dir = travel.clone().normalize();
+        const foot = this.getPosition();
+        const obstacle = (height: number) => this.world.castRay(
+          new RAPIER.Ray(foot.clone().addScaledVector(up, height), dir),
+          1.25, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, this.collider.collisionGroups(),
+          this.collider, this.rigidBody, col => !col.parent()?.isKinematic()
+        );
+        if (obstacle(.28) && !obstacle(1.23)) this.vaultTime = .42;
+      }
+    }
+    motion.contact = this.isClimbing ? "climb" : this.vaultTime > 0 ? "vault"
+      : this.crawlingTime > .42 ? "crawl" : this.braceTime > 0 && moving ? "wall" : undefined;
+  }
+
   update(dt: number, input: InputManager, remotePlayers: any[]) {
+    this.lowStance = false;
+    if (this.polygonModelSkin.motion) this.polygonModelSkin.motion.contact = undefined;
     this.updateRespawnProtection();
     if (input && (input as any).keys && (input as any).keys.attack) {
       // Unarmed melee attack or holding a weapon. Utility/building items do not cancel protection.
@@ -542,9 +573,9 @@ export class CharacterController {
 
     if (this.cameraController && this.cameraController.mode === 'free-fly') {
       this.verticalVelocity = 0;
+      this.polygonModelSkin.update(dt, false, false, false, true, 0, false, false);
       this.glbModel.update(dt, false);
       this.polygonModel.update(dt, false);
-      this.polygonModelSkin.update(dt, false, false, false, true, 0, false, false);
       this.updateModelVisuals();
       return;
     }
@@ -555,8 +586,10 @@ export class CharacterController {
     this.noPitchTilt = false;
     this.isUsingJetpack = false;
 
-    const isGrounded = this.characterController ? this.characterController.computedGrounded() : false;
+    const isGrounded = this.onRiftRidge || (this.characterController ? this.characterController.computedGrounded() : false);
+    this.onRiftRidge = false;
     this.grounded = isGrounded;
+    if (isGrounded && this.polygonModelSkin.motion) this.polygonModelSkin.motion.jump = 0;
     const up = this.getGravityUpVector();
     const gravityDir = up.clone().multiplyScalar(-1);
 
@@ -604,11 +637,11 @@ export class CharacterController {
 
     // The editor flight and noclip paths return before ground movement.
     // Set the pose before animating the hand, including on the first scope frame.
-    const armed = this.cameraController && this.isHoldingAimWeapon();
+    const armed = this.cameraController && (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose);
     if (armed) this.updateAimAlignment(dt, true);
 
     if (this.noClip) {
-      const speed = this.speed * 2;
+      const speed = this.speed * 2 * (this.game?.rifts?.walkScale ?? 1);
       const moveDir = new THREE.Vector3();
 
       if (this.cameraController) {
@@ -628,13 +661,21 @@ export class CharacterController {
         moveDir.normalize().multiplyScalar(speed * dt);
       }
 
+      this.game?.blade?.displace(moveDir,dt);
       const newPos = this.rigidBody.translation();
       newPos.x += moveDir.x;
       newPos.y += moveDir.y;
       newPos.z += moveDir.z;
 
       this.rigidBody.setNextKinematicTranslation(newPos);
-      if (armed) this.polygonModelSkin.update(dt, false, false, input.keys.attack, true, 0);
+      const restoreMotion = !!this.polygonModelSkin.motion?.frame;
+      if (armed || restoreMotion) {
+        this.polygonModelSkin.update(dt, false, false, input.keys.attack || !!this.game?.rifts?.charging, true, 0);
+        if (restoreMotion || this.polygonModelSkin.motion?.frame) {
+          this.glbModel.update(dt, false);
+          this.polygonModel.update(dt, false);
+        }
+      }
       this.updateModelVisuals();
       return;
     }
@@ -653,10 +694,10 @@ export class CharacterController {
         this.handleFlightMovement(dt, input, moveDir);
 
         const hasInput = moveDir.lengthSq() > 0;
+        this.polygonModelSkin.emotePlayer?.stop();
+        this.polygonModelSkin.update(dt, hasInput, input.keys.crouch, input.keys.attack || !!this.game?.rifts?.charging, false, this.verticalVelocity, false, false, false);
         this.glbModel.update(dt, hasInput);
         this.polygonModel.update(dt, hasInput);
-        this.polygonModelSkin.emotePlayer?.stop();
-        this.polygonModelSkin.update(dt, hasInput, input.keys.crouch, input.keys.attack, false, this.verticalVelocity, false, false, false);
         if (this.particleSystem) this.particleSystem.update(dt);
 
         return;
@@ -723,7 +764,11 @@ export class CharacterController {
 
     this.emit("staminaChanged", { current: this.stamina, max: this.staminaMax });
 
-    const isCrouchingActive = input.keys.crouch && !this.isRunning;
+    this.lowStance = !!(input.lowStance && this.polygonModelSkin.motion?.enabled(this.polygonModelSkin)
+      && !this.game?.blade?.running && !hasJetpack && !this.isClimbing);
+    if (this.lowStance) this.isRunning = false;
+    this.crawlingTime = this.lowStance && hasInput && isGrounded ? this.crawlingTime + dt : 0;
+    const isCrouchingActive = (this.lowStance || input.keys.crouch) && !this.isRunning;
 
     let currentSpeed = this.speed;
     if (this.isRunning) {
@@ -731,6 +776,8 @@ export class CharacterController {
     } else if (isCrouchingActive) {
       currentSpeed = this.crouchSpeed !== undefined ? this.crouchSpeed : this.speed / 2;
     }
+
+    if (this.crawlingTime > .42) currentSpeed = Math.min(currentSpeed, this.speed * .24);
 
     const shouldAimAlign = armed || this.cameraController?.isFirstPerson;
 
@@ -744,7 +791,7 @@ export class CharacterController {
         .projectOnPlane(up);
 
       if (desiredTranslation.lengthSq() > 0.0001) {
-        desiredTranslation.normalize().multiplyScalar(currentSpeed * dt);
+        desiredTranslation.normalize().multiplyScalar(currentSpeed * dt * (this.game?.rifts?.walkScale ?? 1));
       }
 
       if (shouldAimAlign) {
@@ -781,13 +828,15 @@ export class CharacterController {
     const noPitchTilt = !!isUsingJetpackCameraDir;
     const visualCrouch = isCrouchingActive && !isSuperman;
 
-    this.glbModel.update(dt, hasInput);
-    this.polygonModel.update(dt, hasInput);
+    const bladeRun=!!this.game?.blade?.running;
+    this.updateMotionContact(dt, input, hasInput, isGrounded, up, desiredTranslation);
     // Moving, jumping, attacking, crouching or flying ends an emote with a short fade.
     if (this.polygonModelSkin.emotePlayer?.active && (hasInput || input.keys.jump || input.keys.attack || visualCrouch || isSuperman || !isGrounded)) {
       this.polygonModelSkin.emotePlayer.stop();
     }
-    this.polygonModelSkin.update(dt, hasInput, visualCrouch, input.keys.attack, isGrounded, this.verticalVelocity, isSuperman, noPitchTilt, this.isRunning);
+    this.polygonModelSkin.update(dt, hasInput||bladeRun, visualCrouch, input.keys.attack || !!this.game?.rifts?.charging, isGrounded, this.verticalVelocity, isSuperman, noPitchTilt, this.isRunning||bladeRun);
+    this.glbModel.update(dt, hasInput||bladeRun);
+    this.polygonModel.update(dt, hasInput||bladeRun);
 
     if (this.particleSystem) this.particleSystem.update(dt);
 
@@ -901,6 +950,7 @@ export class CharacterController {
         this.isUsingJetpack = false;
       }
     } else if (isGrounded && input.keys.jump) {
+      this.polygonModelSkin.motion?.takeOff(hasInput);
       this.verticalVelocity = this.jumpForce;
     } else if (!isGrounded && !this.isFlying) {
       if (hasJetpack && input.keys.jump && hasFuel && withinAirLimit) {
@@ -963,7 +1013,8 @@ export class CharacterController {
           this.verticalVelocity = this.jumpForce;
           this.jumpCount++;
           console.log(`Multi-Jump: ${this.jumpCount}/${this.maxMultiJumps}`);
-          this.polygonModelSkin?.triggerAirJump?.();
+          this.polygonModelSkin.motion?.takeOff(hasInput);
+          if (!this.polygonModelSkin.motion?.frame) this.polygonModelSkin?.triggerAirJump?.();
 
           this.emit("jumpChanged", {
             current: this.maxMultiJumps - this.jumpCount,
@@ -977,7 +1028,7 @@ export class CharacterController {
         }
 
         if (this.verticalVelocity > -20) {
-          this.verticalVelocity -= 50 * dt;
+          this.verticalVelocity -= this.gravityAcceleration * dt;
         }
       }
     }
@@ -988,6 +1039,7 @@ export class CharacterController {
       this.verticalVelocity = -5;
     }
 
+    this.game?.blade?.displace(desiredTranslation,dt);
     desiredTranslation.addScaledVector(up, this.verticalVelocity * dt);
 
     const dampingFactor = Math.exp(-this.momentumDamping * dt);
@@ -1036,6 +1088,17 @@ export class CharacterController {
       desiredTranslation.set(0, 0, 0);
     }
 
+    // Follow only the upper surface of a charging fault. Feed the lift through
+    // the normal character sweep so the player cannot pass through ceilings.
+    if (up.y > 0.99 && !this.isFlying && !this.noClip && !this.isDead && this.verticalVelocity <= 0 && this.game?.rifts?.ridgeFloor) {
+      const p = this.rigidBody.translation();
+      const ridge = this.game.rifts.ridgeFloor(p.x + desiredTranslation.x, p.z + desiredTranslation.z);
+      if (ridge && p.y >= ridge.ground - 0.2 && p.y + desiredTranslation.y <= ridge.top + 0.14) {
+        desiredTranslation.y = THREE.MathUtils.clamp(ridge.top + 0.02 - p.y, -8 * dt, 12 * dt);
+        this.verticalVelocity = 0;
+        this.onRiftRidge = true;
+      }
+    }
     const groups = this.collider.collisionGroups();
     try {
       this.characterController.computeColliderMovement(
@@ -1078,7 +1141,7 @@ export class CharacterController {
   handleFlightMovement(dt: number, input: InputManager, moveDir: THREE.Vector3) {
     this.verticalVelocity = 0;
     const desiredTranslation = new THREE.Vector3();
-    const speed = this.speed * 2;
+    const speed = this.speed * 2 * (this.game?.rifts?.walkScale ?? 1);
     const up = this.getGravityUpVector();
 
     if (this.cameraController) {
@@ -1103,6 +1166,7 @@ export class CharacterController {
       desiredTranslation.set(0, 0, 0);
     }
 
+    this.game?.blade?.displace(desiredTranslation,dt);
     try {
       this.characterController.computeColliderMovement(
         this.collider,
@@ -1218,7 +1282,7 @@ export class CharacterController {
         // Fallback to visual model position if Rapier WASM world is temporarily busy
       }
     }
-    return this.model?.position?.clone() || new THREE.Vector3();
+    return this.getActiveModelGroup()?.position?.clone() || new THREE.Vector3();
   }
 
   getRotation() {
@@ -1401,6 +1465,7 @@ export class CharacterController {
     source?: { shooterPlayerId?: string | null; projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null; headshot?: boolean } | null,
   ) {
     if (this.isDead || this.noClip || !Number.isFinite(amount) || amount <= 0) return;
+    if ((source?.shooterPlayerId||source?.projectileId)&&this.game?.blade?.vortex?.charging)return;
     if (source && (source.shooterPlayerId || source.projectileId)) {
       this.lastDamageSource = {
         shooterPlayerId: source.shooterPlayerId ?? null,
@@ -1412,6 +1477,8 @@ export class CharacterController {
       };
     }
 
+    // Blade contacts arrive with the server's guard already applied.
+    if(source?.shooterPlayerId && source.weaponId!==SWORD_ID && this.game?.blade?.guarding)amount*=GUARD_FACTOR;
     let appliedDamage = amount;
     if (this.isRespawnProtectionActive() && this.respawnProtectionConfig) {
       const protection = this.respawnProtectionConfig;
@@ -1459,38 +1526,25 @@ export class CharacterController {
 
     if (appliedDamage <= 0) return;
 
-    const mode = this.game?.deathManager?.getActiveMode?.();
-    const damageDeathEnabled = mode?.enabledCauses ? mode.enabledCauses.damage !== false : true;
-
-    if (!damageDeathEnabled) {
-      this.currentHealth = Math.max(1, this.currentHealth - appliedDamage);
+    const remaining = this.currentHealth - appliedDamage;
+    // Ignore subtraction residue from repeated fractional damage. DeathManager
+    // owns the lethal transition and emits zero only once, after accepting it.
+    const lethal = remaining <= Number.EPSILON * Math.max(1, this.maxHealth) * 8;
+    const manager = this.game?.deathManager;
+    if (lethal && manager) {
+      const recent = this.lastDamageSource && Date.now() - this.lastDamageSource.at < 10_000 ? this.lastDamageSource : null;
+      if (manager.handleDeath({
+        cause: "damage",
+        ...(recent?.projectileId ? { projectileId: recent.projectileId } : {}),
+      })) return;
+      // The active mode explicitly prevents death from this cause.
+      this.currentHealth = 1;
     } else {
-      this.currentHealth -= appliedDamage;
+      this.currentHealth = lethal ? 0 : remaining;
     }
-    console.log(`Player Health: ${this.currentHealth}/${this.maxHealth}`);
-
     this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
-
-    if (this.flashOnDamage) {
-      this.flashDamageVisuals();
-    }
-
-    if (this.currentHealth <= 0) {
-      if (this.game && this.game.deathManager) {
-        const recent = this.lastDamageSource && Date.now() - this.lastDamageSource.at < 10_000 ? this.lastDamageSource : null;
-        const handled = this.game.deathManager.handleDeath({
-          cause: "damage",
-          ...(recent?.projectileId ? { projectileId: recent.projectileId } : {}),
-        });
-        if (!handled) {
-          this.currentHealth = 1;
-          this.emit("healthChanged", { current: this.currentHealth, max: this.maxHealth });
-          return;
-        }
-      } else {
-        this.die();
-      }
-    }
+    if (this.flashOnDamage) this.flashDamageVisuals();
+    if (lethal && !manager) this.die();
   }
 
   getActiveModelGroup() {
@@ -1619,9 +1673,9 @@ export class CharacterController {
 
   destroy() {
     this.endRespawnProtection();
-    if (this.glbModel) (this.glbModel as any).destroy?.();
+    this.glbModel?.dispose?.();
     if (this.polygonModel) (this.polygonModel as any).destroy?.();
     if (this.polygonModelSkin) (this.polygonModelSkin as any).destroy?.();
-    this.removeAllListeners?.();
+    this.listeners = {};
   }
 }

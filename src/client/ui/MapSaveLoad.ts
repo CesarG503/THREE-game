@@ -98,7 +98,11 @@ function mapViewer(game: Game) {
             const next = JSON.stringify({ ...data, timestamp: undefined });
             if (!force && next === snapshot) return;
             snapshot = next;
-            draw(JSON.stringify(data, null, 2));
+            const raw = JSON.stringify(data, null, 2);
+            const limit = 200_000;
+            edit.disabled = raw.length > limit;
+            toggle.title = edit.disabled ? "Filtra objetos o descarga el mapa para editarlo completo." : "";
+            draw(edit.disabled ? raw.slice(0, limit) + "\n… Vista parcial. La descarga incluye todo el mapa." : raw);
         } catch (error) { feedback.error(error); }
     }
     for (const [key, title] of Object.entries({

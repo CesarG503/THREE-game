@@ -1,5 +1,6 @@
 // @ts-nocheck
 
+import { matchSignals } from "../platform/matchSignals";
 import { checkpointSignals } from "../checkpoints/CheckpointCircuit";
 import { InspectorUtils } from "./logic_items/InspectorUtils"
 import {
@@ -599,59 +600,18 @@ export class LogicSequenceEditor {
                 // Fetch from Game Config
                 const seqs = this.logicSystem.gameConfig.sequences || []
 
-                if (seqs.length === 0) {
-                    listContainer.innerHTML = "<div style='color:#666; text-align:center;'>No hay bloques de lógica globales configurados.</div>"
-                    return
-                }
-
-                seqs.forEach((block, idx) => {
-                    const row = document.createElement('div')
-                    row.style.cssText = `
-                        background: #333; color: white; border: 1px solid #444;
-                        padding: 8px; text-align: left; cursor: pointer; border-radius: 4px;
-                        transition: background 0.2s; display: flex; align-items: center; justify-content: space-between;
-                     `
-                    row.onmouseover = () => row.style.background = "#444"
-                    row.onmouseout = () => row.style.background = "#333"
-
-                    if (block.type === 'emit_signal') {
-                        row.textContent = `Señal: "${block.signalName}"`
-                        row.onclick = () => {
-                            // Mock object for signal selector since it expects object structure usually or handle specially
-                            // We need to return an object with userData.uuid or similar if standard, BUT
-                            // the caller expects (selectedObj, type).
-                            // We'll pass a dummy object structure that mimics what wait_signal step expects.
-                            const dummyObj = { userData: { uuid: block.signalName, logicProperties: { name: "Señal Global" } } }
-                            // Actually, wait_signal uses signalIds array. user wants to LISTEN to this signal.
-                            // So the ID should be the signal name itself?
-                            // Usually ID is UUID of object emitting. But for global signals, the signal NAME is the key.
-                            // Let's pass the signal name as ID.
-                            onSelectCallback({ userData: { uuid: block.signalName, logicProperties: { name: block.signalName } } }, 'global')
-                            document.body.removeChild(overlay)
-                        }
-                        listContainer.appendChild(row)
-
-                    } else if (block.type === 'time_wait') {
-                        // Time Block Group
-                        row.innerHTML = `<span>Bloque de Tiempo (${block.duration || 0}s)</span> <span style="font-size:10px; color:#aaa;">▶ Ver Señales</span>`
-                        row.onclick = () => {
-                            if (this.logicSystem.configPanel) {
-                                // Close our selector overlay first? Or keep it? User might cancel.
-                                // Let's close it to avoid clutter, assuming selection will reopen or finish.
-                                document.body.removeChild(overlay)
-
-                                this.logicSystem.configPanel.openSignalConfig(block, (selectedSignal) => {
-                                    // Callback from the Chronological Panel
-                                    onSelectCallback({ userData: { uuid: selectedSignal, logicProperties: { name: selectedSignal } } }, 'global')
-                                    // Sequence Editor will update.
-                                })
-                            } else {
-                                alert("Panel de Configuración no disponible.")
-                            }
-                        }
-                        listContainer.appendChild(row)
+                const signals = matchSignals(this.game, seqs).filter(s => !["Botones","Colisiones"].includes(s.group))
+                for (const {id, name, group} of signals) {
+                    const row = document.createElement("button")
+                    row.type = "button"
+                    row.style.cssText = "background:#183435;color:#bffdf1;border:1px solid #347376;border-radius:5px;padding:9px;text-align:left;cursor:pointer"
+                    row.textContent = id + "  ·  " + group + " · " + name
+                    row.onclick = () => {
+                        onSelectCallback({ userData: { uuid: id, logicProperties: { name: id } } }, "global")
+                        overlay.remove()
                     }
-                })
+                    listContainer.append(row)
+                }
                 return
             }
 
@@ -669,7 +629,7 @@ export class LogicSequenceEditor {
             }
 
             if (type === 'collision') {
-                for (const { id, name } of checkpointSignals(this.game.sceneManager.scene)) {
+                for (const { id, name } of checkpointSignals(this.game.sceneManager.scene, this.game.playerConfigManager?.profiles)) {
                     items.push({ userData: { uuid: id, logicProperties: { name } } })
                 }
             }

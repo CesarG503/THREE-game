@@ -20,7 +20,7 @@ export class PrefabService {
 		const localList = this.getLocalPrefabs(scope, category);
 		try {
 			const params = new URLSearchParams();
-			if (scope !== "all") params.set("scope", scope);
+			params.set("scope", scope); // without it the server answers with the public ones only
 			if (category) params.set("category", category);
 			const qs = params.toString() ? `?${params.toString()}` : "";
 

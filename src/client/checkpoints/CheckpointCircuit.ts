@@ -1,3 +1,5 @@
+import { lapId, finishId, winId, teamWinId, teamAllId, startId, forRole } from "../../../server/shared/circuitRace";
+export { lapId, finishId, winId } from "../../../server/shared/circuitRace";
 import * as THREE from "three";
 import { updateMapBorder } from "../utils/MapObjectBorder";
 
@@ -22,6 +24,9 @@ export interface CheckpointSettings extends CircuitSettings {
     shapeType?: string;
     roadId?: string;
     roadSlot?: string;
+    roadWidth?: number;
+    roadCenterOffset?: number;
+    roadRotationOffset?: [number, number, number, number];
     startFinish?: boolean;
     checkpointOrder: number;
     checkpointEnabled: boolean;
@@ -130,21 +135,26 @@ export function lapTime(ms?: number) {
         Math.floor(ms % 60000 / 1000).toString().padStart(2, "0") + "." + (ms % 1000).toString().padStart(3, "0");
 }
 
-export const finishId = (id: string) => `finish:${id}`;
-export const winId = (id: string) => `win:${id}`;
-export const lapId = (circuitId: string) => `lap:${circuitId}`;
-
-export function checkpointSignals(scene: THREE.Scene) {
-    const signals: { id: string; name: string }[] = [];
+export function checkpointSignals(scene: THREE.Scene, profiles: {id:string;name:string}[] = []) {
+    const signals: { id: string; name: string; start?: boolean }[] = [];
     for (const [id, points] of circuits(scene)) {
-        const { circuitName } = points[0]!.userData.logicProperties;
-        for (const point of points) {
-            signals.push({ id: point.userData.uuid, name: `${circuitName} · ${point.userData.logicProperties.name}` });
+        const { circuitName, lapsToWin } = points[0]!.userData.logicProperties;
+        if (points.some(requiredForLap)) {
+            signals.push({ id: startId(id), name: circuitName, start: true });
+            signals.push({ id: lapId(id), name: circuitName + " · Vuelta completa" });
+            if (lapsToWin) {
+                signals.push({ id: finishId(id), name: circuitName + " · Llegada a meta · " + lapsToWin + " vuelta(s)" });
+                signals.push({ id: winId(id), name: circuitName + " · Victoria individual" });
+                signals.push({ id: teamWinId(id), name: circuitName + " · Primer rol en meta" });
+                signals.push({ id: teamAllId(id), name: circuitName + " · Primer rol completo" });
+                for (const role of profiles) {
+                    signals.push({ id: forRole(teamWinId(id), role.id), name: circuitName + " · Gana " + role.name + " con el primer piloto" });
+                    signals.push({ id: forRole(teamAllId(id), role.id), name: circuitName + " · Todo el rol " + role.name + " en meta" });
+                }
+            }
         }
-        signals.push({ id: lapId(id), name: `${circuitName} · Vuelta completa` });
-        if (points[0]!.userData.logicProperties.lapsToWin) {
-            signals.push({ id: finishId(id), name: `${circuitName} · Llegada a meta` });
-            signals.push({ id: winId(id), name: `${circuitName} · Victoria` });
+        for (const point of points) {
+            signals.push({ id: point.userData.uuid, name: circuitName + " · " + point.userData.logicProperties.name });
         }
     }
     return signals;

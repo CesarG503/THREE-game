@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 2,
+  "name": "THE WALL · Identidad Audiovisual (QA)",
+  "description": "Desafío A: identidad compartida (cian, dorado, grafito, acero) con compuerta táctica, retícula radial y revelación por máscara.",
+  "compatibleTypes": ["loading", "transition"],
+  "durationMs": 4000,
+  "identity": {
+    "name": "THE WALL · Táctico Industrial",
+    "primary": "#00d2ff",
+    "secondary": "#f5c542",
+    "background": "#0f141e",
+    "warning": "#ff6b35",
+    "success": "#10b981",
+    "fontDisplay": "rajdhani",
+    "fontBody": "inter",
+    "radius": 4,
+    "motionTempo": "mechanical",
+    "motionIntensity": 1
+  },
+  "precomps": {
+    "compuerta_tactica": {
+      "name": "Compuerta Táctica",
+      "version": 1,
+      "params": {
+        "accent": { "type": "color", "label": "Acento", "value": "#00d2ff" },
+        "steel": { "type": "color", "label": "Acero", "value": "#1e293b" }
+      },
+      "layers": [
+        {
+          "id": "hoja_izq",
+          "type": "panel",
+          "x": 25,
+          "y": 50,
+          "width": 50,
+          "height": 100,
+          "style": { "backgroundColor": "var(--vm-steel)", "borderColor": "var(--vm-accent)", "borderWidth": 2 }
+        },
+        {
+          "id": "hoja_der",
+          "type": "panel",
+          "x": 75,
+          "y": 50,
+          "width": 50,
+          "height": 100,
+          "style": { "backgroundColor": "var(--vm-steel)", "borderColor": "var(--vm-accent)", "borderWidth": 2 }
+        }
+      ],
+      "timeline": []
+    }
+  },
+  "layers": [
+    {
+      "id": "bg_frame",
+      "type": "panel",
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100,
+      "folder": "Fondo",
+      "colorTag": "slate",
+      "style": { "backgroundColor": "var(--vm-id-background)" }
+    },
+    {
+      "id": "gate_instance",
+      "type": "precomp",
+      "precompId": "compuerta_tactica",
+      "paramOverrides": { "accent": "#f5c542" },
+      "x": 50,
+      "y": 50,
+      "width": 100,
+      "height": 100,
+      "folder": "Compuerta",
+      "colorTag": "amber"
+    },
+    {
+      "id": "reticula",
+      "type": "vector",
+      "x": 50,
+      "y": 50,
+      "width": 28,
+      "height": 28,
+      "folder": "Táctico",
+      "colorTag": "cyan",
+      "viewBox": [0, 0, 100, 100],
+      "shapes": [
+        { "id": "anillo", "kind": "circle", "cx": 50, "cy": 50, "r": 40, "fill": "none", "stroke": "#00d2ff", "strokeWidth": 2, "dash": [8, 6] },
+        { "id": "marca", "kind": "rect", "x": 49, "y": 4, "width": 2, "height": 8, "fill": "#f5c542" }
+      ],
+      "geometry": { "kind": "radial", "count": 8, "radius": 42, "orientation": "radial" }
+    },
+    {
+      "id": "title_matte",
+      "type": "panel",
+      "x": 50,
+      "y": 44,
+      "width": 64,
+      "height": 16,
+      "mask": { "shape": "rect", "expand": 10 }
+    },
+    {
+      "id": "sector_title",
+      "type": "title",
+      "content": "THE WALL · {map_name}",
+      "x": 50,
+      "y": 44,
+      "width": 64,
+      "height": 16,
+      "folder": "Tipografía",
+      "colorTag": "cyan",
+      "trackMatte": { "sourceLayerId": "title_matte", "mode": "alpha" },
+      "style": {
+        "color": "var(--vm-id-primary)",
+        "fontFamily": "rajdhani",
+        "fontSize": 44,
+        "fontWeight": 700,
+        "letterSpacing": 4,
+        "textAlign": "center",
+        "transformOrigin": "50% 50%"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "target": "sector_title",
+      "phase": "enter",
+      "at": 150,
+      "duration": 700,
+      "properties": { "opacity": [0, 1], "translateY": ["25%", "0%"] },
+      "keyframeTimes": { "opacity": [0, 700], "translateY": [0, 700] },
+      "ease": "outQuart"
+    },
+    {
+      "target": "reticula",
+      "phase": "ambient",
+      "at": 0,
+      "duration": 3600,
+      "properties": { "radialRotation": [0, 360] },
+      "ease": "linear"
+    }
+  ]
+}

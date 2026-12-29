@@ -29,7 +29,7 @@ const { DeathScreenEditor } = await server.ssrLoadModule("/src/client/ui/DeathSc
 const { DeathAnimationService, resolveEasing, loadAnime, getAnimeSync, _resetAnimeModuleForTesting } = await server.ssrLoadModule("/src/client/managers/DeathAnimationService.ts");
 const { createDeathScreenTemplate, DEATH_SCREEN_TEMPLATES } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathScreenTemplates.ts");
 const { DeathCubeEnvironment, createDefaultCubeEnvironment } = await server.ssrLoadModule("/src/client/ui/deathScreen/DeathCubeEnvironment.ts");
-const { animate: gameLoopAnimate } = await server.ssrLoadModule("/src/client/core/GameLoop.ts");
+const { animate: gameLoopAnimate, updateEditorVisualAidVisibility } = await server.ssrLoadModule("/src/client/core/GameLoop.ts");
 const { useCurrentItem } = await server.ssrLoadModule("/src/client/core/GameEditor.ts");
 await loadAnime();
 
@@ -370,7 +370,7 @@ test("1. createDefaultExperienceModes genera modos predeterminados coherentes", 
 
 	const racing = defaults.modes.find((m) => m.id === "mode_racing");
 	assert.ok(racing);
-	assert.equal(racing.enabledCauses.damage, false);
+	assert.equal(racing.enabledCauses.damage, true);
 	assert.equal(racing.respawnPolicy, "checkpoint");
 
 	const elimination = defaults.modes.find((m) => m.id === "mode_elimination");
@@ -440,14 +440,16 @@ test("DeathManager libera Pointer Lock antes de presentar acciones de muerte", (
 
 test("4. DeathManager respeta las causas habilitadas por modo", () => {
 	const game = createMockGame();
-	// Set active mode to racing (damage is disabled)
+	// An author can still opt out of lethal damage in racing mode.
+	const modes = createDefaultExperienceModes().modes;
+	modes.find(m => m.id === "mode_racing").enabledCauses.damage = false;
 	game.constructionMenu.logicSystem.gameConfig = {
 		activeExperienceModeId: "mode_racing",
-		experienceModes: createDefaultExperienceModes().modes,
+		experienceModes: modes,
 	};
 	const dm = new DeathManager(game);
 
-	// Damage should NOT cause death in racing mode
+	// Explicitly disabled damage must not cause death.
 	const dmgResult = dm.handleDeath({ cause: "damage" });
 	assert.equal(dmgResult, false);
 	assert.equal(game.character.isDead, false);
@@ -1090,7 +1092,7 @@ test("24. Normalización defensiva de elementos, anclajes y sanitización de URL
 	// Test malicious URLs and safe URLs
 	assert.equal(sanitizeImageUrl("javascript:alert(1)"), undefined, "Bloquea javascript: URI");
 	assert.equal(sanitizeImageUrl("vbscript:test"), undefined, "Bloquea vbscript: URI");
-	assert.equal(sanitizeImageUrl("https://example.com/death.png"), "https://example.com/death.png", "Permite HTTPS");
+	assert.equal(sanitizeImageUrl("https://example.com/death.png"), undefined, "Rechaza imágenes externas: solo recursos de la plataforma");
 	assert.equal(sanitizeImageUrl("/assets/icons/skull.svg"), "/assets/icons/skull.svg", "Permite ruta relativa local");
 	assert.equal(sanitizeImageUrl("data:image/png;base64,iVBORw0KGgoAAA"), "data:image/png;base64,iVBORw0KGgoAAA", "Permite data:image/png base64");
 
@@ -2411,6 +2413,43 @@ test("58. CharacterController real: takeDamage con enabledCauses.damage = false 
 	realChar.destroy();
 });
 
+test("las ayudas visuales de mapa solo aparecen mientras se edita, también en /editor durante una partida", () => {
+	const aid = { userData: { isEditorVisualAid: true }, visible: true };
+	const hiddenMapObject = { userData: { isEditableMapObject: true, invisible: true }, visible: false };
+	const regular = { userData: {}, visible: true };
+	let traversals = 0;
+	const game = {
+		gameMode: "editor",
+		constructionMenu: { isVisible: false, logicSystem: { isEditingMap: false, configRuntime: { isPlaying: false } } },
+		sceneManager: { scene: { traverse: (visit) => { traversals += 1; visit(aid); visit(hiddenMapObject); visit(regular); } } },
+	};
+	assert.equal(updateEditorVisualAidVisibility(game), true);
+	assert.equal(traversals, 1, "el primer estado sincroniza las ayudas una vez");
+	assert.equal(updateEditorVisualAidVisibility(game), true);
+	assert.equal(traversals, 1, "un frame posterior no vuelve a recorrer toda la escena");
+	assert.equal(aid.visible, true, "las ayudas siguen visibles aunque el panel del editor esté cerrado");
+	assert.equal(hiddenMapObject.visible, true, "los objetos ocultos en gameplay se pueden inspeccionar en el editor");
+	assert.equal(regular.visible, true, "la visibilidad de objetos normales no cambia");
+	game.constructionMenu.logicSystem.isEditingMap = true;
+	assert.equal(updateEditorVisualAidVisibility(game), true);
+	assert.equal(traversals, 1, "abrir un panel no cambia el estado del mundo");
+	assert.equal(aid.visible, true, "las ayudas siguen disponibles al editar el mapa");
+	game.constructionMenu.logicSystem.configRuntime.isPlaying = true;
+	assert.equal(updateEditorVisualAidVisibility(game), false, "iniciar la simulación vuelve a ocultar las ayudas");
+	assert.equal(hiddenMapObject.visible, false, "objetos marcados invisibles se ocultan durante el play-test");
+	assert.equal(traversals, 2);
+});
+
+test("un mapa nuevo incluye un inicio editable y el runtime puede resolverlo", async () => {
+	const { resolveSingleMapSpawn } = await server.ssrLoadModule("/src/client/platform/mapRuntime.ts");
+	const { createEmptyMapData } = await server.ssrLoadModule("/src/client/platform/mapDefaults.ts");
+	const data = createEmptyMapData();
+	assert.equal(data.objects.length, 1);
+	assert.equal(data.objects[0].type, "spawn_point");
+	assert.deepEqual(resolveSingleMapSpawn(data.objects), { x: 0, y: 1.5, z: 0 });
+	assert.equal(data.objects[0].invisible, true, "el marcador solo se muestra como ayuda en el editor");
+});
+
 test("59. GameLoop real: ejecución completa de animate() con prevención de ciclo infinito y validación de punto seguro", () => {
 	const modesData = createDefaultExperienceModes();
 	modesData.modes[0].enabledCauses.fall = false;
@@ -2426,6 +2465,7 @@ test("59. GameLoop real: ejecución completa de animate() con prevención de cic
 	game.updateDebugRender = () => {};
 	game.renderOrientationGizmo = () => {};
 	game.sceneManager = {
+		updateAdaptiveRenderScale: () => {},
 		scene: { children: [] },
 		camera: { position: { x: 0, y: 0, z: 0 } },
 		renderer: { clear: () => {} },
@@ -3114,3 +3154,39 @@ test("66. DeathScreen: runtime deathScreen.show con rewards.enabled y filas conf
 
 
 
+
+test("Carreras actualiza la antigua regla predeterminada y conserva la desactivación manual", () => {
+	const legacy = createDefaultExperienceModes().modes.find(m => m.id === "mode_racing");
+	legacy.description = "Reaparición rápida en el último marcador o checkpoint al caer.";
+	legacy.enabledCauses.damage = false;
+	const read = mode => normalizeExperienceModesConfig({ experienceModes: [JSON.parse(JSON.stringify(mode))] }).modes[0];
+	assert.equal(read({ ...legacy, id: "custom_race" }).enabledCauses.damage, false);
+	assert.equal(read({ ...legacy, respawnPolicy: "spectator" }).enabledCauses.damage, false);
+	const upgraded = read(legacy);
+	assert.equal(upgraded.enabledCauses.damage, true);
+	assert.equal(upgraded.respawnPolicy, "checkpoint");
+	upgraded.enabledCauses.damage = false;
+	assert.equal(read(upgraded).enabledCauses.damage, false);
+});
+
+test("100 de vida en carrera registra una muerte y un único cero incluso con daño fraccionario o excesivo", () => {
+	for (const hits of [[100], [99, 1], [150], [99.9, .1]]) {
+		const game = createMockGame({
+			experienceModes: createDefaultExperienceModes().modes, activeExperienceModeId: "mode_racing",
+		});
+		const ch = game.character = createRealCharacterController(game);
+		const dm = game.deathManager = new DeathManager(game);
+		const health = [];
+		let deaths = 0;
+		ch.on("died", () => deaths++);
+		ch.on("healthChanged", ({ current }) => health.push(current));
+		for (const amount of hits) ch.takeDamage(amount);
+		assert.equal(ch.isDead, true);
+		ch.takeDamage(100);
+		assert.equal(ch.currentHealth, 0);
+		assert.equal(deaths, 1);
+		assert.deepEqual(health.filter(value => value <= 0), [0]);
+		dm.destroy();
+		ch.destroy();
+	}
+});

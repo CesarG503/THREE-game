@@ -1,5 +1,7 @@
 // @ts-nocheck
 
+import { timerPositions } from "./modules/MatchTimers"
+
 export class UIPositionSelector {
     constructor() {
         this.overlay = null
@@ -45,48 +47,38 @@ export class UIPositionSelector {
         `
 
         // Grid Cells (9 Positions)
-        const positions = [
-            { id: 'top-left', label: '↖' },
-            { id: 'top-center', label: '⬆' },
-            { id: 'top-right', label: '↗' },
-            { id: 'middle-left', label: '⬅' },
-            { id: 'center', label: '●' },
-            { id: 'middle-right', label: '➡' },
-            { id: 'bottom-left', label: '↙' },
-            { id: 'bottom-center', label: '⬇' },
-            { id: 'bottom-right', label: '↘' }
-        ]
-
-        positions.forEach(pos => {
-            const cell = document.createElement('div')
-            const isSelected = this.currentValue === pos.id
-
+        timerPositions.forEach(({id, arrow, label}) => {
+            const cell = document.createElement('button')
+            cell.type = 'button'
+            cell.setAttribute("aria-pressed", String(this.currentValue === id))
+            const isSelected = this.currentValue === id
             cell.style.cssText = `
                 border: 2px dashed #555; border-radius: 8px;
                 display: flex; align-items: center; justify-content: center;
                 cursor: pointer; transition: all 0.2s;
                 background: ${isSelected ? 'rgba(0, 255, 0, 0.2)' : 'rgba(255, 255, 255, 0.05)'};
-                color: ${isSelected ? '#0f0' : '#888'};
+                color: ${isSelected ? '#0f0' : '#bbb'};
                 font-size: 24px; font-weight: bold;
                 border-color: ${isSelected ? '#0f0' : '#555'};
             `
 
-            cell.innerHTML = `<span>${pos.label}</span>` // Could add text label too
+            cell.style.flexDirection = "column"
+            cell.innerHTML = `<span aria-hidden="true">${arrow}</span><span style="font-size:14px">${label}</span>`
 
             cell.onmouseover = () => {
-                if (this.currentValue !== pos.id) {
+                if (this.currentValue !== id) {
                     cell.style.background = 'rgba(255, 255, 255, 0.1)'
                     cell.style.borderColor = '#888'
                 }
             }
             cell.onmouseout = () => {
-                const sel = this.currentValue === pos.id
+                const sel = this.currentValue === id
                 cell.style.background = sel ? 'rgba(0, 255, 0, 0.2)' : 'rgba(255, 255, 255, 0.05)'
                 cell.style.borderColor = sel ? '#0f0' : '#555'
             }
 
             cell.onclick = () => {
-                this.selectPosition(pos.id)
+                this.selectPosition(id)
             }
 
             screenSim.appendChild(cell)

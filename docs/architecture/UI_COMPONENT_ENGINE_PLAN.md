@@ -55,6 +55,10 @@ En la prueba aislada de navegador se registró un tema derivado temporal. Cambi�
 - [ ] **I. Administración**. Publicar, versionar y revertir desde servidor. Probar permisos y arranque de sesión anónima, autenticada y en otro navegador.
 - [ ] **J. Adopción**. Continuar Studio, overlays, construcción y pantallas pendientes. Retirar las rutas de compatibilidad cuando no queden consumidores.
 
+## Integración de main en aparicio
+
+Los estilos nuevos de los menús de partida, entorno y plataforma se registran en `VP_SYSTEM_CSS`. Los UiPacks se mantienen dentro de la escena HUD y de su vista previa. El editor de rol usa `HUDConfigEditor` y convierte el número de ranuras mediante `GameHUDBridge`. La barra transmite el identificador de la instancia durante el arrastre para que dos objetos del mismo catálogo conserven sus diferencias. Verifica el ciclo de día, las señales, el cambio de tema con ediciones abiertas y el inventario al entrar en partida. La [guía de relevo](UI_COMPONENT_ENGINE_PLAN_HANDOFF.md) recoge las superficies pendientes de revisión.
+
 ## Verificación
 
 Desde la raíz del repositorio

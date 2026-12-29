@@ -1,3 +1,6 @@
+import { teamWinId, teamAllId } from "../../../server/shared/circuitRace";
+import type { RaceResume } from "../../../server/shared/circuitRace";
+import { roadTestPose } from "../roads/RoadCircuitTest";
 import { RaceCourse } from "./RaceCourse";
 import { RaceGuidance } from "./RaceGuidance";
 import type { RaceCard } from "../ui/modules/RaceHUD";
@@ -7,7 +10,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { getStoredAuth } from "../platform/auth";
 import { circuits, requiredForLap, recoveryPoint, lapId, finishId, winId, lapTime, type Point } from "./CheckpointCircuit";
 
-type EditorTest = { roadId: string; testId?: string; remove?: () => void };
+type EditorTest = { roadId: string; slot?: number; count?: number; testId?: string; remove?: () => void };
 
 type Progress = {
     route: string;
@@ -110,10 +113,101 @@ export class CheckpointSystem extends EventTarget {
 
     private key(id: string) {
         const map = this.game.activePlatformMap?.id || this.game.roomId;
-        return "veta.checkpoints." + JSON.stringify([this.owner, map, this.game.gameMode === "editor", id]);
+        const suffix = this.race(id) === undefined ? "" : "." + (this.game.networkManager?.playerId || "local");
+        return "veta.checkpoints." + JSON.stringify([this.owner, map, this.game.gameMode === "editor", id]) + suffix;
+    }
+
+    private race(id: string): string | null | undefined {
+        return this.game.roomDay?.raceSession?.(id);
+    }
+
+    private running(id: string) {
+        const net = this.game.networkManager;
+        if (net?.play && (!this.game.roomDay?.linked || !net.isConnected || net.awaitingMatch)) return false;
+        const session = this.race(id);
+        return session === undefined || !!session && this.game.roomDay.status === "playing";
+    }
+
+    testGrid(id: string) {
+        const test = this.roadTests.get(id);
+        if (!test) return;
+        const road = this.game.resolveObject3D(test.roadId);
+        if (road) return roadTestPose(road, test.slot ?? 0, test.count ?? 1);
+    }
+
+    // Resolve only at an incident. The lap cursor is authoritative even when
+    // distance-based rescue is disabled or a death interrupted its animation.
+    raceReturn() {
+        const game = this.game;
+        const editing = game.gameMode === "editor" && !game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
+        if (game.playSession?.stage === "lobby" || (editing && !this.testing.size)) return;
+        if (game.networkManager?.play && game.roomDay?.status !== "playing") return;
+        const candidates: { point: Point; state: Progress; managed: boolean; atStart: boolean }[] = [];
+        for (const [id, group] of circuits(game.sceneManager.scene)) {
+            if ((editing && !this.testing.has(id)) || !this.running(id)) continue;
+            const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
+            const first = points.find(requiredForLap);
+            if (!first) continue;
+            const managed = !!this.race(id) || this.testing.has(id);
+            if (!managed && !first.userData.logicProperties.lapsToWin) continue;
+            const state = this.progress(points);
+            if (state.goal && state.laps >= state.goal) continue;
+            const last = points.find(p => p.userData.uuid === state.lastPointId && recoveryPoint(p));
+            if (!last && !managed && !state.visited.length) continue;
+            const point = last ?? first;
+            if (!points.some(recoveryPoint)) continue;
+            candidates.push({ point, state, managed, atStart: !last });
+        }
+        candidates.sort((a,b) => Number(b.managed) - Number(a.managed) || b.state.passedAt - a.state.passedAt);
+        const best = candidates[0];
+        if (best?.atStart && candidates[1]?.managed === best.managed && !best.state.passedAt) return;
+        return best;
+    }
+
+    // A new start has a unique session even when it repeats in the same graph.
+    // Reconnect restores the server cursor, without replaying lap effects.
+    installRaces(changed: string[], resume?: RaceResume[]) {
+        if (changed.length) {
+            this.clearContacts();
+            this.guidance.clear();
+            this.recovery.clear();
+        }
+        const groups = circuits(this.game.sceneManager.scene);
+        for (const id of changed) {
+            clearTimeout(this.pendingFinishes.get(id));
+            this.pendingFinishes.delete(id);
+            for (const reports of this.remote.values()) reports.delete(id);
+            this.local.delete(id);
+        }
+        for (const row of resume ?? []) {
+            const points = groups.get(row.id)?.filter(p => p.userData.logicProperties.checkpointEnabled);
+            if (!points?.length) continue;
+            const current = this.progress(points);
+            if (row.laps === current.laps && row.finishPlace === current.finishPlace &&
+                JSON.stringify(row.visited) === JSON.stringify(current.visited)) continue;
+            clearTimeout(this.pendingFinishes.get(row.id));
+            this.pendingFinishes.delete(row.id);
+            const restored = readProgress({ ...current, ...row }, points, current.route);
+            // A server resume can have a valid lap cursor but no browser cache.
+            // A rejected mandatory crossing must not remain a respawn target.
+            const last = points.find(p => p.userData.uuid === restored.lastPointId);
+            if (!last || requiredForLap(last)) {
+                const eligible = new Set(points.filter(recoveryPoint).map(p => p.userData.uuid));
+                restored.lastPointId = [...restored.visited].reverse().find(key => eligible.has(key));
+            }
+            this.local.set(row.id, restored);
+            this.persist(row.id, restored);
+        }
+        if (changed.length) {
+            // One snapshot request for a late participant. Fresh sessions start empty.
+            if (resume) this.sync();
+            else this.refresh();
+        }
     }
 
     private session(points: Point[]) {
+        const session = this.race(points[0]!.userData.logicProperties.circuitId);
+        if (session !== undefined) return session || "waiting";
         if (this.game.gameMode === "editor" || !points[0]!.userData.logicProperties.lapsToWin) return;
         return this.game.networkManager?.raceSession || this.offlineSession;
     }
@@ -148,6 +242,15 @@ export class CheckpointSystem extends EventTarget {
     }
 
     private broadcast(id: string, state: Progress, extra: { pointId?: string; completed?: boolean; request?: boolean } = {}) {
+        const session = this.race(id);
+        if (session !== undefined) {
+            if (!session) return;
+            if (extra.pointId && this.game.roomDay.localGate(id, session, extra.pointId, state.laps,
+                (_completed: boolean, place?: number) => { state.finishPlace = place; })) {
+                this.persist(id, state);
+                return;
+            }
+        }
         const test = this.roadTests.get(id);
         if (test && !test.testId) return;
         this.game.networkManager?.sendPlayerAction?.("checkpointProgress", {
@@ -224,7 +327,7 @@ export class CheckpointSystem extends EventTarget {
         this.remote.clear();
         for (const [id, group] of circuits(this.game.sceneManager.scene)) {
             const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
-            if (!points.length) continue;
+            if (!points.length || this.race(id) === null) continue;
             const progress = this.progress(points);
             const previous = points.find(p => p.userData.uuid === progress.lastPointId);
             if (previous) this.recovery.remember(previous);
@@ -257,7 +360,7 @@ export class CheckpointSystem extends EventTarget {
         const editing = this.game.gameMode === "editor" && !this.game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
         for (const [id, group] of groups) {
             const { circuitName, lapsToWin, showStandings } = group[0]!.userData.logicProperties;
-            if (editing ? !this.testing.has(id) : !showStandings) continue;
+            if (this.race(id) === null || (editing ? !this.testing.has(id) : !showStandings)) continue;
             const points = group.filter(p => p.userData.logicProperties.checkpointEnabled);
             if (!points.some(requiredForLap)) continue;
             const rows = this.standings(points);
@@ -329,7 +432,9 @@ export class CheckpointSystem extends EventTarget {
         const goal = points[0]!.userData.logicProperties.lapsToWin;
         if (goal && data.state.laps > goal) return;
         const session = this.game.networkManager?.raceSession;
-        if (goal && !data.editor && session && data.state.session !== session) return;
+        const managed = this.race(data.id);
+        if (managed !== undefined && (!managed || data.state.session !== managed)) return;
+        if (managed === undefined && goal && !data.editor && session && data.state.session !== session) return;
         const point = points.find(p => p.userData.uuid === data.pointId && requiredForLap(p));
         if (data.pointId && !point) return;
         if (playerId === this.game.networkManager?.playerId) {
@@ -373,6 +478,24 @@ export class CheckpointSystem extends EventTarget {
         this.notify(this.game.networkManager?.playerId || "local", points, point, state, true, true);
     }
 
+    private teamVictory(id: string) {
+        return this.game.roomDay?.activeBlocks?.find(b => b.autoCircuit === id &&
+            (b.listen === teamWinId(id) || b.listen === teamAllId(id)))?.listen;
+    }
+
+    showTeamResult(signal: string, role: string) {
+        const id = signal.slice(signal.indexOf(":") + 1);
+        if (this.teamVictory(id) !== signal) return;
+        const props = circuits(this.game.sceneManager.scene).get(id)?.[0]?.userData.logicProperties;
+        if (!props?.showProgress) return;
+        const name = this.game.playerConfigManager?.getProfile(role)?.name || role;
+        const reason = signal === teamAllId(id) ? "Todo el equipo en meta" : "Primer piloto en meta";
+        // Offline the room runs synchronously inside the gate contact.
+        queueMicrotask(() => this.game.hud?.showRaceNotice?.({
+            id, title: "Victoria · " + name, lines: [props.circuitName, reason], accent:"#ffdc72"
+        }, 8000));
+    }
+
     private notify(playerId: string, points: Point[], point: Point, state: Progress, completed: boolean, local: boolean) {
         const { circuitId, circuitName, pointSignal, lapSignal, lapsToWin, showProgress, name } = point.userData.logicProperties;
         const pointId = point.userData.uuid;
@@ -388,29 +511,33 @@ export class CheckpointSystem extends EventTarget {
         if (completed) this.dispatchEvent(new CustomEvent("lap", { detail }));
         if (finished) this.dispatchEvent(new CustomEvent("finish", { detail }));
         if (won) this.dispatchEvent(new CustomEvent("win", { detail }));
-        if (showProgress && !local && won && !rows[0]!.finished) {
+        const individual = won && !this.teamVictory(circuitId);
+        if (showProgress && !local && individual && !rows[0]!.finished) {
             this.game.hud?.showRaceNotice?.({ title: `${player.name} ganó · ${circuitName}`, lines: [`Mejor vuelta ${lapTime(bestLapMs)}`] });
         }
         if (!local) return;
         if (showProgress) {
             const lap = `Vuelta ${state.laps + (completed ? 0 : 1)}${lapsToWin ? " de " + lapsToWin : ""}`;
-            const title = finished ? (won ? "¡Victoria!" : "¡Meta!") + " · " + lap
+            const title = finished ? (individual ? "¡Victoria!" : "¡Meta!") + " · " + lap
                 : completed ? lap + (lastLapMs === bestLapMs ? " · Mejor vuelta" : " completada")
                 : `${name} · ${state.visited.length}/${points.filter(requiredForLap).length} puntos`;
             const time = completed ? `${lapTime(lastLapMs)} · Mejor ${lapTime(bestLapMs)}` : lap;
             this.game.hud?.showRaceNotice?.({
                 id: circuitId, title, lines: [time], position, fieldSize: Math.max(...rows.map(row => row.position)),
-                accent: won ? "#ffdc72" : undefined
+                accent: individual ? "#ffdc72" : undefined
             }, finished ? 8000 : 3200);
         }
         const signals = new Set([pointId, pointSignal]);
+        const managed = this.race(circuitId) !== undefined;
         if (completed) {
-            signals.add(lapId(circuitId));
+            if (!managed) signals.add(lapId(circuitId));
             signals.add(lapSignal);
         }
-        if (finished) signals.add(finishId(circuitId));
-        if (won) signals.add(winId(circuitId));
-        for (const signal of signals) if (signal) this.game.emitSignal(signal);
+        if (!managed && finished) signals.add(finishId(circuitId));
+        if (!managed && won) signals.add(winId(circuitId));
+        for (const signal of signals) {
+            if (signal && !(managed && this.game.roomDay.listens(signal))) this.game.emitSignal(signal);
+        }
     }
 
     private enter(points: Point[], point: Point, remainingMs: number, movement?: THREE.Vector3) {
@@ -436,6 +563,7 @@ export class CheckpointSystem extends EventTarget {
         // a failed lap attempt. Keep the travel warning in that case.
         const backwards = props.roadId && movement &&
             movement.dot(new THREE.Vector3(0, 0, props.reversed ? 1 : -1).applyQuaternion(point.quaternion)) < -0.001;
+        if (backwards && this.race(props.circuitId)) return;
         if (!returning && state.visited.includes(id)) {
             // Re-crossing the stripe with an incomplete lap used to be silent.
             if (!backwards && loop && point === route[0]) {
@@ -467,8 +595,13 @@ export class CheckpointSystem extends EventTarget {
         this.guidance.contact(point, state);
         const waitForServer = (!this.roadTests.has(props.circuitId) || this.roadTests.get(props.circuitId)?.testId) && completed && state.laps === props.lapsToWin && this.game.networkManager?.isConnected && this.game.networkManager.playerId;
         if (waitForServer) {
-            // An interrupted connection must not swallow a local finish.
-            this.pendingFinishes.set(props.circuitId, setTimeout(() => this.confirmFinish(points, point, state), 2000));
+            // A linked race never awards a provisional win on a network timeout.
+            const managed = this.race(props.circuitId);
+            this.pendingFinishes.set(props.circuitId, setTimeout(() => {
+                if (!managed) this.confirmFinish(points, point, state);
+                else if (managed === this.race(props.circuitId) && !this.game.networkManager.awaitingMatch)
+                    this.game.networkManager.syncMatch(false);
+            }, 2000));
         }
         this.save(props.circuitId, state, id, completed);
         if (props.isCheckpoint) this.game.deathManager?.setCheckpoint(point.position.clone().add(new THREE.Vector3(0, 0.5, 0)));
@@ -490,6 +623,7 @@ export class CheckpointSystem extends EventTarget {
             return;
         }
         const groups = circuits(game.sceneManager.scene);
+        for (const id of groups.keys()) if (!this.running(id)) groups.delete(id);
         if (game.hud?.updateRaceStandings && performance.now() >= this.nextHud &&
             (this.testing.size || this.game.gameMode !== "editor" || simulating)) this.paintHud(groups);
         if (this.recovery.suppressHits || game.vehicleSystem?.passengerRecovery) {

@@ -1,10 +1,13 @@
+import {SwordItem} from "../items/SwordItem";
+import {SWORD_ID} from "../../../server/shared/sword";
+import {RiftItem} from "../items/RiftItem";
 import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
 import { RiderPose } from "../vehicles/RiderPose";
 import type { VehicleSeat } from "../vehicles/VehicleSeats";
 import { MAX_PASSENGER_YAW } from "../vehicles/MotorbikeSettings";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLBModel } from "../character/models/glb/GLBModel";
+import { GLBModel, selectPlayerModel } from "../character/models/glb/GLBModel";
 import { PolygonModel } from "../character/models/polygon/PolygonModel";
 import { PolygonModelSkin } from "../character/models/polygon/PolygonModelSkin";
 import { GunItem } from "../items/GunItem";
@@ -74,6 +77,7 @@ export class RemotePlayer {
         // One emote player for the three rigs, like the local character: only the visible model steps it.
         this.glbModel.emotePlayer = this.polygonModelSkin.emotePlayer;
         this.polygonModel.emotePlayer = this.polygonModelSkin.emotePlayer;
+        this.glbModel.avatarMotion = this.polygonModel.avatarMotion = this.polygonModelSkin.motion;
         this.currentType = "skin";
 
         this.state = {
@@ -145,21 +149,10 @@ export class RemotePlayer {
         this.collider.setSensor(isSensor);
     }
 
-    setModelType(type: any) {
-        if (!type) return;
-        this.currentType = type;
-
-        this.glbModel.setVisible(false);
-        this.polygonModel.setVisible(false);
-        this.polygonModelSkin.setVisible(false);
-
-        if (type === "glb") {
-            this.glbModel.setVisible(true);
-        } else if (type === "polygon") {
-            this.polygonModel.setVisible(true);
-        } else if (type === "skin") {
-            this.polygonModelSkin.setVisible(true);
-        }
+    private requestedModel = "";
+    setModelType(type: string) {
+        this.requestedModel = type;
+        selectPlayerModel(this, type)?.catch(error => console.warn("No se pudo cargar el personaje", error));
     }
 
     getPlayerColor() {
@@ -235,8 +228,9 @@ export class RemotePlayer {
             this.setGravityOrientation(state.gravityOrientation, Number.isFinite(gravityDuration) ? gravityDuration : 0.65);
         }
 
-        if (state.modelType && state.modelType !== this.currentType) {
-            this.setModelType(state.modelType);
+        const selection = state.modelType === "glb" && state.glbVariant === "mario" ? "mario" : state.modelType;
+        if (selection && selection !== this.requestedModel) {
+            this.setModelType(selection);
         }
 
         if (state.skinUrl && this.polygonModelSkin && this.polygonModelSkin.setSkinUrl) {
@@ -260,6 +254,9 @@ export class RemotePlayer {
             this.polygonModelSkin.setJumpAnimationType(state.jumpAnimationType);
         }
 
+        this.polygonModelSkin.motion.autoSword = state.proceduralSword !== false;
+        this.polygonModelSkin.motion.contact = state.motionContact || undefined;
+        this.polygonModelSkin.motion.jump = Number.isInteger(state.motionJump) && state.motionJump >= 1 && state.motionJump <= 6 ? state.motionJump : 0;
         if (state.animationStyle !== undefined) {
             this.polygonModelSkin.setAnimationStyle(state.animationStyle);
         }
@@ -287,6 +284,11 @@ export class RemotePlayer {
                     }
                     this.currentWeaponInstance = this.weaponsCache[state.equippedWeapon];
                     this.currentWeaponInstance.equippedHand = state.equippedHand || "right";
+                    this.glbModel.setHeldItem(this.currentWeaponInstance);
+                    this.polygonModel.setHeldItem(this.currentWeaponInstance);
+                    this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);
+                } else if(state.equippedWeapon==="magic_rift" || state.equippedWeapon===SWORD_ID){
+                    this.currentWeaponInstance=this.weaponsCache[state.equippedWeapon]??=(state.equippedWeapon===SWORD_ID?new SwordItem():new RiftItem());
                     this.glbModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);
@@ -381,7 +383,9 @@ export class RemotePlayer {
         }
 
         this.updateGravityTransition(dt);
-        this.currentPosition.lerp(this.targetPosition, this.interpolationSpeed * dt);
+        // Frame-rate independent and never past the target: with `speed * dt` a slow frame (dt > 0.1 s) gave a factor
+        // over 1, and the position overshot further every frame until it ran off to huge values.
+        this.currentPosition.lerp(this.targetPosition, 1 - Math.exp(-this.interpolationSpeed * Math.max(0, dt)));
         const up = this.getGravityUpVector();
 
         if (this.label) {
@@ -418,10 +422,6 @@ export class RemotePlayer {
 
         const effectivelyAttacking = this.state.isAttacking || (Date.now() < this.attackEndTime);
 
-        if (!skipDetailedAnimation) {
-            this.glbModel.update(dt, hasInput);
-            this.polygonModel.update(dt, hasInput);
-        }
         const isUsingJetpack = this.state.equippedWeapon && (this.state.equippedWeapon === "jetpack" || this.state.equippedWeapon.startsWith("jetpack"));
         const isSuperman = this.state.isSuperman !== undefined ? !!this.state.isSuperman : !!(isUsingJetpack && this.state.isCrouching && !this.state.isGrounded);
         const noPitchTilt = this.state.noPitchTilt !== undefined ? !!this.state.noPitchTilt : !!(isUsingJetpack && 
@@ -435,13 +435,17 @@ export class RemotePlayer {
             dt,
             hasInput,
             visualCrouch,
-            (effectivelyAttacking || false),
+            (effectivelyAttacking || !!this.state.riftAim),
             (this.state.isGrounded !== undefined ? this.state.isGrounded : true),
             this.state.verticalVelocity || 0,
             isSuperman,
             noPitchTilt,
             isRunning
         );
+        if (!skipDetailedAnimation) {
+            this.glbModel.update(dt, hasInput);
+            this.polygonModel.update(dt, hasInput);
+        }
         if (this.currentWeaponInstance && typeof this.currentWeaponInstance.updateAnim === "function") {
             this.currentWeaponInstance.updateAnim(dt, 0);
         }
@@ -549,7 +553,7 @@ export class RemotePlayer {
             }
         };
 
-        removeMesh(this.glbModel);
+        this.glbModel.dispose();
         removeMesh(this.polygonModel);
         removeMesh(this.polygonModelSkin);
 

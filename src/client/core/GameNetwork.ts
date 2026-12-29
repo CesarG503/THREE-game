@@ -9,12 +9,14 @@ export function setupMultiplayerUI(this: any) {
 	const configuredUrl = (import.meta as any).env?.VITE_GAME_SERVER_URL?.trim();
 	const defaultWsUrl = configuredUrl || `${protocol}//${window.location.host}/ws`;
 
-	setTimeout(() => {
+	setTimeout(function connectWhenLoaded(this:any) {
+		if (this.isDisposed) return;
+		if (this.playMapPending) { setTimeout(connectWhenLoaded.bind(this),100); return; }
 		if (!this.networkManager.isConnected) {
 			console.log("[Auto-Connect] Uniendo a la sala...");
 			this.networkManager.connect(defaultWsUrl);
 		}
-	}, 1000);
+	}.bind(this), 1000);
 }
 
 export function updateConnectionStatus(this: any, connected: boolean, playerId: string | null = null) {

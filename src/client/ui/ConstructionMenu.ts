@@ -11,18 +11,32 @@ import {
 } from "@viper/ui-components";
 import { environmentGroup, setupEnvironmentMenu, syncEnvironmentRanges } from "./environmentMenu";
 import { injectConstructionLibraryStyles } from "./constructionLibraryStyles";
+import {SwordItem} from "../items/SwordItem";
+import {swordPanel} from "./SwordPanel";
+import {RiftItem} from "../items/RiftItem";
+import {riftPanel} from "./RiftPanel";
+import {celestialSettings,lunarPosition,moonPhase} from '../platform/CelestialSettings';
+import { CelestialPanel } from './CelestialPanel';
+import { groupId, spawnName } from "../platform/matchProfiles";
+import { groupBadge, baseBadge } from "./SpawnBadges";
+import { spawnSettings } from "./SpawnSettings";
+import { RANDOM_AREA, AREA_TITLE, areaDefaults } from "../placement/RandomArea";
+import { randomAreaPanel } from "./RandomAreaPanel";
+import { DEFAULT_MAP_DISTANCE, mapViewDistance, MAX_MAP_DISTANCE } from "../map/MapVisualZones";
 import { impactResources } from "../weapons/ShotVfx";
 import { liquidControls } from "./LiquidControls";
 import { blastControls, effectScale } from "./BlastControls";
 import { shotControls } from "./ShotControls";
 import {PAINT_AREA,defaultArea,areaControls} from "../paint/PaintArea";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import { TerrainPanel } from "./TerrainPanel";
 import { AnimatedTexturePicker } from "./AnimatedTexturePicker";
 import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
 import { DEFAULT_GRASS_SETTINGS, GRASS_CONTROLS } from "../fx/GrassPatch";
 import { RimPanel } from "./RimPanel";
-import { CameraShaderPanel } from "./CameraShaderPanel";
+import { DayCycleEditor } from "./DayCycleEditor";
+import { cycleRate } from "../platform/dayCycle";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
 
@@ -55,16 +69,10 @@ import {
   calculateSolarCyclePosition,
   normalizeSolarCycleSettings,
   interpolateTimelineState,
-  normalizeTimeline,
-  normalizeTimelineKeyframe,
   DEFAULT_DAY_NIGHT_PROFILES,
   getKeyframeTimeAndDuration,
-  setKeyframeStartTime,
-  setKeyframeEndTime,
-  setKeyframeDuration,
-  updateKeyframeLabel,
-  addPresetKeyframeToTimeline,
-  removeKeyframeFromTimeline
+  currentStateIndex,
+  addPresetKeyframeToTimeline
 } from "../platform/timelineDefaults";
 
 const SKYBOX_CUBEMAP_DIR = "/assets/skybox/Cubemap";
@@ -262,12 +270,16 @@ export class ConstructionMenu {
         this.libraryItems.push(motorbike);
 
         // Add Consumables to Library
-        this.libraryItems.push(new JetpackItem());
+        this.libraryItems.push(new JetpackItem(),new RiftItem(),new SwordItem());
     }
 
     generateLogicLibrary() {
         // Logic Objects
         this.logicItems = [];
+
+        const actor = new MapObjectItem("viper_actor", "Personaje", "viper_actor", "", 0x88aaff, { x: 0.8, y: 1.8, z: 0.8 });
+        actor.logicProperties = { actor: createDefaultActor() };
+        this.logicItems.push(actor);
 
         // Player Spawn
         const spawn = new MapObjectItem(
@@ -441,6 +453,9 @@ export class ConstructionMenu {
             triggerOnEnter: false
         };
         this.logicItems.push(collision);
+        const randomArea = new MapObjectItem(RANDOM_AREA, AREA_TITLE, RANDOM_AREA, "", 0x30e2bc, {x:10,y:5,z:10});
+        randomArea.logicProperties = {...areaDefaults};
+        this.logicItems.push(randomArea);
 
         const checkpoint = new MapObjectItem(CHECKPOINT, "Colisión de puntos de control", CHECKPOINT, "", 0x10b981, { ...CHECKPOINT_WALL });
         checkpoint.logicProperties = { circuitName: "Circuito 1", detection: "touch" };
@@ -695,6 +710,8 @@ export class ConstructionMenu {
         this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type), "sparkles"));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(sectionWeapons);
+        this.libraryLeftCol.appendChild(swordPanel(this,this.libraryItems.find(i=>i instanceof SwordItem) as SwordItem));
+        this.libraryLeftCol.appendChild(riftPanel(this,this.libraryItems.find(i=>i instanceof RiftItem)));
         this.libraryLeftCol.appendChild(sectionConsumables);
 
         // Right: Customizer Panel
@@ -763,7 +780,8 @@ export class ConstructionMenu {
 
         // Instructions
         const footer = document.createElement("div");
-        footer.textContent = "Arrastra objetos a tu barra de inventario inferior para equiparlos. Pulsa 'E' para cerrar.";
+        footer.className = "construction-help";
+        footer.textContent = "Haz doble clic en un objeto o arrástralo a tu barra de inventario inferior para equiparlo. Pulsa 'E' para cerrar.";
         footer.style.marginTop = "20px";
         footer.style.color = "#aaa";
         this.container.appendChild(footer);
@@ -776,6 +794,9 @@ export class ConstructionMenu {
         this.contentLibrary.style.display = "none";
         this.contentLogic.style.display = "none";
         this.contentSettings.style.display = "none";
+        this.container.classList.toggle("match-layout", tabName === "gameConfig");
+        const help = this.container.querySelector(".construction-help");
+        if (help) help.hidden = tabName === "playerConfig";
         this.contentGameConfig.style.display = "none";
         this.container.dataset.activeTab = tabName;
         this.contentSaveLoad.style.display = "none";
@@ -942,12 +963,6 @@ export class ConstructionMenu {
         rowAerial.className = "vp-check-row";
         controls.appendChild(rowAerial);
 
-        this.cameraShaderPanel = new CameraShaderPanel(cameraLayers => {
-            this.game.updateEnvironmentConfig({ cameraLayers });
-            this.rimPanel?.refreshBloom();
-            return this.game.environmentConfig.cameraLayers;
-        });
-        container.appendChild(this.cameraShaderPanel.element);
         this.rimPanel = new RimPanel(this.game);
         container.appendChild(this.rimPanel.element);
 
@@ -1220,7 +1235,8 @@ export class ConstructionMenu {
             skyboxGrid.appendChild(createSkyCard({ value: selectedSkyType, text: "Skybox guardado", preview: savedUrl ? `url("${savedUrl}")` : skyOptionPreviews.get("day") }));
         }
 
-        this.discoverSkyboxAssets().then((skyboxes) => {
+        // About a hundred requests: they wait for the menu, so they never compete with the map being loaded.
+        this.loadSkyboxOptions = () => this.discoverSkyboxAssets().then((skyboxes) => {
             skyboxGroup.innerHTML = "";
             if (skyboxes.length === 0) {
                 const empty = document.createElement("option");
@@ -1683,11 +1699,18 @@ export class ConstructionMenu {
             this.selectShadowQuality.appendChild(o);
         });
         this.selectShadowQuality.addEventListener("change", (e) => {
-            this.game.updateEnvironmentConfig({ shadowQuality: e.target.value });
+            this.updateSelectedEnvironmentState({ shadowQuality: e.target.value });
         });
         rowShadowQuality.appendChild(labelSQ);
         rowShadowQuality.appendChild(this.selectShadowQuality);
         rowLighting.appendChild(rowShadowQuality);
+
+        const distance = buildSliderRow("Ver el mapa hasta (más lejos es más pesado):", 40, MAX_MAP_DISTANCE, 20, DEFAULT_MAP_DISTANCE, " m", (v) => {
+            this.game.updateEnvironmentConfig({ viewDistance: v });
+        });
+        distance.slider.setAttribute("aria-label", "Ver el mapa hasta");
+        this.viewDistanceRow = distance;
+        rowLighting.appendChild(distance.row);
 
         // Sun/Moon trajectory controls (shared by shader skies and skyboxes)
         const rowSunPositionGroup = document.createElement("div");
@@ -1715,6 +1738,20 @@ export class ConstructionMenu {
         rowSolarVisual.appendChild(labelSolarVisual);
         rowSolarVisual.appendChild(this.checkSolarVisual);
         rowSunPositionGroup.appendChild(rowSolarVisual);
+        this.celestialPanel=new CelestialPanel(celestial=>{
+            this.game.updateEnvironmentConfig({celestial});
+            this.drawSolarPathPreview();
+            if (this.game.networkManager?.collaborativeMode && !this.game.networkManager.editorSession) this.game.networkManager.broadcastMapSync(this.game.saveMap());
+        });
+        rowSunPositionGroup.appendChild(this.celestialPanel.element);
+
+        const stateSolar = document.createElement("label");
+        stateSolar.style.cssText = "display:flex;align-items:center;gap:8px;font-size:12px;color:#d1e3ea";
+        this.checkStateSolar = document.createElement("input");
+        this.checkStateSolar.type = "checkbox";
+        this.checkStateSolar.onchange = () => this.updateSelectedEnvironmentState({ showSunMoon: this.checkStateSolar.checked });
+        stateSolar.append(this.checkStateSolar, "Mostrar el sol y la luna en este estado");
+        rowSunPositionGroup.appendChild(stateSolar);
 
         const solarPreviewWrap = document.createElement("div");
         solarPreviewWrap.style.cssText = "display:flex; flex-direction:column; gap:8px; background:var(--vp-bg); border:1px solid var(--vp-ink); border-radius:6px; padding:8px;";
@@ -1946,7 +1983,7 @@ export class ConstructionMenu {
             const currentT = config.timeOfDay ?? 12;
             let prevState = sorted[sorted.length - 1];
             for (let i = sorted.length - 1; i >= 0; i--) {
-                if (sorted[i].time < currentT - 0.1) {
+                if (sorted[i].time < currentT - 1e-8) {
                     prevState = sorted[i];
                     break;
                 }
@@ -1962,7 +1999,7 @@ export class ConstructionMenu {
             const currentT = config.timeOfDay ?? 12;
             let nextState = sorted[0];
             for (let i = 0; i < sorted.length; i++) {
-                if (sorted[i].time > currentT + 0.1) {
+                if (sorted[i].time > currentT + 1e-8) {
                     nextState = sorted[i];
                     break;
                 }
@@ -1988,15 +2025,32 @@ export class ConstructionMenu {
         simTopBar.appendChild(timeContainer);
         simContainer.appendChild(simTopBar);
 
-        // Pestañas de Perfiles de Ciclo Día/Noche
-        this.simTabsContainer = document.createElement("div");
-        this.simTabsContainer.style.cssText = "display: flex; justify-content: space-between; align-items: center; gap: 6px; border-bottom: 1px solid var(--vp-panel-2); padding-bottom: 6px; flex-wrap: wrap;";
-        simContainer.appendChild(this.simTabsContainer);
-
-        // Keyframe Cards Grid
-        this.simCardsGrid = document.createElement("div");
-        this.simCardsGrid.style.cssText = "display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; margin-top: 4px;";
-        simContainer.appendChild(this.simCardsGrid);
+        const pausePreview = () => {
+            if (this.game.environmentConfig.isCycleSimulating || this.game.environmentConfig.enableDayNightCycle) {
+                this.simPauseBtn.click();
+            }
+        };
+        this.dayEditor = new DayCycleEditor({
+            pausePreview,
+            config: () => this.game.environmentConfig,
+            change: patch => {
+                this.game.updateEnvironmentConfig(patch);
+                this.rimPanel?.refreshBloom();
+            },
+            refresh: () => this.refreshSettings(),
+            addState: () => { pausePreview(); this.openAddDayState(); },
+            skyLabel: type => this.getSkyTypeLabel(type),
+            signals: (state, duration, save) => {
+                pausePreview();
+                this.gameConfigPanel.openSignalConfig({ ...state, duration }, null, block => {
+                    save({ signalStart: block.signalStart, signalEnd: block.signalEnd, intervalSignals: block.intervalSignals });
+                });
+            }
+        });
+        this.cameraShaderPanel = this.dayEditor.camera;
+        this.dayLinkNotice = document.createElement("small");
+        this.dayLinkNotice.style.color = "#9cefe0";
+        simContainer.append(this.dayLinkNotice, this.dayEditor.element);
 
         // Sliders for Time of Day & Speed inside Sim Container
         this.rowTimeOfDay = document.createElement("div");
@@ -2015,11 +2069,13 @@ export class ConstructionMenu {
         this.sliderTimeOfDay.type = "range"; this.sliderTimeOfDay.classList.add("vp-range");
         this.sliderTimeOfDay.min = "0";
         this.sliderTimeOfDay.max = "24";
-        this.sliderTimeOfDay.step = "0.1";
+        this.sliderTimeOfDay.step = String(1 / 60);
         this.sliderTimeOfDay.style.cssText = "cursor:pointer; width:100%;";
         this.sliderTimeOfDay.addEventListener("input", (e) => {
             const val = parseFloat((e.target as any).value);
-            this.game.updateEnvironmentConfig({ timeOfDay: val });
+            const states = this.game.environmentConfig.dayNightTimeline;
+            const timeOfDay = Math.round(val * 60) / 60 % 24;
+            this.game.updateEnvironmentConfig({ timeOfDay, selectedEnvironmentStateId: states[currentStateIndex(states, timeOfDay)].id });
             this.refreshSettings();
         });
         this.rowTimeOfDay.appendChild(labelTODRow);
@@ -2047,13 +2103,14 @@ export class ConstructionMenu {
         this.sliderCycleSpeed.addEventListener("input", (e) => {
             const val = parseFloat((e.target as any).value);
             this.game.updateEnvironmentConfig({ cycleSpeed: val });
-            this.valCycleSpeed.textContent = (val * 10).toFixed(1) + "x";
+            this.valCycleSpeed.textContent = this.formatDayRate(val);
         });
         this.rowCycleSpeed.appendChild(labelCSRow);
         this.rowCycleSpeed.appendChild(this.sliderCycleSpeed);
         simContainer.appendChild(this.rowCycleSpeed);
 
         rowLighting.insertBefore(simContainer, rowLightMode);
+        rowLighting.insertBefore(this.cameraShaderPanel.element, rowLightMode);
         rowLighting.insertBefore(rowSky, rowLightMode);
 
         // Custom Light intensities and colors rows
@@ -2126,8 +2183,8 @@ export class ConstructionMenu {
         this.selectTransitionMode = document.createElement("select");
         this.selectTransitionMode.className = "vp-select";
         [
-            { value: "procedural", label: "Procedural" },
-            { value: "instant", label: "De golpe" }
+            { value: "procedural", label: "Suave" },
+            { value: "instant", label: "Instantáneo" }
         ].forEach(opt => {
             const option = document.createElement("option");
             option.value = opt.value;
@@ -2136,7 +2193,6 @@ export class ConstructionMenu {
         });
         this.selectTransitionMode.addEventListener("change", (e) => {
             this.updateSelectedEnvironmentState({ transitionMode: e.target.value });
-            this.renderTimelineProfilesAndCards(true);
             this.refreshSettings();
         });
         transitionRow.appendChild(transitionLabel);
@@ -2194,6 +2250,7 @@ export class ConstructionMenu {
         this.rowSkyShader.appendChild(this.shaderAtmosphereGroup);
         rowLighting.appendChild(this.rowSkyShader);
 
+        this.dayPropertySections = Array.from(rowLighting.children).filter(section => section !== simContainer);
         container.appendChild(rowLighting);
 
         // Generated 3D landscape around the map (preview → Aplicar)
@@ -2400,51 +2457,16 @@ export class ConstructionMenu {
 
     getTimelineStateContext() {
         const config = this.game?.environmentConfig || {};
-        let profiles = config.dayNightProfiles && config.dayNightProfiles.length > 0
-            ? config.dayNightProfiles
-            : DEFAULT_DAY_NIGHT_PROFILES.map(p => ({
-                id: p.id,
-                name: p.name,
-                isDefault: p.isDefault,
-                timeline: normalizeTimeline(p.timeline).map(k => ({ ...k }))
-            }));
-
-        profiles = profiles.map(p => ({
-            ...p,
-            timeline: normalizeTimeline(p.timeline).map(k => ({ ...k }))
-        }));
-
-        let activeId = config.activeTimelineProfileId || profiles[0].id;
-        let activeProfile = profiles.find(p => p.id === activeId) || profiles[0];
-        activeId = activeProfile.id;
-
-        const timeline = normalizeTimeline(
-            config.dayNightTimeline && config.dayNightTimeline.length > 0
-                ? config.dayNightTimeline
-                : activeProfile.timeline
-        ).map(k => ({ ...k }));
-
-        activeProfile.timeline = timeline.map(k => ({ ...k }));
-
+        const profiles = config.dayNightProfiles?.length ? config.dayNightProfiles : DEFAULT_DAY_NIGHT_PROFILES;
+        const activeProfile = profiles.find(p => p.id === config.activeTimelineProfileId) || profiles[0];
+        const activeId = activeProfile.id;
+        const timeline = config.dayNightTimeline?.length ? config.dayNightTimeline : activeProfile.timeline;
         const currentTime = config.timeOfDay !== undefined ? Number(config.timeOfDay) : 12;
         let selected = config.selectedEnvironmentStateId
             ? timeline.find(k => k.id === config.selectedEnvironmentStateId)
             : null;
 
-        if (!selected) {
-            let minDiff = 999;
-            timeline.forEach(k => {
-                const diff = Math.min(
-                    Math.abs(k.time - currentTime),
-                    Math.abs(k.time - (currentTime - 24)),
-                    Math.abs(k.time - (currentTime + 24))
-                );
-                if (diff < minDiff) {
-                    minDiff = diff;
-                    selected = k;
-                }
-            });
-        }
+        if (!selected) selected = timeline[currentStateIndex(timeline, currentTime)];
 
         return { config, profiles, activeId, activeProfile, timeline, selected };
     }
@@ -2456,36 +2478,20 @@ export class ConstructionMenu {
     updateSelectedEnvironmentState(partial: any, stateId?: string) {
         if (!this.game || !this.game.environmentConfig) return null;
 
+        if (this.game.dayCycle?.linked) return null;
         const ctx = this.getTimelineStateContext();
         const targetId = stateId || ctx.selected?.id || ctx.timeline[0]?.id;
         if (!targetId) return null;
 
-        let updatedState = null;
-        const updatedTimeline = ctx.timeline.map((state, index) => {
-            const nextState = state.id === targetId
-                ? normalizeTimelineKeyframe({ ...state, ...partial }, index)
-                : normalizeTimelineKeyframe(state, index);
-            if (nextState.id === targetId) updatedState = nextState;
-            return nextState;
-        }).sort((a, b) => a.time - b.time);
-
-        const updatedProfiles = ctx.profiles.map(profile => ({
-            ...profile,
-            timeline: profile.id === ctx.activeProfile.id
-                ? updatedTimeline.map(k => ({ ...k }))
-                : normalizeTimeline(profile.timeline).map(k => ({ ...k }))
-        }));
-
-        const selectedState = updatedState || updatedTimeline.find(k => k.id === targetId) || updatedTimeline[0];
+        const selectedState = ctx.timeline.find(k => k.id === targetId);
+        if (!selectedState) return null;
         this.game.updateEnvironmentConfig({
-            ...partial,
-            activeTimelineProfileId: ctx.activeProfile.id,
             selectedEnvironmentStateId: selectedState.id,
             timeOfDay: selectedState.time,
-            dayNightTimeline: updatedTimeline,
-            dayNightProfiles: updatedProfiles
+            dayNightTimeline: ctx.timeline.map(k => k === selectedState ? { ...k, ...partial } : k)
         });
-        return selectedState;
+        this.dayEditor?.refresh();
+        return this.getSelectedEnvironmentState();
     }
 
     getSkyTypeLabel(skyType: string) {
@@ -2541,17 +2547,31 @@ export class ConstructionMenu {
         };
     }
 
+    celestialPath(body,config){
+        const settings=celestialSettings(config.celestial);
+        const angle=THREE.MathUtils.degToRad(config.solarPathAzimuthStart??90);
+        const sun=new THREE.Vector3();
+        return time=>{
+            const solar=calculateSolarCyclePosition(config,time);
+            if(body!=='moon')return solar;
+            sun.setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-solar.sunElevation),THREE.MathUtils.degToRad(solar.sunAzimuth));
+            const orbit=lunarPosition(sun.x,sun.y,sun.z,moonPhase(settings,this.game.dayCycle?.day??0,time),angle);
+            return {sunElevation:THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(orbit.y,-1,1))),
+                sunAzimuth:(360+THREE.MathUtils.radToDeg(Math.atan2(orbit.x,orbit.z)))%360};
+        };
+    }
+
     pickSolarPathDragTarget(e: PointerEvent) {
         const config = this.game?.environmentConfig || {};
         const { x, y, layout } = this.getSolarPathPointerPoint(e);
         const editor = this.solarVisualEditor;
         if (!editor) return "time";
-        const sign = editor.body === "moon" ? -1 : 1;
+        const path=this.celestialPath(editor.body,config);
         let nearest = null;
         let distance = 14;
         editor.timeline[editor.body].forEach(point => {
-            const position = calculateSolarCyclePosition(config, point.time);
-            const d = Math.hypot(layout.toX(point.time) - x, layout.toY(position.sunElevation * sign) - y);
+            const position = path(point.time);
+            const d = Math.hypot(layout.toX(point.time) - x, layout.toY(position.sunElevation) - y);
             if (d < distance) { nearest = point; distance = d; }
         });
         if (nearest) {
@@ -2589,7 +2609,7 @@ export class ConstructionMenu {
         if (!ctx) return;
         const editor = this.solarVisualEditor;
         const body = editor?.body || "sun";
-        const sign = body === "moon" ? -1 : 1;
+        const path=this.celestialPath(body,config);
 
         const layout = this.getSolarPathCanvasLayout();
         const dpr = window.devicePixelRatio || 1;
@@ -2634,13 +2654,13 @@ export class ConstructionMenu {
             let started = false;
             for (let i = 0; i <= 144; i++) {
                 const time = (i / 144) * 24;
-                const solar = calculateSolarCyclePosition(config, time);
-                if ((solar.sunElevation * sign >= 0) !== day) {
+                const solar = path(time);
+                if ((solar.sunElevation >= 0) !== day) {
                     started = false;
                     continue;
                 }
                 const x = layout.toX(time);
-                const y = layout.toY(solar.sunElevation * sign);
+                const y = layout.toY(solar.sunElevation);
                 if (!started) {
                     ctx.moveTo(x, y);
                     started = true;
@@ -2659,9 +2679,9 @@ export class ConstructionMenu {
 
         const settings = normalizeSolarCycleSettings(config);
         const currentTime = config.timeOfDay !== undefined ? Number(config.timeOfDay) : 12;
-        const solarNow = calculateSolarCyclePosition(config, currentTime);
+        const solarNow = path(currentTime);
         const currentX = layout.toX(currentTime);
-        const currentY = layout.toY(solarNow.sunElevation * sign);
+        const currentY = layout.toY(solarNow.sunElevation);
         const pointVisual = editor ? sampleSolarVisualPoints(editor.timeline[body], currentTime) : null;
         const radius = Math.min(12, Math.max(4, 6 * (pointVisual?.size ?? 1)));
         const haloRadius = Math.min(48, radius * (1.4 + (pointVisual?.glowSize ?? 1) * 0.8));
@@ -2689,9 +2709,9 @@ export class ConstructionMenu {
         ctx.lineTo(currentX, layout.bottomY);
         ctx.stroke();
         editor?.timeline[body].forEach((point, index) => {
-            const position = calculateSolarCyclePosition(config, point.time);
+            const position = path(point.time);
             const x = layout.toX(point.time);
-            const y = layout.toY(position.sunElevation * sign);
+            const y = layout.toY(position.sunElevation);
             const selected = point.id === editor.selectedId;
             ctx.fillStyle = selected ? "#22d3ee" : point.color;
             ctx.strokeStyle = selected ? "#ffffff" : "#111827";
@@ -2708,8 +2728,8 @@ export class ConstructionMenu {
         });
 
         if (this.valSolarPathTime) this.valSolarPathTime.textContent = formatTimeOfDayHHMM(currentTime);
-        if (this.valSunElevation) this.valSunElevation.textContent = `${(solarNow.sunElevation * sign).toFixed(1)}°`;
-        if (this.valSunAzimuth) this.valSunAzimuth.textContent = `${((solarNow.sunAzimuth + (body === "moon" ? 180 : 0)) % 360).toFixed(0)}°`;
+        if (this.valSunElevation) this.valSunElevation.textContent = `${(solarNow.sunElevation).toFixed(1)}°`;
+        if (this.valSunAzimuth) this.valSunAzimuth.textContent = `${((solarNow.sunAzimuth) % 360).toFixed(0)}°`;
 
         if (this.solarPathControls) {
             Object.entries(this.solarPathControls).forEach(([key, control]: any) => {
@@ -2724,531 +2744,232 @@ export class ConstructionMenu {
         }
     }
 
-    renderTimelineProfilesAndCards(forceRebuild = false) {
-        if (!this.game || !this.game.environmentConfig) return;
-        const ctx = this.getTimelineStateContext();
-        const config = ctx.config;
-        const profiles = ctx.profiles;
-        const activeId = ctx.activeId;
-        const activeProfile = ctx.activeProfile;
-        const timeline = ctx.timeline;
-        const sortedTimeline = [...timeline].sort((a, b) => a.time - b.time);
-        const currentTime = config.timeOfDay !== undefined ? Number(config.timeOfDay) : 12;
-        const selectedStateId = ctx.selected?.id || sortedTimeline[0]?.id;
+    formatDayRate(speed) {
+        const rate = cycleRate(speed);
+        return rate > 0 ? (24 / rate).toFixed(1) + " s por día" : "Tiempo detenido";
+    }
 
-        let closestStateId = sortedTimeline[0]?.id || "";
-        let minDiff = 999;
-        sortedTimeline.forEach(k => {
-            const diff = Math.min(
-                Math.abs(k.time - currentTime),
-                Math.abs(k.time - (currentTime - 24)),
-                Math.abs(k.time - (currentTime + 24))
-            );
-            if (diff < minDiff) {
-                minDiff = diff;
-                closestStateId = k.id;
-            }
+    openAddDayState() {
+        const { timeline } = this.getTimelineStateContext();
+        const sortedTimeline = timeline;
+        // Backdrop
+        const backdrop = document.createElement("div");
+        backdrop.style.cssText = `
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 100000;
+        `;
+        backdrop.onclick = (e) => {
+            if (e.target === backdrop) backdrop.remove();
+        };
+
+        // Modal Box
+        const modal = document.createElement("div");
+        modal.style.cssText = `
+            background: #181818; border: 1px solid #444; border-radius: 8px;
+            padding: 18px; width: 380px; max-width: 92vw; color: white;
+            display: flex; flex-direction: column; gap: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6);
+        `;
+
+        // Header
+        const header = document.createElement("div");
+        header.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; padding-bottom: 8px;";
+        const title = document.createElement("h3");
+        title.textContent = "➕ Agregar Estado al Día";
+        title.style.cssText = "margin: 0; font-size: 15px; color: #00ffff;";
+        const closeBtn = document.createElement("button");
+        closeBtn.textContent = "×";
+        closeBtn.style.cssText = "background: none; border: none; color: #aaa; font-size: 20px; cursor: pointer;";
+        closeBtn.onclick = () => backdrop.remove();
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+        modal.appendChild(header);
+
+        // Options Container
+        const optionsWrap = document.createElement("div");
+        optionsWrap.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+
+        const applyState = (presetType: "night" | "sunrise" | "noon" | "sunset" | "custom", customTime?: number, customLabel?: string, copyFromId?: string) => {
+            const previousIds = new Set(timeline.map(k => k.id));
+            const updatedTimeline = addPresetKeyframeToTimeline(timeline, presetType, customTime, customLabel, copyFromId);
+            const newState = updatedTimeline.find(k => !previousIds.has(k.id)) || updatedTimeline[updatedTimeline.length - 1];
+            this.game.updateEnvironmentConfig({
+                dayNightTimeline: updatedTimeline,
+                selectedEnvironmentStateId: newState.id,
+                timeOfDay: newState.time
+            });
+            this.refreshSettings();
+            backdrop.remove();
+        };
+
+        const presets = [
+            { type: "night", label: "Noche", time: "00:00", desc: "Cielo nocturno con estrellas y luz de luna.", color: "#8899bb" },
+            { type: "sunrise", label: "Amanecer", time: "06:00", desc: "Luz cálida y sol dorada naciente.", color: "#ff5722" },
+            { type: "noon", label: "Mediodía", time: "12:00", desc: "Sol cenital brillante y máxima iluminación.", color: "#ffaa00" },
+            { type: "sunset", label: "Atardecer", time: "18:00", desc: "Luz anaranjada y crepúsculo de la tarde.", color: "#ff8f70" }
+        ];
+
+        presets.forEach(p => {
+            const btnOption = document.createElement("button");
+            btnOption.type = "button";
+            btnOption.style.cssText = `
+                display: flex; flex-direction: column; gap: 2px; text-align: left;
+                padding: 8px 10px; background: #222; border: 1px solid #333; border-radius: 6px;
+                color: white; cursor: pointer; transition: all 0.2s;
+            `;
+            btnOption.onmouseover = () => {
+                btnOption.style.background = "#2a2a2a";
+                btnOption.style.borderColor = p.color;
+            };
+            btnOption.onmouseout = () => {
+                btnOption.style.background = "#222";
+                btnOption.style.borderColor = "#333";
+            };
+            btnOption.onclick = () => applyState(p.type as any);
+
+            const row1 = document.createElement("div");
+            row1.style.cssText = "display: flex; justify-content: space-between; font-weight: bold; font-size: 13px;";
+            const labelSpan = document.createElement("span");
+            labelSpan.textContent = p.label;
+            labelSpan.style.color = p.color;
+            const timeSpan = document.createElement("span");
+            timeSpan.textContent = p.time;
+            timeSpan.style.cssText = "font-family: monospace; color: #00ffff;";
+            row1.appendChild(labelSpan);
+            row1.appendChild(timeSpan);
+
+            const descSpan = document.createElement("span");
+            descSpan.textContent = p.desc;
+            descSpan.style.cssText = "font-size: 11px; color: #888888;";
+
+            btnOption.appendChild(row1);
+            btnOption.appendChild(descSpan);
+            optionsWrap.appendChild(btnOption);
         });
 
-        const shouldRebuildDOM = forceRebuild || !this.simCardsGrid || this.simCardsGrid.children.length === 0;
+        // Custom Cycle Option
+        const customSection = document.createElement("div");
+        customSection.style.cssText = "border-top: 1px solid #333; padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px;";
 
-        if (shouldRebuildDOM) {
-            // 1. Render Tab Buttons
-            if (this.simTabsContainer) {
-                this.simTabsContainer.innerHTML = "";
+        const customTitle = document.createElement("span");
+        customTitle.textContent = "⚙️ Ciclo Personalizado / Copiar Configuración";
+        customTitle.style.cssText = "font-size: 12px; font-weight: bold; color: #10b981;";
 
-                const leftTabsWrap = document.createElement("div");
-                leftTabsWrap.className = "vp-tabs";
+        const customRow1 = document.createElement("div");
+        customRow1.style.cssText = "display: flex; gap: 8px; align-items: center;";
 
-                profiles.forEach(prof => {
-                    const isActive = prof.id === activeId;
-                    const tabBtn = document.createElement("button");
-                    tabBtn.type = "button";
-                    tabBtn.textContent = prof.name;
-                    tabBtn.className = isActive ? "vp-tab is-active" : "vp-tab";
-                    tabBtn.setAttribute("aria-pressed", String(isActive));
-                    tabBtn.onclick = () => {
-                        this.game.updateEnvironmentConfig({
-                            activeTimelineProfileId: prof.id,
-                            dayNightTimeline: prof.timeline.map(k => ({ ...k })),
-                            dayNightProfiles: profiles,
-                            selectedEnvironmentStateId: prof.timeline[0]?.id || null,
-                            timeOfDay: prof.timeline[0]?.time ?? 12
-                        });
-                        this.renderTimelineProfilesAndCards(true);
-                        this.refreshSettings();
-                    };
+        const labelTime = document.createElement("span");
+        labelTime.textContent = "Hora de Inicio (0-24):";
+        labelTime.style.cssText = "font-size: 11px; color: #aaa;";
 
-                    if (!prof.isDefault && profiles.length > 1) {
-                        const delSpan = document.createElement("span");
-                        delSpan.append(createVpIcon("close", { size: 12 }));
-                        delSpan.style.cssText = "margin-left: 6px; color: var(--vp-red); font-weight: bold; cursor: pointer;";
-                        delSpan.onclick = (e) => {
-                            e.stopPropagation();
-                            const updatedProfiles = profiles.filter(p => p.id !== prof.id);
-                            const fallbackProf = updatedProfiles[0];
-                            this.game.updateEnvironmentConfig({
-                                dayNightProfiles: updatedProfiles,
-                                activeTimelineProfileId: fallbackProf.id,
-                                dayNightTimeline: fallbackProf.timeline.map(k => ({ ...k })),
-                                selectedEnvironmentStateId: fallbackProf.timeline[0]?.id || null,
-                                timeOfDay: fallbackProf.timeline[0]?.time ?? 12
-                            });
-                            this.renderTimelineProfilesAndCards(true);
-                            this.refreshSettings();
-                        };
-                        tabBtn.appendChild(delSpan);
-                    }
+        const inputCustomTime = document.createElement("input");
+        inputCustomTime.type = "time";
+        inputCustomTime.value = "15:00";
+        inputCustomTime.style.cssText = "width: 115px; color-scheme:dark; background: #111; color: #00ffff; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 12px; text-align: center;";
 
-                    leftTabsWrap.appendChild(tabBtn);
-                });
+        customRow1.appendChild(labelTime);
+        customRow1.appendChild(inputCustomTime);
 
-                // Plus Tab Button [+]
-                const plusBtn = createVpButton({ label: "", icon: "add", variant: "icon", size: "sm", title: "Agregar configuración de ciclo", ariaLabel: "Agregar configuración de ciclo" });
-                plusBtn.onclick = () => {
-                    const newId = "custom_" + Date.now();
-                    const cicloCount = profiles.filter(p => p.name.includes("Ciclo de Día")).length + 1;
-                    const newName = "Ciclo de Día " + cicloCount;
-                    const newProf = {
-                        id: newId,
-                        name: newName,
-                        isDefault: false,
-                        timeline: timeline.map(k => ({ ...k }))
-                    };
-                    profiles.push(newProf);
-                    this.game.updateEnvironmentConfig({
-                        dayNightProfiles: profiles,
-                        activeTimelineProfileId: newProf.id,
-                        dayNightTimeline: newProf.timeline.map(k => ({ ...k })),
-                        selectedEnvironmentStateId: newProf.timeline[0]?.id || null,
-                        timeOfDay: newProf.timeline[0]?.time ?? 12
-                    });
-                    this.renderTimelineProfilesAndCards(true);
-                    this.refreshSettings();
-                };
-                leftTabsWrap.appendChild(plusBtn);
-                this.simTabsContainer.appendChild(leftTabsWrap);
+        const customRow2 = document.createElement("div");
+        customRow2.style.cssText = "display: flex; gap: 8px; align-items: center;";
+        const labelCopy = document.createElement("span");
+        labelCopy.textContent = "Iniciar con:";
+        labelCopy.style.cssText = "font-size: 11px; color: #aaa; min-width: 65px;";
 
-                // Right Action: [+ Agregar Estado] Button
-                const rightActionsWrap = document.createElement("div");
-                rightActionsWrap.style.cssText = "display: flex; align-items: center; gap: 6px;";
+        const selectCopy = document.createElement("select");
+        selectCopy.style.cssText = "flex: 1; background: #111; color: white; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 11px;";
 
-                const addStateBtn = createVpButton({ label: "Agregar estado", icon: "add", variant: "success", size: "sm" });
-                addStateBtn.onclick = () => {
-                    const dialog = createVpModal({
-                        title: "Agregar estado al día", width: "min(440px, 100%)",
-                        zIndex: 100000, className: "vp-env-modal",
-                    });
-                    const modal = dialog.body;
+        const optInterp = document.createElement("option");
+        optInterp.value = "interpolated";
+        optInterp.textContent = "Interpolado del ciclo actual";
+        selectCopy.appendChild(optInterp);
 
-                    // Options Container
-                    const optionsWrap = document.createElement("div");
-                    optionsWrap.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+        const optN = document.createElement("option");
+        optN.value = "night"; optN.textContent = "Configuración Noche (Medianoche)";
+        selectCopy.appendChild(optN);
 
-                    const applyState = (presetType: "night" | "sunrise" | "noon" | "sunset" | "custom", customTime?: number, customLabel?: string, copyFromId?: string) => {
-                        const previousIds = new Set(timeline.map(k => k.id));
-                        const updatedTimeline = addPresetKeyframeToTimeline(timeline, presetType, customTime, customLabel, copyFromId);
-                        const newState = updatedTimeline.find(k => !previousIds.has(k.id)) || updatedTimeline[updatedTimeline.length - 1];
-                        activeProfile.timeline = updatedTimeline;
-                        this.game.updateEnvironmentConfig({
-                            dayNightTimeline: updatedTimeline,
-                            dayNightProfiles: profiles,
-                            selectedEnvironmentStateId: newState.id,
-                            timeOfDay: newState.time
-                        });
-                        this.renderTimelineProfilesAndCards(true);
-                        this.refreshSettings();
-                        dialog.close();
-                    };
+        const optSr = document.createElement("option");
+        optSr.value = "sunrise"; optSr.textContent = "Configuración Amanecer (06:00)";
+        selectCopy.appendChild(optSr);
 
-                    const presets = [
-                        { type: "night", label: "Noche", time: "00:00", desc: "Cielo nocturno con estrellas y luz de luna.", color: "var(--vp-muted)" },
-                        { type: "sunrise", label: "Amanecer", time: "06:00", desc: "Luz cálida del sol naciente.", color: "var(--vp-red)" },
-                        { type: "noon", label: "Mediodía", time: "12:00", desc: "Sol cenital brillante y máxima iluminación.", color: "var(--vp-amber)" },
-                        { type: "sunset", label: "Atardecer", time: "18:00", desc: "Luz anaranjada y crepúsculo de la tarde.", color: "var(--vp-amber)" }
-                    ];
+        const optNo = document.createElement("option");
+        optNo.value = "noon"; optNo.textContent = "Configuración Mediodía (12:00)";
+        selectCopy.appendChild(optNo);
 
-                    presets.forEach(p => {
-                        const btnOption = createVpButton({ className: "vp-env-preset" });
-                        btnOption.onclick = () => applyState(p.type as any);
+        const optSs = document.createElement("option");
+        optSs.value = "sunset"; optSs.textContent = "Configuración Atardecer (18:00)";
+        selectCopy.appendChild(optSs);
 
-                        const row1 = document.createElement("div");
-                        row1.style.cssText = "display: flex; justify-content: space-between; font-weight: bold; font-size: 13px;";
-                        const labelSpan = document.createElement("span");
-                        labelSpan.append(createVpIcon(p.type === "night" ? "moon" : "sun", { size: 14 }), " ", p.label);
-                        labelSpan.style.color = p.color;
-                        const timeSpan = document.createElement("span");
-                        timeSpan.textContent = p.time;
-                        timeSpan.style.cssText = "font-family: var(--vp-font-mono); color: var(--vp-cyan);";
-                        row1.appendChild(labelSpan);
-                        row1.appendChild(timeSpan);
+        sortedTimeline.forEach(k => {
+            const optK = document.createElement("option");
+            optK.value = "copy_" + k.id;
+            optK.textContent = `Copiar del estado: ${k.label} (${formatTimeOfDayHHMM(k.time)})`;
+            selectCopy.appendChild(optK);
+        });
 
-                        const descSpan = document.createElement("span");
-                        descSpan.textContent = p.desc;
-                        descSpan.style.cssText = "font-size: 11px; color: var(--vp-muted);";
+        customRow2.appendChild(labelCopy);
+        customRow2.appendChild(selectCopy);
 
-                        btnOption.appendChild(row1);
-                        btnOption.appendChild(descSpan);
-                        optionsWrap.appendChild(btnOption);
-                    });
-
-                    // Custom Cycle Option
-                    const customSection = document.createElement("div");
-                    customSection.style.cssText = "border-top: 1px solid var(--vp-panel-2); padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px;";
-
-                    const customTitle = document.createElement("span");
-                    customTitle.append(createVpIcon("settings"), " Ciclo personalizado / Copiar configuración");
-                    customTitle.style.cssText = "font-size: 12px; font-weight: bold; color: var(--vp-green);";
-
-                    const customRow1 = document.createElement("div");
-                    customRow1.style.cssText = "display: flex; gap: 8px; align-items: center;";
-
-                    const labelTime = document.createElement("span");
-                    labelTime.textContent = "Hora de Inicio (0-24):";
-                    labelTime.style.cssText = "font-size: 11px; color: var(--vp-muted);";
-
-                    const inputCustomTime = document.createElement("input");
-                    inputCustomTime.type = "number"; inputCustomTime.classList.add("vp-input");
-                    inputCustomTime.min = "0";
-                    inputCustomTime.max = "23.9";
-                    inputCustomTime.step = "0.5";
-                    inputCustomTime.value = "15.0";
-
-
-                    customRow1.appendChild(labelTime);
-                    customRow1.appendChild(inputCustomTime);
-
-                    const customRow2 = document.createElement("div");
-                    customRow2.style.cssText = "display: flex; gap: 8px; align-items: center;";
-                    const labelCopy = document.createElement("span");
-                    labelCopy.textContent = "Iniciar con:";
-                    labelCopy.style.cssText = "font-size: 11px; color: var(--vp-muted); min-width: 65px;";
-
-                    const selectCopy = document.createElement("select");
-                    selectCopy.className = "vp-select";
-
-                    const optInterp = document.createElement("option");
-                    optInterp.value = "interpolated";
-                    optInterp.textContent = "Interpolado del ciclo actual";
-                    selectCopy.appendChild(optInterp);
-
-                    const optN = document.createElement("option");
-                    optN.value = "night"; optN.textContent = "Configuración Noche (Medianoche)";
-                    selectCopy.appendChild(optN);
-
-                    const optSr = document.createElement("option");
-                    optSr.value = "sunrise"; optSr.textContent = "Configuración Amanecer (06:00)";
-                    selectCopy.appendChild(optSr);
-
-                    const optNo = document.createElement("option");
-                    optNo.value = "noon"; optNo.textContent = "Configuración Mediodía (12:00)";
-                    selectCopy.appendChild(optNo);
-
-                    const optSs = document.createElement("option");
-                    optSs.value = "sunset"; optSs.textContent = "Configuración Atardecer (18:00)";
-                    selectCopy.appendChild(optSs);
-
-                    sortedTimeline.forEach(k => {
-                        const optK = document.createElement("option");
-                        optK.value = "copy_" + k.id;
-                        optK.textContent = `Copiar del estado: ${k.label} (${formatTimeOfDayHHMM(k.time)})`;
-                        selectCopy.appendChild(optK);
-                    });
-
-                    customRow2.appendChild(labelCopy);
-                    customRow2.appendChild(selectCopy);
-
-                    const btnAddCustom = createVpButton({ label: "Crear estado personalizado", icon: "check", variant: "success", size: "sm" });
-                    btnAddCustom.onclick = () => {
-                        const cTime = parseFloat(inputCustomTime.value) || 12;
-                        const selectedVal = selectCopy.value;
-                        if (selectedVal === "interpolated") {
-                            applyState("custom", cTime, "Estado Personalizado");
-                        } else if (selectedVal.startsWith("copy_")) {
-                            const kfId = selectedVal.replace("copy_", "");
-                            applyState("custom", cTime, "Estado Copiado", kfId);
-                        } else {
-                            applyState(selectedVal as any, cTime, "Estado Personalizado");
-                        }
-                    };
-
-                    customSection.appendChild(customTitle);
-                    customSection.appendChild(customRow1);
-                    customSection.appendChild(customRow2);
-                    customSection.appendChild(btnAddCustom);
-
-                    modal.appendChild(optionsWrap);
-                    modal.appendChild(customSection);
-                    document.body.appendChild(dialog.overlay);
-                };
-                rightActionsWrap.appendChild(addStateBtn);
-                this.simTabsContainer.appendChild(rightActionsWrap);
+        const btnAddCustom = document.createElement("button");
+        btnAddCustom.type = "button";
+        btnAddCustom.textContent = "Crear Estado Personalizado";
+        btnAddCustom.style.cssText = `
+            padding: 8px; background: #10b981; border: none; border-radius: 4px;
+            color: white; font-weight: bold; font-size: 12px; cursor: pointer; transition: background 0.2s; margin-top: 4px;
+        `;
+        btnAddCustom.onmouseover = () => btnAddCustom.style.background = "#059669";
+        btnAddCustom.onmouseout = () => btnAddCustom.style.background = "#10b981";
+        btnAddCustom.onclick = () => {
+            const cTime = Number.isFinite(inputCustomTime.valueAsNumber) ? inputCustomTime.valueAsNumber / 3600000 : 12;
+            const selectedVal = selectCopy.value;
+            if (selectedVal === "interpolated") {
+                applyState("custom", cTime, "Estado Personalizado");
+            } else if (selectedVal.startsWith("copy_")) {
+                const kfId = selectedVal.replace("copy_", "");
+                applyState("custom", cTime, "Estado Copiado", kfId);
+            } else {
+                applyState(selectedVal as any, cTime, "Estado Personalizado");
             }
+        };
 
-            // 2. Render Cards Grid
-            if (this.simCardsGrid) {
-                this.simCardsGrid.innerHTML = "";
-                this.keyframeCardElements = [];
+        customSection.appendChild(customTitle);
+        customSection.appendChild(customRow1);
+        customSection.appendChild(customRow2);
+        customSection.appendChild(btnAddCustom);
 
-                sortedTimeline.forEach(kf => {
-                    const isSelected = kf.id === selectedStateId;
-                    const isPlaybackState = kf.id === closestStateId;
-                    const info = getKeyframeTimeAndDuration(sortedTimeline, kf.id);
-                    const skyLabel = this.getSkyTypeLabel(kf.skyType || "shader");
+        modal.appendChild(optionsWrap);
+        modal.appendChild(customSection);
+        backdrop.appendChild(modal);
+        document.body.appendChild(backdrop);
+    }
 
-                    const card = document.createElement("div");
-                    card.dataset.active = isSelected ? "true" : "false";
-                    card.dataset.playback = isPlaybackState ? "true" : "false";
-                    card.className = "vp-env-state";
-                    card.onclick = () => {
-                        this.game.updateEnvironmentConfig({
-                            selectedEnvironmentStateId: kf.id,
-                            timeOfDay: kf.time,
-                            isCycleSimulating: false,
-                            enableDayNightCycle: false
-                        });
-                        this.refreshSettings();
-                    };
-
-                    if (sortedTimeline.length > 2) {
-                        const btnDelKf = createVpButton({
-                            variant: "icon", size: "xs", icon: "delete", className: "vp-env-delete",
-                            title: "Eliminar estado", ariaLabel: "Eliminar " + kf.label,
-                        });
-                        btnDelKf.onclick = (e) => {
-                            e.stopPropagation();
-                            const updatedTimeline = removeKeyframeFromTimeline(timeline, kf.id);
-                            const fallbackState = updatedTimeline.find(k => k.id === selectedStateId) || updatedTimeline[0];
-                            activeProfile.timeline = updatedTimeline;
-                            this.game.updateEnvironmentConfig({
-                                dayNightTimeline: updatedTimeline,
-                                dayNightProfiles: profiles,
-                                selectedEnvironmentStateId: fallbackState?.id || null,
-                                timeOfDay: fallbackState?.time ?? 12
-                            });
-                            this.renderTimelineProfilesAndCards(true);
-                            this.refreshSettings();
-                        };
-                        card.appendChild(btnDelKf);
-                    }
-
-                    // Title Header (Click to edit custom name)
-                    const titleWrap = document.createElement("div");
-                    titleWrap.style.cssText = "display: flex; align-items: center; gap: 4px; max-width: calc(100% - 54px); overflow-wrap:anywhere; justify-content: center;";
-
-                    const titleSpan = document.createElement("span");
-                    titleSpan.textContent = kf.label;
-                    titleSpan.title = "Haz clic para editar el nombre de este estado";
-                    titleSpan.style.cssText = "font-size: 13px; font-weight: bold; color: var(--vp-text); cursor: pointer; border-bottom: 1px dashed var(--vp-ink);";
-
-                    const editIcon = document.createElement("span");
-                    editIcon.append(createVpIcon("edit", { size: 14 }));
-                    editIcon.style.cssText = "font-size: 10px; opacity: 0.7; cursor: pointer;";
-
-                    const triggerLabelEdit = (e: Event) => {
-                        e.stopPropagation();
-                        const newName = prompt("Nombre personalizado para este estado:", kf.label);
-                        if (newName !== null && newName.trim() !== "") {
-                            const updatedTimeline = updateKeyframeLabel(timeline, kf.id, newName);
-                            activeProfile.timeline = updatedTimeline;
-                            this.game.updateEnvironmentConfig({
-                                dayNightTimeline: updatedTimeline,
-                                dayNightProfiles: profiles,
-                                selectedEnvironmentStateId: kf.id
-                            });
-                            this.renderTimelineProfilesAndCards(true);
-                            this.refreshSettings();
-                        }
-                    };
-
-                    titleSpan.onclick = triggerLabelEdit;
-                    editIcon.onclick = triggerLabelEdit;
-
-                    titleWrap.appendChild(titleSpan);
-                    titleWrap.appendChild(editIcon);
-
-                    // Time Range Badge (e.g. 06:00 - 12:00)
-                    const rangeSpan = document.createElement("span");
-                    rangeSpan.textContent = info.rangeStr;
-                    rangeSpan.style.cssText = "font-size: 12px; font-family: var(--vp-font-mono); font-weight: bold; color: var(--vp-cyan);";
-
-                    const durBadge = createVpBadge({
-                        text: `Duración: ${info.duration}h`, icon: "clock", tone: "success", size: "compact",
-                    });
-
-                    const transitionWrap = document.createElement("div");
-                    transitionWrap.style.cssText = "display:flex; align-items:center; gap:4px; width:100%; justify-content:center;";
-                    transitionWrap.onclick = (e) => e.stopPropagation();
-                    const transitionMiniLabel = document.createElement("span");
-                    transitionMiniLabel.textContent = "Cambio";
-                    transitionMiniLabel.style.cssText = "font-size:9px; color:var(--vp-muted);";
-                    const transitionSelect = document.createElement("select");
-                    transitionSelect.title = "Cómo cambian las luces y propiedades hacia el siguiente estado";
-                    transitionSelect.className = "vp-select";
-                    [
-                        { value: "procedural", label: "Procedural" },
-                        { value: "instant", label: "Golpe" }
-                    ].forEach(opt => {
-                        const option = document.createElement("option");
-                        option.value = opt.value;
-                        option.textContent = opt.label;
-                        transitionSelect.appendChild(option);
-                    });
-                    transitionSelect.value = kf.transitionMode || "procedural";
-                    transitionSelect.onchange = () => {
-                        this.updateSelectedEnvironmentState({ transitionMode: transitionSelect.value }, kf.id);
-                        this.renderTimelineProfilesAndCards(true);
-                        this.refreshSettings();
-                    };
-                    transitionWrap.appendChild(transitionMiniLabel);
-                    transitionWrap.appendChild(transitionSelect);
-
-                    // Time & Duration Controls (Inicio, Duración, Fin)
-                    const timeControlsRow = document.createElement("div");
-                    timeControlsRow.style.cssText = "display: flex; gap: 4px; align-items: center; justify-content: center; margin-top: 4px; width: 100%;";
-                    timeControlsRow.onclick = (e) => e.stopPropagation();
-
-                    // 1. Hora Inicio
-                    const startWrap = document.createElement("div");
-                    startWrap.style.cssText = "display: flex; flex-direction: column; align-items: center; gap: 1px;";
-                    const startLabel = document.createElement("span");
-                    startLabel.textContent = "Inicio";
-                    startLabel.style.cssText = "font-size: 10px; color: var(--vp-muted);";
-                    const inputStart = document.createElement("input");
-                    inputStart.type = "number"; inputStart.classList.add("vp-input");
-                    inputStart.min = "0";
-                    inputStart.max = "23.9";
-                    inputStart.step = "0.5";
-                    inputStart.value = String(info.startTime);
-                    inputStart.title = "Modificar hora de inicio de este estado (0 a 24)";
-
-                    inputStart.onchange = () => {
-                        const val = parseFloat(inputStart.value);
-                        if (!isNaN(val)) {
-                            const updatedTimeline = setKeyframeStartTime(timeline, kf.id, val);
-                            activeProfile.timeline = updatedTimeline;
-                            this.game.updateEnvironmentConfig({
-                                dayNightTimeline: updatedTimeline,
-                                dayNightProfiles: profiles,
-                                selectedEnvironmentStateId: kf.id,
-                                timeOfDay: val
-                            });
-                            this.renderTimelineProfilesAndCards(true);
-                            this.refreshSettings();
-                        }
-                    };
-                    startWrap.appendChild(startLabel);
-                    startWrap.appendChild(inputStart);
-
-                    // 2. Duración (hrs)
-                    const durWrap = document.createElement("div");
-                    durWrap.style.cssText = "display: flex; flex-direction: column; align-items: center; gap: 1px;";
-                    const durLabel = document.createElement("span");
-                    durLabel.textContent = "Duración";
-                    durLabel.style.cssText = "font-size: 10px; color: var(--vp-muted);";
-                    const inputDur = document.createElement("input");
-                    inputDur.type = "number"; inputDur.classList.add("vp-input");
-                    inputDur.min = "0.5";
-                    inputDur.max = "24";
-                    inputDur.step = "0.5";
-                    inputDur.value = String(info.duration);
-                    inputDur.title = "Modificar duración en horas";
-
-                    inputDur.onchange = () => {
-                        const val = parseFloat(inputDur.value);
-                        if (!isNaN(val) && val > 0) {
-                            const updatedTimeline = setKeyframeDuration(timeline, kf.id, val);
-                            activeProfile.timeline = updatedTimeline;
-                            this.game.updateEnvironmentConfig({
-                                dayNightTimeline: updatedTimeline,
-                                dayNightProfiles: profiles,
-                                selectedEnvironmentStateId: kf.id
-                            });
-                            this.renderTimelineProfilesAndCards(true);
-                            this.refreshSettings();
-                        }
-                    };
-                    durWrap.appendChild(durLabel);
-                    durWrap.appendChild(inputDur);
-
-                    // 3. Hora Fin
-                    const endWrap = document.createElement("div");
-                    endWrap.style.cssText = "display: flex; flex-direction: column; align-items: center; gap: 1px;";
-                    const endLabel = document.createElement("span");
-                    endLabel.textContent = "Fin";
-                    endLabel.style.cssText = "font-size: 10px; color: var(--vp-muted);";
-                    const inputEnd = document.createElement("input");
-                    inputEnd.type = "number"; inputEnd.classList.add("vp-input");
-                    inputEnd.min = "0";
-                    inputEnd.max = "24";
-                    inputEnd.step = "0.5";
-                    inputEnd.value = String(info.endTime);
-                    inputEnd.title = "Modificar hora de fin de este estado (0 a 24)";
-
-                    inputEnd.onchange = () => {
-                        const val = parseFloat(inputEnd.value);
-                        if (!isNaN(val)) {
-                            const updatedTimeline = setKeyframeEndTime(timeline, kf.id, val);
-                            activeProfile.timeline = updatedTimeline;
-                            this.game.updateEnvironmentConfig({
-                                dayNightTimeline: updatedTimeline,
-                                dayNightProfiles: profiles,
-                                selectedEnvironmentStateId: kf.id
-                            });
-                            this.renderTimelineProfilesAndCards(true);
-                            this.refreshSettings();
-                        }
-                    };
-                    endWrap.appendChild(endLabel);
-                    endWrap.appendChild(inputEnd);
-
-                    timeControlsRow.appendChild(startWrap);
-                    timeControlsRow.appendChild(durWrap);
-                    timeControlsRow.appendChild(endWrap);
-
-                    card.appendChild(titleWrap);
-                    card.appendChild(rangeSpan);
-                    card.appendChild(durBadge);
-                    card.appendChild(transitionWrap);
-
-                    const configChips = document.createElement("div");
-                    configChips.className = "vp-env-badges";
-                    const solar = calculateSolarCyclePosition(config, kf.time);
-                    const instant = kf.transitionMode === "instant";
-                    configChips.append(
-                        createVpBadge({ size: "compact", text: skyLabel, icon: "clouds", accent: "var(--vp-cyan)" }),
-                        createVpBadge({ size: "compact", text: `Órbita ${solar.sunElevation.toFixed(0)}°`,
-                            icon: solar.isDay ? "sun" : "moon", accent: solar.isDay ? "var(--vp-amber)" : "var(--vp-purple)" }),
-                        createVpBadge({ size: "compact", text: `Sol ${Number(kf.sunIntensity ?? 0).toFixed(2)}`, tone: "warning" }),
-                        createVpBadge({ size: "compact", text: instant ? "Golpe" : "Procedural", tone: instant ? "danger" : "success" }),
-                        createVpBadge({ size: "compact", text: `Mie ${Number(kf.skyMieCoefficient ?? 0.005).toFixed(3)}`, tone: "muted" }),
-                    );
-                    card.appendChild(configChips);
-                    card.appendChild(timeControlsRow);
-
-                    this.simCardsGrid.appendChild(card);
-                    this.keyframeCardElements.push({ id: kf.id, time: kf.time, card });
-                });
-            }
-        } else {
-            if (this.keyframeCardElements) {
-                this.keyframeCardElements.forEach(k => {
-                    const isSelected = k.id === selectedStateId;
-                    const isPlaybackState = k.id === closestStateId;
-                    if (k.card) {
-                        k.card.dataset.active = isSelected ? "true" : "false";
-                        k.card.dataset.playback = isPlaybackState ? "true" : "false";
-                    }
-                });
-            }
+    refreshDayClock() {
+        this.terrainPanel?.reportWeather();
+        const config = this.game.environmentConfig;
+        const time = config.timeOfDay ?? 12;
+        const state = config.selectedEnvironmentStateId;
+        if (this.lastDayProfile !== config.activeTimelineProfileId || this.lastDayState !== state) {
+            this.refreshSettings();
+            return;
         }
+        const text = formatTimeOfDayHHMM(time);
+        if (this.valTimeOfDay?.textContent === text && this.lastDay === this.game.dayCycle?.day) return;
+        this.lastDay = this.game.dayCycle?.day;
+        this.simClockSpan.textContent = "Día " + ((this.game.dayCycle?.day ?? 0) + 1) + " · " + text;
+        this.valTimeOfDay.textContent = text;
+        this.sliderTimeOfDay.value = String(time);
+        this.dayEditor.clock();
+        this.rimPanel?.refreshBloom();
+        this.drawSolarPathPreview();
     }
 
     refreshSettings() {
         if (!this.game || !this.game.environmentConfig) return;
         this.landscapePanel?.refresh();
         const config = this.game.environmentConfig;
-        this.cameraShaderPanel?.refresh(config.cameraLayers);
+        this.dayEditor?.refresh();
         this.rimPanel?.refresh();
         this.terrainPanel?.refresh();
         const timelineContext = this.getTimelineStateContext();
@@ -3290,9 +3011,16 @@ export class ConstructionMenu {
 
         // ------------------ New Lighting Controls Refresh ------------------
         if (this.selectLightMode) this.selectLightMode.value = selectedConfig.lightMode || config.lightMode || "day";
-        if (this.selectShadowQuality) this.selectShadowQuality.value = config.shadowQuality || "medium";
+        if (this.selectShadowQuality) this.selectShadowQuality.value = selectedConfig.shadowQuality || "medium";
+        if (this.viewDistanceRow) {
+            const metres = mapViewDistance(config.viewDistance) ?? DEFAULT_MAP_DISTANCE;
+            this.viewDistanceRow.slider.value = String(metres); this.viewDistanceRow.valSpan.textContent = `${metres} m`;
+        }
 
+        this.celestialPanel?.refresh(config.celestial);
         if (this.checkSolarVisual) this.checkSolarVisual.checked = config.enableSolarVisual !== false;
+        this.checkStateSolar.checked = selectedConfig.showSunMoon !== false;
+        this.checkStateSolar.disabled = config.enableSolarVisual === false;
         this.solarVisualEditor?.refresh();
         this.drawSolarPathPreview();
 
@@ -3314,10 +3042,17 @@ export class ConstructionMenu {
 
         const currentTime = config.timeOfDay !== undefined ? Number(config.timeOfDay) : 12;
         if (this.simClockSpan) {
-            this.simClockSpan.textContent = formatTimeOfDayHHMM(currentTime);
+            this.simClockSpan.textContent = "Día " + ((this.game.dayCycle?.day ?? 0) + 1) + " · " + formatTimeOfDayHHMM(currentTime);
         }
 
-        this.renderTimelineProfilesAndCards(false);
+        this.lastDayProfile = config.activeTimelineProfileId;
+        this.lastDayState = config.selectedEnvironmentStateId;
+        const linked = !!this.game.dayCycle?.linked;
+        this.dayLinkNotice.hidden = !linked;
+        this.dayLinkNotice.textContent = linked ? "Sincronizado con la partida. Detén la simulación para editar el ciclo." : "";
+        for (const control of [this.simPrevBtn, this.simNextBtn, this.sliderTimeOfDay, this.sliderCycleSpeed]) control.disabled = linked;
+        this.dayEditor.element.inert = linked;
+        for (const section of this.dayPropertySections) section.inert = linked;
 
         if (this.selectedStateInfo && selectedState) {
             const stateInfo = getKeyframeTimeAndDuration(timelineContext.timeline, selectedState.id);
@@ -3332,15 +3067,15 @@ export class ConstructionMenu {
             this.selectedStateInfo.appendChild(meta);
         }
 
-        if (this.sliderTimeOfDay && document.activeElement !== this.sliderTimeOfDay) {
-            this.sliderTimeOfDay.value = String(currentTime);
-            if (this.valTimeOfDay) this.valTimeOfDay.textContent = currentTime.toFixed(1) + " hrs";
+        if (this.sliderTimeOfDay) {
+            if (document.activeElement !== this.sliderTimeOfDay) this.sliderTimeOfDay.value = String(currentTime);
+            if (this.valTimeOfDay) this.valTimeOfDay.textContent = formatTimeOfDayHHMM(currentTime);
         }
 
         if (this.sliderCycleSpeed && document.activeElement !== this.sliderCycleSpeed) {
             const spd = config.cycleSpeed !== undefined ? Number(config.cycleSpeed) : 0.05;
             this.sliderCycleSpeed.value = String(spd);
-            if (this.valCycleSpeed) this.valCycleSpeed.textContent = (spd * 10).toFixed(1) + "x";
+            if (this.valCycleSpeed) this.valCycleSpeed.textContent = this.formatDayRate(spd);
         }
 
         if (this.rowCustomLights) this.rowCustomLights.style.display = selectedConfig.lightMode === "custom" ? "flex" : "none";
@@ -3487,9 +3222,10 @@ export class ConstructionMenu {
         container.innerHTML = "";
 
         const groups = [
+            { title: "Personajes", types: ["viper_actor"] },
             {
                 title: "Bases y Señales",
-                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "gravity_sphere", "damage_controller"]
+                types: ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", RANDOM_AREA, CHECKPOINT, PAINT_AREA, "target", "gravity_sphere", "damage_controller"]
             },
             {
                 title: "Camaras",
@@ -5556,7 +5292,7 @@ export class ConstructionMenu {
     updateLogicControls(baseItem) {
         this.editorLogicControlsContainer.innerHTML = "";
 
-        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", CHECKPOINT, PAINT_AREA, "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
+        const logicTypes = ["spawn_point", "movement_controller", "interaction_button", "interactive_collision", RANDOM_AREA, CHECKPOINT, PAINT_AREA, "target", "impulse_jump", "impulse_lateral", "impulse_neon", "gravity_pad", "fuel_zone", "farming_zone", "gravity_sphere", "logic_camera", "camera_panel", "damage_controller", "logic_light"];
         if (!logicTypes.includes(baseItem.type) && !baseItem.logicProperties && baseItem.type !== "motorbike") {
             this.editorLogicControlsContainer.style.display = "none";
             this.restoreDefaultEditorControls();
@@ -5593,9 +5329,7 @@ export class ConstructionMenu {
                 this.createLogicDraftInput(this.editorLogicControlsContainer, ctrl.label, ctrl.key, ctrl.type, ctrl.initial, ctrl.max, ctrl.min ?? 0);
             }
         } else if (type === "spawn_point") {
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Equipo:", "team", "number", 1);
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Capacidad:", "capacity", "number", 1);
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Orden:", "order", "number", 1);
+            spawnSettings(this.game, this.editorLogicControlsContainer, this.currentDraftItem.logicProperties ??= {}, () => {});
         } else if (type === "movement_controller") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Velocidad:", "speed", "number", 2.0);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Bucle Infinito:", "loop", "boolean", true);
@@ -5657,6 +5391,8 @@ export class ConstructionMenu {
                 { value: "2", label: "Cada 2s" },
                 { value: "5", label: "Cada 5s" }
             ], "0");
+        } else if (type === RANDOM_AREA) {
+            randomAreaPanel(this.game,this.editorLogicControlsContainer,this.currentDraftItem.logicProperties);
         } else if(type===PAINT_AREA){
             areaControls(this.game,this.editorLogicControlsContainer,this.currentDraftItem.logicProperties);
         } else if (type === CHECKPOINT) {
@@ -5672,7 +5408,7 @@ export class ConstructionMenu {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Tocar:", "triggerOnTouch", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Disparar al Entrar:", "triggerOnEnter", "boolean", false);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Actuar como Checkpoint:", "isCheckpoint", "boolean", false);
-            this.createLogicDraftInput(this.editorLogicControlsContainer, "Trampa Mortal (Kill Player):", "killPlayer", "boolean", false);
+            this.createLogicDraftInput(this.editorLogicControlsContainer, "Trampa lógica", "killPlayer", "boolean", false);
         } else if (type === "target") {
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Anillos:", "rings", "number", 3);
             this.createLogicDraftInput(this.editorLogicControlsContainer, "Daño Base:", "baseDamage", "number", 10);
@@ -6171,7 +5907,13 @@ export class ConstructionMenu {
         this.container.style.display = this.isVisible ? "flex" : "none";
         if (!this.isVisible) this.landscapePanel?.dispose(); // an unsaved landscape preview does not outlive the menu
 
+        // One place at a time: the scene drawers and the named shortcuts would cover the tabs of this menu.
+        document.getElementById("viper-editor-quick")?.style.setProperty("visibility", this.isVisible ? "hidden" : "visible");
         if (this.isVisible) {
+            if (this.contentSettings.style.display === "flex") this.refreshSettings();
+            if (this.game.editorExplorer?.isVisible) this.game.editorExplorer.hide();
+            this.loadSkyboxOptions?.();
+            this.loadSkyboxOptions = null;
             if (this.contentSettings.style.display === "flex") this.rimPanel?.refresh();
             // Auto-refresh if Logic Tab is active
             if (this.contentLogic.style.display === "flex") {
@@ -6289,7 +6031,8 @@ export class ConstructionMenu {
                 // Determine Name: Use signalName if available, otherwise name, otherwise customName, otherwise type-based default
                 let displayName = "";
                 if (obj.userData.logicProperties) {
-                    if (obj.userData.logicProperties.signalName) displayName = obj.userData.logicProperties.signalName;
+                    if (obj.userData.mapObjectType === "viper_actor") displayName = obj.userData.logicProperties.actor?.name || "Personaje";
+                    else if (obj.userData.logicProperties.signalName) displayName = obj.userData.logicProperties.signalName;
                     else if (obj.userData.logicProperties.name) displayName = obj.userData.logicProperties.name;
                 }
                 if (!displayName && obj.userData.customName) {
@@ -6300,10 +6043,18 @@ export class ConstructionMenu {
                     displayName = `${baseName} #${index + 1}`;
                 }
 
+                const mainSpawn = type === "spawn_point" && this.game.roomMaps.stage === "game";
+                if (mainSpawn) displayName = spawnName(obj.userData, index + 1);
                 const pick = document.createElement("button");
                 pick.type = "button";
                 pick.className = "vp-logic-pick";
                 pick.textContent = type === CHECKPOINT ? `${obj.userData.logicProperties.circuitName} · ${displayName}` : displayName;
+                if (mainSpawn) {
+                    const props = obj.userData.logicProperties;
+                    itemRow.classList.add("rs-logic-spawn");
+                    pick.append(groupBadge(this.logicSystem.gameConfig.serverSettings, groupId(props)),
+                        baseBadge(this.game.playerConfigManager, props));
+                }
                 pick.setAttribute("aria-pressed", String(this.selectedLogicObject === obj));
                 pick.onclick = () => {
                     this.logicTreePanel.querySelectorAll(".vp-logic-pick").forEach(button => {
@@ -6333,6 +6084,11 @@ export class ConstructionMenu {
                         // Update Logic Props
                         if (!obj.userData.logicProperties) obj.userData.logicProperties = {};
 
+                        if(mainSpawn){
+                            this.game.roomMaps.renameSpawn(obj.userData.uuid,newName);
+                            if(this.selectedLogicObject===obj)this.renderLogicProperties(obj);
+                            return;
+                        }
                         // Set requested properties
                         if (obj.userData.mapObjectType === CHECKPOINT) {
                             obj.userData.customName = newName;
@@ -6382,6 +6138,22 @@ export class ConstructionMenu {
     renderLogicProperties(object) {
         if (!this.logicPropertiesPanel) return;
         this.logicPropertiesPanel.scrollTop = 0;
+        if (object.userData.mapObjectType === "viper_actor") {
+            const note = document.createElement("p");
+            note.textContent = "La apariencia, la rutina y las conversaciones se editan en el panel del personaje, con la escena a la vista.";
+            note.style.cssText = "margin: 0 0 12px; font-size: 14px; line-height: 1.45; text-align: left;";
+            const open = document.createElement("button");
+            open.type = "button";
+            open.textContent = "Editar personaje";
+            open.style.cssText = "padding: 10px 16px; border: 0; border-radius: 8px; background: #22d3ee; color: #06202a; font-weight: 700; cursor: pointer;";
+            open.onclick = () => {
+                if (this.isVisible) this.toggle();
+                this.game.editorSelection?.selectSingle(object.userData.groupId || object.userData.uuid, "scene");
+            };
+            this.logicPropertiesPanel.replaceChildren(note, open);
+            return;
+        }
+        // Delegate to Logic System
         this.logicSystem.renderPanel(this.logicPropertiesPanel, object, () => {
             this.refreshLogicList();
         });

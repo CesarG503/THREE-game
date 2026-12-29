@@ -1,3 +1,6 @@
+import type { DayCycleMode } from "../../../server/shared/daySchedule";
+export type { DayCycleMode };
+
 export type GameMode = "lobby" | "play" | "editor" | "death-lab";
 
 export interface Route {
@@ -6,6 +9,10 @@ export interface Route {
 }
 
 export interface DayNightProfile {
+	enabled?: boolean;
+	weight?: number;
+	signalStart?: string;
+	signalEnd?: string;
 	id: string;
 	name: string;
 	isDefault?: boolean;
@@ -55,6 +62,7 @@ export interface EnvironmentConfig {
 	solarVisualNoonSize?: number;
 	solarVisualSunsetSize?: number;
 	solarVisualMoonSize?: number;
+	celestial?: import("../platform/CelestialSettings").CelestialSettings;
 	solarVisualTimeline?: import("../platform/solarVisualTimeline").SolarVisualTimeline;
 	solarVisualSunGlowIntensity?: number;
 	solarVisualSunGlowSize?: number;
@@ -88,11 +96,14 @@ export interface EnvironmentConfig {
 	fogNear?: number;
 	fogFar?: number;
 	fogDensity?: number;
+	/** Metres up to which the map is drawn; the player's own graphics setting wins. */
+	viewDistance?: number;
 	skyTurbidity?: number;
 	skyRayleigh?: number;
 	skyMieCoefficient?: number;
 	skyMieDirectionalG?: number;
 	dayNightTimeline?: import("../platform/timelineDefaults").TimelineKeyframe[];
+	dayCycleMode?: DayCycleMode;
 	dayNightProfiles?: DayNightProfile[];
 	activeTimelineProfileId?: string;
 	selectedEnvironmentStateId?: string | null;

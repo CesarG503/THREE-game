@@ -101,7 +101,19 @@ export class PaintSystem {
     }
   }
 
+  refreshMarks() {
+    LiquidFX.dispose(this.game.sceneManager.scene);
+    this.pending = this.grid.objects.slice();
+    this.exposure.invalidatePaint();
+    this.check = 0;
+  }
+
   receive(message: PaintMessage) {
+    if (message.type === "paintErase") {
+      this.grid.erase(message);
+      if (message.marks.length) this.refreshMarks();
+      return;
+    }
     if (message.type === "paintStart") {
       LiquidFX.dispose(this.game.sceneManager.scene);
       this.reset();

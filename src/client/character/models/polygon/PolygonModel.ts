@@ -1,3 +1,4 @@
+import type { AvatarMotion } from "../animations/ProceduralAnimationSystem";
 import * as THREE from "three";
 import type { ICharacterModel } from "../../../types";
 import type { EmotePlayer } from "../../emotes/EmotePlayer";
@@ -15,6 +16,7 @@ export class PolygonModel implements ICharacterModel {
   /** Shared with the block character (CharacterController sets it). */
   emotePlayer: EmotePlayer | null = null;
   private emoteRig: BasicEmoteRig | null = null;
+  private folds?: Array<(angle: number | undefined) => void>;
 
   constructor(scene: THREE.Scene, isLocal = true) {
     this.scene = scene;
@@ -165,7 +167,40 @@ export class PolygonModel implements ICharacterModel {
     void item;
   }
 
+  // Reuse the box geometry. Fold only while the procedural layer is active,
+  // so the legacy rig still has its original full-length rigid limbs.
+  private joint(limb: THREE.Group, foot?: THREE.Object3D) {
+    const box = limb.children[0] as THREE.Mesh;
+    const lower = box.clone();
+    const hinge = new THREE.Group();
+    hinge.position.y = -.35;
+    lower.scale.y = .5;
+    lower.position.y = -.175;
+    hinge.add(lower);
+    const shoeY = foot?.position.y ?? 0;
+    return (angle: number | undefined) => {
+      if (angle === undefined) {
+        if (!hinge.parent) return;
+        hinge.removeFromParent();
+        box.scale.y = 1;
+        box.position.y = -.35;
+        if (foot) { limb.add(foot); foot.position.y = shoeY; }
+        return;
+      }
+      if (!hinge.parent) {
+        limb.add(hinge);
+        box.scale.y = .5;
+        box.position.y = -.175;
+        if (foot) { hinge.add(foot); foot.position.y = shoeY + .35; }
+      }
+      hinge.rotation.x = angle;
+    };
+  }
+
+  avatarMotion?: AvatarMotion;
+
   update(dt: number, isMoving: boolean) {
+    const motion = this.avatarMotion?.frame;
     if (!this.model || !this.isVisible) return;
     this.emoteRig?.restore();
 
@@ -185,6 +220,21 @@ export class PolygonModel implements ICharacterModel {
       if (this.polyLeftLeg) this.polyLeftLeg.rotation.x = THREE.MathUtils.lerp(this.polyLeftLeg.rotation.x, 0, 0.1);
     }
 
+    if (motion) {
+      this.emoteRig?.apply(motion, 1);
+      this.folds ??= [
+        this.joint(this.polyLeftArm!), this.joint(this.polyRightArm!),
+        this.joint(this.polyLeftLeg!, this.polyLeftLeg!.children[1]),
+        this.joint(this.polyRightLeg!, this.polyRightLeg!.children[1]),
+      ];
+      const bends = motion.bends;
+      this.folds[0]!(-bends.elbowR);
+      this.folds[1]!(-bends.elbowL);
+      this.folds[2]!(bends.kneeR);
+      this.folds[3]!(bends.kneeL);
+    } else if (this.folds) {
+      for (const fold of this.folds) fold(undefined);
+    }
     const frame = this.emotePlayer?.step(dt);
     if (frame) this.emoteRig?.apply(frame.pose, frame.w);
   }

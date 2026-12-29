@@ -467,4 +467,15 @@ export const EDITOR_EXPLORER_CSS = `
     min-height: 44px;
   }
 }
+
+.vp-exp-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 3/2;
+  overflow: hidden;
+  border-radius: var(--vp-radius);
+  background: var(--vp-panel-3);
+  color: var(--vp-muted);
+}
+.vp-exp-meta { color: var(--vp-muted); font-size: var(--vp-text-xs); }
 `;

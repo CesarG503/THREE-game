@@ -7,6 +7,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { StairsUtils } from "../utils/StairsUtils";
 import { RampUtils } from "../utils/RampUtils";
 import type { Game } from "../Game";
+import { syncDoorBody } from "../utils/Doors";
 
 export const getTubeSegments = (scale: any) => {
 	if (scale && scale.segments && Array.isArray(scale.segments) && scale.segments.length > 0) {
@@ -23,7 +24,18 @@ export const getTubeSegments = (scale: any) => {
 };
 
 export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) {
-	if (!objectMesh || !this.world || objectMesh.userData.mapObjectType==="paint_area") return;
+	buildPhysics.call(this, objectMesh);
+	syncDoorBody(objectMesh?.userData.rigidBody, objectMesh?.userData.logicProperties);
+}
+
+function buildPhysics(this: Game, objectMesh: THREE.Object3D) {
+	if (!objectMesh) return;
+	if (objectMesh.userData.mapObjectType === "viper_actor") {
+		if (objectMesh.userData.rigidBody && this.world) this.world.removeRigidBody(objectMesh.userData.rigidBody);
+		objectMesh.userData.rigidBody = null;
+		return;
+	}
+	if (!this.world || objectMesh.userData.mapObjectType==="paint_area") return;
 	if (objectMesh.userData.isRoadTrack && (objectMesh as any).rebuildRoadPhysics) {
         (objectMesh as any).syncTransformFromMesh();
         (objectMesh as any).rebuildRoadPhysics();
@@ -53,6 +65,8 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 	} else if (objectMesh.userData.mapObjectType === "motorbike") {
 		this.world.createCollider(motorbikeCollider(dims), rigidBody);
 		motorbikeBodies.set(rigidBody, objectMesh as MotorbikeVisual);
+	} else if (objectMesh.userData.mapObjectType === "interaction_button") {
+		this.world.createCollider(RAPIER.ColliderDesc.cylinder(0.05, 0.3).setTranslation(0, 0.05, 0), rigidBody);
 	} else if (objectMesh.userData.mapObjectType === "ramp") {
 		colDesc = RampUtils.createColliderDesc(dims, RAPIER);
 		this.world.createCollider(colDesc, rigidBody);
@@ -79,7 +93,7 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 		const rightRailCol = RAPIER.ColliderDesc.cuboid(railHalfW, railHalfH, railHalfD)
 			.setTranslation(dims.x / 2, 0, 0);
 		this.world.createCollider(rightRailCol, rigidBody);
-	} else if (["impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "gravity_pad"].includes(objectMesh.userData.mapObjectType)) {
+	} else if (["spawn_point", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "gravity_pad"].includes(objectMesh.userData.mapObjectType)) {
 		colDesc = RAPIER.ColliderDesc.cuboid(dims.x / 2, dims.y / 2, dims.z / 2)
 			.setSensor(true);
 		this.world.createCollider(colDesc, rigidBody);
@@ -143,16 +157,15 @@ export function regenerateObjectPhysics(this: Game, objectMesh: THREE.Object3D) 
 			}
 		});
 	} else if (objectMesh.userData.mapObjectType === "road_track") {
-		const roadMesh = objectMesh as THREE.Mesh;
-		if (roadMesh.geometry) {
-			const positions = roadMesh.geometry.getAttribute("position");
+		if (objectMesh instanceof THREE.Mesh && objectMesh.geometry) {
+			const positions = objectMesh.geometry.getAttribute("position");
 			if (positions && positions.count > 0) {
 				const vertices = new Float32Array(positions.count * 3);
 				for (let i = 0; i < positions.count; i++) {
 					vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
 				}
-				const indices = roadMesh.geometry.index
-					? new Uint32Array(roadMesh.geometry.index.array)
+				const indices = objectMesh.geometry.index
+					? new Uint32Array(objectMesh.geometry.index.array)
 					: Uint32Array.from({ length: positions.count }, (_, i) => i);
 				colDesc = RAPIER.ColliderDesc.trimesh(vertices, indices);
 				colDesc.setFriction(1.3);

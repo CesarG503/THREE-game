@@ -46,7 +46,7 @@ export class V03_ArenaUltrakill extends AbstractDeathVariant {
           // ARENA TERMINATION //
         </div>
         <div style="color:#fbbf24; font-size:16px; letter-spacing:0.1em;">
-          STREAK TERMINATED: <span style="color:#fff;">${scenario.streakEnded} KILLS</span>
+          STREAK TERMINATED: <span style="color:#fff;">${scenario.streakEnded ?? 0} KILLS</span>
         </div>
       </div>
 

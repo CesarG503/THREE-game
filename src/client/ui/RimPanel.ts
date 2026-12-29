@@ -1,5 +1,6 @@
 import { createVpButton, createVpRadio } from "@viper/ui-components";
 import { environmentGroup } from "./environmentMenu";
+import { CHECKPOINT, selectedCheckpoints, type Point } from "../checkpoints/CheckpointCircuit";
 import { MathUtils, type Object3D } from "three";
 import type { Game } from "../Game";
 import { normalizeRim, rimGroup, rimLimits, rimStyles, rimTiming, rimVisibility, targetModes, type RimGroup } from "../fx/RimSettings";
@@ -74,7 +75,8 @@ export function rimInspector(game: Game, container: HTMLElement, current: () => 
     const object = current();
     if (!object) return;
     const selected: Object3D[] = game.editorSelection?.getSelectedObjects?.() || [];
-    const objects = selected.includes(object) ? selected.filter(o => o.userData.isEditableMapObject && !o.userData.isEditorGroupPivot) : [object];
+    const objects = object.userData.mapObjectType === CHECKPOINT ? selectedCheckpoints(game, object as Point)
+      : selected.includes(object) ? selected.filter(o => o.userData.isEditableMapObject && !o.userData.isEditorGroupPivot) : [object];
     const config = normalizeRim(game.environmentConfig?.rim);
     const marked = (o: Object3D) => config.groups.some(g=>g.id === o.userData.rimGroupId);
     const group = select("Grupo de Rayos X",options(config.groups),marked(object) ? object.userData.rimGroupId : config.groups[0].id,apply);
@@ -125,7 +127,8 @@ export class RimPanel {
   }
 
   refreshBloom() {
-    const bloom = this.game.environmentConfig?.cameraLayers?.some((layer: {effect:string;enabled:boolean;strength:number}) =>
+    const layers = this.game.sceneManager?.activeCameraLayers ?? this.game.environmentConfig?.cameraLayers;
+    const bloom = layers?.some((layer: {effect:string;enabled:boolean;strength:number}) =>
       layer.effect==="bloom" && layer.enabled && layer.strength>0);
     this.bloomHint.textContent = bloom
       ? "Bloom activo. Ajusta el brillo con la intensidad del neón."

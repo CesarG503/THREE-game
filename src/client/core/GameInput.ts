@@ -1,18 +1,40 @@
+import { offersInteraction } from "../input/interactionPrompt";
 import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
+import {SWORD_ID} from "../../../server/shared/sword";
 import { GunItem } from "../items/GunItem";
 import { serializeItemForNetwork } from "../items/ItemNetworkSerializer";
 import type { Game } from "../Game";
 
 export function setupGameInput(this: Game) {
 	this.placementRotationIndex = 0;
+	this.inputManager.shiftActionActive = () => !!this.blade?.hasKey('ShiftLeft');
 	const { signal } = this.inputEvents;
+    const skillInput = (e: KeyboardEvent | MouseEvent | WheelEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTextInput(document.activeElement as HTMLElement|null)
+        || this.cameraController?.isUIOpen || this.cameraController?.isPaused || this.interaction?.blocksScene
+        || this.inventoryManager?.getCurrentItem()?.id !== SWORD_ID) return;
+      if(e instanceof MouseEvent && !(e instanceof WheelEvent) && (e.button===0||e.button===2))return;
+      const key=e instanceof KeyboardEvent?e.code:e instanceof WheelEvent?(e.deltaY>0?'WheelDown':'WheelUp'):'Mouse'+e.button;
+      if(!this.blade?.hasKey(key))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(!(e instanceof KeyboardEvent && e.repeat))this.blade.pressKey(key)
+    };
+    const capture={signal,capture:true,passive:false};
+    window.addEventListener('keydown',skillInput,capture);
+    window.addEventListener('mousedown',skillInput,capture);
+    window.addEventListener('wheel',skillInput,capture);
 	window.addEventListener("blur", () => {
 		this.fuelZoneSystem?.interaction.release();
 		this.rimSystem?.releaseFocus();
 	}, { signal });
 	document.addEventListener("visibilitychange", () => {
 		if (document.hidden) this.rimSystem?.releaseFocus();
+		this.networkManager?.syncMatch?.(document.hidden);
+		this.clock?.getDelta();
+	}, { signal });
+	window.addEventListener("pageshow", event => {
+		if (event.persisted) this.networkManager?.syncMatch?.(false);
 	}, { signal });
 	// A menu or text field can take keyboard focus while X is held.
 	window.addEventListener("keyup", e => {
@@ -163,7 +185,11 @@ export function setupGameInput(this: Game) {
 			return;
 		}
 
-		if (this.interaction?.blocksGameplay || (this.inputManager && !this.inputManager.enabled)) return;
+		// With the character panel open the game keys rest, but the creator still tries F on the actor.
+		if (key === "f" && !e.repeat && this.gameMode === "editor" && this.actorPanel?.isOpen && this.actorDialogue?.press()) { e.preventDefault(); return; }
+		// Something selected rests the game keys while walking, except the one the screen is asking for.
+		const offered = key === "f" && this.interaction?.state === "editor" && offersInteraction();
+		if ((this.interaction?.blocksGameplay && !offered) || (this.inputManager && !this.inputManager.enabled)) return;
 
 		if (key === "r") {
 			this.placementRotationIndex = (this.placementRotationIndex + 1) % 4;
@@ -187,6 +213,7 @@ export function setupGameInput(this: Game) {
 				if (this.networkManager && this.networkManager.isConnected) {
 					this.networkManager.sendPlayerAction("dropItem", {
 						dropId: dropped.dropId,
+						slot: this.inventoryManager.currentSlotIndex,
 						itemData: serializeItemForNetwork(item),
 						position: { x: charPos.x, y: charPos.y, z: charPos.z },
 						direction: { x: camDir.x, y: camDir.y, z: camDir.z },
@@ -206,6 +233,7 @@ export function setupGameInput(this: Game) {
 				this.isFKeyDown = true;
 				return;
 			}
+			if (this.actorDialogue?.press()) { e.preventDefault(); return; }
 			const charPos = this.character.getPosition();
 
 			let openedCameraPanel = false;
@@ -221,27 +249,19 @@ export function setupGameInput(this: Game) {
 
 			if (openedCameraPanel) return;
 
-			let triggeredButton = false;
+			// The nearest one, which is the one showing the prompt.
+			let pressed: THREE.Object3D | null = null, reach = 9.0;
 			this.sceneManager.scene.children.forEach((obj: THREE.Object3D) => {
-				if (!triggeredButton && (obj.userData.mapObjectType === "interaction_button" || obj.userData.mapObjectType === "gravity_sphere")) {
-					const dSq = obj.position.distanceToSquared(charPos);
-					if (dSq < 9.0) {
-						const props = obj.userData.logicProperties;
-						if (props && (props.pulsationMode || props.holdTime === 0)) {
-							if (!props.oneShot || !props.triggered) {
-								if (obj.userData.mapObjectType === "gravity_sphere") {
-									this.triggerGravitySphere(obj);
-								} else {
-									this.triggerButton(obj);
-								}
-								triggeredButton = true;
-							}
-						}
-					}
-				}
+				const kind = obj.userData.mapObjectType, props = obj.userData.logicProperties;
+				if ((kind !== "interaction_button" && kind !== "gravity_sphere" && !props?.door) || !props || !(props.pulsationMode || props.holdTime === 0) || (props.oneShot && props.triggered)) return;
+				const dSq = obj.position.distanceToSquared(charPos);
+				if (dSq < reach) { reach = dSq; pressed = obj; }
 			});
-
-			if (triggeredButton) return;
+			const target = pressed as THREE.Object3D | null;
+			if (target) {
+				if (target.userData.mapObjectType === "gravity_sphere") this.triggerGravitySphere(target); else this.triggerButton(target);
+				return;
+			}
 
 			const pickupResult = this.itemDropManager.tryPickupNearest(charPos);
 			if (pickupResult) {
@@ -337,7 +357,7 @@ export function setupGameInput(this: Game) {
 		// InputManager handles held fire and aim. Only the trigger fires here.
 		if (this.interaction?.weaponEquipped) {
 			this.interaction.markHandled(e);
-			if (e.button === 0 && !this.interaction.blocksGameplayActions) this.useCurrentItem(false);
+			if ((e.button === 0 || e.button===2 && this.inventoryManager.getCurrentItem()?.type==="magic") && !this.interaction.blocksGameplayActions) this.useCurrentItem(e.button===2);
 			return;
 		}
 

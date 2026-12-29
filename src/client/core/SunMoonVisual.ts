@@ -1,8 +1,14 @@
+import { LunarSurface } from './LunarSurface';
+import { celestialStyles, type CelestialSettings } from '../platform/CelestialSettings';
 import * as THREE from "three";
 import { SolarAtmosphere } from "./SolarAtmosphere";
 import { CelestialGlow } from "./CelestialGlow";
 
 export interface SunMoonVisualState {
+  celestial:CelestialSettings;
+  phase:number;
+  azimuth:number;
+  seconds:number;
   enabled: boolean;
   useShaderSky: boolean;
   sunIntensity: number;
@@ -25,9 +31,11 @@ export class SunMoonVisual {
   private camera: THREE.PerspectiveCamera;
   private group: THREE.Group;
   readonly atmosphere: SolarAtmosphere;
-  private moonSprite: THREE.Sprite;
-  private moonMaterial: THREE.SpriteMaterial;
-  private moonTexture: THREE.CanvasTexture;
+  readonly moon = new LunarSurface();
+  private polySun=new THREE.Mesh(new THREE.IcosahedronGeometry(1,1),new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,toneMapped:false,fog:false}));
+  private glowSide=new THREE.Vector3();
+  private inverse=new THREE.Quaternion();
+  private fraction=1;
   private sunDirection: THREE.Vector3;
   private enabled: boolean;
   private useShaderSky: boolean;
@@ -61,26 +69,30 @@ export class SunMoonVisual {
     this.group.userData.ignorePlacementRaycast = true;
 
     this.atmosphere = new SolarAtmosphere();
-    this.moonTexture = this.createMoonTexture();
-
-    this.moonMaterial = new THREE.SpriteMaterial({
-      map: this.moonTexture,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      depthTest: true,
-      fog: false
-    });
-
-    this.moonSprite = this.createSprite("proceduralMoon", this.moonMaterial);
+    const poly=this.polySun, n=poly.geometry.getAttribute('normal');
+    const colors=new Float32Array(n.count*3);
+    for(let i=0;i<n.count;i++)colors.set([1.16,.77+.22*n.getY(i),.33+.23*n.getX(i)],i*3);
+    poly.geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
+    poly.name='facetedSun';poly.userData.ignorePlacementRaycast=true;poly.raycast=()=>{};
+    poly.renderOrder=-929;
+    poly.material.onBeforeCompile=shader=>{
+      shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\ngl_Position.z=gl_Position.w;');
+    };
     this.group.add(this.atmosphere);
-    this.group.add(this.moonSprite);
+    this.group.add(this.moon, this.polySun);
     this.group.add(this.sunGlow, this.moonGlow);
     this.scene.add(this.group);
   }
 
   setState(direction: THREE.Vector3, state: SunMoonVisualState) {
     this.sunDirection.copy(direction).normalize();
+    const c=state.celestial;
+    this.moon.orient(this.sunDirection,c,state.phase,state.azimuth);
+    this.fraction=(1-Math.cos(state.phase*2*Math.PI))*.5;
+    const style=Object.keys(celestialStyles).indexOf(c.sun);
+    this.atmosphere.material.uniforms.solarDetail.value.set(style,state.seconds%3600);
+    this.sunGlow.material.uniforms.beams.value.set(c.rays?c.rayStrength/100:0,c.rayLength,c.rayCount,style);
+    this.sunGlow.material.uniforms.pulse.value=state.seconds%3600;
     this.enabled = state.enabled;
     this.useShaderSky = state.useShaderSky;
     this.sunIntensity = state.sunIntensity;
@@ -102,8 +114,10 @@ export class SunMoonVisual {
 
   updateCameraPosition() {
     const sunY = this.sunDirection.y;
-    const moonOpacity = this.enabled
-      ? (1 - THREE.MathUtils.smoothstep(sunY, -0.12, 0.08)) * 0.82
+    const cover = this.atmosphere.material.uniforms.climateSky.value.y;
+    const transmission = 1 - 0.96 * cover * cover;
+    const moonOpacity = this.enabled && this.fraction>.001
+      ? THREE.MathUtils.smoothstep(this.moon.direction.y,-.015,.038)*(1-.68*THREE.MathUtils.smoothstep(sunY,-.05,.22))*transmission
       : 0;
 
     this.atmosphere.visible = this.useShaderSky || this.enabled;
@@ -119,17 +133,14 @@ export class SunMoonVisual {
     const concentration = 1.8 - uniforms.mieDirectionalG.value * 1.5;
     const glowSpread = this.sunGlowSize * concentration * (0.65 + aerosol * 0.35);
     uniforms.solarEdgeSoftness.value = 0.025 + Math.min(0.35, this.sunGlowIntensity * glowSpread * 0.12);
-    this.moonMaterial.opacity = moonOpacity;
-    this.moonMaterial.color.copy(this.moonColor);
-    this.moonSprite.visible = moonOpacity > 0.01;
+    this.moon.material.uniforms.visibility.value=moonOpacity;
+    this.moon.material.uniforms.tint.value.copy(this.moonColor);
+    this.moon.visible=moonOpacity>.01;
 
     const cameraFar = Number.isFinite(this.camera.far) ? this.camera.far : 1000;
     const distance = Math.max(20, Math.min(cameraFar * 0.72, 620));
-    const moonDirection = this.sunDirection.clone().multiplyScalar(-1).normalize();
-    const moonPos = this.camera.position.clone().addScaledVector(moonDirection, distance);
-
-    this.moonSprite.position.copy(moonPos);
-    this.moonSprite.scale.setScalar(distance * 0.045 * this.moonSize);
+    const moonPos=this.moon.position.copy(this.camera.position).addScaledVector(this.moon.direction,distance);
+    this.moon.scale.setScalar(distance*.024*this.moonSize);
 
     // Match the atmospheric disk's wavelength-dependent extinction at the horizon.
     const elevation = Math.max(0, sunY);
@@ -145,13 +156,22 @@ export class SunMoonVisual {
     const sunVisibility = this.enabled ? THREE.MathUtils.smoothstep(sunY, -0.04, 0.01) : 0;
     this.sunGlow.position.copy(this.camera.position).addScaledVector(this.sunDirection, distance);
     this.sunGlow.quaternion.copy(this.camera.quaternion);
+    this.polySun.visible=uniforms.solarDetail.value.x===1&&sunVisibility>.01;
+    if(this.polySun.visible){
+      this.polySun.position.copy(this.sunGlow.position);
+      this.polySun.scale.setScalar(distance*uniforms.solarRadius.value);
+      this.polySun.material.color.copy(this.glowColor);
+      this.polySun.material.opacity=sunVisibility*transmission;
+    }
     this.sunGlow.setGlow(distance * uniforms.solarRadius.value,
-      sunVisibility * this.sunGlowIntensity * (0.55 + aerosol * 0.45) * uniforms.solarStrength.value,
+      sunVisibility * transmission * this.sunGlowIntensity * (0.55 + aerosol * 0.45) * uniforms.solarStrength.value,
       glowSpread, this.glowColor);
     this.moonGlow.position.copy(moonPos);
     this.moonGlow.quaternion.copy(this.camera.quaternion);
-    this.moonGlow.setGlow(distance * 0.045 * (36 / 256) * this.moonSize,
-      moonOpacity * this.moonGlowIntensity, this.moonGlowSize, this.moonColor);
+    this.glowSide.copy(this.sunDirection).applyQuaternion(this.inverse.copy(this.camera.quaternion).invert());
+    this.moonGlow.material.uniforms.litSide.value.set(this.glowSide.x,this.glowSide.y,this.fraction);
+    this.moonGlow.setGlow(this.moon.scale.x,
+      moonOpacity * this.moonGlowIntensity * Math.sqrt(this.fraction), this.moonGlowSize, this.moonColor);
   }
 
   dispose() {
@@ -159,19 +179,11 @@ export class SunMoonVisual {
     this.group.clear();
     this.atmosphere.material.dispose();
     this.atmosphere.geometry.dispose();
-    this.moonMaterial.dispose();
-    this.moonTexture.dispose();
+    this.moon.dispose();
+    this.polySun.geometry.dispose();
+    this.polySun.material.dispose();
     this.sunGlow.dispose();
     this.moonGlow.dispose();
-  }
-
-  private createSprite(name: string, material: THREE.SpriteMaterial) {
-    const sprite = new THREE.Sprite(material);
-    sprite.name = name;
-    sprite.renderOrder = -900;
-    sprite.userData.ignorePlacementRaycast = true;
-    sprite.raycast = () => {};
-    return sprite;
   }
 
   private clampScale(value: number, min: number, max: number, fallback: number) {
@@ -179,37 +191,4 @@ export class SunMoonVisual {
     return Number.isFinite(n) ? THREE.MathUtils.clamp(n, min, max) : fallback;
   }
 
-  private createMoonTexture() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Could not create moon texture");
-
-    const disk = ctx.createRadialGradient(112, 102, 8, 128, 128, 42);
-    disk.addColorStop(0, "#f8fbff");
-    disk.addColorStop(0.65, "#dbeafe");
-    disk.addColorStop(1, "#93c5fd");
-    ctx.fillStyle = disk;
-    ctx.beginPath();
-    ctx.arc(128, 128, 36, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Keep the crescent shadow inside the disk; the adjustable halo is a separate layer.
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(128, 128, 36, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = "rgba(0,0,0,0.72)";
-    ctx.beginPath();
-    ctx.arc(145, 118, 34, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.needsUpdate = true;
-    return texture;
-  }
 }

@@ -3,7 +3,7 @@ import { Readable } from "node:stream"
 import Busboy from "busboy"
 import { AuthError, getUserBySessionToken, loginUser, registerUser, requireUserBySessionToken, type AuthInput } from "../services/AuthService.js"
 import { createAsset, getAsset, getAssetObject, listAssets, type UploadedAssetFile } from "../services/AssetService.js"
-import { createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
+import { MAX_MAP_BYTES, createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
 import { deleteEmoteFromLibrary, listEmoteLibrary, saveEmoteToLibrary, type EmoteLibraryWriteInput } from "../services/EmoteLibraryService.js"
 import {
   deleteUiPack,
@@ -26,8 +26,12 @@ import {
 } from "../services/ScreenPresetService.js"
 import { logger } from "../utils/Logger.js"
 import { serveStatic } from "./StaticServer.js"
+import { handlePlatformRequest } from "./platformRoutes.js"
 
 const MAX_BODY_BYTES = 1024 * 1024 * 2
+// Room for the name, settings and cover next to the content that each service limits.
+const MAX_MAP_BODY_BYTES = MAX_MAP_BYTES + 1024 * 1024
+const MAX_PREFAB_BODY_BYTES = 11 * 1024 * 1024
 
 export async function handleHttpRequest(
   req: HttpIncomingMessage,
@@ -123,7 +127,7 @@ export async function handleHttpRequest(
       const user = await getRequiredRequestUser(req)
       const result = await createMap(body as MapWriteInput, user.id)
       sendJson(res, 201, result)
-    })
+    }, undefined, MAX_MAP_BODY_BYTES)
   }
 
   const mapMatch = /^\/api\/maps\/([^/]+)$/.exec(url.pathname)
@@ -143,7 +147,7 @@ export async function handleHttpRequest(
         const user = await getRequiredRequestUser(req)
         const result = await updateMap(identifier, body as MapWriteInput, user.id)
         sendJson(res, 200, result)
-      })
+      }, "PUT /api/maps", MAX_MAP_BODY_BYTES)
     }
 
     if (req.method === "DELETE") {
@@ -174,7 +178,7 @@ export async function handleHttpRequest(
       const user = await getRequiredRequestUser(req)
       const result = await createPrefab(body as PrefabWriteInput, user.id)
       sendJson(res, 201, result)
-    })
+    }, undefined, MAX_PREFAB_BODY_BYTES)
   }
 
   const prefabMatch = /^\/api\/prefabs\/([^/]+)$/.exec(url.pathname)
@@ -196,7 +200,7 @@ export async function handleHttpRequest(
         const user = await getRequiredRequestUser(req)
         const result = await updatePrefab(identifier, body as PrefabWriteInput, user.id)
         sendJson(res, 200, result)
-      })
+      }, undefined, MAX_PREFAB_BODY_BYTES)
     }
 
     if (req.method === "DELETE") {
@@ -336,6 +340,27 @@ export async function handleHttpRequest(
     }
   }
 
+  if (url.pathname.startsWith("/api/")) {
+    return withApiError(res, async () => {
+      const handled = await handlePlatformRequest({
+        req,
+        res,
+        url,
+        method: req.method ?? "GET",
+        path: url.pathname.slice("/api".length),
+        user: () => getOptionalRequestUser(req),
+        requireUser: () => getRequiredRequestUser(req),
+        body: async (maxBytes) => {
+          const body = await readJson(req, maxBytes)
+          if (!body || typeof body !== "object" || Array.isArray(body)) throw new AuthError(400, "JSON invalido")
+          return body as Record<string, unknown>
+        },
+        json: (status, payload) => sendJson(res, status, payload),
+      })
+      if (!handled) sendJson(res, 404, { error: "Not found" })
+    })
+  }
+
   sendJson(res, 404, { error: "Not found" })
 }
 
@@ -354,28 +379,43 @@ async function withJsonBody(
   req: HttpIncomingMessage,
   res: ServerResponse,
   handler: (body: unknown) => Promise<void>,
+  diagnosticLabel?: string,
+  maxBytes = MAX_BODY_BYTES,
 ): Promise<void> {
   try {
-    const body = await readJson(req)
+    const startedAt = performance.now()
+    const body = await readJson(req, maxBytes)
+    const parsedAt = performance.now()
     await handler(body)
+    if (diagnosticLabel) {
+      console.info(`[MapSave] API parse=${(parsedAt - startedAt).toFixed(1)}ms handler+response=${(performance.now() - parsedAt).toFixed(1)}ms`)
+    }
   } catch (err) {
     handleApiError(res, err)
   }
 }
 
-function readJson(req: HttpIncomingMessage): Promise<unknown> {
+function readJson(req: HttpIncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    let body = ""
+    let chunks: Buffer[] = []
+    let bytes = 0
 
     req.on("data", (chunk: Buffer) => {
-      body += chunk.toString("utf8")
-      if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
-        reject(new AuthError(413, "Payload demasiado grande"))
-        req.destroy()
+      bytes += chunk.length
+      if (bytes <= maxBytes) {
+        chunks.push(chunk)
+        return
       }
+      // The rest is read and dropped so the answer reaches the browser; a sender that never stops is cut off.
+      chunks = []
+      reject(new AuthError(413, "Payload demasiado grande"))
+      if (bytes > maxBytes * 4) req.destroy()
     })
 
     req.on("end", () => {
+      if (bytes > maxBytes) return
+      // Decoded once and whole: a letter with an accent can arrive split between two chunks.
+      const body = Buffer.concat(chunks).toString("utf8")
       if (!body.trim()) {
         resolve({})
         return
@@ -522,6 +562,8 @@ function readMultipartAsset(req: HttpIncomingMessage): Promise<{ fields: Record<
   })
 }
 
+const INLINE_ASSET_TYPES = /^(image\/(png|jpeg|webp|gif)|audio\/(mpeg|wav|wave|x-wav|ogg)|application\/ogg|video\/(mp4|webm)|model\/gltf-binary)$/
+
 async function sendAssetFile(
   res: ServerResponse,
   asset: { name: string; mimeType: string; sizeBytes: number },
@@ -529,11 +571,16 @@ async function sendAssetFile(
 ): Promise<void> {
   if (!object.Body) throw new AuthError(404, "Archivo no encontrado")
 
+  // Files come from users and are served from the app's own origin: a document type (HTML, SVG, XML, script)
+  // must never run there. Only media the engine plays inline is shown inline; the rest downloads, sandboxed.
+  const inline = INLINE_ASSET_TYPES.test(asset.mimeType)
   res.writeHead(200, {
-    "Content-Type": asset.mimeType,
+    "Content-Type": inline ? asset.mimeType : "application/octet-stream",
     "Content-Length": String(object.ContentLength ?? asset.sizeBytes),
     "Cache-Control": "public, max-age=31536000, immutable",
-    "Content-Disposition": `inline; filename="${sanitizeDownloadName(asset.name)}"`,
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${sanitizeDownloadName(asset.name)}"`,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
   })
 
   const body = object.Body

@@ -1,0 +1,5 @@
+{
+  "description": "Título con matte de alfa enlazado a una capa de gradiente.",
+  "layers": [{"id":"recipe-matte","type":"vector","x":10,"y":20,"width":80,"height":20,"viewBox":[0,0,100,100],"shapes":[{"id":"matte-fill","kind":"rect","x":0,"y":0,"width":100,"height":100,"fill":"#00e5ff"}],"gradients":[{"id":"recipe-gradient","kind":"linear","angle":0,"stops":[["#00e5ff",0],["#a855f7",1]]}]},{"id":"recipe-matte-title","type":"title","content":"SIGNAL","x":50,"y":28,"width":80,"height":14,"trackMatte":{"sourceLayerId":"recipe-matte","mode":"alpha"}}],
+  "timeline": [{"target":"recipe-matte","at":0,"duration":800,"properties":{"translateX":[-80,0]},"ease":"outCubic"}]
+}

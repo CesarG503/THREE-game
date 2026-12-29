@@ -1,97 +1,116 @@
+import { createSlot, drawSlot, drawFuel, inventoryCount, inventoryDragType } from "../ui/modules/InventorySlots";
 import type { ItemLike } from "../types";
 import { ensureItemUid, getItemUid } from "./ItemInstance";
 import { isTextInput } from "../input/InteractionCoordinator";
+import { isHotbarBlocked as checkHotbarBlocked } from "../input/keyboardGuards";
 
 export class InventoryManager {
-  uiSlots: NodeListOf<Element>;
-  inputManager: unknown;
-  capacity: number;
-  slots: Array<ItemLike | null>;
-  currentSlotIndex: number;
-  onItemChange: ((item: ItemLike | null) => void) | null;
-  onDropCallback: ((index: number) => void) | null;
-  game: any;
+  uiSlots: HTMLElement[] = [];
+  capacity = 0;
+  slots: Array<ItemLike | null> = [];
+  currentSlotIndex = 0;
+  onItemChange: ((item: ItemLike | null) => void) | null = null;
+  private container: HTMLElement;
+  private dropItem?: ((index: number) => void) | null;
+  private parked = new Map<number,ItemLike>();
 
-  constructor(containerId: string) {
-    void containerId;
-    this.uiSlots = document.querySelectorAll(".inventory-slot");
-    this.inputManager = null;
-
-    this.capacity = this.uiSlots.length;
-    this.slots = new Array(this.capacity).fill(null);
-    this.currentSlotIndex = 0;
-
-    this.onItemChange = null;
-    this.onDropCallback = null;
-    this.game = null;
-
-    this.uiSlots.forEach((slot: Element, index: number) => {
-      const element = slot as HTMLElement;
-      element.setAttribute("role", "button");
-      element.tabIndex = 0;
-      element.addEventListener("click", () => this.selectSlot(index));
-      element.addEventListener("keydown", (event: KeyboardEvent) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        this.selectSlot(index);
-      });
-    });
-
+  constructor(containerId: string, public game?: any) {
+    this.container = document.getElementById(containerId)!;
+    this.setCapacity(9);
     this.setupEventListeners();
+  }
+
+  setCapacity(value: number) {
+    const count = inventoryCount(value);
+    if (count === this.capacity) return;
+    // Temporarily hidden tools belong to the editor, never to another Play role.
+    if (this.game?.gameMode === "editor") {
+      for (let i = count; i < this.capacity; i++) {
+        const item = this.slots[i];
+        if (item) this.parked.set(i, item);
+      }
+    }
+    this.slots.length = Math.min(count, this.capacity);
+    while (this.slots.length < count) {
+      const i = this.slots.length;
+      this.slots.push(this.parked.get(i) ?? null);
+      this.parked.delete(i);
+    }
+    this.capacity = count;
+    const lostSelection = this.currentSlotIndex >= count;
+    if (lostSelection) this.currentSlotIndex = 0;
+    this.uiSlots = Array.from({length: count}, (_, i) => this.makeSlot(i));
+    this.container.replaceChildren(...this.uiSlots);
     this.updateUI();
+    if (lostSelection) this.onItemChange?.(this.getCurrentItem() ?? null);
+  }
+
+  private makeSlot(index: number) {
+    const slot = createSlot(index);
+    slot.setAttribute("role","button");
+    slot.tabIndex = 0;
+    slot.onclick = () => this.selectSlot(index);
+    slot.onkeydown = event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      this.selectSlot(index);
+    };
+    if (this.game?.gameMode === "editor") {
+      slot.ondragstart = event => {
+        const item = this.slots[index];
+        if (!item || !event.dataTransfer) return event.preventDefault();
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData(inventoryDragType, item.uid);
+      };
+      slot.ondragover = event => {
+        if (!this.dropItem || event.dataTransfer?.types.includes(inventoryDragType)) return;
+        event.preventDefault();
+        slot.style.borderColor = "yellow";
+      };
+      slot.ondragleave = () => slot.style.borderColor = "";
+      slot.ondrop = event => {
+        event.preventDefault();
+        slot.style.borderColor = "";
+        if (!event.dataTransfer?.types.includes(inventoryDragType)) this.dropItem?.(index);
+      };
+    }
+    return slot;
+  }
+
+  private isHotbarBlocked(): boolean {
+    return checkHotbarBlocked({
+      isPaused: this.game?.cameraController?.isPaused,
+      isChatOpen: this.game?.chatManager?.isChatOpen,
+      isEmoteWheelOpen: this.game?.emoteWheel?.isOpen,
+      isActiveEmoteOverlayOpen: this.game?.activeEmoteOverlay?.isOpen,
+      blocksMovement: this.game?.interaction?.blocksMovement,
+    });
   }
 
   setupEventListeners() {
+    const options = { signal: this.game?.inputEvents?.signal };
     document.addEventListener("keydown", (e: KeyboardEvent) => {
-      const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
-      if (profile?.disableInteraction) return;
+      if (this.game?.playerConfigManager?.getCurrentProfile?.()?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
-
-      const key = parseInt(e.key, 10);
-      if (!isNaN(key) && key >= 1 && key <= this.capacity) {
-        this.selectSlot(key - 1);
-      }
-    });
+      if (this.isHotbarBlocked()) return;
+      const key = e.key === "0" ? 10 : parseInt(e.key, 10);
+      if (key >= 1 && key <= this.capacity) this.selectSlot(key - 1);
+    }, options);
 
     document.addEventListener("wheel", (e: WheelEvent) => {
       const canvas = this.game?.sceneManager?.renderer?.domElement;
       const interaction = this.game?.interaction;
       if (!canvas || e.target !== canvas || e.defaultPrevented || e.ctrlKey) return;
       if (interaction?.blocksGameplayActions || interaction?.isHandled(e)) return;
-      const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
-      if (profile?.disableInteraction) return;
-      if (isTextInput(e.target) || isTextInput(document.activeElement)) return;
-
-      if (!e.shiftKey) {
-        if (e.deltaY > 0) {
-          this.selectSlot((this.currentSlotIndex + 1) % this.capacity);
-        } else if (e.deltaY < 0) {
-          this.selectSlot((this.currentSlotIndex - 1 + this.capacity) % this.capacity);
-        }
-      }
-    });
+      if (this.game?.constructionMenu?.isVisible || this.game?.playerConfigManager?.getCurrentProfile?.()?.disableInteraction) return;
+      if (isTextInput(e.target) || isTextInput(document.activeElement) || e.shiftKey) return;
+      if (this.isHotbarBlocked()) return;
+      if (e.deltaY) this.selectSlot((this.currentSlotIndex + this.capacity + Math.sign(e.deltaY)) % this.capacity);
+    }, options);
   }
 
   enableDragAndDrop(onDropCallback: ((index: number) => void) | null) {
-    this.onDropCallback = onDropCallback;
-    this.uiSlots.forEach((slot: Element, index: number) => {
-      slot.addEventListener("dragover", (e: DragEvent) => {
-        e.preventDefault();
-        (slot as HTMLElement).style.borderColor = "yellow";
-      });
-      slot.addEventListener("dragleave", () => {
-        (slot as HTMLElement).style.borderColor = "";
-      });
-      slot.addEventListener("drop", (e: DragEvent) => {
-        e.preventDefault();
-        (slot as HTMLElement).style.borderColor = "";
-        this.handleDrop(index);
-      });
-    });
-  }
-
-  handleDrop(index: number) {
-    if (this.onDropCallback) this.onDropCallback(index);
+    this.dropItem = onDropCallback;
   }
 
   setItem(index: number, item: ItemLike | null) {
@@ -165,91 +184,25 @@ export class InventoryManager {
     if (index < 0) index = this.capacity - 1;
     if (index >= this.capacity) index = 0;
 
-    const prevIndex = this.currentSlotIndex;
     this.currentSlotIndex = index;
     this.updateUI();
-
-    if (this.onItemChange && prevIndex !== this.currentSlotIndex) {
-      this.onItemChange(this.slots[this.currentSlotIndex]);
-    }
-    if (this.onItemChange) {
-      this.onItemChange(this.slots[this.currentSlotIndex]);
-    }
+    this.onItemChange?.(this.getCurrentItem() ?? null);
   }
 
+  handleDrop(index: number) { this.dropItem?.(index); }
+
   updateUI() {
-    this.uiSlots.forEach((slotEl: Element, index: number) => {
-      if (index === this.currentSlotIndex) {
-        slotEl.classList.add("active");
-      } else {
-        slotEl.classList.remove("active");
-      }
-
-      const item = this.slots[index];
-      const slot = slotEl as HTMLElement;
-      slot.setAttribute("aria-label", item ? `Ranura ${index + 1}: ${item.name}` : `Ranura ${index + 1}: vacía`);
-      const numberEl = slotEl.querySelector(".slot-number");
-      slotEl.innerHTML = "";
-      if (numberEl) slotEl.appendChild(numberEl);
-
-      if (item) {
-        const img = document.createElement("img");
-        img.src = item.iconPath;
-        img.alt = item.name;
-        img.style.width = "70%";
-        img.style.height = "70%";
-        img.style.objectFit = "contain";
-        img.style.zIndex = "2";
-        img.style.position = "relative";
-        img.draggable = false;
-        slotEl.appendChild(img);
-
-        if (numberEl) {
-          (numberEl as HTMLElement).style.zIndex = "3";
-        }
-      }
-    });
-
-    this.updateFuelBars();
     this.game?.hud?.syncInventory?.(this.slots, this.currentSlotIndex);
+    this.uiSlots.forEach((slot, index) => {
+      const item = this.slots[index];
+      slot.setAttribute("aria-label", "Ranura " + (index + 1) + ": " + (item?.name ?? "vacía"));
+      slot.draggable = this.game?.gameMode === "editor" && !!item;
+      drawSlot(slot, item, index === this.currentSlotIndex);
+    });
+    this.updateFuelBars();
   }
 
   updateFuelBars() {
-    this.uiSlots.forEach((slotEl: Element, index: number) => {
-      const item = this.slots[index];
-      const fuelOverlay = slotEl.querySelector(".fuel-overlay") as HTMLElement;
-
-      if (item && item.type === "consumable" && item.maxConsumableUse !== undefined) {
-        const pct = item.maxConsumableUse > 0 ? Math.max(0, Math.min(1.0, item.consumableUse / item.maxConsumableUse)) : 0;
-        
-        let overlay = fuelOverlay;
-        if (!overlay) {
-          overlay = document.createElement("div");
-          overlay.className = "fuel-overlay";
-          overlay.style.cssText = "position: absolute; bottom: 0; left: 0; height: 100%; z-index: 1; opacity: 0.35; pointer-events: none; transition: width 0.05s linear;";
-          (slotEl as HTMLElement).style.position = "relative";
-          (slotEl as HTMLElement).style.overflow = "hidden";
-          slotEl.insertBefore(overlay, slotEl.firstChild);
-        }
-
-        overlay.style.width = `${pct * 100}%`;
-
-        if (pct <= 0) {
-          const blink = Math.floor(Date.now() / 150) % 2 === 0;
-          overlay.style.backgroundColor = blink ? "#ff3333" : "#d6b600";
-          overlay.style.width = "100%";
-        } else if (pct <= 0.2) {
-          overlay.style.backgroundColor = "#ff3333";
-        } else if (pct <= 0.5) {
-          overlay.style.backgroundColor = "#d6b600";
-        } else {
-          overlay.style.backgroundColor = "#00aa00";
-        }
-      } else {
-        if (fuelOverlay) {
-          fuelOverlay.remove();
-        }
-      }
-    });
+    this.uiSlots.forEach((slot, index) => drawFuel(slot, this.slots[index]));
   }
 }

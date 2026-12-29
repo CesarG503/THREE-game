@@ -57,7 +57,7 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
         label.append(text, field);
         box.append(label);
     };
-    const check = (title: string, key: "enabled" | "helper" | "repair") => {
+    const check = (title: string, key: "enabled" | "helper" | "repair" | "onDeath" | "onBreak" | "onBoth") => {
         const input = document.createElement("input");
         input.type = "checkbox";
         input.checked = cfg[key];
@@ -85,16 +85,13 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
         select.onchange = () => change(select.value);
         row(title, select);
     };
-    check("Activar recuperación", "enabled");
-    if (!cfg.enabled) return;
-    box.append(props.roadId ? "Al salir verás «Regresa a la pista». Una caída o una zona inicia el rescate de inmediato. Usa 0 para desactivar distancia o tiempo."
-        : "Usa zonas de recuperación para volver al último control. La distancia y las caídas automáticas requieren una pista vinculada.");
-    mode("Traslado", cfg.vehicle, v => { commit({ vehicle: v as RecoverySettings["vehicle"] }); refresh(); });
-    if (cfg.vehicle !== "player") check("Recuperar la moto perdida o averiada al lado", "repair");
-    check("Mostrar asistente animado", "helper");
-    for (const [key, title, min, max, step] of recoveryFields) {
-        if ((!props.roadId && ["warning", "distance", "delay", "drop"].includes(key)) ||
-            (key === "scale" && !cfg.helper) || (key === "offset" && cfg.vehicle === "player")) continue;
+    const heading = (text: string) => {
+        const title = document.createElement("strong");
+        title.style.color = "#72e6cd";
+        title.textContent = text;
+        box.append(title);
+    };
+    const numeric = ([key, title, min, max, step]: typeof recoveryFields[number]) => {
         const number = document.createElement("input");
         number.type = "number";
         number.min = String(min); number.max = String(max); number.step = String(step);
@@ -105,6 +102,40 @@ export function renderRecoveryPanel(parent: HTMLElement, game: any, points: Poin
             number.value = String(cfg[key]);
         };
         row(title, number);
+    };
+    heading("Reaparición en carrera");
+    box.append("Volver al último control válido cuando…");
+    check("Solo muere el piloto", "onDeath");
+    check("Solo se destruye la moto", "onBreak");
+    check("Muere el piloto y se destruye la moto", "onBoth");
+    const raceEnabled = cfg.onDeath || cfg.onBreak || cfg.onBoth;
+    if (raceEnabled) {
+        const ride = document.createElement("select");
+        ride.className = "vp-select"; ride.style.maxWidth = "70%";
+        ride.setAttribute("aria-label", "Al volver en carrera");
+        ride.add(new Option("Conducir la moto reparada", "ride"));
+        ride.add(new Option("Moto reparada al lado", "beside"));
+        ride.add(new Option("Solo jugador", "player"));
+        ride.value = cfg.raceVehicle;
+        ride.onchange = () => { commit({ raceVehicle: ride.value as RecoverySettings["raceVehicle"] }); refresh(); };
+        row("Al volver", ride);
+        box.append("Solo durante la carrera. Se conserva el progreso. Si mueres, se respetan las vidas y la espera de la partida.");
+    }
+    const showOffset = raceEnabled && cfg.raceVehicle === "beside";
+    if (showOffset) numeric(recoveryFields.find(([key]) => key === "offset")!);
+    heading("Salida de pista y zonas");
+    check("Activar recuperación", "enabled");
+    if (!cfg.enabled) return;
+    box.append(props.roadId ? "Al salir verás «Regresa a la pista». Una caída o una zona inicia el rescate de inmediato. Usa 0 para desactivar distancia o tiempo."
+        : "Usa zonas de recuperación para volver al último control. La distancia y las caídas automáticas requieren una pista vinculada.");
+    mode("Traslado", cfg.vehicle, v => { commit({ vehicle: v as RecoverySettings["vehicle"] }); refresh(); });
+    if (cfg.vehicle !== "player") check("Recuperar la moto perdida o averiada al lado", "repair");
+    check("Mostrar asistente animado", "helper");
+    for (const field of recoveryFields) {
+        const key = field[0];
+        if ((!props.roadId && ["warning", "distance", "delay", "drop"].includes(key)) ||
+            (key === "scale" && !cfg.helper) || (key === "offset" && (cfg.vehicle === "player" || showOffset))) continue;
+        numeric(field);
     }
     const title = document.createElement("strong");
     title.textContent = "Zonas de recuperación";

@@ -27,6 +27,10 @@ export class MessageRouter {
   }
 
   async dispatch(ctx: HandlerContext, message: IncomingMessage): Promise<void> {
+    // During a scene change, ignore old physics, pulses and combat still
+    // arriving from the previous world until the new scene acknowledges.
+    const session=ctx.room.sessions?.get(ctx.roomId)
+    if(session && !session.isReady(ctx.playerId) && message.type!=="stageReady" && message.type!=="matchSync") return
     const handler = this.handlers.get(message.type)
     if (!handler) {
       logger.warn("Router", `Unhandled message type: "${message.type}"`)

@@ -1,5 +1,7 @@
+import type { DayControl, DaySignal, DayState, MatchPulse, MatchSync } from "./shared/daySync.js"
 import type { WebSocket } from "ws"
 import type { PlayerKilledEvent } from "./game/deathSchema.js"
+import type { ActorClientOp, ActorServerOp } from "./shared/actorNet.js"
 
 // ── Vector Types ──────────────────────────────────
 export interface Vector3 {
@@ -23,6 +25,8 @@ export interface GroundItemRecord {
 
 // ── Player State ──────────────────────────────────
 export interface PlayerState {
+  equippedWeapon?: string | null
+  motorbike?: {uuid:string; seat?:"driver"|"passenger"; position:Vector3; rotation:number[]; fuel?:number; durability?:number} | null
   modelType: "skin" | "glb" | "polygon"
   skinUrl?: string | null
   skinAssetId?: string | null
@@ -48,9 +52,18 @@ export interface PlayerData {
 
 // ── Extended WebSocket ────────────────────────────
 export interface ExtendedWebSocket extends WebSocket {
+  mapKey?: string
+  editorRoot?: string
   editor?: boolean
+  matchHidden?: boolean
+  lastPulse?: number
+  pulseQuota?: { since: number; count: number }
+  resumeToken?: string
   playerId?: string
   roomId?: string
+  /** Account behind the player, taken from its session. Null for guests. */
+  userId?: string | null
+  joining?: boolean
 }
 
 // ── Incoming Messages ─────────────────────────────
@@ -58,11 +71,34 @@ export interface BaseMessage {
   type: string
 }
 
+export interface MatchPoint {
+  type: "matchPoint"
+  run: number
+  point: Vector3
+}
+
+export interface EditorEnvironmentMessage {
+  type: "editorEnvironment"
+  patch: Record<string,unknown>
+}
+
+export interface EditorSpaceMessage {
+  type: "editorSpace"
+  space: "game" | "lobby"
+  serial: number
+  position?: Vector3
+}
+
 export interface JoinRoomMessage extends BaseMessage {
+  editingLobby?: boolean
   type: "joinRoom"
+  play?: import("./shared/playRoom.js").RoomRules
+  resumeToken?: string
   editor?: boolean
   roomId?: string
   playerName?: string
+  /** Session token, so the server knows the account without trusting an id sent by the client. */
+  token?: string
 }
 
 export interface PlayerUpdateMessage extends BaseMessage {
@@ -151,6 +187,14 @@ export interface PlayerRespawnedMessage extends BaseMessage {
   playerId: string
 }
 
+export interface MatchUpdateMessage extends BaseMessage {
+  type: "matchUpdate"
+  scores: Record<string, number>
+  remainingSeconds: number | null
+  winnerId: string | null
+  draw: boolean
+}
+
 export interface PlayerActionMessage extends BaseMessage {
   type: "playerAction"
   playerId?: string
@@ -164,6 +208,7 @@ export interface GroundItemsSyncMessage extends BaseMessage {
 }
 
 export interface EditorPlaceMessage extends BaseMessage {
+  mainBase?: boolean
   type: "editorPlace"
   playerId?: string
   data: unknown
@@ -205,9 +250,18 @@ export type PaintContact = {
   type:"paintContact"; paintShot:number; ordinal:number; x:number; y:number; z:number;
   nx:number; ny:number; nz:number; floor:boolean; objectId?:string
 }
+/** Characters of the map. See ActorRoom. */
+export type ActorClientMessage = BaseMessage & { type: "actor" } & ActorClientOp
+export type ActorServerMessage = BaseMessage & { type: "actor" } & ActorServerOp
 
 export type IncomingMessage =
+  | import("./shared/playRoom.js").StageReady
+  | DayControl
+  | MatchPulse
+  | MatchPoint
+  | MatchSync
   | PaintContact
+  | EditorSpaceMessage
   | JoinRoomMessage
   | PlayerUpdateMessage
   | ChatMessage
@@ -218,20 +272,36 @@ export type IncomingMessage =
   | EditorPlaceMessage
   | EditorRemoveMessage
   | EditorUpdateMessage
+  | EditorEnvironmentMessage
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
   | PlayerHitMessage
   | PlayerDiedMessage
   | PlayerRespawnMessage
+  | ActorClientMessage
 
 // ── Outgoing Messages ─────────────────────────────
 export interface WelcomeMessage extends BaseMessage {
   type: "welcome"
+  resumePosition?: Vector3
+  resumeToken?: string
+  riftSync?: boolean
+  riftPhysics?: boolean
+  daySync?: boolean
+  matchSync?: boolean
+  flowVersion?: number
+  dayState?: DayState
+  serverTime?: number
   raceSession?: string
   circuitTestSessions?: boolean
   playerId: string
   playerName: string
+}
+
+export interface JoinRejectedMessage extends BaseMessage {
+  type: "joinRejected"
+  reason: import("./shared/platformContract.js").JoinRejection
 }
 
 export interface GameStateMessage extends BaseMessage {
@@ -258,8 +328,20 @@ export interface RequestMapSyncMessage extends BaseMessage {
 }
 
 export type OutgoingMessage =
+  | import("./shared/sword.js").BladeCue
+  | import("./shared/sword.js").BladeHit
+  | import("./shared/rift.js").RiftSync
+  | import("./shared/rift.js").FallFrame
+  | import("./shared/rift.js").DebrisImpact
+  | import("./shared/rift.js").DebrisFrame
+  | {type:"editorSpaceReady"; space:"game"|"lobby"; serial:number; raceSession?:string; state?:DayState}
+  | import("./shared/playRoom.js").RoomEvent
+  | DayState
+  | { type: "matchSynced"; rifts?: import("./shared/rift.js").RiftSync; id: number; serverTime: number; state?: DayState; players: PlayerData[] }
+  | DaySignal
   | import("./shared/PaintGrid.js").PaintMessage
   | WelcomeMessage
+  | JoinRejectedMessage
   | GameStateMessage
   | GroundItemsSyncMessage
   | PlayerJoinedMessage
@@ -274,8 +356,11 @@ export type OutgoingMessage =
   | EditorPlaceMessage
   | EditorRemoveMessage
   | EditorUpdateMessage
+  | EditorEnvironmentMessage
   | GameConfigUpdateMessage
   | PlayerConfigUpdateMessage
   | SimulationControlMessage
   | PlayerKilledEvent
   | PlayerRespawnedMessage
+  | MatchUpdateMessage
+  | ActorServerMessage

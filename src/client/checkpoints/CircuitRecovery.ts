@@ -1,3 +1,4 @@
+import { byKind } from "../map/byKind";
 import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { circuits, recoveryPoint, type Point } from "./CheckpointCircuit";
@@ -62,6 +63,9 @@ export class CircuitRecovery {
     private previousCollider?: RAPIER.Collider;
     private zones = new Set<string>();
     private justLanded = false;
+    private death?: { point: Point; session?: string; bike?: MotorbikeVisual };
+    private handledBreak?: MotorbikeVisual;
+    private landedBetweenFrames = false;
     get active() { return !!this.flight; }
     networkState() {
         const f = this.flight;
@@ -91,6 +95,8 @@ export class CircuitRecovery {
         this.current = this.previous = this.previousCollider = undefined;
         this.outside = this.cooldown = this.noticeTime = 0;
         this.justLanded = false;
+        this.death = this.handledBreak = undefined;
+        this.landedBetweenFrames = false;
         this.last.clear();
         this.zones.clear();
     }
@@ -127,8 +133,15 @@ export class CircuitRecovery {
     update(dt: number, testing: Set<string>) {
         const game = this.game, ch = game.character, vehicles = game.vehicleSystem;
         const editing = game.gameMode === "editor" && !game.constructionMenu?.logicSystem?.configRuntime?.isPlaying;
-        this.justLanded = false;
-        if (ch?.isDead || !ch?.rigidBody?.isValid() || game.deathManager?.isSpectator ||
+        this.justLanded = this.landedBetweenFrames;
+        this.landedBetweenFrames = false;
+        if (ch?.isDead) {
+            this.release();
+            this.previous = this.previousCollider = undefined;
+            return false;
+        }
+        if (this.justLanded) return true;
+        if (!ch?.rigidBody?.isValid() || game.deathManager?.isSpectator ||
             (editing && !testing.size) || vehicles?.isPassenger) {
             if (this.flight || this.current || this.previous) this.clear();
             return false;
@@ -142,8 +155,20 @@ export class CircuitRecovery {
             }
             return this.advance(dt);
         }
-        if (!scene.children.some(o => o.userData.mapObjectType === "checkpoint_collision" &&
-            o.userData.logicProperties?.recovery?.enabled)) {
+        // Observe the result after damage, crash ejection and explosion have
+        // all run. A fatal blast is handled exclusively by the death screen.
+        const candidate = vehicles?.mounted ?? vehicles?.lastDriven ?? game.playSession?.assignedBike?.();
+        if (!candidate || !isMotorbikeBroken(candidate.userData.logicProperties)) this.handledBreak = undefined;
+        else if (candidate !== this.handledBreak && candidate.parent === scene) {
+            this.handledBreak = candidate;
+            const race = game.checkpointSystem?.raceReturn?.();
+            if (race && recoverySettings(race.point.userData.logicProperties.recovery).onBreak &&
+                (vehicles.isDriver || (!candidate.userData.vehicleDriver && !candidate.userData.vehiclePassenger))) {
+                this.returnToRace(race.point, race.atStart, candidate);
+                return true;
+            }
+        }
+        if (!byKind(scene.children, "checkpoint_collision", game.animationFrameId).some(o => o.userData.logicProperties?.recovery?.enabled)) {
             if (this.current || this.previous) this.clear();
             return false;
         }
@@ -220,17 +245,97 @@ export class CircuitRecovery {
         return this.advance(dt);
     }
 
-    private begin(point: Point, cfg: RecoverySettings) {
+    // Take the reference before DeathManager dismounts the rider. Never keep
+    // the lift's temporary sensors or camera framing while the player is dead.
+    onDeath() {
+        const vehicles = this.game.vehicleSystem;
+        const race = this.game.checkpointSystem?.raceReturn();
+        if (!race) return this.clear();
+        const bike = vehicles?.isPassenger ? undefined :
+            vehicles?.mounted ?? vehicles?.lastDriven ?? this.game.playSession?.assignedBike?.();
+        this.death = { point: race.point, session: race.state.session, bike };
+        if (bike && isMotorbikeBroken(bike.userData.logicProperties)) this.handledBreak = bike;
+        this.release();
+    }
+
+    takeRespawn(forceStart: boolean) {
+        const death = this.death;
+        this.death = undefined;
+        if (!death || forceStart) return;
+        const race = this.game.checkpointSystem.raceReturn();
+        if (race?.point !== death.point || death.session !== race.state.session) return;
+        const cfg = recoverySettings(death.point.userData.logicProperties.recovery);
+        const broken = isMotorbikeBroken(death.bike?.userData.logicProperties);
+        if (broken) this.handledBreak = death.bike;
+        if (broken ? !cfg.onBoth : !cfg.onDeath) return;
+        const landing = this.raceLanding(death.point, race.atStart);
+        return {
+            position: landing.to.clone().addScaledVector(landing.normal, 0.22),
+            finish: () => {
+                this.returnToRace(death.point, race.atStart, death.bike, landing);
+                this.landedBetweenFrames = true;
+            }
+        };
+    }
+
+    private raceLanding(point: Point, atStart: boolean) {
+        const grid = atStart && this.game.checkpointSystem.testGrid(point.userData.logicProperties.circuitId);
+        if (grid) return { to: grid.position, rotation: grid.rotation, normal: grid.up };
+        const landing = this.landing(point, false);
+        if (atStart) {
+            // Before the first gate, stay at the assigned grid slot. Placing a
+            // rider on the start sensor would suppress their first crossing.
+            const start = this.game.character.startPosition;
+            if (start && !this.game.checkpointSystem.testing.size) {
+                landing.to.copy(start);
+                landing.normal.copy(up);
+            } else {
+                landing.to.addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(landing.rotation), 2.5);
+            }
+        }
+        return landing;
+    }
+
+    private returnToRace(point: Point, atStart: boolean, bike?: MotorbikeVisual, landing = this.raceLanding(point, atStart)) {
         const game = this.game, ch = game.character, vehicles = game.vehicleSystem;
-        const bike = vehicles?.mounted;
-        const previous = bike ?? vehicles?.lastDriven;
-        const props = previous?.userData.logicProperties;
-        const broken = isMotorbikeBroken(props);
-        const damaged = cfg.repair && props?.durabilityEnabled && props.durability < props.maxDurability;
-        const carried = cfg.vehicle === "carry" && bike && !broken && !damaged ? bike : undefined;
-        const beside = !carried && cfg.vehicle !== "player" && (cfg.repair || (bike && !broken)) ? previous : undefined;
-        vehicles?.prepareRecovery?.(!!carried);
-        const from = carried ? carried.position.clone() : ch.getPosition();
+        const cfg = recoverySettings(point.userData.logicProperties.recovery);
+        const { to, normal, rotation } = landing;
+        const carry = !!bike && vehicles?.mounted === bike && vehicles.isDriver && cfg.raceVehicle === "ride";
+        vehicles?.prepareRecovery(!!carry);
+        ch.setGravityOrientation?.("down", { instant: true });
+        ch.verticalVelocity = 0;
+        ch.momentum?.set(0, 0, 0);
+        ch.isFlying = ch.isClimbing = ch.isUsingJetpack = ch.isSuperman = ch.isRunning = false;
+        if (game.cameraController) {
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);
+            game.cameraController.theta = game.cameraController.fpYaw = Math.atan2(forward.x, forward.z);
+        }
+        const feet = to.clone().addScaledVector(normal, 0.22);
+        ch.rigidBody.setTranslation(feet, true);
+        ch.rigidBody.setNextKinematicTranslation(feet);
+        if (bike && bike.parent === game.sceneManager.scene && cfg.raceVehicle !== "player" &&
+            (carry || (!bike.userData.vehicleDriver && !bike.userData.vehiclePassenger))) {
+            const pos = to.clone().addScaledVector(normal, bike.userData.originalScale.y / 2 + 0.18);
+            if (cfg.raceVehicle === "beside") {
+                const offset = Math.min(Math.max(1.1, point.userData.originalScale.x / 2 - 0.9), cfg.offset);
+                pos.add(new THREE.Vector3(offset, 0, 0).applyQuaternion(rotation));
+            }
+            if (vehicles.moveRecoveryBike(bike, pos, rotation, 0, !carry, true)) {
+                this.handledBreak = undefined;
+                if (!carry && cfg.raceVehicle === "ride") vehicles.mountAtSpawn(bike);
+            }
+        }
+        game.world?.propagateModifiedBodyPositionsToColliders?.();
+        this.outside = this.noticeTime = 0;
+        this.cooldown = cfg.cooldown;
+        this.previous = this.previousCollider = undefined;
+        this.justLanded = true;
+        if (!atStart) this.passed(point);
+        game.hud?.showRaceNotice?.({ title: "De vuelta en la pista", lines: [atStart ? "Salida" : point.userData.logicProperties.name] }, 1500);
+    }
+
+    private landing(point: Point, beforeStart: boolean) {
+        const game = this.game;
         let landingRotation = point.quaternion.clone();
         const normal = up.clone().applyQuaternion(landingRotation);
         const to = point.position.clone().addScaledVector(normal, -point.userData.originalScale.y / 2);
@@ -258,10 +363,25 @@ export class CircuitRecovery {
         if (reversed) landingRotation.multiply(new THREE.Quaternion(0, 1, 0, 0));
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(landingRotation);
         // Arrive before the stripe when the player has not yet started a lap.
-        if (point.userData.logicProperties.startFinish && !this.last.has(point.userData.logicProperties.circuitId))
+        if (beforeStart)
             to.addScaledVector(forward, -2);
         const rotation = roadId ? landingRotation
             : new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(-forward.x, -forward.z));
+        return { to, normal, rotation };
+    }
+
+    private begin(point: Point, cfg: RecoverySettings) {
+        const game = this.game, ch = game.character, vehicles = game.vehicleSystem;
+        const bike = vehicles?.mounted;
+        const previous = bike ?? vehicles?.lastDriven;
+        const props = previous?.userData.logicProperties;
+        const broken = isMotorbikeBroken(props);
+        const damaged = cfg.repair && props?.durabilityEnabled && props.durability < props.maxDurability;
+        const carried = cfg.vehicle === "carry" && bike && !broken && !damaged ? bike : undefined;
+        const beside = !carried && cfg.vehicle !== "player" && (cfg.repair || (bike && !broken)) ? previous : undefined;
+        vehicles?.prepareRecovery?.(!!carried);
+        const from = carried ? carried.position.clone() : ch.getPosition();
+        const { to, normal, rotation } = this.landing(point, point.userData.logicProperties.startFinish && !this.last.has(point.userData.logicProperties.circuitId));
         to.addScaledVector(normal, carried ? carried.userData.originalScale.y / 2 + 0.18 : 0.22);
         this.flight = { id: THREE.MathUtils.generateUUID(), point, cfg, elapsed: 0, from, to, rotation, carried, beside,
             initial: carried?.quaternion.clone() ?? rotation, sensor: ch.collider.isSensor(),

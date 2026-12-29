@@ -35,7 +35,7 @@ export interface StudioWorkspaceDef {
 export const STUDIO_WORKSPACES: readonly StudioWorkspaceDef[] = [
 	{ id: "esencial", name: "Esencial", description: "Lienzo amplio con las herramientas a mano. Para empezar." },
 	{ id: "profesional", name: "Profesional", description: "Herramientas, lienzo, inspector y timeline." },
-	{ id: "motion", name: "Motion Design", description: "Timeline amplio con el inspector de animación junto al lienzo." },
+	{ id: "motion", name: "Motion Design", description: "Línea de tiempo amplia con el inspector de animación junto al lienzo." },
 	{ id: "desarrollador", name: "Desarrollador", description: "Código contextual, validación e inspector (Motion JSON y CSS) junto al lienzo." },
 	{ id: "direccion", name: "Dirección artística", description: "Herramientas de diseño y fondos con un lienzo grande." },
 	{ id: "enfoque", name: "Enfoque", description: "Solo el lienzo. Las demás ventanas se abren desde Ventanas o Ctrl+K." },

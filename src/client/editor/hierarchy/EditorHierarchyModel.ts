@@ -88,6 +88,55 @@ export class HierarchyNode implements HierarchyNodeData {
 
 export class EditorHierarchyModel {
 	private nodes: Map<string, HierarchyNode> = new Map();
+	private children = new Map<string | null, Set<HierarchyNode>>();
+	private sorted = new Map<string | null, HierarchyNode[]>();
+	private sequence = new WeakMap<HierarchyNode, number>();
+	private nextSequence = 0;
+	/** Grows whenever a node appears, leaves or changes parent. */
+	version = 0;
+
+	private register(node: HierarchyNode): void {
+		this.version++;
+		this.nodes.set(node.id, node);
+		this.sequence.set(node, this.nextSequence++);
+		let parent = node.parentId, order = node.order;
+		const add = (id: string | null) => {
+			let bucket = this.children.get(id);
+			if (!bucket) this.children.set(id, bucket = new Set());
+			bucket.add(node);
+			this.sorted.delete(id);
+		};
+		add(parent);
+		// Track writes through nodes returned by the public API.
+		Object.defineProperties(node, {
+			parentId: { enumerable: true, configurable: true, get: () => parent, set: (value: string | null) => {
+				if (parent === value) return;
+				this.children.get(parent)?.delete(node);
+				this.sorted.delete(parent);
+				this.version++;
+				parent = value;
+				add(parent);
+			} },
+			order: { enumerable: true, configurable: true, get: () => order, set: (value: number) => {
+				if (order === value) return;
+				order = value;
+				this.sorted.delete(parent);
+			} },
+		});
+	}
+
+	private unregister(node: HierarchyNode): void {
+		this.children.get(node.parentId)?.delete(node);
+		this.sorted.delete(node.parentId);
+		this.version++;
+		this.nodes.delete(node.id);
+		// Detached nodes must no longer update the index.
+		const parent = node.parentId, order = node.order;
+		Object.defineProperties(node, {
+			parentId: { value: parent, writable: true, enumerable: true, configurable: true },
+			order: { value: order, writable: true, enumerable: true, configurable: true },
+		});
+	}
 
 	/**
 	 * Añade o actualiza un nodo en la jerarquía.
@@ -112,7 +161,7 @@ export class EditorHierarchyModel {
 			if (data.metadata) node.metadata = data.metadata;
 		} else {
 			node = new HierarchyNode(data);
-			this.nodes.set(node.id, node);
+			this.register(node);
 		}
 
 		return node;
@@ -134,13 +183,13 @@ export class EditorHierarchyModel {
 	 * Obtiene los hijos directos ordenados por `order`.
 	 */
 	getChildren(parentId: string | null = null): HierarchyNode[] {
-		const children: HierarchyNode[] = [];
-		for (const node of this.nodes.values()) {
-			if (node.parentId === parentId) {
-				children.push(node);
-			}
+		let children = this.sorted.get(parentId);
+		if (!children) {
+			children = Array.from(this.children.get(parentId) ?? []);
+			children.sort((a, b) => a.order - b.order || this.sequence.get(a)! - this.sequence.get(b)!);
+			this.sorted.set(parentId, children);
 		}
-		return children.sort((a, b) => a.order - b.order);
+		return children.slice();
 	}
 
 	/**
@@ -177,8 +226,8 @@ export class EditorHierarchyModel {
 		const queue: string[] = [id];
 		const visited = new Set<string>([id]);
 
-		while (queue.length > 0) {
-			const currentId = queue.shift()!;
+		for (let i = 0; i < queue.length; i++) {
+			const currentId = queue[i];
 			const children = this.getChildren(currentId);
 			for (const child of children) {
 				if (!visited.has(child.id)) {
@@ -306,7 +355,8 @@ export class EditorHierarchyModel {
 			},
 		});
 
-		this.nodes.set(groupId, groupNode);
+		if (this.nodes.has(groupId)) this.unregister(this.nodes.get(groupId)!);
+		this.register(groupNode);
 		return groupNode;
 	}
 
@@ -366,7 +416,7 @@ export class EditorHierarchyModel {
 			});
 		}
 
-		this.nodes.delete(id);
+		this.unregister(node);
 
 		// Normalizar hermanos del nodo eliminado
 		const siblings = this.getChildren(node.parentId);
@@ -409,13 +459,16 @@ export class EditorHierarchyModel {
 	 * puede reconstruirse a partir de los `parentId` de los objetos.
 	 */
 	deserialize(data: SerializedHierarchyNode[] | null | undefined, existingObjectIds?: string[]): void {
-		this.nodes.clear();
+		for (const node of this.nodes.values()) this.unregister(node);
+		this.children.clear();
+		this.sorted.clear();
 
 		if (Array.isArray(data)) {
 			// Primera pasada: crear todos los nodos
 			data.forEach((item) => {
 				const node = new HierarchyNode(item);
-				this.nodes.set(node.id, node);
+				if (this.nodes.has(node.id)) this.unregister(this.nodes.get(node.id)!);
+				this.register(node);
 			});
 
 			// Segunda pasada: validar parentIds
@@ -431,8 +484,7 @@ export class EditorHierarchyModel {
 		if (existingObjectIds && Array.isArray(existingObjectIds)) {
 			existingObjectIds.forEach((uuid) => {
 				if (!this.nodes.has(uuid)) {
-					this.nodes.set(
-						uuid,
+					this.register(
 						new HierarchyNode({
 							id: uuid,
 							name: "Objeto",
@@ -451,6 +503,8 @@ export class EditorHierarchyModel {
 	 * Limpia toda la jerarquía.
 	 */
 	clear(): void {
-		this.nodes.clear();
+		for (const node of this.nodes.values()) this.unregister(node);
+		this.children.clear();
+		this.sorted.clear();
 	}
 }

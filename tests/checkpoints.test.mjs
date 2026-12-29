@@ -441,3 +441,57 @@ for (const ordered of [true,false]) test('continuous green guidance skips option
   at(0);
   assert.equal(guide,undefined);
 });
+
+test('race return ignores a dormant, completed or replaced race and honours recovery-only gates', t => {
+  const {game,system,place,at}=fixture(t);
+  const start=place(0,{lapsToWin:1}), rescue=place(10,{requiredForLap:false});
+  const middle=place(20,{recoveryPoint:false}), finish=place(30);
+  const id=start.userData.logicProperties.circuitId;
+  let session=null;
+  game.roomDay={raceSession:()=>session,input:()=>false,status:'playing',localGate:()=>false,listens:()=>true};
+  game.character.startPosition=new THREE.Vector3(-15,0,3);
+  assert.equal(system.raceReturn(),undefined);
+  session='A';
+  system.installRaces([id]);
+  assert.equal(system.raceReturn().atStart,true);
+  system.recovery.onDeath();
+  const initial=system.recovery.takeRespawn(false);
+  assert.equal(initial.position.x,-15);
+  assert.equal(initial.position.z,3);
+  at(0);at(10);at(20);
+  assert.equal(system.raceReturn().point,rescue);
+  system.recovery.onDeath();
+  session='B';
+  system.installRaces([id]);
+  assert.equal(system.recovery.takeRespawn(false),undefined);
+  system.installRaces([],[{id,visited:[start.userData.uuid,middle.userData.uuid],laps:0}]);
+  assert.equal(system.raceReturn().point,start);
+  system.installRaces([],[{id,visited:[],laps:1,finishPlace:1}]);
+  assert.equal(system.raceReturn(),undefined);
+  assert.equal(system.standings([start,rescue,middle,finish])[0].laps,1);
+});
+
+test('race return does not take an occupied bike or override a forced restart or disabled simultaneous death', t => {
+  const {game,system,scene,place,at}=fixture(t);
+  const gate=place(0,{lapsToWin:1});
+  place(10);
+  const cfg=gate.userData.logicProperties.recovery={onBoth:false};
+  const bike=new THREE.Object3D();
+  bike.userData.logicProperties={durabilityEnabled:true,durability:0};
+  bike.userData.vehicleDriver='other';
+  scene.add(bike);
+  game.vehicleSystem={lastDriven:bike,prepareRecovery(){},moveRecoveryBike(){assert.fail('stole a vehicle')}};
+  const pos=new THREE.Vector3(10,0,0);
+  game.character.rigidBody={setTranslation:v=>pos.copy(v),setNextKinematicTranslation(){}};
+  at(0);
+  system.recovery.onDeath();
+  assert.equal(system.recovery.takeRespawn(false),undefined);
+  cfg.onBoth=true;
+  system.recovery.onDeath();
+  assert.equal(system.recovery.takeRespawn(true),undefined);
+  system.recovery.onDeath();
+  system.recovery.takeRespawn(false).finish();
+  assert.equal(pos.x,0);
+  assert.equal(bike.userData.vehicleDriver,'other');
+  assert.equal(system.recovery.takeRespawn(false),undefined);
+});

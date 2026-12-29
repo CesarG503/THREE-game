@@ -1,0 +1,106 @@
+import * as THREE from "three";
+import { SceneCutaway, type SceneLevel } from "../../editor/scene/SceneCutaway";
+
+export type DirectorTilt = "top" | "tilted";
+export type DirectorLevel = SceneLevel;
+
+type Pose = { position: THREE.Vector3; quaternion: THREE.Quaternion };
+
+export class ActorDirectorView {
+	private game: any;
+	private camera: THREE.PerspectiveCamera;
+	private canvas: HTMLElement;
+	private saved: (Pose & { up: THREE.Vector3; fov: number; near: number; far: number; zoom: number }) | null = null;
+	private target = new THREE.Vector3();
+	private height = 12;
+	private maxHeight = 160;
+	private north = new THREE.Vector3(0, 0, -1);
+	private start: Pose | null = null;
+	private elapsed = 0;
+	private cutaway: SceneCutaway;
+	private keys = new Set<string>();
+	private drag: { x: number; y: number; lastX: number; lastY: number; moved: boolean } | null = null;
+	private touches = new Map<number, { x: number; y: number }>();
+	private touchPrevious: { x: number; y: number; distance: number } | null = null;
+	private reduced = false;
+	private _tilt: DirectorTilt = "top";
+	onChange: (() => void) | null = null;
+	constructor(game: any) { this.game = game; this.cutaway = new SceneCutaway(() => game.sceneManager.scene); this.camera = game.sceneManager.camera; this.canvas = game.sceneManager.renderer.domElement; }
+	get active(): boolean { return this.saved !== null; }
+	get tilt(): DirectorTilt { return this._tilt; }
+	get levels(): DirectorLevel[] { return this.cutaway.levels; }
+	get level(): number { return this.cutaway.level; }
+	get roofsHidden(): boolean { return this.cutaway.enabled; }
+
+	open(points: THREE.Vector3[], floorY: number): void {
+		if (this.active) this.close();
+		const c = this.camera;
+		this.saved = { position: c.position.clone(), quaternion: c.quaternion.clone(), up: c.up.clone(), fov: c.fov, near: c.near, far: c.far, zoom: c.zoom };
+		const direction = c.getWorldDirection(new THREE.Vector3());
+		const angle = Math.round(Math.atan2(direction.x, -direction.z) / (Math.PI / 2)) * Math.PI / 2;
+		this.north.set(Math.sin(angle), 0, -Math.cos(angle));
+		this.reduced = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		this._tilt = "top"; this.cutaway.enabled = this.cutaway.clearAir = true;
+		this.cutaway.reset(floorY);
+		c.fov = 45; c.zoom = 1; c.near = Math.min(c.near, 0.1); c.far = Math.max(c.far, 2000); c.updateProjectionMatrix();
+		this.listen(true); this.frame(points);
+	}
+	frame(points: THREE.Vector3[]): void {
+		if (!this.active) return;
+		const { floor } = this.cutaway;
+		const right = new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0));
+		let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+		for (const p of points) { const x = p.dot(right), z = p.dot(this.north); minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+		if (!points.length) { minX = -6; maxX = 6; minZ = -6; maxZ = 6; }
+		this.target.copy(right.multiplyScalar((minX + maxX) / 2)).addScaledVector(this.north, (minZ + maxZ) / 2); this.target.y = floor;
+		// The panel covers part of the picture: the route goes in the part that is left.
+		const width = this.canvas.getBoundingClientRect().width || 1, free = 1 - Math.min(0.6, (parseFloat(getComputedStyle(document.body).getPropertyValue("--va-panel")) || 0) / width);
+		const halfX = Math.max(6, (maxX - minX) * 0.6) / free, halfZ = Math.max(6, (maxZ - minZ) * 0.6);
+		const tan = Math.tan(THREE.MathUtils.degToRad(45 / 2));
+		const angle = this.angle(), sin = Math.sin(angle), cos = Math.cos(angle);
+		this.height = Math.min(400, Math.max(6, (halfX / (tan * this.camera.aspect) + halfZ * cos / sin) * sin, halfZ * (sin / tan + cos)));
+		this.target.addScaledVector(new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)), (1 - free) * (this.height / sin) * tan * this.camera.aspect);
+		this.maxHeight = Math.max(160, this.height); this.transition();
+	}
+	setTilt(t: DirectorTilt): void { if (!this.active || t === this._tilt) return; this._tilt = t; this.transition(); this.onChange?.(); }
+	setLevel(i: number): void { if (!this.active || !Number.isInteger(i) || i < 0 || i >= this.levels.length || i === this.level) return; this.cutaway.level = i; this.target.y = this.cutaway.floor; this.transition(); this.onChange?.(); }
+	setRoofsHidden(b: boolean): void { if (!this.active || b === this.roofsHidden) return; this.afterRender(); this.cutaway.enabled = b; this.onChange?.(); }
+	private angle(): number { return THREE.MathUtils.degToRad(this._tilt === "top" ? 89.9 : 55); }
+	private desired(): Pose {
+		const pos = this.target.clone().addScaledVector(this.north, -this.height / Math.tan(this.angle())); pos.y += this.height;
+		const matrix = new THREE.Matrix4().lookAt(pos, this.target, this.north);
+		return { position: pos, quaternion: new THREE.Quaternion().setFromRotationMatrix(matrix) };
+	}
+	private transition(): void { this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = 0; if (this.reduced) this.apply(1); }
+	private apply(t: number): void { const end = this.desired(); if (!this.start) return; const eased = t * t * (3 - 2 * t); this.camera.position.lerpVectors(this.start.position, end.position, eased); this.camera.quaternion.slerpQuaternions(this.start.quaternion, end.quaternion, eased); this.camera.updateMatrixWorld(); if (t >= 1) this.start = null; }
+	update(dt: number): boolean {
+		if (!this.active) return false;
+		// Closing a weapon scope animates the lens for a moment after the view opened.
+		if (this.camera.fov !== 45) { this.camera.fov = 45; this.camera.updateProjectionMatrix(); }
+		this.cutaway.update(dt);
+		const x = Number(this.keys.has("d") || this.keys.has("arrowright")) - Number(this.keys.has("a") || this.keys.has("arrowleft"));
+		const z = Number(this.keys.has("w") || this.keys.has("arrowup")) - Number(this.keys.has("s") || this.keys.has("arrowdown"));
+		if (x || z) { const right = new THREE.Vector3().crossVectors(this.north, new THREE.Vector3(0, 1, 0)); this.target.addScaledVector(right, x * this.height * dt).addScaledVector(this.north, z * this.height * dt); if (!this.start) this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.elapsed = 0.35; }
+		if (this.start) { this.elapsed += Math.max(0, dt); this.apply(Math.min(1, this.elapsed / 0.35)); }
+		return true;
+	}
+	isCutAway(object: THREE.Object3D): boolean { return this.active && this.cutaway.isCutAway(object); }
+	beforeRender(): void { if (this.active) this.cutaway.beforeRender([this.game.objectInspector?.transformGizmo?.helper]); }
+	afterRender(): void { this.cutaway.afterRender(); }
+	floorRay(ray: THREE.Ray): THREE.Ray { return this.active ? this.cutaway.floorRay(ray) : ray.clone(); }
+	private ground(x: number, y: number): THREE.Vector3 | null { const rect = this.canvas.getBoundingClientRect(); if (!rect.width || !rect.height) return null; const ndc = new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2); const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera); return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.target.y), new THREE.Vector3()); }
+	private zoom(x: number, y: number, factor: number): void { const before = this.ground(x, y); this.height = THREE.MathUtils.clamp(this.height * factor, 6, this.maxHeight); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.apply(1); const after = this.ground(x, y); if (before && after) { this.target.add(before.sub(after)); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.apply(1); } }
+	private pan(x1: number, y1: number, x2: number, y2: number): void { const a = this.ground(x1, y1), b = this.ground(x2, y2); if (a && b) { this.target.add(a.sub(b)); this.start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() }; this.apply(1); } }
+	private stop(e: Event): void { e.preventDefault(); e.stopImmediatePropagation(); }
+	private wheel = (e: WheelEvent): void => { if (e.target !== this.canvas) return; this.stop(e); this.zoom(e.clientX, e.clientY, Math.exp(e.deltaY * 0.001)); };
+	private down = (e: PointerEvent): void => { if (e.pointerType === "touch") { if (e.target !== this.canvas) return; this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (this.touches.size >= 2) { this.stop(e); this.touchPrevious = this.touchState(); } return; } if (e.target !== this.canvas || (e.button !== 1 && e.button !== 2)) return; this.stop(e); this.drag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false }; };
+	private touchState(): { x: number; y: number; distance: number } | null { const [a, b] = [...this.touches.values()]; return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) } : null; }
+	private move = (e: PointerEvent): void => { if (this.touches.has(e.pointerId)) { this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); const next = this.touchState(); if (next && this.touchPrevious) { this.stop(e); this.pan(this.touchPrevious.x, this.touchPrevious.y, next.x, next.y); if (next.distance > 0) this.zoom(next.x, next.y, this.touchPrevious.distance / next.distance); } this.touchPrevious = next; return; } const d = this.drag; if (!d) return; this.stop(e); if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 4) d.moved = true; if (d.moved) this.pan(d.lastX, d.lastY, e.clientX, e.clientY); d.lastX = e.clientX; d.lastY = e.clientY; };
+	private up = (e: PointerEvent): void => { if (this.touches.has(e.pointerId)) { if (this.touches.size >= 2) this.stop(e); this.touches.delete(e.pointerId); this.touchPrevious = this.touchState(); } if (this.drag && (e.button === 1 || e.button === 2 || e.type === "pointercancel")) { this.stop(e); this.drag = null; } };
+	private context = (e: Event): void => { if (e.target === this.canvas) this.stop(e); };
+	private key = (e: KeyboardEvent): void => { const key = e.key.toLowerCase(); if (!["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) return; const el = document.activeElement as HTMLElement | null; const text = !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); if (e.type === "keyup") { const held = this.keys.delete(key); if (held) this.stop(e); } else if (!text && !e.ctrlKey && !e.metaKey && !e.altKey) { this.keys.add(key); this.stop(e); } };
+	private blur = (): void => { this.keys.clear(); this.drag = null; this.touches.clear(); this.touchPrevious = null; };
+	private listen(add: boolean): void { const method = add ? "addEventListener" : "removeEventListener"; const options = { capture: true, passive: false }; window[method]("wheel", this.wheel as EventListener, options); window[method]("pointerdown", this.down as EventListener, options); window[method]("pointermove", this.move as EventListener, options); window[method]("pointerup", this.up as EventListener, options); window[method]("pointercancel", this.up as EventListener, options); window[method]("contextmenu", this.context, options); window[method]("keydown", this.key as EventListener, options); window[method]("keyup", this.key as EventListener, options); window[method]("blur", this.blur, options); }
+	close(): void { if (!this.saved) return; this.afterRender(); this.listen(false); this.blur(); const c = this.camera, s = this.saved; c.position.copy(s.position); c.quaternion.copy(s.quaternion); c.up.copy(s.up); c.fov = s.fov; c.near = s.near; c.far = s.far; c.zoom = s.zoom; c.updateProjectionMatrix(); c.updateMatrixWorld(); this.saved = null; this.start = null; this.cutaway.clear(); }
+	dispose(): void { this.close(); this.onChange = null; }
+}

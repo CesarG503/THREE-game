@@ -173,7 +173,9 @@ test('curvas por segmento validan longitud, propiedad y overshoot seguro', () =>
   assert.deepEqual(validateMotionComposition(v2({ timeline: [track] })).errors, []);
   assert.deepEqual(validateMotionJson(v2({ timeline: [track] })).errors, []);
   rejects(v2({ timeline: [{ ...track, segmentEases: { opacity: ['linear'] } }] }), /segmentEases.opacity/);
-  rejects(v2({ timeline: [{ ...track, segmentEases: { opacity: ['outBack', null] } }] }), /overshoot/);
+  // A rebound that stays inside 0–1 is fine (0 → 0.5 peaks near 0.55); one that passes 1 is not.
+  assert.deepEqual(validateMotionComposition(v2({ timeline: [{ ...track, segmentEases: { opacity: ['outBack', null] } }] })).errors, []);
+  rejects(v2({ timeline: [{ ...track, properties: { opacity: [0, 1, 1] }, segmentEases: { opacity: ['outBack', null] } }] }), /rebasa el rango/);
   rejects(v2({ timeline: [{ ...track, keyframeTimes: undefined }] }), /segmentEases.opacity/);
   const position = { ...track, properties: { translateX: ['0%', '10%', '20%'] }, keyframeTimes: { translateX: [0, 300, 1000] }, segmentEases: { translateX: ['outBack', null] } };
   assert.deepEqual(validateMotionComposition(v2({ timeline: [position] })).errors, []);
@@ -278,12 +280,18 @@ test('acciones protegidas: no se pueden ocultar, alejar ni animar en ambiente', 
 test('texto dividido: plantillas literales, variables volátiles fuera y presupuesto con variables largas', () => {
   const layer = (content, split = { by: 'chars' }) => v2({ layers: [{ id: 'title', type: 'title', content, split }], timeline: [] });
   assert.deepEqual(errorsOf(layer('<img src=x onerror=alert(1)> &amp; 😀👩‍👩‍👧')), [], 'el contenido es texto, no HTML');
-  rejects(layer('{countdown}'), /cambia varias veces por segundo/);
-  rejects(layer('Cargando {percent}%'), /cambia varias veces por segundo/, { context: undefined });
+  // Live values split by chars or words update in place; lines and clones would re-split on every change.
+  assert.deepEqual(errorsOf(layer('{countdown}')), []);
+  assert.deepEqual(errorsOf(layer('Quedan {countdown} s', { by: 'words' })), []);
+  rejects(layer('{countdown}', { by: 'chars', clone: 'top' }), /cambia varias veces por segundo/);
+  rejects(layer('Cargando {percent}%', { by: 'lines' }), /cambia varias veces por segundo/, { context: undefined });
   rejects(layer('{killer_name} {killer_weapon} {cause} {details} {victim_name} {killer_clan}'), /segmentos/);
   rejects(layer('texto', { by: 'lines', clone: 'right' }), /no se admite con by "lines"/);
   rejects(layer('texto', { by: 'letters' }), /split/);
   rejects(v2({ layers: [{ id: 'panel', type: 'panel', split: { by: 'chars' } }], timeline: [] }), /solo en capas de texto/);
+  // Death data layers are plain text filled by the game: they split too; buttons stay whole.
+  assert.deepEqual(errorsOf(v2({ layers: [{ id: 'killer', type: 'killer_info', content: '{killer_name}', split: { by: 'chars' } }], timeline: [] })), []);
+  rejects(v2({ layers: [{ id: 'btn', type: 'action_button', content: 'Volver', action: 'respawn', split: { by: 'chars' } }], timeline: [] }), /solo en capas de texto/);
 });
 
 test('expansión máxima: escalonado, velocidad, geometría y morph quedan acotados antes de animar', () => {

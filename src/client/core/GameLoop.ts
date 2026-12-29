@@ -1,3 +1,5 @@
+import { DayCycle } from "../platform/dayCycle";
+import { byKind } from "../map/byKind";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
 import { ProjectileStep, targetBodies, scoreTarget } from "../weapons/ProjectileStep";
@@ -7,6 +9,7 @@ import { FuegoItem } from "../items/FuegoItem";
 import { EmoteSender } from "../character/emotes/emoteNet";
 import { normalizeGravityOrientation } from "../utils/GravityOrientation";
 import { vehicleUp } from "../vehicles/VehicleGravity";
+import { fadeCharacter } from "../camera/characterFade";
 
 export function setupDebugRender(this: any) {
 	this.debugMesh = new THREE.LineSegments(
@@ -58,11 +61,10 @@ export function setupOrientationGizmo(this: any) {
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
 	if (this.sceneManager.hasDeathScreenScene?.()) return;
-	if (this.gameMode !== "editor") return;
+	if (this.gameMode !== "editor" || this.actorStudio?.active || this.observerCamera?.active || this.editorView?.active) return;
 
 	const renderer = this.sceneManager.renderer;
-	const width = window.innerWidth;
-	const height = window.innerHeight;
+	const { x: width, y: height } = renderer.getSize(new THREE.Vector2());
 
 	const size = 150;
 	const padding = 10;
@@ -82,11 +84,31 @@ export function renderOrientationGizmo(this: any) {
 	renderer.setViewport(0, 0, width, height);
 }
 
+export function updateEditorVisualAidVisibility(game: any) {
+	const logicSystem = game.constructionMenu?.logicSystem;
+	// The editor world stays inspectable even while its panels are closed.
+	// These helpers disappear only while the authored game is being simulated.
+	const visible = game.gameMode === "editor" && logicSystem?.configRuntime?.isPlaying !== true;
+	const scene = game.sceneManager?.scene;
+	// The reach of a light is drawn only for the selected one: several together cover the whole scene.
+	const selected = game.editorSelection?.getActiveObject?.() ?? null;
+	const cached = game.editorVisualAidVisibilityCache;
+	if (cached?.scene === scene && cached.visible === visible && cached.selected === selected && !game.editorVisualAidsDirty) return visible;
+	scene?.traverse?.((object: any) => {
+		if (object.userData?.isEditorVisualAid) object.visible = visible && (!object.userData.showWhenSelected || object.parent === selected);
+		if (object.userData?.isEditableMapObject && object.userData?.invisible === true) object.visible = visible;
+	});
+	game.editorVisualAidVisibilityCache = { scene, visible, selected };
+	game.editorVisualAidsDirty = false;
+	return visible;
+}
+
 function getEditableMapObjects(game: any, types: string[]) {
 	if (!game.editableMapObjects) {
 		game.editableMapObjects = game.sceneManager.scene.children.filter((obj: any) => obj.userData?.isEditableMapObject);
 	}
-	return game.editableMapObjects.filter((obj: any) => types.includes(obj.userData.mapObjectType));
+	const found = types.map((type) => byKind(game.editableMapObjects, type, game.animationFrameId));
+	return found.length === 1 ? found[0] : found.flat();
 }
 
 function updateMapImpulsePads(game: any) {
@@ -329,36 +351,36 @@ function updateMapFarmingZones(game: any, dt: number) {
 }
 
 export function animate(this: any) {
+	this.blade?.restorePose();
 	if (this.isDisposed) return;
 	this.animationFrameId = requestAnimationFrame(this.animate);
 
 	// Death experiences can slow or freeze the LOCAL simulation. Network
 	// interpolation and the camera always use real time (rawDt).
 	const rawDt = this.clock.getDelta();
+	if (this.networkManager?.awaitingMatch || this.playSession?.blocked) return;
+	if (rawDt > 2 && this.networkManager?.isConnected && this.networkManager.supportsRoomDay) {
+		this.networkManager.syncMatch(false);
+		return;
+	}
+	if (!this.constructionMenu) this.roomDay?.advanceLocal(rawDt);
 	const timeScale = typeof this.deathManager?.worldTimeScale === "number" ? Math.max(0, Math.min(1, this.deathManager.worldTimeScale)) : 1;
 	const dt = rawDt * timeScale;
 
-	// 1. Progress day/night cycle and update lights
-	const isSimulatingCycle = this.environmentConfig && (this.environmentConfig.enableDayNightCycle || this.environmentConfig.isCycleSimulating);
-	if (isSimulatingCycle) {
-		const rawSpeed = this.environmentConfig.cycleSpeed !== undefined ? Number(this.environmentConfig.cycleSpeed) : 0.05;
-		const speedMultiplier = rawSpeed > 0 ? Math.max(0.1, rawSpeed * 4.0) : 0.2;
-		let t = (this.environmentConfig.timeOfDay !== undefined ? Number(this.environmentConfig.timeOfDay) : 12) + dt * speedMultiplier;
-		if (t >= 24) t -= 24;
-		if (t < 0) t += 24;
-		this.environmentConfig.timeOfDay = t;
-		
-		if (typeof this.updateEnvironmentLighting === "function") {
-			this.updateEnvironmentLighting();
+	// Linked playback advances on the same tick as the match's sequence timer.
+	const env = this.environmentConfig;
+	if (!this.roomDay?.update() && !this.dayCycle?.linked && (env?.enableDayNightCycle || env?.isCycleSimulating)) {
+		const emit = (signal: string) => this.emitSignal?.(signal);
+		if (!this.dayCycle) {
+			this.dayCycle = new DayCycle(env, env.timeOfDay ?? 12, false);
+			this.dayCycle.start(emit);
 		}
-
-		if (this.constructionMenu && this.constructionMenu.isVisible && typeof this.constructionMenu.refreshSettings === "function") {
-			this.constructionMenu.refreshSettings();
-		}
-	} else {
-		if (typeof this.updateEnvironmentLighting === "function") {
-			this.updateEnvironmentLighting();
-		}
+		this.dayCycle.advance(dt, emit);
+	}
+	if (!this.dayCycle?.linked) this.updateEnvironmentLighting?.();
+	const menu = this.constructionMenu;
+	if (this.dayCycle && menu?.isVisible && menu.contentSettings?.style.display === "flex") {
+		menu.refreshDayClock?.();
 	}
 
 	// 2. Follow player with shadow frustum
@@ -369,7 +391,7 @@ export function animate(this: any) {
 		playerPos = this.sceneManager.camera.position;
 	}
 	if (playerPos && this.sceneManager && typeof this.sceneManager.updateShadowFollow === "function") {
-		this.sceneManager.updateShadowFollow(playerPos);
+		this.sceneManager.updateShadowFollow(this.actorStudio?.active ? this.actorStudio.center : this.observerCamera?.active ? this.observerCamera.center : this.editorView?.active ? this.editorView.center : playerPos);
 	}
 
 	if (this.scopeController && this.character) {
@@ -394,6 +416,7 @@ export function animate(this: any) {
 		projectiles.prepare(this.projectiles ?? [], dt, baseTimestep * timeScale);
 		if (timeScale > 0) {
 			if (timeScale < 1) this.world.timestep = baseTimestep * timeScale;
+			this.playSession?.constrainPortals();
 			this.world.step(this.eventQueue, projectiles.shots.size ? projectiles : undefined);
 			this.eventQueue.drainCollisionEvents((handle1: any, handle2: any, started: any) => {
 				if (started) collisionPairs.push({ handle1, handle2 });
@@ -532,7 +555,9 @@ export function animate(this: any) {
 
 	const recovering = this.checkpointSystem?.recovery?.update(rawDt, this.checkpointSystem.testing);
 	if (!this.vehicleSystem?.update(dt, recovering) && !recovering) {
-		this.character.update(dt, this.inputManager, remotePlayers);
+		// Hit stop only arrests local combat motion. Keep remote interpolation,
+		// shared Rapier bodies, controls, scene shaders and UI on their clocks.
+		if (!this.impacts?.stopped) this.character.update(dt, this.inputManager, remotePlayers);
 	}
 	this.deathManager?.holdDeathPose?.();
 
@@ -635,10 +660,17 @@ export function animate(this: any) {
 	remotePlayers?.forEach(player => player.updateRecovery?.(rawDt));
 
 		// Camera Update
-		if (this.logicCameraSystem?.isViewingLogicCamera) {
+		if (this.actorView?.update(rawDt)) {
+			// Drawing a route from above: the player's camera waits exactly as it was.
+			this.emoteCameraDirector?.release();
+		} else if (this.logicCameraSystem?.isViewingLogicCamera && !(this.logicCameraSystem.activeGameplayCamera && (this.deathManager?.isDeathCameraActive || isSpectator))) {
+			this.emoteCameraDirector?.release();
 			this.logicCameraSystem.update(rawDt);
 		} else if (this.deathManager?.isDeathCameraActive) {
 			// The death experience timeline drives the camera at the death point.
+			this.emoteCameraDirector?.release();
+		} else if (!isSpectator && this.emoteCameraDirector?.update()) {
+			// The local player's cinematic emote frames the shot (see EmoteCameraDirector).
 		} else {
 			const isFirstPersonSpec = isSpectator && this.deathManager.currentSpectatorPerspective === "first_person";
 
@@ -666,6 +698,18 @@ export function animate(this: any) {
 				}
 			}
 
+			this.cameraController.vortexActive = !isSpectator && !!this.blade?.vortex.framing;
+            this.cameraController.vortexFloor = this.cameraController.vortexActive ? this.blade?.vortex.framingFloor : undefined;
+			this.cameraController.pairTargetProvider ??= (from: any) => {
+				let best: any = null, bestDistance = Infinity;
+				this.networkManager?.remotePlayers?.forEach((rp: any) => {
+					const position = rp.currentPosition;
+					if (!position || rp.isDead) return;
+					const distance = position.distanceTo(from);
+					if (distance < bestDistance) { bestDistance = distance; best = position; }
+				});
+				return best;
+			};
 			this.cameraController.update(
 				trackedPosition,
 				trackedRotation,
@@ -675,6 +719,7 @@ export function animate(this: any) {
 				this.inputManager
 			);
 		}
+		if (!this.actorDirector?.active) this.actorShots?.update(rawDt);
 
 	// Fall Death Logic
 	if (!recovering && !this.vehicleSystem?.passengerRecovery && this.environmentConfig && this.environmentConfig.fallDeath && this.character.getPosition().y < this.environmentConfig.fallDeathY) {
@@ -719,27 +764,28 @@ export function animate(this: any) {
 				this._netAttackLatch = true;
 			}
 
-			const isRunning = this.character ? this.character.isRunning : false;
+			const isRunning = this.blade?.running || !!this.character?.isRunning;
 			const isMoving = this.inputManager ? (this.inputManager.keys.forward || this.inputManager.keys.backward || this.inputManager.keys.left || this.inputManager.keys.right) : false;
-			const isCrouching = this.inputManager ? (this.inputManager.keys.crouch && !isRunning) : false;
+			const isCrouching = this.inputManager ? ((this.inputManager.keys.crouch || this.character?.lowStance) && !isRunning) : false;
 			const isAttacking = this.inputManager ? this.inputManager.keys.attack : false;
 			const isGrounded = this.character ? this.character.grounded : true;
 
 			const sendAttacking = isAttacking || this._netAttackLatch;
 
 			const currentItem = this.inventoryManager ? this.inventoryManager.getCurrentItem() : null;
-			const equippedWeapon = (currentItem && (currentItem.type === "weapon" || currentItem.id === "jetpack" || currentItem.id.startsWith("jetpack"))) ? currentItem.id : null;
+			const equippedWeapon = (currentItem && (currentItem.type === "weapon" || currentItem.type === "magic" || currentItem.id === "jetpack" || currentItem.id.startsWith("jetpack"))) ? currentItem.id : null;
 			const equippedHand = (currentItem && currentItem.equippedHand) ? currentItem.equippedHand : "right";
 
 			const playerState = {
 				motorbike: this.vehicleSystem?.getNetworkState() || null,
 				recovery: this.checkpointSystem?.recovery?.networkState() ?? null,
 				modelType: this.character.currentType || "skin",
+				glbVariant: this.character.glbModel?.isMario ? "mario" : null,
 				skinUrl: this.character.polygonModelSkin ? this.character.polygonModelSkin.skinUrl : null,
 				skinAssetId: this.character.activeSkinAssetId || null,
 				roleId: this.character.activeRoleId || null,
 				roleVisual: this.character.roleVisual || null,
-				isMoving: !recovering && isMoving,
+				isMoving: !recovering && (isMoving || this.blade?.running),
 				isCrouching: isCrouching,
 				isRunning: isRunning,
 				isAttacking: !recovering && sendAttacking,
@@ -747,9 +793,13 @@ export function animate(this: any) {
 				verticalVelocity: this.character.verticalVelocity || 0,
 				action: this.character.currentAction ? this.character.currentAction.getClip().name : "Idle",
 				equippedWeapon: equippedWeapon,
+				riftAim: equippedWeapon === "magic_rift" ? this.rifts?.networkAim() : undefined,
 				equippedHand: equippedHand,
 				jumpAnimationType: this.character.polygonModelSkin ? this.character.polygonModelSkin.jumpAnimationType : "none",
 				animationStyle: this.character.polygonModelSkin ? this.character.polygonModelSkin.animationStyle : "classic",
+				proceduralSword: this.character.polygonModelSkin?.motion?.autoSword !== false,
+				motionContact: this.character.polygonModelSkin?.motion?.contact ?? null,
+				motionJump: this.character.polygonModelSkin?.motion?.jump ?? 0,
 				limbBending: this.character.polygonModelSkin ? this.character.polygonModelSkin.limbBending : "none",
 				playerCollision: this.character.playerCollision || "push",
 				headPitch: this.character.headPitch || 0,
@@ -802,6 +852,8 @@ export function animate(this: any) {
 			if (proj.isDead) this.projectiles.splice(i, 1);
 		}
 	}
+	this.rifts?.update();
+	this.blade?.update();
 	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
 	ribbons.finishFrame(this);
@@ -815,6 +867,10 @@ export function animate(this: any) {
 	}
 
 	this.updateMovementLogic(dt);
+	this.raceRuntime?.update(dt);
+	this.actorSystem?.update(dt);
+	this.actorPanel?.update(dt);
+	this.actorDialogue?.update(dt);
 	this.updateCollisionLogic(rawDt);
 	if (!recovering) this.updateButtonInteraction(dt);
 
@@ -1014,20 +1070,48 @@ export function animate(this: any) {
 				if (this.placementManager) this.placementManager.placementGhost.visible = false;
 			}
 		} else if (!this.constructionMenu.isVisible && this.placementManager && this.inventoryManager) {
-			const currentItem = this.inventoryManager.getCurrentItem();
-			const charPos = this.character ? this.character.getPosition() : null;
-			this.placementManager.update(currentItem, this.placementRotationIndex || 0, charPos, this.character.getGravityQuaternion?.());
+			// The hand starts empty, so an item in it is one the creator chose: show where the click will put it.
+			if (this.interaction?.canBuild) {
+				this.ghostWait = (this.ghostWait ?? 0) - rawDt;
+				if (this.ghostWait <= 0) {
+					this.ghostWait = 1 / 30;
+					this.placementManager.update(this.inventoryManager.getCurrentItem(), this.placementRotationIndex || 0, this.character?.getPosition() ?? null, this.character?.getGravityQuaternion?.());
+				}
+			} else this.placementManager.placementGhost.visible = false;
 		}
-	} else if (this.placementManager && this.inventoryManager) {
-		const currentItem = this.inventoryManager.getCurrentItem();
-		const charPos = this.character ? this.character.getPosition() : null;
-		this.placementManager.update(currentItem, this.placementRotationIndex || 0, charPos, this.character.getGravityQuaternion?.());
+	} else if (this.placementManager) {
+		this.placementManager.placementGhost.visible = false;
 	}
 
 	this.updateDebugRender();
+	// Keep editor-only light ranges, camera frusta, and trigger outlines out of
+	// gameplay even when the editor's play-test uses the /editor/:map route.
+	updateEditorVisualAidVisibility(this);
 	this.objectInspector?.updateGizmo?.();
 	this.constructionMenu?.terrainPanel?.worldEditor?.update();
+	// Camera gallery preview: drawn into a corner and copied out before the main frame overwrites it.
+	this.cameraPreviewStage?.render(rawDt);
+	// Resizing the picture is a visible hitch: not while something is being dragged.
+	if (!this.interaction?.state?.endsWith("-drag")) this.sceneManager.updateAdaptiveRenderScale(rawDt);
 	this.sceneManager.renderer.clear();
-	this.sceneManager.update();
+	if (this.dayCycle?.linked) this.updateEnvironmentLighting?.();
+	const cameraPreviewCoversWorld = Boolean(
+		this.cameraPreviewStage?.active &&
+		(this.cameraPreviewStage.usingRuntimeMapScene || this.cameraPreviewStage.usingRuntimeMapCamera) &&
+		this.constructionMenu?.isVisible,
+	);
+	// What a borrowed camera hides (a roof, the owner of the eyes) is only hidden while this frame is drawn.
+	const crowding = !this.actorView?.active && !this.actorShots?.active && !this.emoteCameraDirector?.active && !this.logicCameraSystem?.isViewingLogicCamera && !this.deathManager?.isDeathCameraActive
+		? this.character?.getActiveModelGroup?.() : null;
+	const unfade = fadeCharacter(crowding, crowding && this.cameraController ? this.cameraController.fadeSubject(rawDt) : 1);
+	const unfadeActors = crowding && !this.constructionMenu?.isVisible ? this.actorSystem?.fadeAgainst?.(this.sceneManager.camera.position, rawDt) : null;
+	this.actorView?.beforeRender();
+	this.actorShots?.beforeRender();
+	this.sceneFocus?.beforeRender();
+	try { this.rifts?.beforeRender(); this.sceneManager.update(cameraPreviewCoversWorld); }
+	finally { this.rifts?.afterRender(); this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
+	this.observerCamera?.render(rawDt);
+	this.playSession?.renderPortals();
+	this.roomMaps?.renderPortals();
 	this.renderOrientationGizmo();
 }

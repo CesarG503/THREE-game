@@ -14,6 +14,7 @@ export interface DeathScenario {
   damageDealt: number;
   damageTaken: number;
   remainingLives: number;
+  streakEnded?: number;
   placementRank: number; // e.g. #7, #2, #16
   totalPlayers: number;
   killPhrase: string;
@@ -23,7 +24,6 @@ export interface DeathScenario {
   weapon?: string;
   distance?: string;
   bodyPart?: string;
-  streakEnded?: number;
 }
 
 export const DEATH_SCENARIOS: DeathScenario[] = [

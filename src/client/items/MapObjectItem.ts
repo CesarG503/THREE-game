@@ -1,3 +1,7 @@
+import { portalGeometry } from "../editor/PortalSize"
+import { RANDOM_AREA, areaDefaults, radiusGuide } from "../placement/RandomArea";
+import { syncDoorBody } from "../utils/Doors";
+import { pickStandable } from "../actors/actorPath";
 import {PAINT_AREA, areaMesh, defaultArea, drawArea, updateAreaVisual} from "../paint/PaintArea";
 import { updateMapBorder } from "../utils/MapObjectBorder";
 import { CHECKPOINT, checkpointSettings } from "../checkpoints/CheckpointCircuit";
@@ -8,6 +12,7 @@ import { createCurvedGeometry, curvatureCollider, resolveCurvature, type Curvatu
 import { orientationFromRotation } from '../vehicles/VehicleGravity';
 import { targetBodies } from "../weapons/ProjectileStep";
 import * as THREE from "three";
+import { createDefaultActor } from "../../../server/shared/actorContract";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
 import { normalizeMotorbikeSettings } from "../vehicles/MotorbikeSettings";
@@ -29,15 +34,15 @@ type MapObjectScale = {
   y: number;
   z: number;
   shapeType?: string;
+  spikeColor?: string;
+  spikeSpacing?: number;
+  spikeRadius?: number;
+  spikeHeight?: number;
+  spikeTexturePath?: string;
   radius?: number;
   length2?: number;
   bendAngleX?: number;
   bendAngleY?: number;
-  spikeRadius?: number;
-  spikeHeight?: number;
-  spikeSpacing?: number;
-  spikeColor?: string;
-  spikeTexturePath?: string | null;
 };
 
 export const getTubeSegments = (scale: any) => {
@@ -85,7 +90,9 @@ export class MapObjectItem extends Item {
     this.textureSettings = normalizeTextureSettings(textureSettings);
     this.logicProperties = null;
 
-    this.iconPath = this.generateIcon();
+    // Drawn when the inventory asks for it: a building creates a thousand pieces that never show an icon.
+    let icon: string | null = null;
+    Object.defineProperty(this, "iconPath", { configurable: true, enumerable: true, get: () => (icon ??= this.generateIcon()), set: (value: string) => { icon = value; } });
 
     this.uuid = THREE.MathUtils.generateUUID();
   }
@@ -136,6 +143,16 @@ export class MapObjectItem extends Item {
     const ctx = canvas.getContext("2d");
 
     ctx.clearRect(0, 0, 64, 64);
+
+    if (this.type === "viper_actor") {
+      const part = (color: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+      part("#39404d", 22, 4, 20, 7); part("#d9a886", 22, 11, 20, 11);
+      part("#1f2937", 26, 14, 3, 3); part("#1f2937", 35, 14, 3, 3);
+      part("#2f8f9d", 20, 23, 24, 20); part("#267682", 11, 23, 8, 14); part("#267682", 45, 23, 8, 14);
+      part("#d9a886", 11, 37, 8, 6); part("#d9a886", 45, 37, 8, 6);
+      part("#343b52", 21, 44, 10, 17); part("#343b52", 33, 44, 10, 17);
+      return canvas.toDataURL();
+    }
 
     ctx.fillStyle = "#" + new THREE.Color(this.color).getHexString();
     ctx.strokeStyle = "white";
@@ -282,9 +299,9 @@ export class MapObjectItem extends Item {
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("F", 32, 46);
-    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
-      ctx.fillStyle = "rgba(0, 136, 255, 0.5)";
-      ctx.strokeStyle = "#00FFFF";
+    } else if (this.type === RANDOM_AREA || this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      ctx.fillStyle = this.type === RANDOM_AREA ? "#17655b" : "rgba(0, 136, 255, 0.5)";
+      ctx.strokeStyle = this.type === RANDOM_AREA ? "#5ce1c0" : "#00FFFF";
       ctx.lineWidth = 2;
 
       ctx.fillRect(16, 16, 32, 32);
@@ -294,7 +311,7 @@ export class MapObjectItem extends Item {
       ctx.font = "bold 20px Arial";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(this.type === CHECKPOINT ? "⚑" : "⚡", 32, 32);
+      ctx.fillText(this.type === RANDOM_AREA ? "⤨" : this.type === CHECKPOINT ? "⚑" : "⚡", 32, 32);
     } else if (this.type === "gravity_pad") {
       ctx.fillStyle = "#233b68";
       ctx.fillRect(10, 36, 44, 12);
@@ -487,8 +504,8 @@ export class MapObjectItem extends Item {
       return null;
     };
 
-    if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
-      if (context.isRightClick && this.type !== CHECKPOINT) {
+    if (this.type === RANDOM_AREA || this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      if (context.isRightClick && this.type === "interactive_collision") {
         const raycaster = new THREE.Raycaster();
         raycaster.set(context.origin, context.direction);
         if (context.camera) raycaster.camera = context.camera;
@@ -512,7 +529,7 @@ export class MapObjectItem extends Item {
       }
 
       if (context.placementManager?.currentCollisionSize &&
-          (this.type !== CHECKPOINT || context.placementManager.currentItem?.type === CHECKPOINT)) {
+          (this.type === "interactive_collision" || context.placementManager.currentItem?.type === this.type)) {
         this.scale = { ...context.placementManager.currentCollisionSize };
 
         if (this.scale.shapeType === "sphere") {
@@ -638,6 +655,19 @@ export class MapObjectItem extends Item {
     if (context && context.placementManager) {
       const position = context.placementManager.getCurrentTarget();
       const rotationIndex = context.placementManager.getPlacementRotation();
+      if (position && this.type === "viper_actor") {
+        // A character is placed by its feet, standing on ground it fits on. Aim at a wall and it stands in front of it.
+        const above = new THREE.Vector3(position.x, (context.placementManager.currentHit?.y ?? position.y) + 0.3, position.z);
+        const floor = pickStandable(context.world as RAPIER.World, new THREE.Ray(above, new THREE.Vector3(0, -1, 0)), 1);
+        if (!floor.point) {
+          context.game?.showToast?.(floor.reason, "info");
+          return false;
+        }
+        // It looks at whoever places it; R still turns it by quarters from there.
+        const viewer = context.camera?.position ?? above, turn = [0, -Math.PI / 2, -Math.PI, Math.PI / 2][context.game?.placementRotationIndex ?? 0] ?? 0;
+        this.createObjectInWorld(context.scene, context.world, floor.point, new THREE.Euler(0, Math.atan2(viewer.x - floor.point.x, viewer.z - floor.point.z) + turn, 0));
+        return true;
+      }
       if (position) {
         this.spawnObject(context.scene, context.world, position, rotationIndex);
         return true;
@@ -682,6 +712,7 @@ export class MapObjectItem extends Item {
   }
 
   createObjectInWorld(scene: any, world: any, position: any, rotation: any, isCenterPosition = false) {
+    const randomAreaId = this.logicProperties?.randomAreaId;
     let object3D: any;
     const collidersDesc: any[] = [];
 
@@ -743,7 +774,11 @@ export class MapObjectItem extends Item {
       let col: any;
       let height: any;
 
-      if (shapeType === "square") {
+      if (this.logicProperties?.spawnMode === "portal") {
+        height = this.scale.y;
+        geometry = portalGeometry(this.scale);
+        col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, height / 2, this.scale.z / 2);
+      } else if (shapeType === "square") {
         geometry = new THREE.BoxGeometry(this.scale.x, this.scale.y, this.scale.z);
         height = this.scale.y;
         col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2);
@@ -788,6 +823,7 @@ export class MapObjectItem extends Item {
 
       object3D.add(arrow);
 
+      col.setSensor(true);
       collidersDesc.push(col);
     } else if (this.type === "movement_controller" || this.type === "damage_controller") {
       const geometry = new THREE.SphereGeometry(this.scale.x, 16, 16);
@@ -877,6 +913,14 @@ export class MapObjectItem extends Item {
 
       const col = RAPIER.ColliderDesc.cuboid(0.28, 0.45, 0.28);
       collidersDesc.push(col);
+    } else if (this.type === "viper_actor") {
+      const group = new THREE.Group();
+      const selection = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.8, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
+      selection.position.y = 0.9;
+      group.add(selection);
+      (group as any).dispose = () => { selection.geometry.dispose(); selection.material.dispose(); };
+      object3D = group;
+      this.logicProperties ??= { actor: createDefaultActor() };
     } else if (this.type === "logic_camera") {
       const group: any = new THREE.Group();
       const isEditor = window.location.pathname.includes("/editor");
@@ -888,6 +932,7 @@ export class MapObjectItem extends Item {
         opacity: 0.6
       });
       const helperMesh = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.25, 0.25), helperMat);
+      helperMesh.userData.isEditorVisualAid = true;
       helperMesh.visible = isEditor;
       group.add(helperMesh);
 
@@ -930,6 +975,7 @@ export class MapObjectItem extends Item {
         const props = group.userData.logicProperties || this.logicProperties || {};
         const frustum = makeFrustum(Number(props.fov ?? 60), Number(props.far ?? 6), Number(props.aspect ?? 16 / 9));
         frustum.userData.ignoreRaycast = true;
+        frustum.userData.isEditorVisualAid = true;
         frustum.visible = window.location.pathname.includes("/editor");
         group.userData.cameraFrustumLines = frustum;
         group.add(frustum);
@@ -960,6 +1006,7 @@ export class MapObjectItem extends Item {
         opacity: 0.8
       });
       const helperMesh = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 16), helperMat);
+      helperMesh.userData.isEditorVisualAid = true;
       helperMesh.visible = isEditor;
       group.add(helperMesh);
 
@@ -1018,6 +1065,9 @@ export class MapObjectItem extends Item {
             const rangeGeo = new THREE.SphereGeometry(distance, 16, 16);
             rangeWireframe = new THREE.Mesh(rangeGeo, rangeWireframeMat);
             rangeWireframe.userData.ignoreRaycast = true;
+            rangeWireframe.userData.isEditorVisualAid = true;
+            rangeWireframe.userData.showWhenSelected = true;
+            rangeWireframe.visible = false;
             group.add(rangeWireframe);
           }
         } else if (currentType === "spot") {
@@ -1033,6 +1083,9 @@ export class MapObjectItem extends Item {
             const edges = new THREE.EdgesGeometry(coneGeo);
             coneWireframe = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: lightColor, transparent: true, opacity: 0.25 }));
             coneWireframe.userData.ignoreRaycast = true;
+            coneWireframe.userData.isEditorVisualAid = true;
+            coneWireframe.userData.showWhenSelected = true;
+            coneWireframe.visible = false;
             group.add(coneWireframe);
           }
         } else if (currentType === "directional") {
@@ -1070,6 +1123,7 @@ export class MapObjectItem extends Item {
       if (this.logicProperties.castShadow === undefined) this.logicProperties.castShadow = true;
 
       // Note: No collider for logic_light to avoid physical interactions.
+      object3D = group;
     } else if (this.type === "camera_panel") {
       const group = new THREE.Group();
       const panelColor = this.color !== undefined ? this.color : 0x0f172a;
@@ -1116,7 +1170,8 @@ export class MapObjectItem extends Item {
       if (this.logicProperties.name === undefined) this.logicProperties.name = "Panel de Camaras";
       if (!Array.isArray(this.logicProperties.cameraIds)) this.logicProperties.cameraIds = [];
       if (this.logicProperties.holdTime === undefined) this.logicProperties.holdTime = 0;
-    } else if (this.type === "interactive_collision" || this.type === CHECKPOINT) {
+    } else if (this.type === RANDOM_AREA || this.type === "interactive_collision" || this.type === CHECKPOINT) {
+      const isArea = this.type === RANDOM_AREA;
       const isPoint = this.type === CHECKPOINT;
       const shapeType = this.scale.shapeType || "box";
       const radius = this.scale.radius || 1.0;
@@ -1133,15 +1188,21 @@ export class MapObjectItem extends Item {
       }
 
       const material = new THREE.MeshStandardMaterial({
-        color: isPoint ? this.color : 0x0088ff,
+        color: isPoint || isArea ? this.color : 0x0088ff,
         transparent: true,
-        opacity: isPoint ? this.opacity ?? 0.22 : 0.3,
-        depthWrite: !isPoint,
+        opacity: isArea ? this.opacity ?? 0.12 : isPoint ? this.opacity ?? 0.22 : 0.3,
+        depthWrite: false,
         wireframe: false
       });
       object3D = new THREE.Mesh(geometry, material);
 
-      if (isPoint) {
+      if (isArea) {
+        this.logicProperties = {...areaDefaults,...this.logicProperties,isTraversable:true};
+        object3D.userData.ignorePlacementRaycast = true;
+        object3D.userData.isSensor = true;
+        this.opacity ??= 0.12;
+        col.setSensor(true);
+      } else if (isPoint) {
         col.setSensor(true);
         this.opacity ??= 0.22;
       } else {
@@ -1151,6 +1212,12 @@ export class MapObjectItem extends Item {
         if (this.logicProperties.triggerOnTouch === undefined) this.logicProperties.triggerOnTouch = false;
         if (this.logicProperties.triggerOnEnter === undefined) this.logicProperties.triggerOnEnter = false;
       }
+
+      const wiregeo = new THREE.EdgesGeometry(geometry);
+      const wiremat = new THREE.LineBasicMaterial({ color: isPoint ? 0xffd166 : 0x00ffff });
+      const wire = new THREE.LineSegments(wiregeo, wiremat);
+      wire.userData.isEditorVisualAid = true;
+      object3D.add(wire);
       collidersDesc.push(col);
       this.logicProperties ??= {};
 
@@ -1218,6 +1285,47 @@ export class MapObjectItem extends Item {
       const initialRadius = this.logicProperties && this.logicProperties.radius ? this.logicProperties.radius : radius;
       const col = RAPIER.ColliderDesc.cylinder(thickness / 2, initialRadius);
       collidersDesc.push(col);
+    } else if (this.type === "gravity_pad") {
+      const geometry = new THREE.BoxGeometry(this.scale.x, this.scale.y, this.scale.z);
+      const padColor = this.color !== undefined ? this.color : 0x2f75ff;
+      const material = new THREE.MeshStandardMaterial({
+        color: padColor,
+        roughness: 0.72,
+        emissive: 0x123a88,
+        emissiveIntensity: 0.45
+      });
+
+      object3D = new THREE.Mesh(geometry, material);
+      object3D.receiveShadow = true;
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(Math.min(this.scale.x, this.scale.z) * 0.26, 0.025, 8, 36),
+        new THREE.MeshBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.85 })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = this.scale.y / 2 + 0.025;
+      object3D.add(ring);
+
+      const arrow = new THREE.ArrowHelper(
+        new THREE.Vector3(0, 0, -1),
+        new THREE.Vector3(0, this.scale.y / 2 + 0.05, this.scale.z * 0.28),
+        Math.min(this.scale.x, this.scale.z) * 0.45,
+        0xffffff,
+        0.24,
+        0.16
+      );
+      arrow.userData.isGravityPadArrow = true;
+      object3D.add(arrow);
+
+      const col = RAPIER.ColliderDesc.cuboid(this.scale.x / 2, this.scale.y / 2, this.scale.z / 2).setSensor(true);
+      collidersDesc.push(col);
+
+      if (!this.logicProperties) this.logicProperties = {};
+      if (this.logicProperties.name === undefined) this.logicProperties.name = "Pad de Gravedad";
+      if (this.logicProperties.gravityOrientation === undefined) this.logicProperties.gravityOrientation = "up";
+      if (this.logicProperties.transitionDuration === undefined) this.logicProperties.transitionDuration = 0.8;
+      if (this.logicProperties.cooldown === undefined) this.logicProperties.cooldown = 0.35;
+      this.logicProperties.gravityOrientation = normalizeGravityOrientation(this.logicProperties.gravityOrientation);
     } else if (this.type === "impulse_jump" || this.type === "impulse_lateral") {
       const isJump = this.type === "impulse_jump";
       const padHeight = this.scale.y !== undefined ? this.scale.y : 0.10;
@@ -1672,7 +1780,7 @@ export class MapObjectItem extends Item {
     }
 
     object3D.position.copy(position);
-    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
+    const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "viper_actor", "cone", "spiked_floor", "grass"];
     const isSurfaceAligned = surfaceAlignedTypes.includes(this.type);
     if (!isSurfaceAligned && this.type !== "motorbike" && this.type !== "spawn_point" && this.type !== "tube" && !isCenterPosition) {
       object3D.position.y += this.scale.y / 2;
@@ -1706,9 +1814,12 @@ export class MapObjectItem extends Item {
       object3D.userData.logicProperties = props;
       object3D.userData.customName = props.name;
     } else if (this.logicProperties) {
-      object3D.userData.logicProperties = { ...this.logicProperties };
+      object3D.userData.logicProperties = this.type === "viper_actor" ? structuredClone(this.logicProperties) : { ...this.logicProperties };
       if (this.type === 'motorbike') object3D.userData.logicProperties.gravityOrientation = orientationFromRotation(object3D.quaternion);
     }
+
+    // Type-specific normalizers may rebuild the logic settings.
+    if (randomAreaId) (object3D.userData.logicProperties ??= {}).randomAreaId = randomAreaId;
 
     if (typeof object3D.updateLogicCameraVisuals === "function") {
       object3D.updateLogicCameraVisuals();
@@ -1726,6 +1837,7 @@ export class MapObjectItem extends Item {
     }
     if (this.type === "fuel_zone") object3D.fuelZoneVisual = new FuelZoneVisual(object3D, this.scale);
 
+    if (this.type === RANDOM_AREA) radiusGuide(object3D);
     updateMapBorder(object3D);
     scene.add(object3D);
 
@@ -1736,7 +1848,7 @@ export class MapObjectItem extends Item {
       if (object3D.roadSettings.structures) object3D.rebuildRoadPhysics();
     }
 
-    if (this.type !== "road_track" && world && RAPIER) {
+    if (this.type !== "road_track" && this.type !== "viper_actor" && world && RAPIER) {
       const bodyDesc = RAPIER.RigidBodyDesc.fixed()
         .setTranslation(object3D.position.x, object3D.position.y, object3D.position.z)
         .setRotation(object3D.quaternion);
@@ -1747,8 +1859,10 @@ export class MapObjectItem extends Item {
       if (this.type === "target") targetBodies.set(rigidBody, object3D);
 
       collidersDesc.forEach((col: any) => {
-        world.createCollider(col, rigidBody);
+        const collider = world.createCollider(col, rigidBody);
+        if (this.logicProperties?.isTraversable === true) collider.setSensor(true);
       });
+      if (this.logicProperties?.door) syncDoorBody(rigidBody, this.logicProperties);
 
       if (this.type === "motorbike") {
         motorbikeBodies.set(rigidBody, object3D);

@@ -24,7 +24,7 @@ test('HUD survives fresh sessions and map loading, scoped by account, room and r
   function open(roomId = 'map', id = 'user') {
     const { PlayerConfigManager } = load('managers/PlayerConfigManager.ts', { localStorage }, {
       getStoredAuth: () => ({ user: { id } }), ensureVehicleHUDDefaults: noop,
-      ensureRaceHUDDefaults: noop, paintDefaults: noop
+      ensureRaceHUDDefaults: noop, paintDefaults: noop, refreshSpawnColors: noop
     });
     return new PlayerConfigManager({ roomId });
   }
@@ -51,7 +51,7 @@ test('inventory wheel only works on the active game canvas', () => {
   const selected = [];
   InventoryManager.prototype.setupEventListeners.call({
     game: { sceneManager: { renderer: { domElement: canvas } }, interaction },
-    currentSlotIndex: 0, capacity: 5, selectSlot: index => selected.push(index)
+    isHotbarBlocked: () => false, currentSlotIndex: 0, capacity: 5, selectSlot: index => selected.push(index)
   });
   const scroll = { target: canvas, deltaY: 1 };
   events.wheel({ ...scroll, target: {} });

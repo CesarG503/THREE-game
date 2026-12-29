@@ -23,9 +23,28 @@ import { EDITOR_EXPLORER_CSS } from "./styles/editorExplorerCss";
 import { CHAT_CSS } from "./styles/chatCss";
 import { VEHICLE_EDITOR_CSS } from "./styles/vehicleEditorCss";
 
+import { DAY_CYCLE_EDITOR_CSS } from "./styles/dayCycleEditorCss";
+import { LOBBY_PORTALS_CSS } from "./styles/lobbyPortalsCss";
+import { MATCH_FLOW_EDITOR_CSS } from "./styles/matchFlowEditorCss";
+import { RANDOM_AREA_PANEL_CSS } from "./styles/randomAreaPanelCss";
+import { ROLE_INVENTORY_CSS } from "./styles/roleInventoryCss";
+import { SERVER_SETTINGS_CSS } from "./styles/serverSettingsCss";
+import { SPAWN_GROUPS_CSS } from "./styles/spawnGroupsCss";
+import { BIOME_PANEL_CSS } from "./styles/biomePanelCss";
+import { CAMERA_STUDIO_CSS } from "./styles/cameraStudioCss";
+import { CELESTIAL_PANEL_CSS } from "./styles/celestialPanelCss";
+import { WORLD_PANEL_CSS } from "./styles/worldPanelCss";
+
+import { PLATFORM_CSS } from "./styles/platformCss";
+import { CREATOR_CSS } from "./styles/creatorCss";
+import { DISCOVER_CSS } from "./styles/discoverCss";
+import { SOCIAL_CSS } from "./styles/socialCss";
+
 const VP_SYSTEM_CSS = [
   BASE_CSS, CONFIG_PANEL_CSS, CONSTRUCTION_LIBRARY_CSS, EQUIPMENT_CSS, ADVANCED_WEAPON_CSS, HUD_EDITOR_CSS, LOGIC_CSS, MAP_SAVE_LOAD_CSS, MAP_SHAPE_CSS, ROAD_EDITOR_CSS, EXPERIENCE_MODES_CSS,
   QUICK_EDITOR_CSS, SCREEN_EDITOR_CSS, SCREEN_BASIC_CSS, EMOTE_WHEEL_CSS, EMOTE_STUDIO_CSS, MOTION_STUDIO_CSS, SETTINGS_PANEL_CSS, EDITOR_EXPLORER_CSS, CHAT_CSS, VEHICLE_EDITOR_CSS,
+  DAY_CYCLE_EDITOR_CSS, LOBBY_PORTALS_CSS, MATCH_FLOW_EDITOR_CSS, RANDOM_AREA_PANEL_CSS, ROLE_INVENTORY_CSS, SERVER_SETTINGS_CSS, SPAWN_GROUPS_CSS, BIOME_PANEL_CSS, CAMERA_STUDIO_CSS, CELESTIAL_PANEL_CSS, WORLD_PANEL_CSS,
+  PLATFORM_CSS, CREATOR_CSS, DISCOVER_CSS, SOCIAL_CSS,
 ].join("\n");
 
 export const vanillaSystemTheme: SystemTheme = {

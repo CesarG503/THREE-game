@@ -1,3 +1,4 @@
+import { StudioTokens } from "../studio/StudioTokens";
 /**
  * ScreenBasicPanel — intuitive default editing mode for ScreenPresetEditor.
  *
@@ -24,7 +25,8 @@ import {
 } from "../../platform/api";
 import { createVpIcon } from "@viper/ui-engine/core";
 import { syncVpRange } from "@viper/ui-components";
-import { MOTION_CONTEXT_VARIABLES } from "../studio/ViperMotion";
+import { MOTION_CONTEXT_VARIABLES, getMotionPhaseDuration, splitMotionTimeline } from "../studio/ViperMotion";
+import type { MotionComposition, MotionLayer } from "../studio/ViperMotion";
 import type { ScreenExperienceStore } from "./ScreenExperienceStore";
 
 export interface ScreenBasicPanelHost {
@@ -106,6 +108,52 @@ function normalizeHexOrFallback(color: string, fallback: string): string {
 	return fallback;
 }
 
+/** Creates a readable label without exposing a layer's internal id. */
+export function screenBasicLayerLabel(layer: Pick<MotionLayer, "id" | "editable"> & { name?: string; label?: string }): string {
+	const named = layer.name?.trim() || layer.label?.trim() || layer.editable?.label?.trim();
+	if (named) return named;
+	const words = (layer.id ?? "capa").replace(/[-_]+/g, " ").trim();
+	return words ? words[0].toLocaleUpperCase() + words.slice(1) : "Capa";
+}
+
+/** Finds the human-facing role for a palette color from its actual composition usage. */
+export function screenBasicMotionColorLabel(motion: MotionComposition | undefined, hex: string): string {
+	const target = hex.toLowerCase();
+	const params = motion?.params;
+	if (params && typeof params === "object") {
+		for (const param of Object.values(params) as Array<{ value?: unknown; label?: unknown }>) {
+			if (typeof param.value === "string" && param.value.toLowerCase() === target && typeof param.label === "string" && param.label.trim()) return param.label.trim();
+		}
+	}
+	const roleFor = (key: string): string => {
+		if (/background/i.test(key)) return "Fondo";
+		if (/border|outline/i.test(key)) return "Borde";
+		if (/shadow/i.test(key)) return "Sombra";
+		if (/text|font|color/i.test(key)) return "Texto";
+		if (/fill|stroke|accent/i.test(key)) return "Acento";
+		return "";
+	};
+	for (const layer of motion?.layers ?? []) {
+		for (const [key, value] of Object.entries(layer.style ?? {})) {
+			if (typeof value === "string" && value.toLowerCase().includes(target)) {
+				const role = roleFor(key);
+				return role || `Color de ${screenBasicLayerLabel(layer)}`;
+			}
+		}
+	}
+	for (const track of motion?.timeline ?? []) {
+		for (const key of ["color", "backgroundColor"] as const) {
+			const values = track.properties?.[key];
+			if (Array.isArray(values) && values.some((value) => typeof value === "string" && value.toLowerCase().includes(target))) {
+				const layer = motion.layers.find((item) => item.id === track.target);
+				return key === "backgroundColor" ? "Fondo" : layer ? `Color de ${screenBasicLayerLabel(layer)}` : "Texto";
+			}
+		}
+	}
+	if (motion?.backgroundScene?.colors?.some((value: unknown) => typeof value === "string" && value.toLowerCase() === target)) return "Fondo";
+	return "Color de la composición";
+}
+
 /** Infers the platform AssetKind from a dropped/selected File. */
 export function inferScreenAssetKind(file: Pick<File, "name" | "type">): { kind: AssetKind; slot: "backgroundImageAssetId" | "backgroundVideoAssetId" | "musicAssetId" } | null {
 	const mime = (file.type || "").toLowerCase();
@@ -179,7 +227,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 					host.requestPreviewRefresh();
 				}
 			};
-			box.appendChild(createField(layer.id, input));
+			box.appendChild(createField(screenBasicLayerLabel(layer), input));
 		}
 
 		// Context variable chips
@@ -230,14 +278,14 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 				picker.disabled = disabled;
 				picker.classList.add("vp-color");
 				const hexLbl = document.createElement("span");
-				hexLbl.textContent = hex;
+				hexLbl.textContent = `${screenBasicMotionColorLabel(motion, hex)} · ${hex}`;
 				hexLbl.classList.add("vp-sbp-hex-lbl");
 				picker.onchange = () => {
 					if (disabled) return;
 					const nextHex = picker.value.toLowerCase();
 					store.replaceMotionColor(currentHex, nextHex);
 					currentHex = nextHex;
-					hexLbl.textContent = nextHex;
+					hexLbl.textContent = `${screenBasicMotionColorLabel(store.motion, nextHex)} · ${nextHex}`;
 					host.requestPanelRefresh();
 				};
 				item.append(picker, hexLbl);
@@ -450,6 +498,23 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 	// 2. Texts, Colors & Tone
 	{
 		const box = createSection("Textos y colores");
+		let basicFields: HTMLElement = box;
+		if (motion) {
+			const fallback = document.createElement("details");
+			fallback.style.cssText = `padding:8px 10px;border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:6px;background:${StudioTokens.colors.surface1};`;
+			const summary = document.createElement("summary");
+			summary.textContent = "Respaldo sin animación";
+			summary.style.cssText = `font-size:11px;font-weight:700;color:${StudioTokens.colors.textSecondary};cursor:pointer;`;
+			const fallbackContent = document.createElement("div");
+			fallbackContent.style.cssText = "display:flex;flex-direction:column;gap:9px;margin-top:8px;";
+			const explanation = document.createElement("p");
+			explanation.textContent = "Estos valores se usan si la composición no puede mostrarse o cuando se quite.";
+			explanation.style.cssText = `margin:0;font-size:10px;color:${StudioTokens.colors.textMuted};line-height:1.4;`;
+			fallbackContent.appendChild(explanation);
+			fallback.append(summary, fallbackContent);
+			box.appendChild(fallback);
+			basicFields = fallbackContent;
+		}
 
 		const titleInput = document.createElement("input");
 		titleInput.type = "text";
@@ -464,7 +529,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		});
 		titleInput.oninput = () => commitTitle.trigger();
 		titleInput.onchange = () => commitTitle.flush();
-		box.appendChild(createField("Título", titleInput));
+		basicFields.appendChild(createField("Título", titleInput));
 
 		const subInput = document.createElement("input");
 		subInput.type = "text";
@@ -505,7 +570,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		};
 		accentPicker.onchange = () => commitAccent.flush();
 		accentWrap.append(accentPicker, accentHex);
-		colorsGrid.appendChild(createField("Color de acento", accentWrap));
+		basicFields.appendChild(createField("Color de acento", accentWrap));
 
 		const isTransparent = exp.basic.palette.background.toLowerCase() === "transparent";
 		const bgWrap = document.createElement("div");
@@ -536,9 +601,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		};
 		transpLabel.append(transpCb, document.createTextNode("Transparente"));
 		bgWrap.append(bgPicker, transpLabel);
-		colorsGrid.appendChild(createField("Color de fondo", bgWrap));
-
-		box.appendChild(colorsGrid);
+		basicFields.appendChild(createField("Color de fondo", bgWrap));
 
 		const toneSelect = document.createElement("select");
 		toneSelect.disabled = disabled;
@@ -924,6 +987,29 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		durRow.append(durSlider, durNumber);
 		box.appendChild(createField("Duración mínima (ms)", durRow, "Tiempo mínimo visible en pantalla para evitar parpadeos."));
+		// A Viper Motion entrance can be longer than the real load: offer to show it whole, or to end on load.
+		if (exp.motion) {
+			const motion = exp.motion;
+			const enterMs = Math.round(getMotionPhaseDuration(splitMotionTimeline(motion.timeline || []).enter, motion.labels) / (motion.speed ?? 1));
+			const capped = Math.min(enterMs, SCREEN_EXPERIENCE_LIMITS.maxMinDurationMs);
+			const motionRow = document.createElement("div");
+			motionRow.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;";
+			const info = document.createElement("span");
+			info.textContent = `La entrada de la animación dura ${(enterMs / 1000).toFixed(1)} s.`;
+			info.style.cssText = "flex:1 1 100%;font-size:11px;opacity:.85;";
+			const button = (label: string, ms: number, title: string) => {
+				const b = document.createElement("button");
+				b.type = "button"; b.textContent = label; b.title = title; b.disabled = disabled;
+				b.classList.add("vp-btn");
+				b.style.cssText = `width:auto;cursor:pointer;padding:4px 8px;`;
+				b.onclick = () => commitDur(ms);
+				return b;
+			};
+			motionRow.append(info,
+				button(`Mostrar la entrada completa (${(capped / 1000).toFixed(1)} s)`, capped, "Los jugadores esperan a que termine la entrada aunque el mapa ya haya cargado."),
+				button("Terminar al cargar", 600, "La pantalla se va en cuanto el mapa está listo; si carga rápido solo se ve el principio."));
+			box.appendChild(createField("Animación y carga", motionRow, "La carga técnica no depende de la animación: decide si se espera a la entrada o no."));
+		}
 
 		root.appendChild(box);
 	}

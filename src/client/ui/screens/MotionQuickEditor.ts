@@ -18,6 +18,7 @@ import type {
 import {
 	MOTION_CONTEXT_VARIABLES,
 	MOTION_FONTS,
+	MOTION_LAYER_METADATA_KEYS,
 	MOTION_LIMITS,
 	VOLATILE_VARIABLES,
 	closestMotionFont,
@@ -35,7 +36,7 @@ import {
 	type MotionTrack,
 	type MotionTrackPhase,
 } from "../studio/ViperMotion";
-import { buildDeathThumbnailComposition } from "./ScreenCards";
+import { buildDeathThumbnailComposition, elementsDescribeMotionLayers } from "./ScreenCards";
 
 export interface MotionQuickEditorSaveResult {
 	version: number;
@@ -110,7 +111,7 @@ const SUPPORTED_V1_STYLE_KEYS = new Set([
 ]);
 const SUPPORTED_V2_STYLE_KEYS = new Set([
 	...SUPPORTED_V1_STYLE_KEYS,
-	"fontStyle", "perspective", "mixBlendMode", "zIndex",
+	"fontStyle", "perspective", "mixBlendMode", "zIndex", "transformOrigin",
 ]);
 
 const FONT_OPTIONS: ReadonlyArray<{ key: string; label: string }> = [
@@ -150,10 +151,6 @@ const PRIMARY_DEATH_VARIABLES: readonly string[] = [
 	"score",
 ];
 
-const PRESERVED_LAYER_KEYS: ReadonlyArray<keyof MotionLayer> = [
-	"editable", "group", "split", "assetId", "alt", "fit",
-	"viewBox", "shapes", "gradients", "patterns", "geometry", "spatial",
-];
 
 function prefersReducedMotion(): boolean {
 	return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
@@ -348,12 +345,15 @@ function applyAccentColorToDraft(
 	return nextHex;
 }
 
-/** Rebuilds `motion.layers` from `draft.elements` while preserving v2 layer metadata and valid v2 font keys. */
+/** Rebuilds `motion.layers` from `draft.elements` while preserving v2 layer metadata and valid v2 font keys.
+ * Leaves the composition untouched when the elements are not a view of it. */
 export function syncMotionLayersFromElements(
 	motion: MotionComposition,
 	elements: readonly DeathScreenElement[],
 	customCss?: string,
 ): MotionComposition {
+	// Never rebuild a composition from elements that are not its view (see elementsDescribeMotionLayers).
+	if (!elementsDescribeMotionLayers(elements, motion.layers)) return motion;
 	const v2 = motion.schemaVersion === 2;
 	const allowedStyles = v2 ? SUPPORTED_V2_STYLE_KEYS : SUPPORTED_V1_STYLE_KEYS;
 	const prevById = new Map<string, MotionLayer>();
@@ -374,7 +374,8 @@ export function syncMotionLayersFromElements(
 	motion.layers = sourceElements.map((element) => {
 		const prev = prevById.get(element.id);
 		const style: Record<string, string | number> = {};
-		for (const [key, rawValue] of Object.entries(element.style || {})) {
+		for (const [rawKey, rawValue] of Object.entries(element.style || {})) {
+			const key = v2 && rawKey === "blendMode" ? "mixBlendMode" : rawKey;
 			if (!allowedStyles.has(key)) continue;
 			if (typeof rawValue !== "string" && typeof rawValue !== "number") continue;
 			if (key === "fontFamily" && typeof rawValue === "string" && v2) {
@@ -402,7 +403,7 @@ export function syncMotionLayersFromElements(
 			nextLayer.action = element.action;
 		}
 		if (prev) {
-			for (const key of PRESERVED_LAYER_KEYS) {
+			for (const key of MOTION_LAYER_METADATA_KEYS) {
 				if (prev[key] !== undefined) {
 					(nextLayer as unknown as Record<string, unknown>)[key] = structuredClone(prev[key]);
 				}

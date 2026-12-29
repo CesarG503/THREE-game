@@ -1,15 +1,24 @@
 import { createVpButton } from "@viper/ui-components";
 import { environmentGroup } from "./environmentMenu";
+import { toggleWorld } from '../terrain/WorldBiomes';
+import { WorldPanel,regionColor } from './WorldPanel';
+import { BiomePanel } from './BiomePanel';
 import { TerrainWorldEditor } from '../terrain/TerrainWorldEditor';
-import { DEFAULT_TERRAIN, TERRAIN_PRESETS, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
+import { applyLandscape, DEFAULT_TERRAIN, TERRAIN_PRESETS, minimumShovelRadius, normalizeTerrain, terrainBounds } from '../terrain/TerrainSettings';
 import type { TerrainSettings, TerrainTool } from '../terrain/TerrainSettings';
-import { TerrainField, smooth } from '../terrain/TerrainField';
+import { terrainSurface } from '../terrain/TerrainVolume';
+import { TerrainField, TERRAIN_LAYERS } from '../terrain/TerrainField';
 
 const controlStyle = 'min-width:0;';
 export class TerrainPanel {
   readonly element = document.createElement('section');
+  private world:WorldPanel;
+  private ecosystem:BiomePanel;
+  private landscapeHint = document.createElement('p');
+  private preset = document.createElement('select');
   private controls = new Map<keyof TerrainSettings, HTMLInputElement | HTMLSelectElement>();
   private settings = normalizeTerrain();
+  private previewField:TerrainField;
   private undo: TerrainSettings[] = [];
   private redo: TerrainSettings[] = [];
   private fingerprint = '';
@@ -17,9 +26,13 @@ export class TerrainPanel {
   private canvas = document.createElement('canvas');
   private viewX = 0; private viewZ = 0; private span = 120;
   private viewInputs: HTMLInputElement[] = [];
+  private shovelRadius = 1.15;
+  private get brushRadius() {
+    return this.tool==='dig' ? Math.max(minimumShovelRadius(this.settings),this.shovelRadius) : this.radius;
+  }
   private tool: TerrainTool = 'raise'; private radius = 8; private strength = 3; private target = 0;
   private pending: TerrainSettings | null = null;
-  private lastPoint: { x: number; z: number } | null = null;
+  private lastPoint: { x: number; z: number; y?: number } | null = null;
   private undoButton!: HTMLButtonElement; private redoButton!: HTMLButtonElement;
   private frame = 0;
   private previewDirty = true;
@@ -33,13 +46,37 @@ export class TerrainPanel {
     this.element.setAttribute('aria-label', 'Terreno procedural'); this.element.setAttribute('role', 'region');
     const title = document.createElement('h3'); title.textContent = 'Montañas y terreno procedural'; title.style.margin = '0'; this.element.append(title);
     environmentGroup(this.element, title, "layers", "var(--vp-green)");
-    this.text(this.element, 'Ruido Perlin fractal con colisiones, biomas y edición manual. La semilla reproduce el mismo paisaje.');
+    this.text(this.element, 'Marching Cubes · Malla 3D por sectores, colisiones y ocho materiales PBR. La semilla reproduce el paisaje.');
     this.boolean(this.element, 'enabled', 'Activar terreno procedural');
+    this.world=new WorldPanel(delta=>this.patch(delta),()=>this.refresh(true),three=>{
+      this.radius=Math.max(14,this.radius);
+      strengthInput.value='10';this.strength=10;selectTool('biome');
+      mode.value=this.mapMode='biome';
+      if(three)this.worldEditor.start();
+      else{
+        (editor.parentElement as HTMLDetailsElement).open=true;
+        this.draw();this.canvas.scrollIntoView({block:'center'});
+      }
+    });
+    this.element.append(this.world.element);
     const presets = document.createElement('div'); presets.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
-    const preset = document.createElement('select'); preset.className = 'vp-select'; preset.style.cssText = controlStyle; preset.setAttribute('aria-label', 'Paisaje predefinido');
+    const preset = this.preset; preset.className = 'vp-select'; preset.setAttribute('aria-label', 'Paisaje predefinido');
     Object.keys(TERRAIN_PRESETS).forEach(name => preset.add(new Option(name, name))); presets.append(preset);
-    this.button(presets, 'Aplicar paisaje', () => this.commit({ ...DEFAULT_TERRAIN, ...TERRAIN_PRESETS[preset.value], enabled: true, mode: this.settings.mode, width: this.settings.width, depth: this.settings.depth, centerX: this.settings.centerX, centerZ: this.settings.centerZ, seed: this.settings.seed, strokes: this.settings.strokes }));
-    this.element.append(presets);
+    this.button(presets, 'Aplicar paisaje', () => this.commit(applyLandscape(this.settings,preset.value)));
+    this.landscapeHint.style.cssText='font-size:12px;line-height:1.5;color:#b4cfc1;margin:0;';
+    this.element.append(presets,this.landscapeHint);
+    const shovel = this.button(presets,'Probar pala 3D',()=>{
+      this.refresh();
+      if(!this.settings.enabled) this.patch({enabled:true});
+      selectTool('dig');
+      this.worldEditor.start();
+    });
+    shovel.style.background = '#206647';
+    this.button(presets,'Regenerar excavaciones',()=> {
+      if(this.settings.strokes.some(s=>s.tool==='dig')) this.patch({strokes:this.settings.strokes.filter(s=>s.tool!=='dig')});
+    });
+    this.text(this.element,'La pala recorta el volumen donde haces clic. Regenerar excavaciones rellena los huecos de la pala y conserva tus demás trazos.');
+    this.ecosystem=new BiomePanel(this.section('Clima y naturaleza por bioma'),patch=>this.patch(patch));
     const extent = this.section('Extensión y rendimiento', true);
     this.select(extent, 'mode', 'Extensión del terreno', [['map','Tamaño del mapa'],['custom','Tamaño personalizado'],['infinite','Infinito alrededor del jugador y cámara']]);
     this.text(extent, 'Por defecto usa el ancho y largo del mapa. En mapas circulares o dibujados cubre su rectángulo envolvente. El modo infinito carga sectores cercanos y mantiene las reglas de paredes y muerte del mapa.');
@@ -52,6 +89,7 @@ export class TerrainPanel {
     this.number(extent, 'viewDistance', 'Radio visible en sectores', 1, 4, 1);
     this.boolean(extent, 'collision', 'Colisiones del terreno');
     const relief = this.section('Relieve y semilla');
+    this.boolean(relief, 'valley', 'Valle con sendero y terrazas de roca');
     this.number(relief, 'seed', 'Semilla', 0, 2147483647, 1);
     this.button(relief, 'Nueva semilla', () => this.patch({ seed: Math.floor(Math.random() * 2147483647) }));
     this.number(relief, 'height', 'Altura de las montañas', 0, 1000, 1);
@@ -66,6 +104,7 @@ export class TerrainPanel {
     this.number(relief, 'spawnHeight', 'Altura de zona plana', -2000, 2000, 1);
     const water = this.section('Agua y costas');
     this.boolean(water, 'waterEnabled', 'Mostrar agua');
+    this.boolean(water, 'water2', 'Water2 · reflejos, refracción y flujo');
     this.select(water, 'waterMode', 'Distribución del agua', [['sea','Inundar bajo el nivel del agua'],['painted','Solo zonas pintadas']]);
     this.number(water, 'waterLevel', 'Nivel del agua', -2000, 2000, 0.5);
     this.number(water, 'shoreWidth', 'Transición de la costa', 0.1, 100, 0.5);
@@ -73,20 +112,34 @@ export class TerrainPanel {
     this.number(water, 'waterOpacity', 'Opacidad del agua', 0.05, 1, 0.05);
     this.number(water, 'waveSpeed', 'Velocidad de ondas', 0, 5, 0.1);
     this.text(water, 'El agua aparece donde el terreno está por debajo de su nivel. Puedes excavar y pintar lagos, o secar zonas con el pincel. La superficie de agua es visual.');
-    const biomes = this.section('Nieve, roca y vegetación');
+    const biomes = this.section('Materiales PBR y biomas');
     this.boolean(biomes, 'snowEnabled', 'Nieve automática');
     this.number(biomes, 'snowLine', 'Altura de inicio de nieve', -2000, 3000, 1);
     this.number(biomes, 'snowBlend', 'Transición de nieve', 0.1, 200, 1);
     this.number(biomes, 'snowSlope', 'Pendiente máxima de nieve', 0, 2, 0.05);
     this.number(biomes, 'rockSlope', 'Pendiente de aparición de roca', 0.05, 3, 0.05);
-    this.color(biomes, 'grassColor', 'Color de vegetación'); this.color(biomes, 'rockColor', 'Color de roca');
+    this.color(biomes, 'dirtColor', 'Color de tierra');
+    this.color(biomes, 'gravelColor', 'Color de grava');
+    this.color(biomes, 'mudColor', 'Color de barro');
+    this.color(biomes, 'vegetationColor', 'Color de vegetación');
+    this.color(biomes, 'grassColor', 'Color de césped'); this.color(biomes, 'rockColor', 'Color de roca');
     this.color(biomes, 'sandColor', 'Color de arena'); this.color(biomes, 'snowColor', 'Color de nieve');
     this.text(biomes, 'La pendiente se expresa como subida / distancia horizontal. Los pinceles de bioma permiten corregir la distribución automática.');
+    const nature = this.section('Elementos naturales y árboles');
+    this.boolean(nature, 'foliage', 'Generar elementos naturales');
+    this.select(nature, 'treeStyle', 'Árboles', [['polygon','Poligonales'],['mixed','Mezcla'],['ez','EZ-Tree']]);
+    this.number(nature, 'ezRatio', 'Proporción de EZ-Tree en la mezcla', 0, 1, 0.05);
+    this.number(nature, 'natureDensity', 'Densidad de elementos', 0, 2, 0.1);
+    this.text(nature, 'El mapa recuerda la mezcla y la densidad de cada paisaje. El valor 0,5 reparte los árboles aproximadamente por igual. El césped se ajusta por separado.');
     const grassSec = this.section('Grama procedural');
     this.boolean(grassSec, 'grassEnabled', 'Activar grama procedural 3D');
-    this.text(grassSec, 'Distribuye grama animada por todo el terreno respetando orillas, pendientes, nieve y claros naturales. Usa los pinceles "Pintar grama" o "Quitar grama" para editar zonas a mano.');
-    this.text(grassSec, 'La grama crece gradualmente en zonas visibles alrededor del jugador. Al alejar la cámara se amplía la cobertura hasta 72 m y se ajusta el detalle. Los colores y el viento se actualizan sin regenerar el terreno.');
-    this.button(grassSec, 'Aplicar grama densa', () => this.patch({ grassEnabled:true, grassSpacing:0.5, grassBladesPerPoint:25, grassClusterRadius:0.65, grassColorA:'#44aa00', grassColorB:'#118800', grassBaseDarkness:0.6, grassColorSamples:2, grassHeightMin:0.25, grassHeightMax:0.65, grassWidthMin:0.07, grassWidthMax:0.16, grassWindSpeed:0.8, grassWindSize:2.5, grassWindDisplacement:0.35, grassUpBias:1.5, grassShoreMargin:1.2, grassShoreFade:3, grassSlopeMax:0.65, grassSlopeFade:0.3, grassSnowFade:4, grassPatchScale:28, grassPatchContrast:0.4, grassEdgeFade:4, grassMaxDistance:15 }));
+    this.text(grassSec, 'Distribuye grama animada por todo el terreno respetando orillas, pendientes, nieve y claros naturales. Usa los pinceles "Pintar césped" o "Quitar grama" para editar zonas a mano.');
+    this.text(grassSec, 'Cerca del jugador crecen hojas curvas. A media distancia se dibujan matas simplificadas. Fuera del radio solo queda la textura del suelo.');
+    this.button(grassSec, 'Aplicar grama densa', () => this.patch({
+      grassEnabled:true, grassSpacing:0.27, grassBladesPerPoint:24, grassClusterRadius:0.24,
+      grassHeightMin:0.21, grassHeightMax:0.54, grassWidthMin:0.04, grassWidthMax:0.105,
+      grassPatchContrast:0.17, grassMaxDistance:40,
+    }));
     this.color(grassSec, 'grassColorA', 'Color A (Puntas)'); this.color(grassSec, 'grassColorB', 'Color B (Variación)');
     this.number(grassSec, 'grassBaseDarkness', 'Oscuridad en la base', 0, 1, 0.05);
     this.number(grassSec, 'grassColorSamples', 'Muestras de color', 2, 12, 1);
@@ -113,15 +166,27 @@ export class TerrainPanel {
     const editor = this.section('Editar terreno a mano');
     editor.parentElement!.addEventListener('toggle', () => this.draw());
     this.text(editor, 'Arrastra sobre el mapa para pintar. Cada trazo se aplica al soltar. Las coordenadas son X horizontal y Z vertical. Puedes deshacer hasta 50 cambios de esta sesión.');
-    const tool = document.createElement('select'); tool.className = 'vp-select'; tool.style.cssText = controlStyle; tool.setAttribute('aria-label', 'Pincel de terreno');
-    const tools: [TerrainTool, string][] = [['mountain','Crear montaña'],['lake','Crear lago'],['rect_flatten','Aplanar rectángulo'],['ramp','Rampa rectangular'],['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar grama / vegetación'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
-    tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.value=this.tool; tool.onchange = () => this.tool = tool.value as TerrainTool; this.row(editor, 'Pincel de terreno', tool);
-    const radiusInput=this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => this.radius = n);
+    const tool = document.createElement('select'); tool.className = 'vp-select'; tool.setAttribute('aria-label', 'Pincel de terreno');
+    const tools: [TerrainTool, string][] = [['biome','Pintar bioma'],['dig','Pala volumétrica'],['mountain','Crear montaña'],['lake','Crear lago'],['rect_flatten','Aplanar rectángulo'],['ramp','Rampa rectangular'],['raise','Elevar'],['lower','Excavar'],['flatten','Aplanar a una altura'],['water','Pintar agua'],['dry','Secar'],['snow','Pintar nieve'],['grass','Pintar césped'],['vegetation','Pintar vegetación'],['dirt','Pintar tierra'],['sand','Pintar arena'],['mud','Pintar barro'],['gravel','Pintar grava'],['no_grass','Quitar grama'],['rock','Pintar roca'],['natural','Restaurar bioma automático']];
+    tools.forEach(([id,name]) => tool.add(new Option(name,id))); tool.value=this.tool; tool.onchange = () => selectTool(tool.value as TerrainTool); this.row(editor, 'Pincel de terreno', tool);
+    const radiusInput=this.localNumber(editor, 'Radio del pincel', this.radius, 1, 500, n => {
+      if (this.tool==='dig') this.shovelRadius=Math.min(64, n);
+      else this.radius = n;
+      radiusInput.value=String(this.brushRadius);
+    },0.05);
+    const selectTool = (value:TerrainTool) => {
+      if(value==='biome'&&!this.settings.world.enabled)this.patch(toggleWorld(this.settings,true));
+      this.tool=value;
+      tool.value=value;
+      radiusInput.min=String(value==='dig' ? minimumShovelRadius(this.settings) : 1);
+      radiusInput.max=value==='dig' ? '64' : '500';
+      radiusInput.value=String(this.brushRadius);
+    };
     const strengthInput=this.localNumber(editor, 'Fuerza del pincel', this.strength, 0.1, 100, n => this.strength = n);
     const targetInput=this.localNumber(editor, 'Altura para aplanar', this.target, -2000, 2000, n => this.target = n);
     const blendInput=this.localNumber(editor, 'Transición exterior del rectángulo (m)', this.blend, 0.1, 200, n=>this.blend=n,0.5);
     const endInput=this.localNumber(editor, 'Altura final de la rampa', this.endHeight, -2000, 2000, n=>this.endHeight=n);
-    this.button(editor,'Tomar altura del centro de vista',()=>{this.target=new TerrainField(this.settings).height(this.viewX,this.viewZ);targetInput.value=this.target.toFixed(2);});
+    this.button(editor,'Tomar altura del centro de vista',()=>{this.target=terrainSurface(this.previewField,null,this.viewX,this.viewZ).height;targetInput.value=this.target.toFixed(2);});
     this.text(editor,'Montaña usa la fuerza como altura añadida. Lago excava esa profundidad bajo el nivel de agua. Rectángulo aplana todo el interior a la altura elegida y suaviza una franja exterior. Rampa conecta la altura inicial y final siguiendo el arrastre. La selección admite hasta 2.000 m por eje.');
     const mode=document.createElement('select'); mode.className = 'vp-select';mode.style.cssText=controlStyle;
     for(const [value,label] of [['relief','Relieve sombreado'],['height','Colores por altura'],['biome','Biomas']])mode.add(new Option(label,value));
@@ -130,13 +195,14 @@ export class TerrainPanel {
     this.button(editor,'Acercar mapa',()=>{this.span=Math.max(10,this.span/1.5);this.syncView();this.draw();});
     this.button(editor,'Alejar mapa',()=>{this.span=Math.min(100000,this.span*1.5);this.syncView();this.draw();});
     this.worldEditor=new TerrainWorldEditor(this.game,{
-      tools, get:()=>({tool:this.tool,radius:this.radius,strength:this.strength,height:this.target,blend:this.blend,endHeight:this.endHeight}),
+      tools,biome:()=>this.world.brush, get:()=>({tool:this.tool,radius:this.brushRadius,strength:this.strength,height:this.target,blend:this.blend,endHeight:this.endHeight}),
       set:(values)=>{
+        if(this.tool==='dig'&&values.radius!==undefined) {this.shovelRadius=values.radius;selectTool('dig');return;}
         if(values.height!==undefined){this.target=values.height;targetInput.value=String(values.height);}
-        if(values.tool){this.tool=values.tool;tool.value=values.tool;}
+        if(values.tool)selectTool(values.tool);
         for(const [key,input] of [['radius',radiusInput],['strength',strengthInput],['blend',blendInput],['endHeight',endInput]] as const){if(values[key]!==undefined){this[key]=values[key];input.value=String(values[key]);}}
       },
-      begin:()=>this.beginStroke(), point:(x,z)=>this.paintPoint(x,z), end:()=>this.endStroke(), cancel:()=>{this.pending=null;this.rectangleStart=null;this.draw();},
+      begin:()=>this.beginStroke(), point:(x,z,y)=>this.paintPoint(x,z,y), end:()=>this.endStroke(), cancel:()=>{this.pending=null;this.rectangleStart=null;this.draw();},
       undo:()=>this.travel(this.undo,this.redo), redo:()=>this.travel(this.redo,this.undo)
     });
     this.button(editor,'Editar mapa físico en 3D',()=>{if(!this.settings.enabled){this.status.textContent='Activa el terreno procedural para editarlo en 3D.';return;}this.worldEditor.start();});
@@ -216,7 +282,14 @@ export class TerrainPanel {
   private color(parent: HTMLElement, key: keyof TerrainSettings, name: string) {
     const input = document.createElement('input'); input.type = 'color'; input.classList.add("vp-color"); input.onchange = () => this.patch({[key]:input.value}); this.controls.set(key,input); this.row(parent,name,input);
   }
-  private patch(patch: Partial<TerrainSettings>) { this.commit({...this.settings,...patch}); }
+  private patch(patch: Partial<TerrainSettings>) {
+    const next={...this.settings,...patch};
+    if(!next.world.enabled && !('world' in patch) && ('grassEnabled' in patch || 'treeStyle' in patch || 'ezRatio' in patch || 'natureDensity' in patch)) {
+      const {landscapeName,treeStyle,ezRatio,natureDensity,grassEnabled}=next;
+      if(landscapeName) next.natureByLandscape={...next.natureByLandscape,[landscapeName]:{treeStyle,ezRatio,natureDensity,grassEnabled}};
+    }
+    this.commit(next);
+  }
   private commit(value: TerrainSettings) {
     this.undo.push(structuredClone(this.settings)); if (this.undo.length > 50) this.undo.shift(); this.redo = [];
     this.apply(value);
@@ -224,7 +297,7 @@ export class TerrainPanel {
   private apply(value: TerrainSettings) {
     this.settings = normalizeTerrain(value); this.fingerprint = JSON.stringify(this.settings);
     this.game.updateEnvironmentConfig({ proceduralTerrain: this.settings });
-    if (this.game.networkManager?.collaborativeMode) this.game.networkManager.broadcastMapSync(this.game.saveMap());
+    if (this.game.networkManager?.collaborativeMode && !this.game.networkManager.editorSession) this.game.networkManager.broadcastMapSync(this.game.saveMap());
     this.refresh(true);
   }
   private travel(from: TerrainSettings[], to: TerrainSettings[]) { const value = from.pop(); if (!value) return; to.push(structuredClone(this.settings)); this.apply(value); }
@@ -233,14 +306,38 @@ export class TerrainPanel {
     if (!force && this.fingerprint === fingerprint) { if (this.previewDirty) this.draw(); return; }
     if (this.fingerprint && this.fingerprint !== fingerprint) { this.undo = []; this.redo = []; this.pending = null; }
     this.settings = settings; this.fingerprint = fingerprint;
+    this.previewField=new TerrainField(settings);
+    this.world.refresh(settings);
+    this.ecosystem.refresh(settings.world.enabled?{...settings,landscapeName:this.world.brush.value}:settings);
+    this.preset.parentElement!.style.display=settings.world.enabled?'none':'flex';
+    if(settings.landscapeName) this.preset.value=settings.landscapeName;
+    const waterHint = settings.water2 && settings.waterEnabled
+      ? ' La cascada nace en la orilla derecha cerca de Z = −16 m si el cauce tiene agua.' : '';
+    this.landscapeHint.textContent=settings.world.enabled?'Elige el perfil que quieras editar y abre Clima y naturaleza por bioma. En Extensión puedes elegir terreno infinito.':settings.biome==='caves'
+      ? 'Desde el origen, camina hacia Z negativo junto al río. Apunta la pala al techo para abrir la bóveda.'+waterHint
+      : settings.biome==='jungle' ? 'Bambú, árboles y musgo acompañan el cauce.'+waterHint
+      : settings.biome==='fields' ? 'Los cultivos siguen las parcelas y el camino bordea el río.'+waterHint
+      : settings.biome==='coast' ? 'Desde el origen, avanza hacia X positivo para llegar al mar y hacia X negativo para subir al acantilado.'
+      : '';
+    this.landscapeHint.hidden=!this.landscapeHint.textContent;
     for (const [key, input] of this.controls) {
       if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = Boolean(settings[key]);
       else input.value = String(settings[key]);
+      if (key==='ezRatio') input.disabled = settings.treeStyle!=='mixed';
+      if (key==='valley') input.disabled = settings.biome!=='classic';
       if (['width','depth','centerX','centerZ'].includes(key)) input.disabled = settings.mode !== 'custom';
     }
     this.undoButton.disabled = !this.undo.length; this.redoButton.disabled = !this.redo.length;
     this.status.textContent = `${settings.enabled ? 'Terreno activo' : 'Terreno desactivado'} · ${settings.strokes.length} marcas manuales guardadas`;
     this.draw();
+  }
+  private nextWeatherReport=0;
+  reportWeather(){
+    const now=performance.now();
+    if(now<this.nextWeatherReport)return;
+    this.nextWeatherReport=now+500;
+    const weather=this.game.proceduralTerrain?.weather;
+    this.ecosystem.report(weather?.current,weather?.landscape);
   }
   private fit() {
     const b = terrainBounds(this.settings,this.game.environmentConfig);
@@ -253,16 +350,31 @@ export class TerrainPanel {
     const rect = this.canvas.getBoundingClientRect();
     const x = this.viewX + ((event.clientX-rect.left)/rect.width-0.5)*this.span, z = this.viewZ + ((event.clientY-rect.top)/rect.height-0.5)*this.span;
     this.hover={x,z};
-    this.readout.textContent = `X ${x.toFixed(1)} · Z ${z.toFixed(1)} · altura ${new TerrainField(this.settings).height(x,z).toFixed(2)} m`;
+    this.readout.textContent = `X ${x.toFixed(1)} · Z ${z.toFixed(1)} · altura ${terrainSurface(this.previewField,null,x,z).height.toFixed(2)} m`;
+    const regions=this.previewField.regions(x,z);
+    if(regions)this.readout.textContent+=' · '+regions.map(r=>r.profile.landscapeName+' '+Math.round(r.weight*100)+'%').join(' / ');
     if(this.pending)this.paintPoint(x,z);else this.draw(true);
   }
   private beginStroke(){this.refresh();this.pending=structuredClone(this.settings);this.lastPoint=null;this.rectangleStart=null;}
   private endStroke(){const result=this.pending;this.pending=null;this.rectangleStart=null;if(result&&result.strokes.length>this.settings.strokes.length)this.commit(result);else this.draw();}
-  private paintPoint(x:number,z:number){
+  private paintPoint(x:number,z:number,y?:number){
     if(!this.pending)return;
     const bounds = terrainBounds(this.settings,this.game.environmentConfig);
     if (bounds && (x<bounds.minX || x>bounds.maxX || z<bounds.minZ || z>bounds.maxZ)) return;
     this.hover={x,z};
+    if(this.tool==='dig'){
+      const radius=this.brushRadius;
+      const h=y??terrainSurface(this.previewField,bounds,x,z).height;
+      const a=this.lastPoint??{x,z,y:h};
+      const distance=Math.hypot(x-a.x,z-a.z,h-a.y!);
+      if(this.lastPoint&&distance<radius*0.4)return;
+      const steps=Math.max(1,Math.ceil(distance/(radius*0.5)));
+      for(let i=1;i<=steps;i++){
+        const t=i/steps;
+        this.pending.strokes.push({tool:'dig',x:a.x+(x-a.x)*t,z:a.z+(z-a.z)*t,height:a.y!+(h-a.y!)*t,radius,strength:1});
+      }
+      this.lastPoint={x,z,y:h};this.draw();return;
+    }
     if(this.tool==='rect_flatten'||this.tool==='ramp'){
       this.rectangleStart??={x,z};
       x=Math.max(this.rectangleStart.x-2000,Math.min(this.rectangleStart.x+2000,x));
@@ -270,11 +382,12 @@ export class TerrainPanel {
       this.hover={x,z};
       this.pending.strokes=this.settings.strokes.concat([{tool:this.tool,...this.rectangleStart,x2:x,z2:z,radius:1,strength:10,height:this.target,blend:this.blend,endHeight:this.endHeight}]);this.draw();return;
     }
+    if(this.tool==='biome'&&!this.pending.world.enabled)return;
     if(this.tool==='lake'){this.pending.waterEnabled=true;if(!this.settings.waterEnabled)this.pending.waterMode='painted';}
     const distance = this.lastPoint ? Math.hypot(x-this.lastPoint.x,z-this.lastPoint.z) : 0;
     if (this.lastPoint && distance < this.radius*0.25) return;
     const origin = this.lastPoint || {x,z}, steps = Math.max(1,Math.ceil(distance/(this.radius*0.3)));
-    for(let i=1;i<=steps;i++) this.pending!.strokes.push({tool:this.tool,x:origin.x+(x-origin.x)*i/steps,z:origin.z+(z-origin.z)*i/steps,radius:this.radius,strength:this.strength,height:this.tool==='lake'?this.settings.waterLevel:this.target});
+    for(let i=1;i<=steps;i++) this.pending!.strokes.push({tool:this.tool,...(this.tool==='biome'?{landscape:this.world.brush.value}:{}),x:origin.x+(x-origin.x)*i/steps,z:origin.z+(z-origin.z)*i/steps,radius:this.radius,strength:this.strength,height:this.tool==='lake'?this.settings.waterLevel:this.target});
     this.lastPoint = {x,z}; this.draw();
   }
   private draw(overlayOnly=false) {
@@ -285,25 +398,29 @@ export class TerrainPanel {
       if (!this.canvas.isConnected || !this.canvas.getClientRects().length) return;
       if(overlayOnly&&!this.previewDirty&&this.previewImage){const ctx=this.canvas.getContext('2d')!;ctx.putImageData(this.previewImage,0,0);this.drawOverlay(ctx,this.canvas.width);return;}
       this.previewDirty = false;
-      const s = this.pending || this.settings, field = new TerrainField(s), bounds = terrainBounds(s,this.game.environmentConfig);
+      const s = this.pending || this.settings, field = this.pending?new TerrainField(s):this.previewField, bounds = terrainBounds(s,this.game.environmentConfig);
       const ctx = this.canvas.getContext('2d')!; const size = this.canvas.width, pixels = ctx.createImageData(size,size);
       const rgb = (color: string) => [1,3,5].map(start => parseInt(color.slice(start,start+2),16));
-      const grass=rgb(s.grassColor), grassA=rgb(s.grassColorA), rock=rgb(s.rockColor), snow=rgb(s.snowColor), water=rgb(s.waterColor), sand=rgb(s.sandColor);
-      const step = Math.max(0.25, this.span / size);
+      const palette = TERRAIN_LAYERS.map(layer=>rgb(s[`${layer}Color`]));
+      const paletteRegions=Object.fromEntries(Object.keys(s.world.weights).map(k=>[k,rgb(regionColor(k))]));
+      const grassA=rgb(s.grassColorA),water=rgb(s.waterColor);
+      const step = this.span / size;
       const heights=new Float32Array(size*size);let low=Infinity,high=-Infinity;
-      for(let j=0;j<size;j++)for(let i=0;i<size;i++){const h=field.height(this.viewX+(i/size-0.5)*this.span,this.viewZ+(j/size-0.5)*this.span);heights[j*size+i]=h;low=Math.min(low,h);high=Math.max(high,h);}
+      for(let j=0;j<size;j++)for(let i=0;i<size;i++){const x=this.viewX+(i/size-0.5)*this.span,z=this.viewZ+(j/size-0.5)*this.span;
+        const h=field.cutsAt(x,z).some(c=>Math.hypot(c.x-x,c.z-z)<c.radius+field.spacing) ? terrainSurface(field,null,x,z).height : field.height(x,z);heights[j*size+i]=h;low=Math.min(low,h);high=Math.max(high,h);}
       for (let j=0;j<size;j++) for(let i=0;i<size;i++) {
         const x=this.viewX+(i/size-0.5)*this.span,z=this.viewZ+(j/size-0.5)*this.span,k=(j*size+i)*4;
         let color=[23,33,30];
         if (!bounds || (x>=bounds.minX&&x<=bounds.maxX&&z>=bounds.minZ&&z<=bounds.maxZ)) {
-          const p=field.sample(x,z), height=(p.height-s.baseHeight)/Math.max(1,s.height);
-          color=grass.map(v=>v*(0.65+height*0.5));
+          const p=field.sample(x,z), h = heights[j*size+i]!;
+          const slope = Math.hypot(heights[j*size+Math.min(size-1,i+1)]!-h,heights[Math.min(size-1,j+1)*size+i]!-h)/step;
+          const weights=field.weights(x,h,z,slope,p,h<p.height-0.05?1:0);
+          p.height=h;
+          color=[0,1,2].map(c=>weights.reduce((v,w,i)=>v+w*palette[i]![c]!,0));
           const mix=(c:number[],a:number)=>{color=color.map((v,n)=>v+(c[n]!-v)*a);};
-          if(s.snowEnabled) mix(snow,smooth((p.height-s.snowLine)/s.snowBlend));
-          mix(grass,p.grass);mix(rock,p.rock);mix(snow,p.snow);
-          if(s.waterEnabled&&p.water>0.05&&p.height<s.waterLevel+s.shoreWidth) mix(p.height<s.waterLevel?water:sand,p.water);
-          if (s.grassEnabled && ((i + j) & 1) === 0) {
-            const slope = Math.hypot(field.height(x + step, z) - p.height, field.height(x, z + step) - p.height) / step;
+          if(p.regions&&this.mapMode==='biome')color=[0,1,2].map(c=>p.regions!.reduce((v,r)=>v+r.weight*paletteRegions[r.profile.landscapeName]![c]!,0));
+          if(s.waterEnabled&&p.water>0.05&&h<s.waterLevel) mix(water,p.water);
+          if (s.grassEnabled && !p.regions && ((i + j) & 1) === 0) {
             const gd = field.grassDensity(x, z, slope, bounds, p);
             if (gd > 0.05) mix(grassA, gd * 0.55);
           }
@@ -328,7 +445,7 @@ export class TerrainPanel {
       ctx.strokeStyle='#ffdf77';ctx.lineWidth=2;
       if(this.hover){const [x,z]=pixel(this.hover.x,this.hover.z);ctx.beginPath();
         if(this.rectangleStart){const [sx,sz]=pixel(this.rectangleStart.x,this.rectangleStart.z);ctx.rect(sx,sz,x-sx,z-sz);ctx.stroke();ctx.setLineDash([4,4]);const b=this.blend/this.span*size;ctx.strokeRect(Math.min(sx,x)-b,Math.min(sz,z)-b,Math.abs(x-sx)+2*b,Math.abs(z-sz)+2*b);ctx.setLineDash([]);}
-        else{ctx.arc(x,z,this.radius/this.span*size,0,Math.PI*2);ctx.stroke();}
+        else{ctx.arc(x,z,this.brushRadius/this.span*size,0,Math.PI*2);ctx.stroke();}
       }
       const player=this.game.character?.getPosition();if(player){const [x,z]=pixel(player.x,player.z);ctx.fillStyle='#ffb34d';ctx.beginPath();ctx.arc(x,z,4,0,Math.PI*2);ctx.fill();}
       ctx.strokeStyle='#ffffff66'; ctx.beginPath(); ctx.moveTo(size/2-5,size/2);ctx.lineTo(size/2+5,size/2);ctx.moveTo(size/2,size/2-5);ctx.lineTo(size/2,size/2+5);ctx.stroke();

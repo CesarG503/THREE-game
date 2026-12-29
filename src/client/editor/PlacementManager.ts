@@ -1,3 +1,4 @@
+import { RANDOM_AREA } from "../placement/RandomArea";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
@@ -23,6 +24,7 @@ export const getTubeSegments = (scale: any) => {
 };
 
 export class PlacementManager {
+    cameraGhostFrustum: THREE.LineSegments | null = null;
     ghostMotorbike: ReturnType<typeof createMotorbikeModel> | null = null;
     scene: THREE.Scene;
     camera: THREE.Camera;
@@ -49,7 +51,6 @@ export class PlacementManager {
     ghostTubeGroup: THREE.Group | null;
     ghostConeMesh: THREE.Mesh | null;
     ghostSpikedFloorGroup: THREE.Group | null;
-    cameraGhostFrustum: THREE.LineSegments | null = null;
     ghostRampLastKey: string | null;
     ghostStairsLastKey: string | null;
     ghostLadderLastKey: string | null;
@@ -71,6 +72,7 @@ export class PlacementManager {
     currentCollisionSize: any;
     private interactiveSize: any;
     private checkpointSize: any;
+    private randomAreaSize: any;
     private wallOption: HTMLOptionElement;
     private shapeSelect: HTMLSelectElement;
     currentSpawnProperties: any;
@@ -817,7 +819,7 @@ export class PlacementManager {
             // Check against other MapObjects logic
             if (obj.userData && obj.userData.isMapObject && (obj as any).geometry) {
                 // Ignore roads/tracks: they are drivable surfaces to build ON, not obstacle blocks!
-                if (this.isRoadSurface(obj) || obj.userData.mapObjectType === CHECKPOINT) continue;
+                if (this.isRoadSurface(obj) || obj.userData.mapObjectType === CHECKPOINT || obj.userData.mapObjectType === RANDOM_AREA) continue;
 
                 // If it's a mesh, get its bounding box
                 const objBox = new THREE.Box3().setFromObject(obj);
@@ -838,7 +840,7 @@ export class PlacementManager {
      */
     getRealSize(item, rotationIndex) {
         let size = new THREE.Vector3(1, 1, 1); // Default
-        if (item.type === "interactive_collision" || item.type === CHECKPOINT) {
+        if (item.type === RANDOM_AREA || item.type === "interactive_collision" || item.type === CHECKPOINT) {
             if (this.currentCollisionSize.shapeType === "sphere") {
                 const r = this.currentCollisionSize.radius;
                 size.set(r * 2, r * 2, r * 2);
@@ -1115,15 +1117,17 @@ export class PlacementManager {
         if (this.ghostMotorbike) this.ghostMotorbike.visible = false;
         const changed = this.currentItem !== item;
         this.currentItem = item;
-        if (changed && (item?.type === CHECKPOINT || item?.type === "interactive_collision")) {
+        if (changed && (item?.type === RANDOM_AREA || item?.type === CHECKPOINT || item?.type === "interactive_collision")) {
             if (item.type === CHECKPOINT) this.checkpointSize ??= { ...CHECKPOINT_WALL, radius: 1, ...item.scale };
-            this.currentCollisionSize = item.type === CHECKPOINT ? this.checkpointSize : this.interactiveSize;
+            if (item.type === RANDOM_AREA) this.randomAreaSize ??= { shapeType:"box", radius:4, ...item.scale };
+            this.currentCollisionSize = item.type === RANDOM_AREA ? this.randomAreaSize :
+                item.type === CHECKPOINT ? this.checkpointSize : this.interactiveSize;
             this.syncCollisionInputs();
         }
         this.rotationIndex = rotationIndex;
 
         // Toolbar Visibility Logic
-        if (item && (item.type === "interactive_collision" || item.type === CHECKPOINT || item.type === "spawn_point" || item.type === "target")) {
+        if (item && (item.type === RANDOM_AREA || item.type === "interactive_collision" || item.type === CHECKPOINT || item.type === "spawn_point" || item.type === "target")) {
             this.logicToolbar.style.display = "flex";
             this.updateToolbarVisibility(); // Ensure correct sub-menu is shown
         } else {
@@ -1132,7 +1136,7 @@ export class PlacementManager {
 
         // Si no hay item o no es de construcción, ocultar
         // Added ignore for 'weapon' type
-        if (!item || (!item.isImpulsePad && !item.type) || item.type === "weapon") {
+        if (!item || (!item.isImpulsePad && !item.type) || item.type === "weapon" || item.type === "magic") {
             this.placementGhost.visible = false;
             this.currentHit = null;
             if (this.aerialVisual) this.aerialVisual.visible = false;
@@ -1451,7 +1455,7 @@ export class PlacementManager {
 
             const gridSize = this.gridSize || 1;
             let targetPos = hit.point.clone();
-	            const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "cone", "spiked_floor", "grass"];
+	            const surfaceAlignedTypes = ["interaction_button", "target", "gravity_pad", "impulse_jump", "impulse_lateral", "impulse_neon", "farming_zone", "fuel_zone", "logic_camera", "camera_panel", "camera_prop", "viper_actor", "cone", "spiked_floor", "grass"];
 
             // --- Snapping Logic ---
             if (this.snapToGrid || this.aerialGridActive) {
@@ -1795,7 +1799,7 @@ export class PlacementManager {
                             this.ghostBoxMesh.position.y = 0;
                         }
                        // --- INTERACTIVE COLLISION GHOST UPDATE ---
-                    if (item.type === "interactive_collision" || item.type === CHECKPOINT) {
+                    if (item.type === RANDOM_AREA || item.type === "interactive_collision" || item.type === CHECKPOINT) {
                         // Ensure Spawn Ghost is Hidden
                         this.ghostCylinderMesh.visible = false;
 
@@ -1957,7 +1961,7 @@ export class PlacementManager {
                 ghostBox.getSize(collisionSize);
             }
 
-            if (item.type !== CHECKPOINT && this.checkCollision(collisionPosition, collisionSize)) {
+            if (item.type !== RANDOM_AREA && item.type !== CHECKPOINT && this.checkCollision(collisionPosition, collisionSize)) {
                 isValid = false;
             }
 

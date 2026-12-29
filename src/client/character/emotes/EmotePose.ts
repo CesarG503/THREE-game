@@ -198,7 +198,9 @@ export function bendLimb(skin: any, bend: EmoteBend, amount: number) {
 	const group = bendGroup(skin, bend);
 	if (!group) return;
 	const angle = isArmBend(bend) ? -amount : amount;
-	const jelly = skin.limbBending === "jelly";
+	// The combat grip follows an articulated wrist. Use the same two-segment
+	// bend as limbTip while this layer drives the skin, preserving the role setting.
+	const jelly = skin.limbBending === "jelly" && !skin.motion?.frame;
 	group.children.slice(0, 2).forEach((child) => {
 		if (!(child instanceof THREE.Mesh)) return;
 		if (jelly) LimbBender.bend(child, "jelly", angle);

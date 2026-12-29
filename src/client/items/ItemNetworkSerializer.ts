@@ -1,6 +1,11 @@
+import {SwordItem} from "./SwordItem";
+import {SWORD_ID} from "../../../server/shared/sword";
+import {RiftItem} from "./RiftItem";
+import {RIFT_ID} from "../../../server/shared/rift";
 import { bounceLimit, shotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import { Item } from "./Item";
+import { FarmingZoneItem } from "./FarmingZoneItem";
 import { FuegoItem } from "./FuegoItem";
 import { muzzleOffset } from "../weapons/Muzzle";
 import { shotBlast } from "../../../server/shared/shotBlast";
@@ -103,6 +108,11 @@ export function serializeItemForNetwork(item: ItemLike): Record<string, any> {
 
 export function createItemFromNetworkData(data: any): ItemLike {
   const itemData = data || {};
+  if(itemData.id===RIFT_ID||itemData.id===SWORD_ID){
+    const spell=itemData.id===SWORD_ID?new SwordItem(itemData.blade):new RiftItem(itemData.rift);
+    if(typeof itemData.uid==="string" && itemData.uid)spell.uid=itemData.uid;
+    return spell;
+  }
   let item: any;
 
   // 1. Check exact item class name matches first to avoid property collisions (e.g. modelPath)
@@ -110,6 +120,8 @@ export function createItemFromNetworkData(data: any): ItemLike {
     item = new JetpackItem(itemData);
   } else if (itemData.itemClass === "GunItem") {
     item = new GunItem(itemData);
+  } else if (itemData.itemClass === "FarmingZoneItem") {
+    item = new FarmingZoneItem();
   } else if (itemData.itemClass === "FuegoItem") {
     item = new FuegoItem(itemData.groupId || "Grupo 1", itemData.itemTexture || itemData.iconPath || "/assets/textures/fuego.png");
   } else if (itemData.itemClass === "PelotaItem") {

@@ -52,6 +52,7 @@ export function readVehiclePackage(raw: unknown): VehicleDocument {
 	if (!valid || !data) throw new Error(error || "El archivo no es un vehículo de VIPER.");
 	const object = data.objects.find((o) => o.type === "motorbike");
 	if (!object) throw new Error("El archivo es un prefab, pero no tiene ningún vehículo.");
+	if (object.logicProperties != null && (typeof object.logicProperties !== "object" || Array.isArray(object.logicProperties))) throw new Error("Los datos del vehículo están dañados. No lo abrí.");
 	return documentFrom(object);
 }
 const MAX_MODEL = 25 * 1024 * 1024;

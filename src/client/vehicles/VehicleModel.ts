@@ -89,7 +89,7 @@ export async function readVehicleFile(data: ArrayBuffer): Promise<THREE.Group> {
 	checkVehicleModel(data);
 	const manager = new THREE.LoadingManager();
 	manager.setURLModifier((url) => { if (/^(blob:|data:)/.test(url)) return url; throw new Error("El modelo pide un archivo de fuera."); });
-	const gltf = await new GLTFLoader(manager).parseAsync(data, "");
+	const gltf = await new GLTFLoader(manager).parseAsync(data, "").catch((cause: unknown) => { throw /^El modelo/.test((cause as Error)?.message ?? "") ? cause : new Error("El modelo está dañado y no se pudo leer.", { cause }); });
 	gltf.scene.animations = gltf.animations; return gltf.scene;
 }
 

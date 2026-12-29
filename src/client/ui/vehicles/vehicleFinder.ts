@@ -5,6 +5,7 @@ const editable = (d: VehicleDefinition) => d.look.kind !== "motorbike", seated =
 export const destinations: Destination[] = [
  { id: "inside-light", title: "Iluminar por dentro", words: "luz interior adentro cabina iluminar", area: "rig", target: "light-cabin", when: d => editable(d) && seated(d) && !d.lights?.some(l => l.signal === "cabin") },
  { id: "cabin-light", title: "Luz interior", words: "luz interior adentro cabina iluminar", area: "rig", target: "cabin-light", when: d => !!d.lights?.some(l => l.signal === "cabin") },
+ { id: "headlights", title: "Poner faros", words: "luz luces adelante noche frente alumbrar delanteras", area: "rig", key: "light-ahead", when: d => editable(d) && !d.lights?.some(l => l.signal === "head") },
  { id: "add-light", title: "Añadir luz", words: "agregar lámpara iluminar", area: "rig", target: "add-light", when: editable },
  { id: "color", title: "Color y materiales", words: "pintar colores material pintura", area: "design", target: "color", when: editable },
  { id: "hide", title: "Ocultar una pieza", words: "esconder parte modelo", area: "design", select: "node", target: "hide", when: d => d.look.kind === "glb" },

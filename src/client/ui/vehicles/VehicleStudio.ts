@@ -30,7 +30,7 @@ import { addMotion, articulate, clippingText, dropChain, dropJoint, fitSeat, fol
 import { clearRole, lightAcross, partPiece, setRole, type Piece, type PieceRole } from "./pieceRoles";
 import { VehicleStudioView } from "./VehicleStudioView";
 import { longBody, longBodyMost, repeatAround, type LongBody } from "../../vehicles/vehicleRepeat";
-import { isCabin, lightCabin, type CabinMood } from "../../vehicles/vehicleLighting";
+import { isCabin, lightAhead, lightCabin, type CabinMood } from "../../vehicles/vehicleLighting";
 
 export type StudioArea = "design" | "rig" | "drive" | "seats" | "cameras";
 const AREA_AIDS: Record<StudioArea, RigAid[]> = { design: [], rig: ["chassis", "wheels", "com", "rotors", "water", "doors", "lights"], drive: [], seats: ["seats"], cameras: ["cameras"] };
@@ -556,6 +556,13 @@ export class VehicleStudio {
 		const light = this.definition.lights!.find(isCabin)!; this.setArea("rig"); this.select("light", light.id); this.previewLamp("cabin", true);
 	}
 	/** Light without a lamp: it starts at the nose. */
+	/** Headlights on the nose of the model, measured. */
+	lightAhead() {
+		const model = this.stage?.visual?.model ?? undefined, root = this.stage?.visual; let done = false; const here = root?.matrixWorld.clone(); if (root) { root.updateMatrixWorld(true); }
+		const copy = model && root ? new THREE.Group().add(model.clone()) : undefined; if (copy && here) { copy.children[0].matrixAutoUpdate = false; copy.children[0].matrix.copy(here.invert()).multiply(model!.matrixWorld); }
+		this.draft.edit((d) => { done = lightAhead(d.definition, copy); }); if (!done) { this.ui?.toast(`Ya tiene faros, o llegó al máximo de ${VEHICLE_LIMITS.lights} luces.`); return; }
+		const light = this.definition.lights!.find((l) => l.signal === "head")!; this.setArea("rig"); this.select("light", light.id); this.previewLamp("head", true);
+	}
 	addLight() {
 		const { size, lights = [] } = this.definition; if (lights.length >= VEHICLE_LIMITS.lights) { this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.lights} focos.`); return; }
 		let n = 1; while (lights.some((l) => l.id === `luz-${n}`)) n++; const id = `luz-${n}`;
@@ -655,6 +662,7 @@ export class VehicleStudio {
 			}
 			if (id !== BODY && facing(original).by === "habit") made.report.check.unshift({ text: UNKNOWN_FRONT, fix: "turn" });
 			if (made.definition.controller === "creature" && !input.animations.length && !made.definition.joints?.length) { made.definition.life = { amount: 0.6, pace: 1 }; made.report.found.push("El archivo no trae animaciones: le di vida al cuerpo. Se cambia en Rigging, Vida del cuerpo"); }
+			if (made.definition.controller !== "creature" && lightAhead(made.definition, placeModel(variant(original).source, l))) made.report.found.push("Le puse faros en el frente: se prenden con L y se cambian o se quitan en Rigging, Luces");
 			if (["creature", "hover"].includes(made.definition.controller) && input.animations.length) { const motions = motionsFromClips(input.animations.map((a) => a.name), statesOf(made.definition.controller)); const placed = placeModel(variant(original).source, l); for (const motion of motions) { if (motion.play.kind !== "clip") continue; const play = motion.play, clip = input.animations.filter((c) => c.name === play.clip)[play.index ?? 0]; if (!clip) continue; const measured = clipTravel(placed, clip); if (measured.stride && measured.confidence >= 0.8 && (motion.when === "walk" || motion.when === "run" || (motion.when === "always" && input.animations.length === 1 && !measured.footBased))) { motion.stride = measured.stride; if (motion.when === "always") motion.when = "walk"; } } if (motions.length) { made.definition.motions = motions; made.report.found.push(motions.length === 1 ? "Una animación" : `${motions.length} animaciones, cada una en su momento`); } }
 			const base = l.kind === "glb" ? l.hidden.length : 0;
 			if (base) made.report.check.unshift({ text: `Aparté ${base === 1 ? "una pieza que parece una base decorativa" : `${base} piezas que parecen una base decorativa`}: no cuenta para las medidas ni para el choque y queda oculta. Podés mostrarla en Diseño.` });

@@ -389,6 +389,20 @@ export class MotorbikePhysics {
           }
         }
       }
+      // Sliding just over the ground, the sweep can answer with a wall that is not there: on the seam between two level
+      // blocks, or even on one smooth slab. What blocks the way must still do so a wheel's give higher up. The motorcycle without a definition rides as it always did.
+      let phantom = false;
+      if (bike.userData.logicProperties?.vehicle && supported && !stepped && normal.dot(gravityUp) > 0.6 && horizontal.length() > 0.0001) for (let i = 0; i < this.controller.numComputedCollisions() && !phantom; i++) {
+        const met = this.controller.computedCollision(i)?.normal1; if (!met) continue;
+        const n = new THREE.Vector3().copy(met as THREE.Vector3); if (n.dot(gravityUp) >= 0.5 || n.dot(normal) > 0.35 || state.velocity.dot(n) >= 0) continue;
+        const shape = body.collider(0).shape, give = gravityUp.clone().multiplyScalar(0.03);
+        const cast = (position: THREE.Vector3, delta: THREE.Vector3) => this.world.castShape(position, bike.quaternion, delta, shape, 0.005, 1, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, body, filter);
+        const raised = bike.position.clone().add(give);
+        if (cast(bike.position, give) || cast(raised, horizontal.clone().setLength(horizontal.length() + 0.03))) break;
+        phantom = true;
+        const down = gravityUp.clone().multiplyScalar(-0.03), floor = cast(raised.clone().add(horizontal), down);
+        move.copy(horizontal).add(give).addScaledVector(down, floor ? Math.max(0, floor.time_of_impact - 0.5) : 1);
+      }
       let bodyOnFloor = false;
       for (let i = 0; i < this.controller.numComputedCollisions(); i++) {
         const collision = this.controller.computedCollision(i);
@@ -409,7 +423,7 @@ export class MotorbikePhysics {
         if (n.dot(gravityUp) > 0.55) { bodyOnFloor = true; state.restingNormal.copy(n); }
         const into = state.velocity.dot(n);
         const passedStep = supported && move.clone().projectOnPlane(gravityUp).length() >= desired.clone().projectOnPlane(gravityUp).length() * 0.8;
-        if (!stepped && into < 0 && !(supported && n.dot(up) > 0.35) && !(passedStep && n.dot(gravityUp) < 0.5)) state.velocity.addScaledVector(n, -into);
+        if (!stepped && !(phantom && n.dot(gravityUp) < 0.5) && into < 0 && !(supported && n.dot(up) > 0.35) && !(passedStep && n.dot(gravityUp) < 0.5)) state.velocity.addScaledVector(n, -into);
       }
       if (bodyOnFloor && !supported && !gravity.start && Y.clone().applyQuaternion(bike.quaternion).dot(gravityUp) < 0.45) {
         if (!state.crashLatched) { crashed = true; state.crashLatched = true; }

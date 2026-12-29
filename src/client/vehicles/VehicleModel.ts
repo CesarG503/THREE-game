@@ -1,3 +1,4 @@
+import { leanContactFromPoints } from "./vehicleLeanContact";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
@@ -127,6 +128,7 @@ const MOTO_STEER = 0.35, WHEEL_TURNS = 2.6;
 /** The map object of a vehicle. Without a definition it is exactly the motorcycle that always was. */
 export function createVehicleModel(size: { x: number; y: number; z: number }, initial: VehicleDefinition | null, scene?: THREE.Scene): VehicleVisual {
 	if (!initial) { const bike = createMotorbikeModel(size, scene) as VehicleVisual; bike.anchorMatrix = () => false; bike.motionProblems = () => []; return bike; }
+	let leaning: ((lean: number) => number) | null = null;
 	const root = new THREE.Group() as VehicleVisual, fitted = new THREE.Group(), body = new THREE.Group(), wheels = new THREE.Group();
 	root.add(fitted); fitted.add(body, wheels);
 	root.bodyGroup = body; root.wheelObjects = []; root.model = null;
@@ -387,7 +389,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 
 	root.resizeMotorbike = (next) => {
 		dimensions = { ...next };
-		fitted.scale.set(next.x / definition.size[0], next.y / definition.size[1], next.z / definition.size[2]);
+		leaning = null; fitted.scale.set(next.x / definition.size[0], next.y / definition.size[1], next.z / definition.size[2]);
 		marker.scale.set(next.x, next.y, next.z);
 	};
 	root.setDefinition = (next) => {
@@ -448,9 +450,19 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		const i = definition.doors?.findIndex((d) => d.id === id) ?? -1; if (i < 0 || !doors[i]) return false;
 		const { axis, angle } = definition.doors![i]; doors[i].rotation[axis] = angle * Math.PI / 180 * amount; return true;
 	};
+	/** A bike rolls over the shoulder of its tyres, whatever their width: without this the low side goes into the ground. */
+	const tyreContact = () => {
+		const points = new Map<string, { x: number; y: number }>(), v = new THREE.Vector3(), { x: wide, y: tall } = fitted.scale;
+		spins.forEach((spin, i) => spin.traverse((node) => {
+			const at = (node as THREE.Mesh).isMesh ? (node as THREE.Mesh).geometry.getAttribute("position") : null; if (!at) return;
+			const matrix = matrixIn(node, spin), [px, py] = definition.wheels[i].position;
+			for (let k = 0; k < at.count; k++) { v.fromBufferAttribute(at, k).applyMatrix4(matrix); const x = Math.round((px + v.x) * wide * 1000) / 1000, y = Math.round((py - Math.hypot(v.y, v.z)) * tall * 1000) / 1000; points.set(`${x},${y}`, { x, y }); }
+		}));
+		return leanContactFromPoints([...points.values()]);
+	};
 	root.animateMotorbike = (distance, turn, lean) => {
 		if (bike) return bike.animateMotorbike(distance, turn, lean);
-		fitted.rotation.z = lean;
+		fitted.rotation.z = lean; fitted.position.y = lean ? (leaning ??= tyreContact())(lean) : 0;
 		angle = (angle - distance / Math.max(0.1, definition.wheels[0]?.radius ?? 0.3)) % (Math.PI * 2);
 		root.poseWheels(null, turn);
 	};
@@ -469,7 +481,7 @@ const WHITE = new THREE.Color("#ffffff");
 const COLUMN = new THREE.Vector3(0, 0.45, 1).normalize();
 function matrixIn(node: THREE.Object3D, ancestor: THREE.Object3D): THREE.Matrix4 {
 	const matrix = new THREE.Matrix4();
-	for (let n: THREE.Object3D | null = node; n && n !== ancestor; n = n.parent) { n.updateMatrix(); matrix.premultiply(n.matrix); }
+	for (let n: THREE.Object3D | null = node; n && n !== ancestor; n = n.parent) { if (n.matrixAutoUpdate) n.updateMatrix(); matrix.premultiply(n.matrix); }
 	return matrix;
 }
 

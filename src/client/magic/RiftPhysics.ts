@@ -6,7 +6,12 @@ import {
   debrisEnd,
   type RiftCast,
   type DebrisFrame,
+  type DebrisContact,
+  type DebrisImpact,
+  debrisImpact,
+  RIFT_ID,
 } from '../../../server/shared/rift';
+import { shardTemplate } from './RiftFracture';
 import type { Break } from './RiftStructures';
 
 const clamp = T.MathUtils.clamp;
@@ -14,6 +19,8 @@ const playerGroup = 2;
 const rubbleGroup = 0x4000;
 type Shard = {
   body: RAPIER.RigidBody;
+  incoming: T.Vector3;
+  contacts: Set<string>;
   scale: T.Vector3;
   from: T.Vector3;
   to: T.Vector3;
@@ -48,7 +55,7 @@ class RubbleBatch {
     count: number,
   ) {
     this.mesh = new T.InstancedMesh(
-      new T.BoxGeometry(),
+      shardTemplate(false),
       new T.MeshStandardMaterial({ roughness: 0.87, flatShading: true }),
       count,
     );
@@ -86,7 +93,16 @@ class RubbleBatch {
       .setCollisionGroups((rubbleGroup << 16) | filter);
     this.world.createCollider(collider, body);
     this.mesh.setColorAt(this.count, new T.Color(color));
-    this.chunks.push({ body, scale, from: p.clone(), to: p, oldRotation: q.clone(), rotation: q });
+    this.chunks.push({
+      incoming: new T.Vector3(),
+      contacts: new Set(),
+      body,
+      scale,
+      from: p.clone(),
+      to: p,
+      oldRotation: q.clone(),
+      rotation: q,
+    });
     this.shapes.push(Math.round(scale.x * 100), Math.round(scale.y * 100), Math.round(scale.z * 100), color);
     return body;
   }
@@ -98,7 +114,9 @@ class RubbleBatch {
     );
     const color = new T.Color();
     for (let i = 0; i < count; i++) {
-      const { object, bounds, collapse } = parts[Math.floor((i * parts.length) / count)];
+      const part = parts[Math.floor((i * parts.length) / count)];
+      const { object, collapse } = part,
+        bounds = part.source ?? part.bounds;
       const size = bounds.getSize(new T.Vector3());
       const p = bounds.getCenter(new T.Vector3());
       const angle = i * 2.39996 + c.x;
@@ -138,7 +156,7 @@ class RubbleBatch {
       body.setLinvel(
         {
           x: -c.dz * kick + c.dx * forward,
-          y: (collapse ? -0.8 : 7 + Math.cos(angle) * 4) * blast,
+          y: (collapse ? -0.8 : 7 + Math.cos(angle) * 4) * blast - (part.fallSpeed ?? 0) * 0.52,
           z: c.dx * kick + c.dz * forward,
         },
         true,
@@ -177,6 +195,39 @@ class RubbleBatch {
         piece.body.setEnabled(false);
         piece.scale.setScalar(0);
       }
+    }
+  }
+  // Solver contacts only. A glancing broad-phase overlap or a sleeping shard
+  // beneath a player's feet cannot generate repeated damage.
+  contacts(players: Map<number, string>, report: (contact: DebrisContact) => void) {
+    const c = this.cut;
+    if (!this.dynamic || !c.debrisPlayers || (!c.impactDamage && !c.impactPush)) return;
+    for (let i = 0; i < this.count; i++) {
+      const { body, scale, incoming, contacts } = this.chunks[i];
+      if (!scale.x || !body.isValid()) continue;
+      if (body.isSleeping()) {
+        incoming.setScalar(0);
+        continue;
+      }
+      if (players.size && incoming.lengthSq() > c.impactSpeed * c.impactSpeed) {
+        const collider = body.collider(0);
+        const candidates: RAPIER.Collider[] = [];
+        this.world.contactPairsWith(collider, (other) => {
+          if (players.has(other.handle)) candidates.push(other);
+        });
+        for (const other of candidates) {
+          const victim = players.get(other.handle)!;
+          if (contacts.has(victim) || (victim === c.owner && !c.impactSelf)) continue;
+          let touching = false;
+          this.world.contactPair(collider, other, (m) => {
+            if (m.numSolverContacts() > 0) touching = true;
+          });
+          if (!touching) continue;
+          contacts.add(victim);
+          report({ id: c.id, shard: i, victim, velocity: incoming.toArray().map((v) => Math.round(v * 100)) });
+        }
+      }
+      incoming.copy(body.linvel());
     }
   }
   step(now: number, send?: (frame: Partial<DebrisFrame>) => void) {
@@ -260,6 +311,8 @@ class RubbleBatch {
 
 export class RiftPhysics {
   private batches = new Map<string, RubbleBatch>();
+  private victims = new Map<number, string>();
+  private applied = new Map<string, { seen: number; last: number }>();
   // Keep just the candidate pieces until the first authoritative frame arrives.
   private pending = new Map<string, { until: number; parts: Break[] }>();
   constructor(private g: any) {}
@@ -279,7 +332,7 @@ export class RiftPhysics {
         return true;
       }
     }
-    const b = new RubbleBatch(this.g.world, this.g.sceneManager.scene, c, c.owner, true, count);
+    const b = new RubbleBatch(this.g.world, this.g.sceneManager.scene, c, c.debrisDriver ?? c.owner, true, count);
     b.seed(parts, count);
     this.batches.set(c.id, b);
     return true;
@@ -316,7 +369,53 @@ export class RiftPhysics {
     b.accept(frame, true);
     this.batches.set(cut.id, b);
   }
+  impact(hit: DebrisImpact, c: RiftCast, now: number) {
+    if (
+      !c ||
+      c.id !== hit.id ||
+      hit.shard < 0 ||
+      hit.shard >= c.debrisCount ||
+      now - hit.stamp > 1000 ||
+      hit.stamp >= debrisEnd(c) ||
+      !c.debrisPlayers ||
+      !c.debrisPhysics
+    )
+      return;
+    const ch = this.g.character;
+    if (
+      !ch ||
+      ch.isDead ||
+      ch.noClip ||
+      this.g.vehicleSystem?.mounted ||
+      this.g.playSession?.inLobby ||
+      this.g.networkManager?.switchingSpace ||
+      this.g.checkpointSystem?.recovery?.active
+    )
+      return;
+    const self = c.owner === (this.g.networkManager?.playerId ?? 'self');
+    if (self && !c.impactSelf) return;
+    const entry = this.applied.get(c.id) ?? { seen: 0, last: -Infinity };
+    if (entry.seen & (1 << hit.shard)) return;
+    entry.seen |= 1 << hit.shard;
+    this.applied.set(c.id, entry);
+    if (hit.stamp - entry.last < c.impactInterval) return;
+    entry.last = hit.stamp;
+    if (ch.isRespawnProtectionActive?.() && ch.respawnProtectionConfig?.type === 'invulnerability') return;
+    const impulse = new T.Vector3().copy(hit.impulse);
+    if (impulse.lengthSq()) ch.applyImpulse(impulse);
+    // The room already registered this hit. Never send it back as playerHit.
+    if (hit.damage)
+      ch.takeDamage(hit.damage, {
+        shooterPlayerId: self ? null : c.owner,
+        projectileId: self ? null : c.projectileId,
+        weaponId: RIFT_ID,
+        weaponLabel: 'RIFT · escombros',
+        headshot: false,
+      });
+  }
   prune(cuts: RiftCast[], now: number) {
+    for (const id of this.applied.keys())
+      if (!cuts.some((c) => c.id === id && now < debrisEnd(c))) this.applied.delete(id);
     for (const [id, b] of this.batches)
       if (now >= debrisEnd(b.cut) || !cuts.some((c) => c.id === id)) {
         b.dispose();
@@ -325,12 +424,29 @@ export class RiftPhysics {
   }
   update(now: number) {
     for (const [id, p] of this.pending) if (now >= p.until) this.pending.delete(id);
+    if (!this.batches.size) return;
     const net = this.g.networkManager;
+    this.victims.clear();
+    const add = (id: string, avatar: any) => {
+      const col = avatar?.collider;
+      if (col?.isValid() && !avatar.isDead && !avatar.noClip && !col.isSensor()) this.victims.set(col.handle, id);
+    };
+    add(net?.playerId ?? 'self', this.g.character);
+    if (net?.isConnected) for (const [id, remote] of net.remotePlayers ?? []) add(id, remote);
     for (const [id, b] of this.batches) {
       const send =
         net?.isConnected && net.riftPhysics && net.socket?.bufferedAmount < 65536
           ? (frame: Partial<DebrisFrame>) => net.sendPlayerAction('riftDebris', frame)
           : undefined;
+      if (now < debrisEnd(b.cut) && b.dynamic)
+        b.contacts(this.victims, (contact) => {
+          if (net?.isConnected) {
+            if (send) net.sendPlayerAction('riftContact', contact);
+          } else {
+            const hit = debrisImpact(b.cut, contact, now);
+            if (hit) this.impact(hit, b.cut, now);
+          }
+        });
       if (now >= debrisEnd(b.cut) || !b.step(now, send)) {
         b.dispose();
         this.batches.delete(id);
@@ -339,6 +455,7 @@ export class RiftPhysics {
   }
   clear() {
     this.pending.clear();
+    this.applied.clear();
     for (const b of this.batches.values()) b.dispose();
     this.batches.clear();
   }

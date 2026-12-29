@@ -40,6 +40,7 @@ export class CharacterController {
   staminaMax: number;
   jumpForce: number;
   grounded: boolean;
+  private onRiftRidge = false;
   verticalVelocity: number;
   collider: RAPIER.Collider | null;
   ladders: LadderObject[];
@@ -553,7 +554,8 @@ export class CharacterController {
     this.noPitchTilt = false;
     this.isUsingJetpack = false;
 
-    const isGrounded = this.characterController ? this.characterController.computedGrounded() : false;
+    const isGrounded = this.onRiftRidge || (this.characterController ? this.characterController.computedGrounded() : false);
+    this.onRiftRidge = false;
     this.grounded = isGrounded;
     const up = this.getGravityUpVector();
     const gravityDir = up.clone().multiplyScalar(-1);
@@ -1034,6 +1036,17 @@ export class CharacterController {
       desiredTranslation.set(0, 0, 0);
     }
 
+    // Follow only the upper surface of a charging fault. Feed the lift through
+    // the normal character sweep so the player cannot pass through ceilings.
+    if (up.y > 0.99 && !this.isFlying && !this.noClip && !this.isDead && this.verticalVelocity <= 0 && this.game?.rifts?.ridgeFloor) {
+      const p = this.rigidBody.translation();
+      const ridge = this.game.rifts.ridgeFloor(p.x + desiredTranslation.x, p.z + desiredTranslation.z);
+      if (ridge && p.y >= ridge.ground - 0.2 && p.y + desiredTranslation.y <= ridge.top + 0.14) {
+        desiredTranslation.y = THREE.MathUtils.clamp(ridge.top + 0.02 - p.y, -8 * dt, 12 * dt);
+        this.verticalVelocity = 0;
+        this.onRiftRidge = true;
+      }
+    }
     const groups = this.collider.collisionGroups();
     try {
       this.characterController.computeColliderMovement(

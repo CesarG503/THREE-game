@@ -328,6 +328,7 @@ export interface RequestMapSyncMessage extends BaseMessage {
 
 export type OutgoingMessage =
   | import("./shared/rift.js").RiftSync
+  | import("./shared/rift.js").DebrisImpact
   | import("./shared/rift.js").DebrisFrame
   | {type:"editorSpaceReady"; space:"game"|"lobby"; serial:number; raceSession?:string; state?:DayState}
   | import("./shared/playRoom.js").RoomEvent

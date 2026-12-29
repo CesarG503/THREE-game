@@ -1,5 +1,5 @@
 import { RiftItem } from '../items/RiftItem';
-import { riftRanges, MAX_RIFT_BODIES } from '../../../server/shared/rift';
+import { debrisImpact, makeRift, riftRanges, MAX_RIFT_BODIES } from '../../../server/shared/rift';
 export function riftPanel(menu: any, item: RiftItem) {
   const el = document.createElement('details');
   el.style.cssText =
@@ -16,11 +16,19 @@ export function riftPanel(menu: any, item: RiftItem) {
     length: 'Longitud · m',
     width: 'Ancho · m',
     depth: 'Profundidad · m',
+    ridgeHeight: 'Altura del surco · m',
     damage: 'Daño',
     cooldown: 'Recarga · s',
     flash: 'Distorsión y destello · %',
     pulse: 'Pulso de onda y color · %',
     lightning: 'Intensidad de rayos · %',
+    chips: 'Astillas por pieza',
+    impactDamage: 'Daño de escombros · %',
+    impactMaxDamage: 'Tope de daño por golpe',
+    impactSpeed: 'Velocidad mínima · m/s',
+    impactPush: 'Empuje al jugador · %',
+    impactMaxPush: 'Tope de empuje · m/s',
+    impactInterval: 'Pausa entre golpes · ms',
     debrisCount: 'Máx. de fragmentos',
     debrisLife: 'Duración · s',
     debrisSize: 'Tamaño · %',
@@ -38,6 +46,29 @@ export function riftPanel(menu: any, item: RiftItem) {
   const settings = physical.querySelector('div')!;
   const bodyFields = document.createElement('fieldset');
   bodyFields.style.cssText = 'display:grid;gap:7px;border:none;padding:0;margin:0;min-width:0';
+  const group = (name: string, hint: string) => {
+    const box = document.createElement('details');
+    box.style.cssText = physical.style.cssText;
+    box.innerHTML = `<summary style="color:#9cdfff;font-weight:600;cursor:pointer">${name}</summary>
+      <div style="display:grid;gap:7px;margin-top:9px"></div><small style="display:block;color:#a7bfd1;margin-top:8px;line-height:1.4">${hint}</small>`;
+    return { box, content: box.querySelector('div')! };
+  };
+  const structure = group(
+    'Construcciones y prefabs',
+    'Los restos que siguen apoyados conservan su colisión. Las astillas son visuales y desaparecen solas.',
+  );
+  const impacts = group(
+    'Impactos en jugadores',
+    'Cada fragmento solo golpea una vez a cada jugador. La pausa agrupa golpes del mismo lanzamiento. Pon el daño o el empuje a cero para desactivarlo.',
+  );
+  const sample = document.createElement('div');
+  sample.style.cssText = 'background:#143149;border-radius:6px;color:#aff1ec;padding:9px;line-height:1.5';
+  impacts.content.append(sample);
+  function preview() {
+    const cut = makeRift('demo', 'owner', 0, { x: 0, y: 0, z: 0 }, { dx: 1, dz: 0, tilt: 0 }, item.rift)!;
+    const hit = debrisImpact(cut, { id: 'demo', victim: 'other', shard: 0, velocity: [1000, 0, 0] }, 0);
+    sample.textContent = `A 10 m/s con ${cut.debrisMass} kg · ${hit?.damage ?? 0} de daño · ${(hit ? Math.hypot(hit.impulse.x, hit.impulse.y, hit.impulse.z) : 0).toFixed(1)} m/s de empuje`;
+  }
   for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
     const label = document.createElement('label');
     label.style.cssText =
@@ -45,6 +76,7 @@ export function riftPanel(menu: any, item: RiftItem) {
     const input = document.createElement('input'),
       n = document.createElement('b');
     input.type = 'range';
+    if (key === 'depth' || key === 'ridgeHeight') input.step = '0.1';
     input.min = String(riftRanges[key][0]);
     input.max = String(riftRanges[key][1]);
     input.value = String(item.rift[key]);
@@ -54,18 +86,30 @@ export function riftPanel(menu: any, item: RiftItem) {
     input.oninput = () => {
       item.rift[key] = input.valueAsNumber;
       n.textContent = input.value;
+      preview();
     };
     label.append(fields[key], input, n);
-    (key.startsWith('debris') ? bodyFields : options).append(label);
+    (key === 'chips'
+      ? structure.content
+      : key.startsWith('impact')
+        ? impacts.content
+        : key.startsWith('debris')
+          ? bodyFields
+          : options
+    ).append(label);
   }
   const switches = {
-    cascade: 'Río y cascada',
-    breakProps: 'Romper construcciones y derribar piezas sin apoyo',
+    breakProps: 'Romper construcciones',
+    keepRemnants: 'Conservar secciones en pie',
+    structuralGravity: 'Derrumbar al perder el apoyo',
+    impactSelf: 'El lanzador también recibe golpes',
     debrisPhysics: 'Activar física de escombros',
     debrisPlayers: 'Colisionar con jugadores',
   };
   function sync() {
-    physical.hidden = !item.rift.breakProps;
+    structure.box.hidden = physical.hidden = !item.rift.breakProps;
+    impacts.box.hidden = !item.rift.breakProps || !item.rift.debrisPhysics || !item.rift.debrisPlayers;
+    preview();
     bodyFields.disabled = !item.rift.debrisPhysics;
     bodyFields.style.opacity = bodyFields.disabled ? '.5' : '1';
   }
@@ -80,12 +124,14 @@ export function riftPanel(menu: any, item: RiftItem) {
     };
     input.style.accentColor = '#65deef';
     line.append(input, ' ' + switches[k]);
-    if (k === 'debrisPlayers') bodyFields.prepend(line);
+    if (k === 'impactSelf') impacts.content.append(line);
+    else if (k === 'keepRemnants' || k === 'structuralGravity') structure.content.prepend(line);
+    else if (k === 'debrisPlayers') bodyFields.prepend(line);
     else if (k === 'debrisPhysics') settings.append(line);
     else options.append(line);
   }
   settings.append(bodyFields);
-  options.append(physical);
+  options.append(structure.box, physical, impacts.box);
   sync();
   const icon = el.querySelector('img')!;
   icon.ondragstart = (ev) => {

@@ -2,7 +2,7 @@ import clipping, { type MultiPolygon, type Pair, type Polygon } from 'polygon-cl
 import * as T from 'three';
 import { riftPoint, riftWidth, type RiftCast } from '../../../server/shared/rift';
 
-// Same eight half-planes as cutFloor. Use one footprint for the bed, the water and the collider.
+// One footprint for clipping, exposed ground and the collider.
 export function footprint(c: RiftCast, scale = 1): Polygon {
   const taper = Math.min(c.length * 0.5, c.width * 0.38);
   const at = (d: number, s: number): Pair => {
@@ -71,35 +71,11 @@ export function triangles(polygon: Polygon, emit: (a: Pair, b: Pair, c: Pair) =>
   const points = rings.flat().map((v) => v.toArray() as Pair);
   for (const [a, b, c] of faces) emit(points[a], points[c], points[b]);
 }
-// Associate each source with the connected water polygon containing its interior.
-// Never intersect a computed union with its own inputs (coincident floating edges).
-function contains(poly: Polygon, x: number, z: number) {
-  let inside = false;
-  for (const ring of poly)
-    for (let i = 1; i < ring.length; i++) {
-      const [ax, az] = ring[i - 1],
-        [bx, bz] = ring[i];
-      if (az > z !== bz > z && x < ax + ((z - az) * (bx - ax)) / (bz - az)) inside = !inside;
-    }
-  return inside;
-}
-function insidePoint(poly: Polygon): Pair {
-  let largest = 0;
-  let point = poly[0][0];
-  triangles(poly, (a, b, c) => {
-    const size = Math.abs((a[0] - c[0]) * (b[1] - c[1]) - (a[1] - c[1]) * (b[0] - c[0]));
-    if (size > largest) {
-      largest = size;
-      point = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3];
-    }
-  });
-  return point;
-}
 export function basin(g: any, cuts: RiftCast[]) {
   const procedural = g.proceduralTerrain.settings.enabled;
   const footprints = cuts.map((c) => ({ c, area: limits(g, footprint(c)) })).filter((v) => v.area.length);
   const walls: { top: number; bottom: number; outline: MultiPolygon; floor: MultiPolygon }[] = [];
-  // A deeper channel contributes only the submerged step below the shallower bed.
+  // Deeper cuts add a step below the shallower floor.
   if (!procedural) {
     const depths = [...new Set(footprints.map((f) => f.c.depth))].sort((a, b) => b - a);
     let deeper: MultiPolygon = [];
@@ -116,21 +92,5 @@ export function basin(g: any, cuts: RiftCast[]) {
       deeper = outline;
     }
   }
-  const wet = footprints
-    .filter((f) => f.c.cascade)
-    .map(({ c, area }) => ({ c, area: procedural ? limits(g, footprint(c, 0.88)) : area }))
-    .filter((w) => w.area.length);
-  const merged =
-    !procedural && wet.length === footprints.length && walls.length
-      ? walls[walls.length - 1].outline
-      : join(wet.map((w) => w.area));
-  const points = merged.length > 1 ? wet.map((w) => w.area.map(insidePoint)) : [];
-  const water = merged.flatMap((poly) => {
-    const members =
-      merged.length === 1 ? wet : wet.filter((_, i) => points[i].some(([x, z]) => contains(poly, x, z)));
-    if (!members.length) return [];
-    const depth = Math.min(...members.map((w) => w.c.depth));
-    return [{ poly, level: -depth + Math.min(2, depth * 0.27), sources: members.map((w) => w.c) }];
-  });
-  return { walls, water };
+  return { walls };
 }

@@ -8,24 +8,35 @@ import {
   type RiftCast,
   type RiftSync,
   type DebrisFrame,
+  type DebrisImpact,
 } from '../../../server/shared/rift';
 import type { RiftItem } from '../items/RiftItem';
+import { PrefabFall } from './RiftCollapse';
 import { RiftEffect } from './RiftEffect';
 import { RiftLens } from './RiftShaders';
+import { RiftRemnants } from './RiftFracture';
 import { RiftPhysics } from './RiftPhysics';
 import { RiftGround } from './RiftGround';
 import { makeChannel } from './RiftChannel';
 
 import { structuralBreaks, RiftDebris, type Break } from './RiftStructures';
-type Live = { cut: RiftCast; effect?: RiftEffect; debris?: RiftDebris; hit: boolean };
+type Live = {
+  fall?: PrefabFall;
+  delay?: number;
+  cut: RiftCast;
+  effect?: RiftEffect;
+  debris?: RiftDebris;
+  hit: boolean;
+};
 
 export class RiftSystem {
   private ground: RiftGround;
   private physics: RiftPhysics;
+  private remnants: RiftRemnants;
   private cuts: RiftCast[] = [];
   private live = new Map<string, Live>();
   private disposeChannel?: () => void;
-  private broken = new Map<T.Object3D, () => void>();
+  private broken = new Map<T.Object3D, { visible: boolean; restore: () => void }>();
   private ready = 0;
   private key = '';
   private floorKey = '';
@@ -35,7 +46,6 @@ export class RiftSystem {
   private previews = new Map<string, RiftEffect>();
   private pending?: { effect: RiftEffect; cut: RiftCast };
   private hud?: HTMLElement;
-  private clock = { value: 0 };
   private lens?: RiftLens;
   private unhook?: () => void;
   private dir = new T.Vector3();
@@ -44,6 +54,7 @@ export class RiftSystem {
   constructor(private g: any) {
     this.ground = new RiftGround(g);
     this.physics = new RiftPhysics(g);
+    this.remnants = new RiftRemnants(g);
     const options = { signal: g.inputEvents.signal };
     window.addEventListener(
       'mouseup',
@@ -113,7 +124,22 @@ export class RiftSystem {
       a.rift.width,
       a.rift.flash,
       a.rift.lightning,
+      Math.round(a.rift.ridgeHeight * 10),
     ];
+  }
+  ridgeFloor(x: number, z: number) {
+    const terrain = this.g.proceduralTerrain;
+    if (!terrain || (!this.holding && !this.pending && !this.previews.size && !this.live.size)) return;
+    let height = this.holding?.effect.ridge.lift(x, z) ?? 0;
+    for (const fx of this.previews.values()) height = Math.max(height, fx.ridge.lift(x, z));
+    if (this.pending) height = Math.max(height, this.pending.effect.ridge.lift(x, z));
+    for (const entry of this.live.values())
+      if (!entry.hit && entry.effect) height = Math.max(height, entry.effect.ridge.lift(x, z));
+    if (height < 0.012 || this.cuts.some((c) => this.now() >= c.time + RIFT_IMPACT_MS && riftMask(c, x, z) > 0))
+      return;
+    const ground = terrain.settings.enabled ? terrain.surfaceHeight(x, z) : 0;
+    if (ground == null) return;
+    return { ground, top: ground + height };
   }
   private remoteAims(now: number, sec: number, available: number) {
     const remote = this.g.networkManager?.remotePlayers as Map<string, any>;
@@ -127,11 +153,11 @@ export class RiftSystem {
         if (
           player.state?.equippedWeapon !== RIFT_ID ||
           !Array.isArray(data) ||
-          data.length !== 9 ||
+          (data.length !== 9 && data.length !== 10) ||
           !data.every(Number.isFinite)
         )
           continue;
-        const [start, stamp, dx, dz, tilt, length, width, flash, lightning] = data;
+        const [start, stamp, dx, dz, tilt, length, width, flash, lightning, ridge = 13] = data;
         // A suspended client may never send its cancellation packet.
         if (Math.abs(stamp * 250 - now) > 1800) continue;
         if (start > now + 500 || this.cuts.some((c) => c.owner === id && c.time >= start)) continue;
@@ -143,7 +169,7 @@ export class RiftSystem {
           start,
           p,
           { dx, dz, tilt: tilt * 0.01 },
-          { length, width, flash, lightning },
+          { length, width, flash, lightning, ridgeHeight: ridge / 10 },
         );
         if (!c) continue;
         keep.add(id);
@@ -181,6 +207,10 @@ export class RiftSystem {
     if (net.isConnected && net.riftSync) net.sendPlayerAction('riftCast', aim);
     else this.receive({ type: 'riftState', cuts: [...this.cuts, cast].slice(-MAX_RIFTS), live: cast.id });
   }
+  receiveImpact(hit: DebrisImpact) {
+    const c = this.cuts.find((c) => c.id === hit.id);
+    if (c && !document.hidden) this.physics.impact(hit, c, this.now());
+  }
   receiveDebris(frame: DebrisFrame) {
     this.physics.receive(frame, this.cuts, this.now());
   }
@@ -217,6 +247,7 @@ export class RiftSystem {
       if (!state.live || !this.cuts.some((c) => c.id === id)) {
         entry.effect?.dispose();
         entry.debris?.dispose();
+        entry.fall?.dispose();
         this.live.delete(id);
       }
     }
@@ -243,39 +274,59 @@ export class RiftSystem {
     const g = this.g;
     const restore = new Set(this.broken.keys());
     const debris = new Map<Live, Break[]>();
-    const broken = structuralBreaks(g.sceneManager.scene, active, (x, z) => {
-      if (!g.proceduralTerrain.settings.enabled) return 0;
-      const p = g.proceduralTerrain.field.sample(x, z);
-      return p.height + p.fracture;
-    });
+    const broken = structuralBreaks(
+      g.sceneManager.scene,
+      active,
+      (x, z) => {
+        if (!g.proceduralTerrain.settings.enabled) return 0;
+        const p = g.proceduralTerrain.field.sample(x, z);
+        return p.height + p.fracture;
+      },
+      (o) =>
+        g.editorHierarchy?.getNode(o.userData.uuid)?.metadata?.prefabInstanceId ?? o.userData.prefabInstanceId,
+    );
     for (const part of broken) {
       const obj = part.object,
         data = obj.userData;
       restore.delete(obj);
-      if (this.broken.has(obj)) continue;
       const event = this.live.get(part.owner.id);
-      if (event && !event.debris && obj.visible && this.now() - event.cut.time < 1900) {
+      const recut = this.remnants.canBreak(obj, part.owner.id);
+      if (event && !event.fall && !event.debris && (obj.visible || recut) && this.now() - event.cut.time < 1900) {
         if (!debris.has(event)) debris.set(event, []);
         debris.get(event)!.push(part);
       }
+      if (this.broken.has(obj)) continue;
       const visible = obj.visible,
         body = data.rigidBody,
         enabled = body?.isValid() && body.isEnabled();
       obj.visible = false;
       if (enabled) body.setEnabled(false);
-      this.broken.set(obj, () => {
-        obj.visible = visible;
-        if (enabled && body.isValid()) body.setEnabled(true);
+      this.broken.set(obj, {
+        visible,
+        restore: () => {
+          obj.visible = visible;
+          if (enabled && body.isValid()) body.setEnabled(true);
+        },
       });
     }
     for (const [event, parts] of debris) {
-      if (!this.physics.launch(event.cut, parts) && event.effect)
-        event.debris = new RiftDebris(g.sceneManager.scene, event.cut, parts);
+      if (parts.some((p) => p.prefab)) {
+        event.fall = new PrefabFall(g, event.cut, parts, this.remnants);
+        event.delay = event.fall.seconds;
+      } else this.shatter(event, parts);
     }
+    this.remnants.reconcile(
+      broken.filter((b) => this.broken.get(b.object)?.visible && !b.object.userData.invisible),
+    );
     for (const obj of restore) {
-      this.broken.get(obj)?.();
+      this.broken.get(obj)?.restore();
       this.broken.delete(obj);
     }
+  }
+  private shatter(event: Live, parts: Break[]) {
+    this.physics.launch(event.cut, parts);
+    if (event.cut.chips > 0 && event.effect)
+      event.debris = new RiftDebris(this.g.sceneManager.scene, event.cut, parts);
   }
   private apply(active: RiftCast[], key: string) {
     const g = this.g,
@@ -301,7 +352,7 @@ export class RiftSystem {
       }
     }
     this.disposeChannel?.();
-    this.disposeChannel = active.length ? makeChannel(g, active, this.clock) : undefined;
+    this.disposeChannel = active.length ? makeChannel(g, active) : undefined;
   }
   setFloorCount(n: number) {
     this.ground.floorCount = n;
@@ -342,7 +393,6 @@ export class RiftSystem {
       return;
     const now = this.now(),
       sec = (now % 3600000) * 0.001;
-    this.clock.value = sec;
 
     if (equipped) {
       this.display(
@@ -391,14 +441,23 @@ export class RiftSystem {
         event.hit = true;
         if (ms < 1150 && !document.hidden) this.hit(c);
       }
-      if (event.debris) {
+      if (event.fall) {
         const age = (ms - RIFT_IMPACT_MS) * 0.001;
+        if (age >= event.fall.seconds || document.hidden) {
+          event.fall.dispose();
+          if (!document.hidden && ms < 2020) this.shatter(event, event.fall.pieces);
+          event.fall = undefined;
+        } else event.fall.update(age);
+      }
+      if (event.debris) {
+        const age = (ms - RIFT_IMPACT_MS) * 0.001 - (event.delay ?? 0);
         if (document.hidden || age > 2.5) {
           event.debris.dispose();
           event.debris = undefined;
         } else event.debris.update(age);
       }
-      if (ms > 3900 || document.hidden) {
+      if (ms > 4100 || document.hidden) {
+        event.debris?.dispose();
         event.effect?.dispose();
         this.live.delete(id);
         continue;
@@ -447,6 +506,7 @@ export class RiftSystem {
     for (const live of this.live.values()) {
       live.effect?.dispose();
       live.debris?.dispose();
+      live.fall?.dispose();
     }
     this.live.clear();
     for (const fx of this.previews.values()) fx.dispose();

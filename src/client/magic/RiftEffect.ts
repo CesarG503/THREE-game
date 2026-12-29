@@ -2,6 +2,7 @@ import * as T from 'three';
 import { riftPoint, riftStart, RIFT_IMPACT_MS, type RiftCast } from '../../../server/shared/rift';
 import { SpellLightning, energyHelix } from './lightning/SpellLightning';
 import { RiftStorm } from './lightning/RiftStorm';
+import { RiftRidge } from './RiftRidge';
 import { tear } from './RiftShaders';
 
 const smooth = (v: number, a: number, b: number) => T.MathUtils.smoothstep(v, a, b);
@@ -14,6 +15,7 @@ const count = 200;
 
 // Local X runs across the fault, +Z down it. Distances are metres.
 export class RiftEffect {
+  readonly ridge = new RiftRidge();
   readonly group = new T.Group();
   private slit = tear();
   private arcs = new SpellLightning(this.group, 4, { radius: 0.047 });
@@ -113,6 +115,7 @@ export class RiftEffect {
 
     this.flash.renderOrder = 6;
     this.group.add(
+      this.ridge.mesh,
       this.slit,
       this.filament,
       this.ring,
@@ -278,14 +281,25 @@ export class RiftEffect {
     helix.lengthM.value = c.length;
     helix.power.value = f;
     const obj = this.dummy;
-    this.banks.visible = force < 1.14 && f > 0.02;
+    this.ridge.update(
+      c,
+      this.g.proceduralTerrain,
+      this.group.position.y,
+      now,
+      holding ? f : 1 - smooth(t, 0, impact),
+    );
+    this.banks.visible = !holding && force < 1.14 && f > 0.02;
     if (this.banks.visible) {
       for (let i = 0; i < 24; i++) {
         const s = i % 2 === 0 ? -1 : 1,
           d = ((Math.floor(i / 2) + 0.5) * c.length) / 12;
         const phase = smooth(f, 0.01, (d / c.length) * 0.7 + 0.26);
         const settle = smooth(force, 0.08 + (0.25 * d) / c.length, 0.72 + (0.4 * d) / c.length);
-        const angle = (0.54 + 0.18 * rand(79 + i) + c.tilt * s * 0.29 + 0.48 * burst) * phase * (1 - settle);
+        const angle =
+          smooth(t, 0, 0.24) *
+          (0.54 + 0.18 * rand(79 + i) + c.tilt * s * 0.29 + 0.48 * burst) *
+          phase *
+          (1 - settle);
         obj.position.set(
           s * (c.width * 0.5 + 1.3 + force * 1.25),
           this.bankLevels[i] - 0.14 - settle * 2.8 + 0.34 * rand(i + 54) * phase,

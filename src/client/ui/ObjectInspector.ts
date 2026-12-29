@@ -1,4 +1,5 @@
 import { portalGeometry } from "../editor/PortalSize"
+import { constructionTypes } from "../magic/RiftStructures";
 import { RANDOM_AREA, radiusGuide } from "../placement/RandomArea";
 import { randomAreaPanel, membership } from "./RandomAreaPanel";
 import { createDoorSection } from "./inspector/DoorSection";
@@ -1563,7 +1564,7 @@ export class ObjectInspector {
         this.logicSectionWrapper.style.order=isSpawn?"-1":""
         if(isSpawn)object.userData.logicProperties??={}
         if(isSpawn && object.userData.logicProperties.spawnMode==="portal")this.dimensionsSection.style.display="none"
-        if (!isEnv && (isSpawn || object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId"))) {
+        if (!isEnv && (isSpawn || object.userData.logicProperties && Object.keys(object.userData.logicProperties).some(k=>k !== "randomAreaId" && k !== "indestructible"))) {
             this.logicSectionWrapper.style.display = 'block'
             this.renderLogicProperties(object.userData.logicProperties)
         } else {
@@ -1571,6 +1572,29 @@ export class ObjectInspector {
         }
 
         if (!isEnv && targets.length === 1 && membership(this.game,this.logicContainer,object)) this.logicSectionWrapper.style.display = 'block'
+
+        if (!isEnv) {
+            const members = isGroupPivot ? new Set(this.game.editorHierarchy.getDescendants(object.userData.groupId).map(n => n.id)) : null;
+            const solids = (members ? this.game.sceneManager.scene.children.filter(t => members.has(t.userData.uuid)) : targets)
+                .filter(t => constructionTypes.has(t.userData.mapObjectType));
+            if (solids.length) {
+                const row = document.createElement("label");
+                row.style.cssText = "display:flex;align-items:center;gap:7px;margin:8px 0;color:#b3d7ed";
+                const fixed = document.createElement("input");
+                fixed.type = "checkbox";
+                fixed.checked = solids.every(t => t.userData.logicProperties?.indestructible);
+                fixed.indeterminate = !fixed.checked && solids.some(t => t.userData.logicProperties?.indestructible);
+                fixed.onchange = () => {
+                    for (const t of solids) {
+                        (t.userData.logicProperties ??= {}).indestructible = fixed.checked;
+                        this.game.broadcastObjectUpdate?.(t);
+                    }
+                };
+                row.append(fixed, "Indestructible ante RIFT" + (solids.length > 1 ? ` · ${solids.length} piezas` : ""));
+                this.logicContainer.append(row);
+                this.logicSectionWrapper.style.display = "block";
+            }
+        }
 
         // 6. Link to Logic Panel (New)
         // Check if object has modifiers that should be edited in Logic Panel

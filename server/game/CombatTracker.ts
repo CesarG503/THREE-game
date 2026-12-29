@@ -36,6 +36,7 @@ interface DamageRecord {
   at: number
   projectileId: string
   headshot: boolean
+  debrisOrigin?: Vector3
 }
 
 interface RoomCombatState {
@@ -97,6 +98,18 @@ export class CombatTracker {
     return shot
   }
 
+  // Only invoked by the room after validating and consuming a unique contact.
+  // Debris can outlive the ordinary projectile TTL. Keep its own kill attribution.
+  recordDebrisHit(roomId: string, victimId: string, cut: import("../shared/rift.js").RiftCast, damage:number) {
+    if (!cut.projectileId || cut.owner===victimId || !(damage>0)) return
+    const state=this.room(roomId), at=this.now()
+    if(state.dead.has(victimId)) return
+    const records=(state.damage.get(victimId) ?? []).filter(r=>at-r.at<=DEATH_LIMITS.creditWindowMs)
+    records.push({attackerId:cut.owner,at,amount:damage,projectileId:cut.projectileId,headshot:false,
+      debrisOrigin:{x:cut.x,y:cut.y,z:cut.z}})
+    state.damage.set(victimId,records.slice(-64))
+  }
+
   /** Records that `victimId` was hit by a server-issued projectile. */
   recordHit(roomId: string, victimId: string, input: { projectileId: unknown; damage: unknown; headshot: unknown; blastImpact?: unknown }): HitResult {
     const state = this.room(roomId)
@@ -153,7 +166,9 @@ export class CombatTracker {
     if (!killerRecord && cause !== "self") killerRecord = records[records.length - 1]
 
     const killerId = killerRecord?.attackerId ?? null
-    const shot = killerRecord ? state.shots.get(killerRecord.projectileId) : undefined
+    const shot = killerRecord?.debrisOrigin
+      ? {origin:killerRecord.debrisOrigin,weaponId:"magic_rift",weaponLabel:"RIFT · escombros"}
+      : killerRecord ? state.shots.get(killerRecord.projectileId) : undefined
 
     const byAttacker = new Map<string, number>()
     for (const r of records) byAttacker.set(r.attackerId, (byAttacker.get(r.attackerId) ?? 0) + r.amount)

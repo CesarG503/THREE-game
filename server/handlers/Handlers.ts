@@ -246,6 +246,19 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
+    if(msg.actionType==="riftContact"){
+      const id=data?.victim
+      if(ws.matchHidden || typeof id!=="string" || id.length>128) return
+      const target=room.getPlayer(roomId,id), socket=room.getSocket(roomId,id), session=room.sessions.get(roomId)
+      if(!target || !socket || socket.matchHidden || target.state.motorbike || room.combat.isDead(roomId,id)) return
+      if(session && (session.stage!=="game" || !session.isReady(id) || !session.isReady(playerId))) return
+      const impact=room.rifts.get(roomId)?.contact(playerId,data,target.position)
+      if(impact){
+        room.combat.recordDebrisHit(roomId,id,impact.cut,impact.event.damage)
+        room.sendToPlayer(roomId,id,impact.event)
+      }
+      return
+    }
     if(msg.actionType==="riftDebris"){
       if(ws.matchHidden)return
       const update=room.rifts.get(roomId)?.debris(playerId,data)

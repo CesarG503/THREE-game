@@ -34,6 +34,7 @@ function texture(data: Uint8Array, size: number, color: boolean) {
 }
 
 const fragment = /* glsl */ `
+  varying float vScorch;
   uniform highp sampler2DArray terrainAlbedo;
   uniform highp sampler2DArray terrainSurface;
   uniform vec3 terrainTint[8];
@@ -102,6 +103,7 @@ const fragment = /* glsl */ `
     }
     float patches = sin(p.x*0.52 + sin(p.z*0.36))*sin(p.z*0.69-p.x*0.28);
     g.color *= (0.96 + 0.12*patches) * mix(0.81,1.0,g.ao);
+    g.color=mix(g.color, g.color*vec3(.26,.17,.14)+vec3(.022,.011,.008)*(1.+grain),vScorch);
     // Fine wind ridges disappear smoothly below pixel resolution.
     if(a.w>.015){
       float wind=p.x*.84+p.z*.54;
@@ -136,6 +138,7 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
       Object.assign(shader.uniforms, { precipitation,terrainAlbedo:this.albedo, terrainSurface:this.surface, terrainTint:this.tint, basalt:this.basalt, sandstone:this.sandstone, landSeed:this.landSeed });
       shader.vertexShader = `
         attribute vec4 splat0, splat1;
+        attribute float riftScorch; varying float vScorch;
         varying vec4 vRegionTint;
         #ifdef WORLD_BIOMES
           attribute vec4 regionTint;
@@ -144,11 +147,12 @@ export class TerrainMaterial extends THREE.MeshStandardMaterial {
         varying vec3 vLandPosition, vLandNormal;
       ` + shader.vertexShader.replace('#include <begin_vertex>',`
         #include <begin_vertex>
-        vRegionTint=vec4(-1.);
+        vRegionTint=vec4(-1.); vScorch=riftScorch;
         #if defined(WORLD_BIOMES) && !defined(USE_INSTANCING)
           vRegionTint=regionTint;
         #endif
         #ifdef USE_INSTANCING
+          vScorch=0.;
           vSplat0 = vec4(0,0,1,0); vSplat1 = vec4(0);
           vLandPosition = (instanceMatrix*vec4(position,1.0)).xyz;
           vLandNormal = normalize(mat3(instanceMatrix)*normal);

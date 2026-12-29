@@ -20,7 +20,7 @@ test('RIFT rejects invalid axes, normalizes tilt, keeps caster safe and limits r
   assert.equal(cast({}, { dx: 0, dz: 0, tilt: 0 }), null);
   assert.equal(cast({}, { ...aim, tilt: Infinity }), null);
   const c = cast({ length: 1e5, depth: -5 }, { ...aim, dx: 5, tilt: -6 });
-  assert.deepEqual([c.length, c.depth, c.tilt], [65, 4, -1]);
+  assert.deepEqual([c.length, c.depth, c.tilt], [65, 0.1, -1]);
   assert.equal(riftMask(c, 0, 0), 0);
   const p = riftPoint(c, 19);
   assert.equal(riftMask(c, p.x, p.z), 1);
@@ -90,7 +90,7 @@ test('RIFT actually changes Rapier ground, keeps ceilings and restores the origi
   assert.equal(height(0, -15), 0);
   ground.floorCount = 1;
   ground.rebuild([cast()]);
-  const dispose = makeChannel(g, cast(), { value: 0 });
+  const dispose = makeChannel(g, cast());
   world.step();
   assert.equal(floor.isEnabled(), false);
   assert.equal(ceiling.isEnabled(), true);
@@ -123,7 +123,7 @@ test('Play uses the role kit, rejects unauthorized casts and keeps the spell set
         ['a', { role: 'mage' }],
         ['b', { role: 'scout' }],
       ]),
-      rules: { riftKits: [{ role: 'mage', slot: 4, settings: { damage: 26, depth: 14, cascade: false } }] },
+      rules: { riftKits: [{ role: 'mage', slot: 4, settings: { damage: 26, depth: 14, cascade: true } }] },
     };
   const room = {
     rifts: new Map([[roomId, rifts]]),
@@ -159,10 +159,10 @@ test('Play uses the role kit, rejects unauthorized casts and keeps the spell set
   await send('b', 'riftCast', { ...fire, slot: 1 });
   assert.equal(updates.length, 4);
   const cut = updates.at(-1).cuts.at(-1);
-  assert.deepEqual([cut.owner, cut.damage, cut.depth, cut.cascade], ['b', 26, 14, false]);
+  assert.deepEqual([cut.owner, cut.damage, cut.depth, cut.cascade], ['b', 26, 14, undefined]);
 });
 
-test('RIFT keeps the walls, stream and waterfall inside the map when cast along an edge', async () => {
+test('RIFT keeps the dry cut walls inside the map when cast along an edge', async () => {
   await RAPIER.init();
   const world = new RAPIER.World({ x: 0, y: -9.8, z: 0 });
   const scene = new THREE.Scene();
@@ -172,7 +172,7 @@ test('RIFT keeps the walls, stream and waterfall inside the map when cast along 
     environmentConfig: { shapeType: 'rect', mapSizeX: 30, mapSizeZ: 80 },
     proceduralTerrain: { settings: { enabled: false } },
   };
-  const dispose = makeChannel(g, { ...cast(), x: 14, z: 10 }, { value: 0 });
+  const dispose = makeChannel(g, { ...cast(), x: 14, z: 10 });
   scene.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.geometry.computeBoundingBox();
@@ -183,7 +183,7 @@ test('RIFT keeps the walls, stream and waterfall inside the map when cast along 
   world.free();
 });
 
-test('RIFT joins both arms of a crossing in Rapier, including the two end caps and the water', async () => {
+test('RIFT joins both arms of a crossing in Rapier, including both end caps without water', async () => {
   await RAPIER.init();
   const world = new RAPIER.World({ x: 0, y: -9.8, z: 0 });
   const scene = new THREE.Scene();
@@ -202,7 +202,7 @@ test('RIFT joins both arms of a crossing in Rapier, including the two end caps a
     [straight, { ...cross, x: -4 }],
     [straight, { ...cross, depth: 16 }],
   ]) {
-    const dispose = makeChannel(g, cuts, { value: 1 });
+    const dispose = makeChannel(g, cuts);
     world.step();
     assert.equal(world.colliders.len(), 1);
     for (const y of [-1, -6, -10]) {
@@ -218,8 +218,7 @@ test('RIFT joins both arms of a crossing in Rapier, including the two end caps a
     const water = [];
     for (const mesh of group.children.filter((o) => o.geometry?.attributes?.fall))
       THREE.Mesh.prototype.raycast.call(mesh, ray, water);
-    assert.equal(water.length, 1);
-    assert.ok(Math.abs(water[0].point.y + 9) < 0.01);
+    assert.equal(water.length, 0);
     dispose();
     assert.equal(world.colliders.len(), 0);
   }
@@ -309,9 +308,8 @@ test('RIFT handles 100 dense arrangements at the ten-cut room limit without clip
     );
     const shape = basin(g, cuts);
     assert.equal(shape.walls.length, 4);
-    assert.ok(shape.water.length);
-    for (const surface of shape.water) assert.ok(Number.isFinite(surface.level));
-    assert.equal(new Set(shape.water.flatMap((w) => w.sources)).size, MAX_RIFTS);
+    assert.equal(shape.water,undefined);
+    for(const layer of shape.walls)assert.ok(layer.outline.length && Number.isFinite(layer.bottom));
   }
 });
 
@@ -517,4 +515,254 @@ test('RIFT lets the room move responsibility before the first falling body is pu
   assert.equal(r.debris('a', first, 1620), undefined);
   assert.equal(r.debris('b', first, 1620).driver, 'b');
   assert.equal(r.snapshot(undefined, 1700).cuts[0].owner, 'a');
+});
+
+test('RIFT retains the load-bearing ends and real collision of a partly cut prefab, then frees both',async()=>{
+  await RAPIER.init();
+  const {structuralBreaks}=await load('src/client/magic/RiftStructures');
+  const {RiftRemnants}=await load('src/client/magic/RiftFracture');
+  const world=new RAPIER.World({x:0,y:-10,z:0}), scene=new THREE.Scene();
+  const prefab=new THREE.Group();
+  prefab.position.set(0,0,-12);
+  scene.add(prefab);
+  function wall(x,y,w,h){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,1),new THREE.MeshStandardMaterial());
+    m.userData={mapObjectType:'wall',isEditableMapObject:true};
+    m.position.set(x,y,0);prefab.add(m);return m;
+  }
+  const foundation=wall(0,2,20,4);
+  const center=wall(0,5,2,2);
+  wall(8,5,2,2);
+  const get=(cuts)=>structuralBreaks(scene,cuts,()=>0);
+  assert.deepEqual(get([cast({structuralGravity:false})]).map(b=>b.object),[foundation]);
+  assert.equal(get([cast({keepRemnants:false})]).length,3);
+  const broken=get([cast()]);
+  assert.deepEqual(broken.map(b=>b.object),[foundation,center]);
+  const remains=new RiftRemnants({sceneManager:{scene},world});
+  remains.reconcile(broken);
+  const group=scene.getObjectByName('RIFT · restos de construcción'),piece=group.children[0];
+  assert.equal(piece.material[0].color.getHex(),foundation.material.color.getHex());
+  assert.equal(piece.geometry.groups.length,2);
+  assert.equal(piece.geometry.attributes.position.count,piece.geometry.attributes.uv.count);
+  assert.ok(piece.geometry.attributes.position.array.every(Number.isFinite));
+  const solid=x=>!!world.castRay(new RAPIER.Ray({x,y:2,z:0},{x:0,y:0,z:-1}),15,true);
+  world.step();
+  assert.deepEqual([-7,0,7].map(solid),[true,false,true]);
+  remains.reconcile(get([cast(),{...cast(),id:'next',x:8}]));
+  world.step();
+  assert.deepEqual([-7,0,7].map(solid),[true,false,false]);
+  assert.equal(world.colliders.len(),1);
+  // The last, left-hand footing falls with its existing open face.
+  const {PrefabFall}=await load('src/client/magic/RiftCollapse');
+  const fragment=scene.getObjectByName('RIFT · restos de construcción');
+  const last={...cast(),id:'last',x:-8};
+  const game={sceneManager:{scene},world,proceduralTerrain:{settings:{enabled:false}}};
+  const fall=new PrefabFall(game,last,[{...broken[0],prefab:'house',owner:last,collapse:true}],remains);
+  remains.reconcile([]);
+  assert.equal(world.colliders.len(),0);
+  assert.equal(fragment.parent,scene.getObjectByName('RIFT · caída de prefab'));
+  assert.ok(fall.pieces[0].source.max.x<0);
+  assert.ok(fall.pieces[0].fallSpeed>0);
+  let released=0;
+  fragment.children[0].geometry.addEventListener('dispose',()=>released++);
+  fall.dispose();
+  assert.equal(released,1);
+  assert.equal(scene.children.length,1);
+  world.free();
+});
+
+test('RIFT gravity collapses suspended foundations and their storeys in the affected region',async()=>{
+  const {structuralBreaks}=await load('src/client/magic/RiftStructures');
+  const scene=new THREE.Scene();
+  for(const x of [0,60])for(const y of [6,8,10]){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(4,2,1));
+    m.userData={mapObjectType:'pillar',isEditableMapObject:true};
+    m.position.set(x,y,-14);scene.add(m);
+  }
+  const hits=structuralBreaks(scene,[cast()],()=>0);
+  assert.equal(hits.length,3);
+  assert.ok(hits.every(h=>h.collapse&&h.object.position.x===0));
+  assert.equal(structuralBreaks(scene,[cast({structuralGravity:false})],()=>0).length,0);
+});
+
+test('RIFT scales debris energy and impulse independently, respects caps, settings and self immunity',async()=>{
+  const {debrisImpact}=await load('server/shared/rift');
+  const hit=(opts={},speed=10,victim='other')=>debrisImpact(cast(opts),{id:'id',shard:0,victim,velocity:[speed*100,0,0]},790);
+  assert.equal(hit({},4),undefined);
+  assert.equal(hit({},10,'one'),undefined);
+  assert.equal(hit({debrisPlayers:false}),undefined);
+  assert.equal(hit({debrisPhysics:false}),undefined);
+  assert.ok(hit({impactSelf:true},10,'one').damage>0);
+  const a=hit(),b=hit({debrisMass:8}),d=hit({},14);
+  assert.ok(b.damage>a.damage && d.damage>a.damage && b.impulse.x>a.impulse.x && d.impulse.x>a.impulse.x);
+  assert.equal(hit({impactPush:0}).impulse.x,0);
+  assert.equal(hit({impactDamage:0}).damage,0);
+  const limited=hit({impactMaxDamage:7,impactMaxPush:3},35);
+  assert.equal(limited.damage,7);
+  assert.ok(Math.abs(Math.hypot(...Object.values(limited.impulse))-3)<1e-6);
+});
+
+test('RIFT validates contacts and consumes a shard once per victim across handoff, respawn and late join',async()=>{
+  const {CombatTracker}=await load('server/game/CombatTracker');
+  const room=new RoomRifts(),combat=new CombatTracker(()=>1600);
+  const cut=room.cast('owner',pos,aim,{damage:0},1000,()=> 'shot').cuts[0];
+  const id=cut.id;
+  const contact={id,shard:0,victim:'v',velocity:[0,-1000,0],damage:10000};
+  const at={x:0,y:0,z:-12};
+  const packet={id,pose:[0,50,-1200,0,0,0,1000,0,50,-1200,0,0,0,1000],shape:[45,45,45,0,45,45,45,0]};
+  assert.equal(room.contact('owner',contact,at,1500),undefined);
+  assert.ok(room.debris('owner',packet,1510));
+  assert.equal(room.contact('other',contact,at,1520),undefined);
+  assert.equal(room.contact('owner',contact,pos,1520),undefined);
+  for(const bad of [{victim:'owner'},{velocity:[0,-4000,0]},{shard:-1},{shard:2},{velocity:[1,2]},{velocity:[0,0,0]}])
+    assert.equal(room.contact('owner',{...contact,...bad},at,1520),undefined);
+  const {event}=room.contact('owner',contact,at,1580);
+  assert.equal(event.damage,12);
+  combat.recordDebrisHit('r','v',cut,event.damage);
+  const death=combat.recordDeath('r','v',{projectileId:'shot',cause:'projectile'},{victim:at},()=>true);
+  assert.equal(death.killerDamage,12);
+  assert.equal(death.weaponId,'magic_rift');
+  assert.equal(death.killerId,'owner');
+  combat.recordRespawn('r','v');
+  assert.equal(room.contact('owner',contact,at,1581),undefined);
+  assert.equal(room.contact('owner',{...contact,shard:1},at,1582),undefined);
+  assert.ok(room.contact('owner',{...contact,victim:'second'},at,1583));
+  assert.equal(JSON.stringify(room.snapshot(undefined,1600)).includes('riftImpact'),false);
+  room.transfer('owner','peer',1610);
+  assert.equal(room.contact('peer',contact,at,1850),undefined);
+  assert.equal(room.contact('peer',{...contact,shard:1},at,1850),undefined);
+  assert.equal(room.contact('owner',{...contact,victim:'last'},at,1850),undefined);
+  assert.equal(room.contact('peer',{...contact,victim:'last'},at,9800),undefined);
+  room.clear();
+  assert.equal(room.contact('peer',contact,at,1850),undefined);
+});
+
+test('RIFT reports real Rapier contact once and the victim applies it once, without sending playerHit',async()=>{
+  const {RiftPhysics}=await load('src/client/magic/RiftPhysics');
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-20,z:0});
+  const avatar=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0,0,-12));
+  const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.5,.4).setTranslation(0,.9,0).setCollisionGroups(0x0002fffd),avatar);
+  let now=610;
+  const room=new RoomRifts(), cut=room.cast('one',pos,aim,{debrisCount:1,debrisForce:0},100,()=>'shot').cuts[0];
+  const reports=[],impacts=[],damage=[],push=[];
+  const host=new RiftPhysics({world,sceneManager:{scene:new THREE.Scene()},networkManager:{
+    isConnected:true,riftPhysics:true,riftSync:true,socket:{bufferedAmount:0},playerId:'one',
+    remotePlayers:new Map([['v',{collider}]]),sendPlayerAction(type,data){
+      if(type==='riftDebris'){room.debris('one',data,now);return;}
+      assert.equal(type,'riftContact');reports.push(data);
+      const result=room.contact('one',data,{x:0,y:0,z:-12},now);
+      if(result)impacts.push(result.event);
+    }
+  }});
+  const victim=new RiftPhysics({character:{takeDamage:(amount)=>damage.push(amount),applyImpulse:v=>push.push(v)},networkManager:{playerId:'v',isConnected:true}});
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(2,2,2));mesh.position.set(0,5,-12);
+  host.launch(cut,[{object:mesh,bounds:new THREE.Box3().setFromObject(mesh),owner:cut,collapse:true}]);
+  for(let i=0;i<150;i++){now=610+Math.round(1000*i/60);world.step();host.update(now)}
+  assert.equal(reports.length,1);
+  assert.equal(impacts.length,1);
+  for(let i=0;i<2;i++)victim.impact(impacts[0],cut,impacts[0].stamp+10);
+  assert.equal(damage.length,1);
+  assert.ok(damage[0]>0);
+  assert.equal(push.length,1);
+  assert.ok(push[0].length()>0);
+  host.clear();world.free();
+});
+
+test('RIFT treats each prefab instance as one building, including loose upper details and outside supports', async()=>{
+  const {structuralBreaks}=await load('src/client/magic/RiftStructures');
+  const {PrefabFall}=await load('src/client/magic/RiftCollapse');
+  const scene=new THREE.Scene(),membership=new Map();
+  const box=(x,y,w,h,id)=>{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,1));
+    m.position.set(x,y,-15);
+    m.userData={mapObjectType:'wall',isEditableMapObject:true};
+    scene.add(m);
+    if(id)membership.set(m,id);
+    return m;
+  };
+  const a=box(0,1.5,1,3,'A');
+  const b=box(10,1.5,1,3,'A');
+  const roof=box(5,3.5,12,1,'A');
+  const ornament=box(5,6,1,1,'A');
+  box(25,1,1,2,'B');box(26,7,2,1,'B');
+  const left=cast(),right={...cast(),id:'right',time:8000,x:10};
+  const get=cuts=>structuralBreaks(scene,cuts,()=>0,m=>membership.get(m));
+  assert.deepEqual(get([left]).map(h=>h.object),[a]);
+  const hits=get([left,right]);
+  assert.deepEqual(new Set(hits.map(h=>h.object)),new Set([a,b,roof,ornament]));
+  const fallen=hits.filter(h=>h.prefab==='A');
+  assert.equal(fallen.length,3);
+  assert.ok(fallen.every(h=>h.collapse && h.owner.id==='right'));
+  const game={sceneManager:{scene},world:{gravity:{y:-20}},proceduralTerrain:{settings:{enabled:false}}};
+  const fall=new PrefabFall(game,right,fallen);
+  const group=scene.getObjectByName('RIFT · caída de prefab');
+  assert.equal(group.children.length,3);
+  const y=group.position.y;
+  fall.update(fall.seconds*.5);
+  assert.ok(group.position.y<y);
+  assert.equal(roof.position.y,3.5);
+  fall.dispose();assert.equal(group.parent,null);
+  const column=box(5,1.5,1,3,null);
+  column.userData.logicProperties={indestructible:true};
+  assert.deepEqual(get([left,right]).map(h=>h.object),[a,b]);
+});
+
+test('RIFT drops only the disconnected half of a split elevated slab',async()=>{
+  const {structuralBreaks}=await load('src/client/magic/RiftStructures');
+  const {RiftRemnants}=await load('src/client/magic/RiftFracture');
+  await RAPIER.init();
+  const scene=new THREE.Scene(),world=new RAPIER.World({x:0,y:-20,z:0});
+  for(const [x,y,w,h] of [[-8,.75,1,1.5],[0,1.75,20,.5]]){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,1));
+    m.userData={mapObjectType:'wall',isEditableMapObject:true};m.position.set(x,y,-12);scene.add(m);
+  }
+  const broken=structuralBreaks(scene,[cast()],()=>0);
+  assert.equal(broken[0].detached.length,1);
+  const remains=new RiftRemnants({world,sceneManager:{scene}});
+  remains.reconcile(broken);world.step();
+  const solid=x=>!!world.castRay(new RAPIER.Ray({x,y:4,z:-12},{x:0,y:-1,z:0}),10,true);
+  assert.deepEqual([-7,0,7].map(solid),[true,false,false]);
+  remains.reconcile([]);world.free();
+});
+
+test('RIFT uses decimetre depths, preserves map water and has no spell water even on old kits',async()=>{
+  const c=cast({depth:.1,cascade:true});
+  assert.equal(c.depth,.1);
+  assert.equal(cast({depth:2.37}).depth,2.4);
+  assert.equal('cascade' in c,false);
+  const settings=normalizeTerrain({enabled:true,height:0,baseHeight:0,waterEnabled:true});
+  const point=riftPoint(c,12);
+  const old=new TerrainField(settings);
+  const changed=new TerrainField({...settings,strokes:[{tool:'lower',...point,radius:32,height:0,strength:.1,fracture:c}]});
+  const a=old.sample(point.x,point.z),b=changed.sample(point.x,point.z);
+  assert.ok(Math.abs(a.height-b.height-.1)<1e-5);
+  assert.equal(a.water,b.water);
+  await RAPIER.init();
+  const world=new RAPIER.World({x:0,y:-20,z:0}),scene=new THREE.Scene();
+  const dispose=makeChannel({world,sceneManager:{scene},environmentConfig:{},proceduralTerrain:{settings:{enabled:false}}},c);
+  world.step();
+  const ray=new RAPIER.Ray({x:0,y:1,z:-12},{x:0,y:-1,z:0});
+  assert.ok(Math.abs(world.castRay(ray,3,true).timeOfImpact-1.1)<1e-5);
+  assert.ok(!scene.children[0].children.some(m=>m.material.isShaderMaterial));
+  dispose();world.free();
+});
+
+test('RIFT ridge surface follows the same moving profile as the player and recedes on cancel',async()=>{
+  const {RiftRidge,ridgeLift}=await load('src/client/magic/RiftRidge');
+  const ridge=new RiftRidge(),c=cast();
+  const p=riftPoint(c,20,5.1);
+  ridge.update(c,null,0,1,1);
+  const first=ridge.lift(p.x,p.z);
+  assert.ok(first>.7 && first<1.65);
+  assert.equal(ridge.lift(0,-20),0);
+  assert.equal(ridgeLift({...c,ridgeHeight:0},p.x,p.z,1,1),0);
+  ridge.update(c,null,0,1.5,1);
+  assert.notEqual(ridge.lift(p.x,p.z),first);
+  const rotated=cast({},{dx:1,dz:0,tilt:0});
+  ridge.update(rotated,null,0,1.5,1);
+  assert.equal(ridge.lift(p.x,p.z),0);
+  assert.ok(ridge.lift(20,5)>0);
+  ridge.update(rotated,null,0,1.5,0);
+  assert.equal(ridge.lift(20,5),0);
 });

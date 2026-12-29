@@ -141,7 +141,7 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
   const xs = axis(b.minX,b.maxX,step), zs = axis(b.minZ,b.maxZ,step);
   // One packed attribute on mixed sectors, no extra texture units or draw passes.
   const palettes=new Map<TerrainSettings,Color[]>();
-  const regionTint:number[]=[];
+  const regionTint:number[]=[],scorch:number[]=[];
   const positions: number[] = [], normals: number[] = [], indices: number[] = [], splat0: number[] = [], splat1: number[] = [];
   const waterPos: number[] = [], waterInfo: number[] = [], waterIndices: number[] = [];
   const wet=(k:number)=>waterInfo[k*2]!<s.waterLevel && waterInfo[k*2+1]!>=0.05;
@@ -177,6 +177,7 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
       }
       for(const value of [red,green,blue,heat])regionTint.push(Math.round(255*Math.max(0,Math.min(1,value))));
     }
+    scorch.push(Math.round(255*(sample.fracture>0 ? 1 : Math.min(0.76,Math.abs(sample.fracture)*1.4))));
     splat0.push(w[0]!,w[1]!,w[2]!,w[3]!);
     splat1.push(w[4]!,w[5]!,w[6]!,w[7]!);
     positions.push(x,y,z);
@@ -203,5 +204,5 @@ export function* buildTerrainVolume(field: TerrainField, b: TerrainBounds, colli
     yield;
   }
   return { positions:new Float32Array(positions), normals:new Float32Array(normals), indices:new Uint32Array(indices),
-    regionTint:new Uint8Array(regionTint),splat0:new Float32Array(splat0), splat1:new Float32Array(splat1), waterPos,waterInfo,waterIndices };
+    regionTint:new Uint8Array(regionTint),scorch:new Uint8Array(scorch),splat0:new Float32Array(splat0), splat1:new Float32Array(splat1), waterPos,waterInfo,waterIndices };
 }

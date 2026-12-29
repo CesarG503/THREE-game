@@ -272,11 +272,12 @@ export class ProceduralTerrain {
     const s = this.settings, b = this.bounds;
     const x0 = Math.max(cx * s.chunkSize, b?.minX ?? -Infinity), x1 = Math.min((cx + 1) * s.chunkSize, b?.maxX ?? Infinity);
     const z0 = Math.max(cz * s.chunkSize, b?.minZ ?? -Infinity), z1 = Math.min((cz + 1) * s.chunkSize, b?.maxZ ?? Infinity);
-    const {positions:pos,normals,indices,regionTint,splat0,splat1,waterPos,waterInfo,waterIndices} =
+    const {positions:pos,normals,indices,regionTint,scorch,splat0,splat1,waterPos,waterInfo,waterIndices} =
       yield* buildTerrainVolume(this.field,{minX:x0,maxX:x1,minZ:z0,maxZ:z1});
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(pos,3));
     geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
+    if(scorch.some(value=>value>0))geometry.setAttribute('riftScorch',new THREE.BufferAttribute(scorch,1,true));
     if(regionTint.length)geometry.setAttribute('regionTint',new THREE.BufferAttribute(regionTint,4,true));
     geometry.setAttribute('splat0',new THREE.BufferAttribute(splat0,4));
     geometry.setAttribute('splat1',new THREE.BufferAttribute(splat1,4));

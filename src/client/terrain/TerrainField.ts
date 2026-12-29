@@ -135,7 +135,6 @@ export class TerrainField {
         if(force>0){
           fracture=Math.max(fracture,stroke.strength*force);
           paint.rock=1; grassMask=0;
-          if(stroke.fracture.cascade)water=0;
         }else{
           // Lift the lips without ever filling an older cut. All samples are world anchored.
           const c=stroke.fracture;

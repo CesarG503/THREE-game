@@ -6607,6 +6607,10 @@ test('RIFT casts from slot five, cancels, synchronizes real ground with a late e
     await page.getByText("Librería de Objetos",{exact:true}).click();
     await page.getByText("Magia · RIFT",{exact:true}).click();
     await page.getByLabel("RIFT · Longitud · m").fill("29");
+    await expect(page.getByText("Río y cascada",{exact:true})).toHaveCount(0);
+    await page.getByLabel("RIFT · Profundidad · m").fill("0.1");
+    await page.getByText("Impactos en jugadores",{exact:true}).click();
+    await page.getByLabel("RIFT · Tope de daño por golpe").fill("22");
     await page.getByText('Escombros físicos',{exact:true}).click();
     await page.getByLabel("RIFT · Duración · s").fill("20");
     await page.getByLabel("RIFT · Máx. de fragmentos").fill("4");
@@ -6660,7 +6664,7 @@ test('RIFT casts from slot five, cancels, synchronizes real ground with a late e
       const batch:any=Array.from(r.physics.batches.values())[0];
       const body=batch?.chunks[0].body;
       return {count:r.physics.count,dynamic:body?.isDynamic(),driver:batch?.driver,own:g.networkManager.playerId,
-        life:r.cuts[0]?.debrisLife,pulse:r.cuts[0]?.pulse};
+        depth:r.cuts[0]?.depth,maxDamage:r.cuts[0]?.impactMaxDamage,life:r.cuts[0]?.debrisLife,pulse:r.cuts[0]?.pulse};
     });
     await expect.poll(()=>rubble(page)).toMatchObject({count:4,dynamic:true,life:20,pulse:75});
     const host=await rubble(page);
@@ -6672,7 +6676,7 @@ test('RIFT casts from slot five, cancels, synchronizes real ground with a late e
     });
     await connect(viewer);
     await expect.poll(remoteWall).toEqual([false,false]);
-    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:false,driver:host.own});
+    await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:false,driver:host.own,depth:0.1,maxDamage:22});
     // Visibility handoff keeps the current chunks, without replaying the explosion.
     await page.evaluate(()=>(window as any).game.networkManager.syncMatch(true));
     await expect.poll(()=>rubble(viewer)).toMatchObject({count:4,dynamic:true});
@@ -6773,4 +6777,116 @@ test('RIFT keeps the caster pixels intact through the impact and pulses only the
   });
   expect(result).toMatchObject({altered:0,steady:0,attached:true,valid:true});
   expect(result.waves).toBeGreaterThan(100);
+});
+
+test('RIFT charges a repeated debris contact once, with one push and no echo or replay',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page);
+  const other=await context.newPage();
+  try{
+    await connect(page);
+    await openEditor(other);
+    await connect(other);
+    const victim=await other.evaluate(()=>{
+      const g=(window as any).game,ch=g.character;
+      ch.noClip=false;
+      ch.currentHealth=100;
+      const push=ch.applyImpulse.bind(ch),send=g.networkManager.sendPlayerHit.bind(g.networkManager);
+      g.rockHits={push:0,reports:0};
+      ch.applyImpulse=(v:any)=>{g.rockHits.push++;push(v)};
+      g.networkManager.sendPlayerHit=(...args:any[])=>{g.rockHits.reports++;send(...args)};
+      return g.networkManager.playerId;
+    });
+    await page.waitForFunction(id=>(window as any).game.networkManager.remotePlayers.has(id),victim);
+    await page.evaluate(()=>{
+      const net=(window as any).game.networkManager;
+      net.sendPlayerAction('riftCast',{dx:0,dz:-1,tilt:0,rift:{damage:0,debrisMass:4,impactMaxDamage:9}});
+    });
+    await page.waitForFunction(()=>(window as any).game.rifts.key!=='');
+    await page.evaluate(id=>{
+      const g=(window as any).game,net=g.networkManager,cut=g.rifts.cuts[0];
+      const p=net.remotePlayers.get(id).targetPosition;
+      net.sendPlayerAction('riftDebris',{id:cut.id,pose:[Math.round(100*(p.x-cut.x)),Math.round(100*(p.y+.9-cut.y)),Math.round(100*(p.z-cut.z)),0,0,0,1000],shape:[50,50,50,1]});
+      for(let i=0;i<3;i++)net.sendPlayerAction('riftContact',{id:cut.id,shard:0,victim:id,velocity:[1000,0,0]});
+    },victim);
+    const health=()=>other.evaluate(()=>{
+      const g=(window as any).game;
+      return {...g.rockHits,hp:g.character.currentHealth};
+    });
+    await expect.poll(health).toEqual({hp:91,push:1,reports:0});
+    await other.evaluate(()=>{
+      const n=(window as any).game.networkManager;
+      n.syncMatch(true);n.syncMatch(false);
+    });
+    await other.waitForFunction(()=>!(window as any).game.networkManager.awaitingMatch);
+    expect(await health()).toEqual({hp:91,push:1,reports:0});
+    expect(errors).toEqual([]);
+  }finally{close()}
+});
+
+test('RIFT raises a walking player on the moving preview and lowers them when aim turns',async({page})=>{
+  await page.keyboard.press('5');
+  const paths=await page.evaluate(async()=>{
+    const g=(window as any).game,player=g.character,rift=g.rifts;
+    g.inventoryManager.selectSlot(4);
+    if(g.constructionMenu.isVisible)g.constructionMenu.toggle();
+    player.noClip=false;player.isFlying=false;
+    const {RiftRidge}=await import('/src/client/magic/RiftRidge.ts');
+    const {makeRift}=await import('/server/shared/rift.ts');
+    const ridge=new RiftRidge();
+    const c=makeRift('preview','peer',0,{x:0,y:0,z:0},{dx:0,dz:-1,tilt:0},{ridgeHeight:1.5})!;
+    rift.previews.set('peer',{ridge,dispose(){}});
+    const body=player.rigidBody;
+    const start={x:5.1,y:0.05,z:-23.5};
+    body.setTranslation(start,true);body.setNextKinematicTranslation(start);
+    const heights=[];
+    for(let i=0;i<100;i++){
+      if(i===45){c.dx=1;c.dz=0;}
+      ridge.update(c,null,0,i/60,1);
+      player.update(1/60,g.inputManager,[]);
+      g.world.step();heights.push(body.translation().y);
+    }
+    rift.previews.clear();
+    return [Math.max(...heights.slice(0,45)),heights[99],rift.cuts.length];
+  });
+  expect(paths[0]).toBeGreaterThan(1);
+  expect(paths[1]).toBeLessThan(.15);
+  expect(paths[2]).toBe(0);
+});
+
+test('RIFT drops just the unsupported prefab instance, shatters it and restores its original bodies',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    const {makeRift}=await import('/server/shared/rift.ts');
+    const g=(window as any).game,scene=g.sceneManager.scene,r=g.rifts,wall=g.inventoryManager.slots[0];
+    const objects=[[-3,1.5,1,3],[3,1.5,1,3],[0,3.5,9,1],[0,5.5,1,1]].map(([x,y,w,h],i)=>({
+      uuid:'piece-'+i,parentId:'root',type:'wall',pos:{x,y,z:0},scale:{x:w,y:h,z:1}
+    }));
+    const hierarchy=[{id:'root',name:'House',type:'group',order:0,isGroup:true},
+      ...objects.map((o,order)=>({id:o.uuid,name:o.uuid,type:o.type,order,parentId:'root',isGroup:false}))];
+    const copies=[0,15].map(x=>{
+      const meshes:any[]=[];
+      g.prefabManager.instantiatePrefab({objects,hierarchy,name:'House'},'house',1,{x,y:0,z:-18},null,(part:any)=>{
+        wall.scale=part.scale;
+        wall.spawnObjectFromData(scene,g.world,part.pos,{x:0,y:0,z:0});
+        const mesh=scene.children.findLast((o:any)=>o.userData.mapObjectType==='wall');
+        mesh.userData.uuid=part.uuid;
+        meshes.push(mesh);
+      });
+      return meshes;
+    });
+    let now=300000;
+    r.now=()=>now;
+    const cut=makeRift('house-hit',g.networkManager.playerId??'self',now,{x:0,y:1,z:0},{dx:0,dz:-1,tilt:0},{damage:0});
+    r.receive({type:'riftState',cuts:[cut],live:cut!.id});
+    now+=540;r.update();
+    const visible=()=>copies.map(list=>list.filter(o=>o.visible&&o.userData.rigidBody.isEnabled()).length);
+    const during=visible(),fall=scene.getObjectByName('RIFT · caída de prefab');
+    const size=fall?.children.length,initial=fall?.position.y;
+    now+=230;r.update();
+    const lowered=fall?.position.y<initial;
+    now+=760;r.update();
+    const fragments=r.physics.count;
+    r.clear();
+    return {during,size,lowered,fragments,restored:visible(),remaining:r.physics.count,removed:!fall?.parent};
+  });
+  expect(result).toEqual({during:[0,4],size:4,lowered:true,fragments:12,restored:[4,4],remaining:0,removed:true});
 });

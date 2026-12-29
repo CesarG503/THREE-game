@@ -71,6 +71,7 @@ export class NetworkManager {
     localRoleId: any;
     riftSync=false;
     riftPhysics=false;
+    onRiftImpact?: (hit:import("../../../server/shared/rift").DebrisImpact)=>void;
     onRiftDebris?: (frame:import("../../../server/shared/rift").DebrisFrame)=>void;
     onRifts?: (state:import("../../../server/shared/rift").RiftSync)=>void;
     onPaint?: (message:import("../../../server/shared/PaintGrid").PaintMessage)=>void;
@@ -229,7 +230,7 @@ export class NetworkManager {
             this.onRoomEvent?.(message);
             return;
         }
-        if (this.awaitingMatch && (["daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris"].includes(message.type) ||
+        if (this.awaitingMatch && (["daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris", "riftImpact"].includes(message.type) ||
             message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
             case "matchSynced": {
@@ -253,6 +254,7 @@ export class NetworkManager {
                 }
                 break;
             }
+            case "riftImpact":this.onRiftImpact?.(message);break;
             case "riftDebris":this.onRiftDebris?.(message);break;
             case "riftState":this.onRifts?.(message);break;
             case "paintErase": case "paintStart": case "paintTile": case "paintObjects": case "paintSpot":

@@ -5,11 +5,21 @@ export interface RiftSettings {
   depth: number;
   cooldown: number;
   damage: number;
-  cascade: boolean;
+  ridgeHeight: number;
   breakProps: boolean;
   flash: number;
   pulse: number;
   lightning: number;
+  structuralGravity: boolean;
+  keepRemnants: boolean;
+  chips: number;
+  impactDamage: number;
+  impactPush: number;
+  impactSpeed: number;
+  impactMaxDamage: number;
+  impactMaxPush: number;
+  impactInterval: number;
+  impactSelf: boolean;
   debrisPhysics: boolean;
   debrisPlayers: boolean;
   debrisCount: number;
@@ -26,12 +36,20 @@ export const RIFT_IMPACT_MS = 510;
 export const riftRanges = {
   length: [12, 65, 40],
   width: [4, 16, 10],
-  depth: [4, 18, 11],
+  depth: [0.1, 18, 11],
+  ridgeHeight: [0, 2.5, 1.3],
   cooldown: [4, 60, 7],
   damage: [0, 150, 65],
   flash: [0, 100, 70],
   pulse: [0, 100, 65],
   lightning: [0, 100, 85],
+  chips: [0, 16, 7],
+  impactDamage: [0, 300, 100],
+  impactPush: [0, 300, 100],
+  impactSpeed: [1, 25, 4],
+  impactMaxDamage: [0, 150, 35],
+  impactMaxPush: [0, 30, 10],
+  impactInterval: [0, 1000, 180],
   debrisCount: [1, 24, 12],
   debrisLife: [2, 20, 7],
   debrisSize: [30, 150, 90],
@@ -44,7 +62,10 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
   const num = (k: keyof typeof riftRanges) => {
     const [lo, hi, d] = riftRanges[k],
       v = o?.[k];
-    return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d;
+    const step = k === 'depth' || k === 'ridgeHeight' ? 10 : 1;
+    return typeof v === 'number' && Number.isFinite(v)
+      ? Math.min(hi, Math.max(lo, Math.round(v * step) / step))
+      : d;
   };
   return {
     length: num('length'),
@@ -55,6 +76,16 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
     flash: num('flash'),
     pulse: num('pulse'),
     lightning: num('lightning'),
+    structuralGravity: o?.structuralGravity !== false,
+    keepRemnants: o?.keepRemnants !== false,
+    impactSelf: o?.impactSelf === true,
+    chips: num('chips'),
+    impactDamage: num('impactDamage'),
+    impactPush: num('impactPush'),
+    impactSpeed: num('impactSpeed'),
+    impactMaxDamage: num('impactMaxDamage'),
+    impactMaxPush: num('impactMaxPush'),
+    impactInterval: num('impactInterval'),
     debrisPhysics: o?.debrisPhysics !== false,
     debrisPlayers: o?.debrisPlayers !== false,
     debrisCount: num('debrisCount'),
@@ -64,7 +95,7 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
     debrisBounce: num('debrisBounce'),
     debrisMass: num('debrisMass'),
     debrisFriction: num('debrisFriction'),
-    cascade: o?.cascade !== false,
+    ridgeHeight: num('ridgeHeight'),
     breakProps: o?.breakProps !== false,
   };
 }
@@ -144,4 +175,44 @@ export function riftMask(c: RiftCast, x: number, z: number) {
   const border = Math.min(d, c.length - d, w - Math.abs(lateral - shift));
   const t = Math.min(1, Math.max(0, border / Math.min(1.95, c.width * 0.32)));
   return t * t * (3 - 2 * t);
+}
+
+// The physics driver reports a solver contact and pre-contact velocity in cm/s.
+// Damage, impulse, shooter and projectile identity never come from that packet.
+export interface DebrisContact {
+  id: string;
+  shard: number;
+  victim: string;
+  velocity: number[];
+}
+export interface DebrisImpact {
+  type: 'riftImpact';
+  id: string;
+  shard: number;
+  stamp: number;
+  damage: number;
+  impulse: { x: number; y: number; z: number };
+}
+
+// Shared by the room and offline play. Energy above the speed floor controls
+// damage. Momentum controls knockback, with a small upward deflection on landing.
+export function debrisImpact(c: RiftCast, hit: DebrisContact, stamp: number): DebrisImpact | undefined {
+  if (!c.debrisPlayers || !c.debrisPhysics || !c.breakProps || (hit.victim === c.owner && !c.impactSelf)) return;
+  const [x, y, z] = hit.velocity.map((v) => v * 0.01);
+  const speed = Math.hypot(x!, y!, z!);
+  if (!Number.isFinite(speed) || speed <= c.impactSpeed || speed > 55) return;
+  const energy = 0.5 * c.debrisMass * (speed * speed - c.impactSpeed * c.impactSpeed);
+  const damage = Math.min(c.impactMaxDamage, Math.round((energy * c.impactDamage) / 1400));
+  const push = Math.min(c.impactMaxPush, (c.debrisMass * speed * c.impactPush) / 950);
+  if (!damage && !push) return;
+  const up = Math.max(0.25 * speed, y!);
+  const k = push / Math.hypot(x!, up, z!);
+  return {
+    type: 'riftImpact',
+    id: c.id,
+    shard: hit.shard,
+    stamp,
+    damage,
+    impulse: { x: x! * k, y: up * k, z: z! * k },
+  };
 }

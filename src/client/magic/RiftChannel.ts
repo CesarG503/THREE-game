@@ -1,42 +1,9 @@
 import { basin, triangles } from './RiftBasin';
-import type { Pair } from 'polygon-clipping';
+import { rubbleMaterial } from './RiftSurface';
 import * as T from 'three';
 import { riftPoint, riftWidth, riftStart, type RiftCast } from '../../../server/shared/rift';
 import { meshCollider } from './RiftGround';
 
-const flow = /*glsl*/ `
-uniform float clock;
-varying vec2 st;
-varying float falls;
-void main(){
-  float u=st.x, v=st.y;
-  float a=sin(u*22.+sin(v*4.-clock*2.))*.5+.5;
-  float b=sin(u*68.+sin(v*23.-clock*8.)*.9)*.5+.5;
-  float warp=sin(u*6.+cos(v*.75-clock))+.64*sin(u*16.+v*2.1+clock*.8);
-  float wave=sin(v*9.+warp*2.1+clock*3.)*.5+.5;
-  float curl=sin(v*3.4-clock*1.8+u+3.*sin(u*7.-clock+warp*.4))*.5+.5;
-  float froth=smoothstep(.82,.98,curl*.48+b*.14+wave*.38);
-  vec3 water=mix(vec3(.009,.09,.13),vec3(.05,.39,.44),wave*.26+curl*.4);
-  water+=vec3(.24,.52,.61)*froth;
-  if(falls<.5){
-    water+=vec3(.14,.26,.32)*pow(wave*curl,7.)+.018*sin(v*1.3+warp);
-  }
-  if(falls>1.5){
-    float r=length(vec2(st.x,st.y*1.5));
-    float f=r+.09*warp+.08*sin(27.*u+clock*4.);
-    if(f>.98)discard;
-    vec3 foam=vec3(.8,.96,1.);
-    float k=sin(f*34.-clock*7.)*.5+.5;
-    water=mix(water,foam,(1.-smoothstep(.25,.93,f))*(.53+.47*k));
-  }else if(falls>.5){
-    float jet=sin(v*58.-clock*21.+a*4.)*.5+.5;
-    float ribbon=.5+.5*sin(u*34.+warp*.43+sin(clock*2.+v));
-    if(abs(u)>.89+.074*ribbon+.046*a || (ribbon<.09 && abs(u)>.49 && v>.21))discard;
-    water=mix(vec3(.047,.24,.37),vec3(.8,.98,1.),.05+.37*a+.13*b+.13*jet+.13*ribbon+.53*smoothstep(.64,1.,v));
-  }
-  gl_FragColor=vec4(water,1.);
-  #include <colorspace_fragment>
-}`;
 type Point = [number, number, number];
 function buffer(positions: number[], idx: number[]) {
   const geo = new T.BufferGeometry();
@@ -44,9 +11,9 @@ function buffer(positions: number[], idx: number[]) {
   geo.setIndex(idx);
   return geo;
 }
-export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUniform<number>) {
+export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
   const cuts = Array.isArray(input) ? input : [input];
-  const { walls, water } = basin(g, cuts);
+  const { walls } = basin(g, cuts);
   const terrain = g.proceduralTerrain,
     procedural = terrain.settings.enabled;
   const root = new T.Group();
@@ -71,10 +38,6 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUnif
   const pos: number[] = [],
     colors: number[] = [],
     idx: number[] = [];
-  const wet: number[] = [],
-    uv: number[] = [],
-    kind: number[] = [],
-    waterIdx: number[] = [];
   function quad(out: number[], ids: number[], corners: Point[], shade: number) {
     const base = out.length / 3;
     for (const pt of corners) {
@@ -82,11 +45,6 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUnif
       if (out === pos) colors.push(shade * 1.12, shade * 0.85, shade * 0.71);
     }
     ids.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  function stream(corners: Point[], v: number, next: number, falls = 0, left = -1, right = 1) {
-    quad(wet, waterIdx, corners, 0);
-    kind.push(falls, falls, falls, falls);
-    uv.push(left, v, right, v, right, next, left, next);
   }
   // Triangulate each horizontal layer once, including holes (intact islands).
   for (const layer of walls) {
@@ -96,7 +54,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUnif
         for (const [x, z] of [a, b, c]) {
           idx.push(pos.length / 3);
           pos.push(x, bottom, z);
-          colors.push(0.071, 0.051, 0.046);
+          colors.push(0.094, 0.061, 0.045);
         }
       });
     const rows = Math.max(1, Math.ceil((top - bottom) / 1.5));
@@ -123,72 +81,69 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUnif
           for (let i = 0; i < steps; i++)
             for (let r = 0; r < rows; r++) {
               const shade =
-                0.09 +
-                0.15 * Math.exp((top - ((top - bottom) * r) / rows) * 0.23) +
+                0.13 +
+                0.052 * Math.sin(x * 0.92 + z * 0.5 + i * 1.7 + r * 4.2) +
+                0.06 * Math.exp((top - ((top - bottom) * r) / rows) * 0.23) +
                 0.034 * Math.sin(r * 12.14 + x + i * 0.62);
               quad(pos, idx, [at(i, r), at(i + 1, r), at(i + 1, r + 1), at(i, r + 1)], shade);
             }
         }
       }
   }
-  // One continuous sheet per connected body. Long terrain faces need extra elevation samples.
-  const levels = new Map<RiftCast, number>();
-  for (const { poly, level, sources } of water) {
-    for (const c of sources) levels.set(c, level);
-    const cache = new Map<string, number>();
-    const vertex = ([x, z]: Pair) => {
-      const key = x + ',' + z;
-      let i = cache.get(key);
-      if (i === undefined) {
-        i = wet.length / 3;
-        cache.set(key, i);
-        wet.push(x, land(x, z) + level, z);
-        uv.push(x * 0.19 + z * 0.04, z * 0.53 - x * 0.17);
-        kind.push(0);
-      }
-      return i;
-    };
-    function sheet(a: Pair, b: Pair, c: Pair) {
-      if (procedural) {
-        const length = (p: Pair, q: Pair) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
-        const ab = length(a, b),
-          bc = length(b, c),
-          ca = length(c, a);
-        const longest = Math.max(ab, bc, ca);
-        if (longest > 6.25) {
-          if (longest === bc) [a, b, c] = [b, c, a];
-          else if (longest === ca) [a, b, c] = [c, a, b];
-          const m: Pair = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-          sheet(a, m, c);
-          sheet(m, b, c);
-          return;
+  // A scorched groove wraps the union, including islands. Only the outer
+  // perimeter receives a berm, so a crossing never grows an internal ridge.
+  const perimeter = walls.at(-1);
+  if (perimeter) {
+    const height = Math.min(0.18, -perimeter.bottom * 0.23);
+    for (const polygon of perimeter.outline)
+      for (const ring of polygon) {
+        for (let i = 1; i < ring.length; i++) {
+          const [x, z] = ring[i - 1],
+            dx = ring[i][0] - x,
+            dz = ring[i][1] - z,
+            len = Math.hypot(dx, dz);
+          if (len < 0.0001) continue;
+          const steps = Math.ceil(len / 0.58);
+          const bank = (n: number): Point[] => {
+            const a = x + (dx * n) / steps,
+              b = z + (dz * n) / steps;
+            const jitter = 0.6 + 0.23 * Math.sin(a * 3.1 + b * 2.3) + 0.17 * Math.sin(b * 6.5 - a * 4.3);
+            return [
+              [0, 0.006],
+              [0.11, height * 0.21],
+              [0.23, 0.008],
+              [0.52, height * jitter + 0.016],
+              [0.9 + jitter * 0.5, 0.004],
+            ].map(([w, y]) => [a + (dz * w) / len, y, b - (dx * w) / len] as Point);
+          };
+          let last = bank(0);
+          for (let n = 1; n <= steps; n++) {
+            const next = bank(n);
+            for (let j = 0; j < 4; j++) {
+              const pts = [last[j], last[j + 1], next[j + 1], next[j]];
+              if (pts.every(([u, , v]) => inMap(u, v))) quad(pos, idx, pts, [0.043, 0.027, 0.092, 0.138][j]);
+            }
+            last = next;
+          }
         }
       }
-      waterIdx.push(vertex(a), vertex(b), vertex(c));
-    }
-    triangles(poly, sheet);
   }
-  const springs: Pair[] = [];
   // Rock ledges are decorative and share one draw, including on flat ground.
   const pieces = new T.InstancedMesh(
     new T.DodecahedronGeometry(1),
-    new T.MeshStandardMaterial({ flatShading: true, roughness: 0.96 }),
+    rubbleMaterial(0xffffff),
     cuts.reduce((sum, c) => sum + 2 * Math.ceil(c.length * 1.6), 0),
   );
   const block = new T.Object3D();
   let count = 0;
-  // Coincident casts share a single decorative rim. Prefer the wet source.
+  // Coincident casts share a single decorative rim.
   const rims = new Map<string, RiftCast>();
   for (const c of cuts) {
     const key = [c.x, c.z, c.dx, c.dz, c.width, c.length].join(',');
-    if (!rims.has(key) || levels.has(c)) rims.set(key, c);
+    if (!rims.has(key) || rims.get(key)!.depth < c.depth) rims.set(key, c);
   }
   const distinct = [...rims.values()];
   for (const c of distinct) {
-    function point(d: number, s: number, h: number): Point {
-      const { x, z } = riftPoint(c, d, s);
-      return [x, h, z];
-    }
     const occupied = (x: number, z: number, pad: number) =>
       distinct.some((other) => {
         if (c === other) return false;
@@ -197,115 +152,30 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUnif
         return d >= -pad && d <= other.length + pad && Math.abs(side) <= riftWidth(other, d) + pad;
       });
     const sections = Math.ceil(c.length * 1.6);
-    const level = levels.get(c);
-    let best = Infinity,
-      source = -1;
-    if (level != null)
-      for (let i = 0; i < sections; i++) {
-        const d = (i * c.length) / sections;
-        const score = Math.abs(d / c.length - 0.53);
-        if (
-          score < best &&
-          d > 2 &&
-          d < c.length - 2 &&
-          [-2, 0, 2].every((offset) => {
-            const lip = riftPoint(c, d + offset, (riftWidth(c, d + offset) + 0.75) * (c.tilt > 0 ? -1 : 1));
-            const foot = riftPoint(c, d + offset, 0);
-            return (
-              inMap(foot.x, foot.z) &&
-              inMap(lip.x, lip.z) &&
-              !occupied(lip.x, lip.z, 1.15) &&
-              springs.every(([x, z]) => (lip.x - x) ** 2 + (lip.z - z) ** 2 > 25)
-            );
-          })
-        ) {
-          source = d;
-          best = score;
-        }
-      }
-    if (source > 1) {
-      const side = c.tilt > 0 ? -1 : 1;
-      const spring = riftPoint(c, source, side * riftWidth(c, source));
-      springs.push([spring.x, spring.z]);
-      const sample = (d: number, t: number) => {
-        const w = riftWidth(c, d);
-        const throwDistance = Math.min(w * 0.86, 3.5) * (0.83 + 0.17 * Math.cos((d - source) * 1.56));
-        const s = side * (w + (procedural ? 0.5 : 0) - Math.sin(t * 1.6) * throwDistance);
-        const high = riftPoint(c, d, side * (w + 0.75)),
-          low = riftPoint(c, d);
-        const top = procedural ? terrain.field.height(high.x, high.z) : 0;
-        return point(d, s, T.MathUtils.lerp(top + 0.09, land(low.x, low.z) + level - 0.25, t * t));
-      };
-      // Rising foam at the foot of the falling sheet. One GPU point batch.
-      const pts = [];
-      const at = sample(source, 1);
-      const landing =
-        side * (riftWidth(c, source) + (procedural ? 0.5 : 0) - Math.min(riftWidth(c, source) * 0.86, 3.5));
-      const foamAt = (l: number, r: number) => point(source + l, landing + r, at[1] + 0.29);
-      if (
-        [-2, 2].every((l) =>
-          [-1.4, 1.4].every((r) => {
-            const [x, , z] = foamAt(l, r);
-            return inMap(x, z);
-          }),
-        )
-      )
-        stream([foamAt(-2, -1.4), foamAt(2, -1.4), foamAt(2, 1.4), foamAt(-2, 1.4)], -1, 1, 2);
-      for (let i = 0; i < 96; i++)
-        pts.push(at[0] + Math.sin(i * 13.3) * 1.38, at[1] + 0.36, at[2] + Math.cos(i * 4.9) * 1.38);
-      const spray = new T.BufferGeometry();
-      spray.setAttribute('position', new T.Float32BufferAttribute(pts, 3));
-      root.add(
-        new T.Points(
-          spray,
-          new T.ShaderMaterial({
-            uniforms: { clock },
-            depthWrite: false,
-            transparent: true,
-            vertexShader: `uniform float clock;varying float strength;
-      void main(){float n=float(gl_VertexID);float t=fract(n*.618+clock*(.73+.19*sin(n)));
-        vec3 p=position+vec3(.54*cos(n)*t,4.3*t*(1.-t),.57*sin(n)*t);
-        vec4 eye=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*eye;
-        strength=(1.-t)*.79;gl_PointSize=clamp((.42+t)*245./max(.2,-eye.z),1.,46.);}`,
-            fragmentShader: `varying float strength;void main(){
-        float v=1.-smoothstep(.0,.5,length(gl_PointCoord-.5));gl_FragColor=vec4(.78,.96,1.,v*strength);}`,
-          }),
-        ),
-      );
-      for (let i = 0; i < 18; i++) {
-        const t = i / 18,
-          n = (i + 1) / 18,
-          left = source - 1.46 - 0.35 * t,
-          right = source + 1.46 + 0.45 * t;
-        const middle = source + 0.12 * Math.sin(t * 3.14);
-        stream([sample(left, t), sample(middle, t), sample(middle, n), sample(left, n)], t, n, 1, -1, 0);
-        stream([sample(middle, t), sample(right, t), sample(right, n), sample(middle, n)], t, n, 1, 0, 1);
-      }
-    }
     // Broken strata sit just inside the lip. Sample once and batch all visible faces.
     for (let i = 0; i < sections; i++)
       for (const side of [-1, 1]) {
         const d = ((i + 0.5) * c.length) / sections;
-        if (
-          d < 1.4 ||
-          c.length - d < 1.4 ||
-          (source > 0 && Math.abs(d - source) < 1.8 && side === (c.tilt > 0 ? -1 : 1))
-        )
-          continue;
+        if (d < 1.4 || c.length - d < 1.4) continue;
         const variation = Math.sin((i + 31 * side) * 3.89 + c.x) * 0.5 + 0.5;
         if (variation < (procedural ? 0.13 : 0.28)) continue;
         const lip = riftPoint(c, d, side * (riftWidth(c, d) - (procedural ? 0.72 : 0.08) + 0.34 * variation));
         if (!inMap(lip.x, lip.z) || occupied(lip.x, lip.z, 1.4)) continue;
         const floor = land(lip.x, lip.z);
         const h = Math.min(c.depth * 0.47, procedural ? 1.7 + variation * 4 : 0.85 + 1.85 * variation);
-        block.position.set(lip.x, floor - h * (procedural ? 1 : 0.81) + 0.21 * variation, lip.z);
+        block.position.set(
+          lip.x,
+          floor - h * (procedural ? 1 : 0.81) + Math.min(0.21, c.depth * 0.15) * variation,
+          lip.z,
+        );
         block.rotation.set(
           0.26 * Math.sin(i * 2.89),
           Math.atan2(c.dx, c.dz) + 0.3 * variation,
           side * (0.08 + 0.15 * Math.cos(i * 4.35)),
           'YXZ',
         );
-        block.scale.set(0.61 + 0.57 * variation, h, 0.72 + Math.cos(i) * 0.33);
+        const size = Math.min(1, 0.13 + c.depth * 0.45);
+        block.scale.set((0.61 + 0.57 * variation) * size, h, (0.72 + Math.cos(i) * 0.33) * size);
         block.updateMatrix();
         pieces.setMatrixAt(count, block.matrix);
         pieces.setColorAt(count++, new T.Color(0x655450).multiplyScalar(0.62 + 0.79 * variation));
@@ -325,29 +195,10 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[], clock: T.IUnif
     const geo = buffer(pos, idx);
     geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    const rock = new T.Mesh(
-      geo,
-      new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, flatShading: true, roughness: 0.97 }),
-    );
+    const rock = new T.Mesh(geo, rubbleMaterial(0xffffff, true));
     rock.receiveShadow = true;
     root.add(rock);
     collider = meshCollider(g, geo);
-  }
-  if (wet.length) {
-    const geo = buffer(wet, waterIdx);
-    geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-    geo.setAttribute('fall', new T.Float32BufferAttribute(kind, 1));
-    root.add(
-      new T.Mesh(
-        geo,
-        new T.ShaderMaterial({
-          side: T.DoubleSide,
-          uniforms: { clock },
-          vertexShader: `attribute float fall;varying float falls;varying vec2 st;void main(){st=uv;falls=fall;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-          fragmentShader: flow,
-        }),
-      ),
-    );
   }
   root.traverse((m) => {
     m.userData.ignorePlacementRaycast = true;

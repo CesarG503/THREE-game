@@ -1,6 +1,8 @@
 import type { PlayRoom } from './PlayRoom.js';
 import {
   type DebrisFrame,
+  type DebrisContact,
+  debrisImpact,
   RIFT_FRAME_MS,
   MAX_RIFT_BODIES,
   RIFT_IMPACT_MS,
@@ -38,9 +40,14 @@ export class RoomRifts {
   }
   // One Rapier world drives each batch. Receivers never race to publish transforms.
   private frames = new Map<string, DebrisFrame>();
+  // Stays in the room across a driver change, never included in late-join snapshots.
+  private hits = new Map<string, Map<string, { seen: number; last: number }>>();
   private expire(now: number) {
     for (const [id] of this.frames)
-      if (!this.history.some((c) => c.id === id && now < debrisEnd(c))) this.frames.delete(id);
+      if (!this.history.some((c) => c.id === id && now < debrisEnd(c))) {
+        this.frames.delete(id);
+        this.hits.delete(id);
+      }
   }
   snapshot(live?: string, now = Date.now()): RiftSync {
     this.expire(now);
@@ -137,6 +144,65 @@ export class RoomRifts {
     this.frames.set(cut.id, { ...frame, shape: size, velocity });
     return prev ? frame : { ...frame, shape: size };
   }
+  contact(sender: string, data: unknown, position: Vector3, now = Date.now()) {
+    if (!data || typeof data !== 'object') return;
+    const hit = data as DebrisContact;
+    const { id, shard, victim, velocity } = hit;
+    const frame = this.frames.get(id);
+    if (
+      !frame ||
+      sender !== frame.driver ||
+      now - frame.stamp > 450 ||
+      now < frame.stamp ||
+      typeof victim !== 'string' ||
+      !victim ||
+      victim.length > 128 ||
+      !Number.isSafeInteger(shard) ||
+      shard < 0 ||
+      shard >= frame.pose.length / 7 ||
+      !Array.isArray(velocity) ||
+      velocity.length !== 3 ||
+      !velocity.every(Number.isSafeInteger)
+    )
+      return;
+    const cut = this.history.find((c) => c.id === id);
+    if (!cut || !cut.projectileId || now < cut.time + RIFT_IMPACT_MS - 100 || now >= debrisEnd(cut)) return;
+    const i = shard * 7,
+      j = shard * 4;
+    if (!frame.pose[i + 3] && !frame.pose[i + 4] && !frame.pose[i + 5] && !frame.pose[i + 6]) return;
+    const seen = this.hits.get(id) ?? new Map<string, { seen: number; last: number }>();
+    const entry = seen.get(victim) ?? { seen: 0, last: -Infinity };
+    if (entry.seen & (1 << shard)) return;
+    const event = debrisImpact(cut, hit, now);
+    if (!event) return;
+
+    // Compare the solver velocity with observed motion. Allow for gravity, rounding
+    // and jitter between 10 Hz poses. Never accept a stopped piece as a fast projectile.
+    const speed = Math.hypot(...velocity) / 100;
+    const observed = frame.velocity?.length
+      ? Math.hypot(...frame.velocity.slice(shard * 3, shard * 3 + 3)) / 100
+      : undefined;
+    const dt = Math.min(0.25, (now - frame.stamp) / 1000 + 0.05);
+    const ceiling = observed === undefined ? (14 * cut.debrisForce) / 100 + 3 : observed * 1.6 + 2;
+    if (speed > ceiling + dt * 24) return;
+    // Check closest approach to the standing capsule from the last published pose.
+    const x = cut.x + frame.pose[i]! / 100 - position.x,
+      y = cut.y + frame.pose[i + 1]! / 100 - position.y,
+      z = cut.z + frame.pose[i + 2]! / 100 - position.z;
+    const vx = velocity[0]! / 100,
+      vy = velocity[1]! / 100,
+      vz = velocity[2]! / 100;
+    const t = Math.max(0, Math.min(dt, -(x * vx + (y - 0.9) * vy + z * vz) / (speed * speed)));
+    const radius = Math.hypot(...frame.shape!.slice(j, j + 3)) / 200;
+    const distance = Math.hypot(x + t * vx, Math.max(0, Math.abs(y + t * vy - 0.9) - 0.5), z + t * vz);
+    if (!Number.isFinite(distance) || distance > radius + 0.4 + 0.65) return;
+    entry.seen |= 1 << shard;
+    seen.set(victim, entry);
+    this.hits.set(id, seen);
+    if (now - entry.last < cut.impactInterval) return;
+    entry.last = now;
+    return { cut, event };
+  }
   cast(
     owner: string,
     position: Vector3,
@@ -172,6 +238,7 @@ export class RoomRifts {
   clear() {
     this.history = [];
     this.frames.clear();
+    this.hits.clear();
     this.carried.clear();
     this.ready.clear();
     return this.snapshot();

@@ -383,6 +383,7 @@ export class Game {
 		});
 		this.rifts = new RiftSystem(this);
 		this.networkManager.onRifts = state=>this.rifts.receive(state);
+		this.networkManager.onRiftImpact = hit=>this.rifts.receiveImpact(hit);
 		this.networkManager.onRiftDebris = frame=>this.rifts.receiveDebris(frame);
 		this.paintSystem = new PaintSystem(this);
 		this.networkManager.onPaint = message => this.paintSystem.receive(message);

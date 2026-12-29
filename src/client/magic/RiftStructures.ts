@@ -1,10 +1,14 @@
 import * as T from 'three';
-import type { Pair } from 'polygon-clipping';
+import clipping, { type Pair, type MultiPolygon } from 'polygon-clipping';
 import type { RiftCast } from '../../../server/shared/rift';
+import { shardTemplate } from './RiftFracture';
 import { footprint } from './RiftBasin';
 
-const supportedTypes = new Set([
+export const constructionTypes = new Set([
   'wall',
+  'ladder',
+  'camera_prop',
+  'grass',
   'pillar',
   'ramp',
   'stairs',
@@ -15,7 +19,19 @@ const supportedTypes = new Set([
   'tube',
   'spiked_floor',
 ]);
-export type Break = { object: T.Object3D; bounds: T.Box3; owner: RiftCast; collapse: boolean };
+export type Break = {
+  object: T.Object3D;
+  bounds: T.Box3;
+  owner: RiftCast;
+  collapse: boolean;
+  prefab?: string;
+  solid?: boolean;
+  remain?: RiftCast[];
+  source?: T.Box3;
+  fallSpeed?: number;
+  supported?: MultiPolygon;
+  detached?: MultiPolygon;
+};
 type Part = {
   object: T.Object3D;
   bounds: T.Box3;
@@ -24,6 +40,13 @@ type Part = {
   hull: Pair[];
   fixed: boolean;
   owner?: RiftCast;
+  solid: boolean;
+  area?: MultiPolygon;
+  over?: RiftCast;
+  supports?: Part[];
+  carries?: boolean;
+  hit?: Break;
+  prefab?: string;
 };
 
 // Projection of the three oriented box axes onto the ground. Ignore editor borders and gizmos.
@@ -34,7 +57,8 @@ function part(object: T.Object3D): Part | undefined {
   if (geo && !geo.boundingBox) geo.computeBoundingBox();
   const local = geo?.boundingBox as T.Box3 | undefined;
   const bounds = local ? local.clone().applyMatrix4(object.matrixWorld) : new T.Box3().setFromObject(object);
-  if (bounds.isEmpty()) return;
+  if (bounds.isEmpty() || ![...bounds.min, ...bounds.max].every((x) => Number.isFinite(x) && Math.abs(x) < 1e8))
+    return;
   const hull: Pair[] = [],
     axes: Pair[] = [];
   if (local) {
@@ -56,7 +80,44 @@ function part(object: T.Object3D): Part | undefined {
     for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) hull.push([x, z]);
     axes.push([1, 0], [0, 1]);
   }
-  return { object, bounds, axes, hull, fixed: !!object.userData.logicProperties?.indestructible };
+  const data = object.userData;
+  const body = data.rigidBody;
+  const solid =
+    !data.logicProperties?.isTraversable &&
+    !data.isSensor &&
+    (!body?.isValid() ||
+      Array.from({ length: body.numColliders() }, (_, i) => body.collider(i)).some((c) => !c.isSensor()));
+  return { object, bounds, axes, hull, solid, fixed: !!data.logicProperties?.indestructible };
+}
+
+// Order the projected corners before boolean subtraction. A box tilted about
+// more than one axis may have a hexagonal ground projection.
+function outline(p: Part) {
+  const sorted = p.hull.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list: Pair[]) => {
+    const result: Pair[] = [];
+    for (const q of list) {
+      while (result.length > 1) {
+        const a = result[result.length - 2],
+          b = result[result.length - 1];
+        if ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]) > 1e-7) break;
+        result.pop();
+      }
+      result.push(q);
+    }
+    result.pop();
+    return result;
+  };
+  return [...half(sorted), ...half(sorted.reverse())];
+}
+function grounded(p: Part, base: (x: number, z: number) => number, area = p.area) {
+  const { min, max } = p.bounds;
+  if (!area && min.y <= base((min.x + max.x) / 2, (min.z + max.z) / 2) + 0.12) return true;
+  for (const poly of area ?? [[p.hull]])
+    for (const [x, z] of poly[0]) {
+      if (min.y <= base(x, z) + 0.12) return true;
+    }
+  return false;
 }
 
 function overlaps(a: Pair[], b: Pair[], axes: Pair[]) {
@@ -79,7 +140,12 @@ function overlaps(a: Pair[], b: Pair[], axes: Pair[]) {
   }
   return true;
 }
-export function structuralBreaks(scene: T.Scene, cuts: RiftCast[], base: (x: number, z: number) => number) {
+export function structuralBreaks(
+  scene: T.Scene,
+  cuts: RiftCast[],
+  base: (x: number, z: number) => number,
+  instance: (obj: T.Object3D) => string | undefined = (o) => o.userData.prefabInstanceId,
+) {
   const result: Break[] = [];
   const shapes = cuts
     .filter((c) => c.breakProps)
@@ -108,50 +174,111 @@ export function structuralBreaks(scene: T.Scene, cuts: RiftCast[], base: (x: num
     });
   if (!shapes.length) return result;
   const parts: Part[] = [];
-  for (const o of scene.children) {
+  const prefabs = new Map<string, Part[]>();
+  const objects: T.Object3D[] = [];
+  // Prefab instances normally expand into editable scene siblings. Traverse
+  // nested groups too, but never count their border helpers or proxy pivots.
+  scene.traverse((o) => {
     const data = o.userData;
-    if (!data.isEditableMapObject || !supportedTypes.has(data.mapObjectType)) continue;
+    if (data.isEditableMapObject && constructionTypes.has(data.mapObjectType)) objects.push(o);
+  });
+  for (const o of objects) {
     const p = part(o);
     if (!p) continue;
     parts.push(p);
+    p.prefab = instance(o);
+    if (p.prefab) {
+      if (!prefabs.has(p.prefab)) prefabs.set(p.prefab, []);
+      prefabs.get(p.prefab)!.push(p);
+    }
     // Fracture foundations. Higher storeys depend on their remaining supports.
     if (p.fixed) continue;
     const { min, max } = p.bounds;
-    for (const s of shapes) {
-      if (max.x <= s.x0 || min.x >= s.x1 || max.z <= s.z0 || min.z >= s.z1) continue;
-      if (!overlaps(p.hull, s.hull, s.axes) || !overlaps(p.hull, s.hull, p.axes)) continue;
-      p.base = base(o.position.x, o.position.z);
-      if (min.y > p.base + 2.2 || max.y < p.base - 15) break;
-      p.owner = s.owner;
-      result.push({ object: o, bounds: p.bounds, owner: s.owner, collapse: false });
-      break;
+    const hits = shapes.filter(
+      (s) =>
+        max.x > s.x0 &&
+        min.x < s.x1 &&
+        max.z > s.z0 &&
+        min.z < s.z1 &&
+        overlaps(p.hull, s.hull, s.axes) &&
+        overlaps(p.hull, s.hull, p.axes),
+    );
+    if (!hits.length) continue;
+    p.over = hits.find((s) => s.owner.structuralGravity)?.owner;
+    p.base = base((min.x + max.x) / 2, (min.z + max.z) / 2);
+    if (min.y > p.base + 2.2 || max.y < p.base - 15) continue;
+    const owner = hits[hits.length - 1].owner;
+    p.owner = owner;
+    const item: Break = { object: o, bounds: p.bounds, owner, collapse: false, solid: p.solid };
+    p.hit = item;
+    result.push(item);
+    // Only cut material which still exists. A second cast on the same
+    // opening must neither produce new bodies nor change the original owner.
+    if (
+      hits.length === 1 &&
+      (!owner.keepRemnants ||
+        p.hull.every(([x, z]) =>
+          hits[0].hull.every(([a, b], i) => {
+            const [u, v] = hits[0].hull[(i + 1) % hits[0].hull.length];
+            return (u - a) * (z - b) - (v - b) * (x - a) >= -1e-6;
+          }),
+        ))
+    )
+      continue;
+    const ring = outline(p);
+    if (ring.length < 3) continue;
+    let remaining: MultiPolygon = [[ring]];
+    const applied: RiftCast[] = [];
+    for (const s of hits) {
+      const removed = clipping.intersection(remaining, [s.hull]);
+      if (!removed.length) continue;
+      item.owner = p.owner = s.owner;
+      applied.push(s.owner);
+      remaining = s.owner.keepRemnants ? clipping.difference(remaining, [s.hull]) : [];
+      // Emit chips from the material removed, never from the surviving ends.
+      const source = new T.Box3();
+      for (const poly of removed)
+        for (const [x, z] of poly[0]) {
+          source.expandByPoint(new T.Vector3(x, min.y, z));
+          source.expandByPoint(new T.Vector3(x, max.y, z));
+        }
+      if (!source.isEmpty()) item.source = source;
+      if (!remaining.length) break;
+    }
+    if (remaining.length) {
+      item.remain = applied;
+      p.area = remaining;
     }
   }
-  if (!result.length) return result;
-  // Bottom-up pass on the authored supports. A floating prop with no original contacts
-  // must stay floating. A beam resting on two columns falls only after losing both.
+  if (!shapes.some((s) => s.owner.structuralGravity)) return result;
+  // Index top faces once per change. Fixtures, sensors and touching side faces
+  // do not support a storey. An authored air gap is distinct from a lost support.
   parts.sort((a, b) => a.bounds.min.y - b.bounds.min.y);
-  const tops = new Map<number, Part[]>();
-  const lostTops = new Set<number>();
-  // Authored walls can be embedded slightly in the floor below them. Allow a
-  // deeper overlap than an air gap and never count flush side-by-side panels.
-  const bucket = (height: number) => Math.floor(height * 2);
-  const gap = 0.1,
-    maxInset = 0.25;
+  const tops = new Map<number, { all: Part[]; large: Part[]; cells: Map<string, Part[]> }>(),
+    bucket = (y: number) => Math.floor(y * 2);
   for (const p of parts) {
     const { min, max } = p.bounds;
-    const lo = bucket(min.y - gap),
-      hi = bucket(min.y + maxInset);
-    if (!p.owner && !p.fixed && (lostTops.has(lo) || lostTops.has(hi))) {
-      let lost: RiftCast | undefined,
-        stable = false;
-      for (let i = lo; !stable && i <= hi; i++) {
-        for (const q of tops.get(i) ?? []) {
+    const x0 = Math.floor(min.x / 10),
+      x1 = Math.floor(max.x / 10),
+      z0 = Math.floor(min.z / 10),
+      z1 = Math.floor(max.z / 10);
+    const cells: string[] = [];
+    // Large platforms never fan out into an unbounded number of cells.
+    if ((x1 - x0 + 1) * (z1 - z0 + 1) <= 64) {
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) cells.push(x + ',' + z);
+    }
+    if (!p.fixed)
+      for (let i = bucket(min.y - 0.1); i <= bucket(min.y + 0.25); i++) {
+        const layer = tops.get(i);
+        if (!layer) continue;
+        const candidates = new Set(cells.length ? layer.large : layer.all);
+        for (const key of cells) for (const q of layer.cells.get(key) ?? []) candidates.add(q);
+        for (const q of candidates) {
           const b = q.bounds;
           if (
             b.min.y >= min.y - 0.01 ||
-            b.max.y < min.y - gap ||
-            b.max.y > min.y + Math.min(maxInset, (b.max.y - b.min.y) * 0.35, (max.y - min.y) * 0.35) ||
+            b.max.y < min.y - 0.1 ||
+            b.max.y > min.y + Math.min(0.25, (b.max.y - b.min.y) * 0.35, (max.y - min.y) * 0.35) ||
             b.max.x <= min.x ||
             b.min.x >= max.x ||
             b.max.z <= min.z ||
@@ -159,22 +286,151 @@ export function structuralBreaks(scene: T.Scene, cuts: RiftCast[], base: (x: num
           )
             continue;
           if (!overlaps(p.hull, q.hull, p.axes) || !overlaps(p.hull, q.hull, q.axes)) continue;
-          if (!q.owner) {
-            stable = true;
-            break;
-          }
-          if (!lost || q.owner.time > lost.time) lost = q.owner;
+          (p.supports ??= []).push(q);
+          q.carries = true;
         }
       }
-      if (lost && !stable && min.y > (p.base ?? base(p.object.position.x, p.object.position.z)) + 0.12) {
-        p.owner = lost;
-        result.push({ object: p.object, bounds: p.bounds, owner: lost, collapse: true });
+    if (p.solid) {
+      const key = bucket(max.y);
+      if (!tops.has(key)) tops.set(key, { all: [], large: [], cells: new Map() });
+      const layer = tops.get(key)!;
+      layer.all.push(p);
+      if (!cells.length) layer.large.push(p);
+      for (const k of cells) {
+        if (!layer.cells.has(k)) layer.cells.set(k, []);
+        layer.cells.get(k)!.push(p);
       }
     }
-    const key = bucket(max.y);
-    if (p.owner) lostTops.add(key);
-    if (!tops.has(key)) tops.set(key, []);
-    tops.get(key)!.push(p);
+  }
+  // A prefab is a single load-bearing node. Trace the *remaining* contacts
+  // downwards, including external columns and other prefabs. Cycles alone do
+  // not count as support. A cut part never supports a beam through empty space.
+  const unit = (p: Part) => (p.prefab ? prefabs.get(p.prefab)! : [p]);
+  const present = (p: Part) => !p.owner || !!p.area || !p.owner.structuralGravity;
+  const contact = (p: Part, q: Part) =>
+    present(q) &&
+    ((!p.area && !q.area) || clipping.intersection(p.area ?? [[outline(p)]], q.area ?? [[outline(q)]]).length > 0);
+  const anchored = (members: Part[]) => {
+    const pending = members.slice(),
+      seen = new Set<Part>(),
+      expanded = new Set<string>();
+    if (members[0].prefab) expanded.add(members[0].prefab);
+    while (pending.length) {
+      const p = pending.pop()!;
+      if (seen.has(p) || !present(p)) continue;
+      seen.add(p);
+      if (p.fixed || (p.solid && grounded(p, base))) return true;
+      for (const q of p.supports ?? []) {
+        if (seen.has(q) || (q.prefab && expanded.has(q.prefab)) || !contact(p, q)) continue;
+        if (q.prefab) expanded.add(q.prefab);
+        for (const m of unit(q)) pending.push(m);
+      }
+    }
+    return false;
+  };
+  // A footing just outside the opening may be the only remaining support of
+  // an affected beam. Trace that path down to actual terrain or a fixed anchor.
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    if (p.over) for (const q of p.supports ?? []) if (!q.fixed) q.over ??= p.over;
+  }
+  const affected = new Map<Part, RiftCast>();
+  const queue: Part[] = [];
+  const touch = (part: Part, cause: RiftCast) => {
+    const prior = affected.get(part);
+    if (!prior || prior.time < cause.time) {
+      affected.set(part, cause);
+      queue.push(part);
+    }
+  };
+  const loads = new Map<Part, Part[]>();
+  for (const p of parts) {
+    if (p.over) touch(p, p.over);
+    if (p.owner?.structuralGravity) touch(p, p.owner);
+    for (const q of p.supports ?? []) {
+      if (!loads.has(q)) loads.set(q, []);
+      loads.get(q)!.push(p);
+    }
+  }
+  const instances = new Map<string, RiftCast>();
+  for (let i = 0; i < queue.length; i++) {
+    const p = queue[i],
+      cause = affected.get(p)!;
+    if (p.prefab && (!instances.has(p.prefab) || instances.get(p.prefab)!.time < cause.time)) {
+      instances.set(p.prefab, cause);
+      for (const m of prefabs.get(p.prefab)!) touch(m, cause);
+    }
+    for (const m of loads.get(p) ?? []) touch(m, cause);
+  }
+  for (const [id, cause] of instances) {
+    const members = prefabs.get(id)!;
+    if (anchored(members)) continue;
+    for (const p of members) {
+      if (p.fixed) continue;
+      // A previously destroyed base must not reappear or deal damage twice.
+      if (p.hit && !p.area && p.owner !== cause) continue;
+      const hit = p.hit ?? { object: p.object, bounds: p.bounds, owner: cause, collapse: true, solid: p.solid };
+      if (!p.hit) result.push(hit);
+      hit.owner = p.owner = cause;
+      hit.collapse = true;
+      hit.prefab = id;
+      hit.remain = undefined;
+      hit.source = undefined;
+      p.area = undefined;
+    }
+  }
+  for (const p of parts) {
+    if (p.fixed || p.prefab) continue;
+    if (p.area && p.over) {
+      // A bridge cut in two must not use the grounded end as an anchor
+      // for the separated half on the other side of the opening.
+      const kept: MultiPolygon = [],
+        detached: MultiPolygon = [];
+      for (const region of p.area) {
+        const held =
+          grounded(p, base, [region]) ||
+          p.supports?.some((q) => {
+            if (q.owner?.structuralGravity && !q.area) return false;
+            return clipping.intersection([region], q.area ?? [[outline(q)]]).length > 0;
+          });
+        (held ? kept : detached).push(region);
+      }
+      const hit = p.hit!;
+      if (!kept.length) {
+        hit.remain = undefined;
+        hit.collapse = true;
+        hit.source = undefined;
+        p.area = undefined;
+      } else if (detached.length) {
+        hit.supported = p.area = kept;
+        hit.detached = detached;
+      }
+      continue;
+    }
+    if (p.owner && !p.area) {
+      if (p.owner.structuralGravity && p.carries && !p.supports && !grounded(p, base)) p.hit!.collapse = true;
+      continue;
+    }
+    let lost: RiftCast | undefined,
+      stable = false;
+    for (const q of p.supports ?? []) {
+      if (
+        !q.owner ||
+        !q.owner.structuralGravity ||
+        (q.area && clipping.intersection(q.area, p.area ?? [[outline(p)]]).length)
+      ) {
+        stable = true;
+        break;
+      }
+      if (!lost || q.owner.time > lost.time) lost = q.owner;
+    }
+    if (stable) continue;
+    // A stack floating over the opening falls from its foundation upward.
+    // Standalone suspended decorations elsewhere never trigger a global collapse.
+    const cause = lost ?? (p.carries ? p.over : undefined);
+    if (!cause || grounded(p, base)) continue;
+    result.push({ object: p.object, bounds: p.bounds, owner: cause, collapse: true, solid: p.solid });
+    p.owner = cause;
   }
   return result;
 }
@@ -185,9 +441,9 @@ export class RiftDebris {
   private chunks: { start: T.Vector3; velocity: T.Vector3; scale: T.Vector3; delay: number; spin: number }[] = [];
   private dummy = new T.Object3D();
   constructor(scene: T.Scene, cut: RiftCast, parts: Break[]) {
-    const limit = Math.min(parts.length * 8, 240);
+    const limit = Math.min(parts.length * cut.chips, 180);
     this.mesh = new T.InstancedMesh(
-      new T.BoxGeometry(),
+      shardTemplate(true),
       new T.MeshStandardMaterial({ roughness: 0.91, flatShading: true }),
       limit,
     );
@@ -203,7 +459,9 @@ export class RiftDebris {
         a.bounds.min.x - b.bounds.min.x || a.bounds.min.z - b.bounds.min.z || a.bounds.min.y - b.bounds.min.y,
     );
     for (let i = 0; i < limit; i++) {
-      const { bounds, object, collapse } = parts[i % parts.length];
+      const piece = parts[i % parts.length];
+      const { object, collapse } = piece,
+        bounds = piece.source ?? piece.bounds;
       const size = bounds.getSize(new T.Vector3());
       const id = i * 31.78,
         sign = i % 2 ? 1 : -1;
@@ -217,18 +475,21 @@ export class RiftDebris {
           ),
         );
       const d = (start.x - cut.x) * cut.dx + (start.z - cut.z) * cut.dz;
-      const kick = collapse ? 0.9 : 4 + Math.cos(id) * 3;
+      const kick = collapse ? 0.9 + (piece.fallSpeed ?? 0) * (0.18 + 0.12 * Math.cos(id)) : 4 + Math.cos(id) * 3;
       const velocity = new T.Vector3(
         -cut.dz * sign * kick,
-        collapse ? -0.4 : 6 + Math.sin(id) * 5,
+        collapse ? -0.4 - (piece.fallSpeed ?? 0) * (0.22 + 0.28 * Math.sin(id)) : 6 + Math.sin(id) * 5,
         cut.dx * sign * kick,
       ).addScaledVector(new T.Vector3(cut.dx, 0, cut.dz), 1 + Math.sin(id));
       this.chunks.push({
         start,
         velocity,
-        scale: size.multiplyScalar(0.41).clampScalar(0.12, 1.65),
-        delay: T.MathUtils.clamp(d / cut.length, 0, 1) * 0.35 + (collapse ? 0.2 : 0),
-        spin: sign * (1.1 + Math.cos(id) * 0.83),
+        scale:
+          collapse && i < parts.length
+            ? size.multiplyScalar(0.77).clampScalar(0.1, 3.6)
+            : size.multiplyScalar(0.13 + 0.055 * Math.cos(id)).clampScalar(0.055, 0.72),
+        delay: piece.prefab ? 0 : T.MathUtils.clamp(d / cut.length, 0, 1) * 0.35 + (collapse ? 0.2 : 0),
+        spin: sign * (1.1 + Math.cos(id) * 0.83) * (collapse ? 0.46 : 1),
       });
       const mat = (object as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>).material;
       this.mesh.setColorAt(i, (mat?.color ?? brown).clone().multiplyScalar(0.76 + 0.21 * Math.sin(id)));

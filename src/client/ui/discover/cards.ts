@@ -1,3 +1,4 @@
+import { createVpIcon } from "@viper/ui-engine/core";
 import { GENRE_LABELS, type GameCard } from "../../../../server/shared/platformContract";
 import { hashText, initials } from "../platform/avatar";
 import { createElement } from "../platform/dom";
@@ -63,7 +64,7 @@ export function createCard(game: GameCard, actions: CardActions, reason?: string
 
 	const play = createElement("button", "vd-card-play");
 	play.type = "button";
-	play.innerHTML = PLAY_ICON;
+	play.appendChild(createVpIcon("play", { size: 18 }));
 	play.setAttribute("aria-label", `Jugar ${game.name}`);
 	play.onclick = () => actions.play(game);
 	card.append(main, play);

@@ -674,25 +674,7 @@ export class TransformGizmo {
 		if (!el) {
 			el = document.createElement("div");
 			el.id = "viper-gizmo-mode-badge";
-			el.style.cssText = `
-				position: fixed;
-				bottom: 24px;
-				left: 50%;
-				transform: translateX(-50%);
-				background: rgba(15, 23, 42, 0.88);
-				backdrop-filter: blur(8px);
-				border: 1px solid rgba(56, 189, 248, 0.5);
-				border-radius: 9999px;
-				padding: 6px 16px;
-				color: #38bdf8;
-				font-size: 12px;
-				font-weight: 600;
-				font-family: system-ui, -apple-system, sans-serif;
-				pointer-events: none;
-				z-index: 9999;
-				box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-				transition: opacity 0.3s ease;
-			`;
+			el.className = "vp-badge";
 			document.body.appendChild(el);
 		}
 

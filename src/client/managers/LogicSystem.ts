@@ -1677,7 +1677,7 @@ export class LogicSystem {
 			if (statusEl) {
 				statusEl.style.display = isActive ? "block" : "none";
 				statusEl.textContent = "G: Suelo No Fijado";
-				statusEl.style.color = "#00FF00";
+				statusEl.style.color = "var(--vp-green)";
 			}
 		}
 	}

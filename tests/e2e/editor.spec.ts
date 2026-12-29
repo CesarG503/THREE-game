@@ -7778,3 +7778,122 @@ test('Vortex settings allow indefinite flight until keyup, a pause, then fire th
     expect(errors).toEqual([])
   }finally{close()}
 })
+
+test('editor overlays and Observer share service controls and restore the HUD', async ({ page }, info) => {
+  const quick = page.locator('#viper-editor-quick');
+  const tools = page.locator('#viper-editor-tool-strip');
+  const observer = page.locator('#viper-observer-view');
+  const hud = page.locator('#vp-hud-stage');
+  await expect(quick.locator('.vp-btn .vp-icon')).toHaveCount(7);
+  await expect(tools.locator('.vp-btn .vp-icon')).toHaveCount(5);
+  await page.screenshot({path:info.outputPath('overlay-editor.png')});
+  await quick.locator('#viper-free-camera').click();
+  await expect(quick.locator('#viper-free-camera')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#viper-editor-view-bar .vp-btn').click();
+  await quick.locator('#viper-observer-open').click();
+  await expect(observer).toBeVisible();
+  await expect(quick).toBeHidden();
+  await expect(tools).toBeHidden();
+  await expect(hud).toBeHidden();
+  await expect(observer.locator('.viper-flight-pad .vp-btn')).toHaveCount(6);
+  await page.screenshot({path:info.outputPath('overlay-full.png')});
+  const list = observer.locator('.ob-list');
+  const follow = observer.getByRole('button', {name:/Mostrar u ocultar/});
+  await follow.click();
+  await expect(list).toBeHidden();
+  await follow.click();
+  await list.getByRole('button').first().click();
+  await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    systemThemes.register({ schemaVersion: 1, id: 'observer-preview', extends: 'vanilla',
+      name: 'Preview', version: '1', tokens: { '--vp-cyan': '#f598de' }, styles: '' });
+    systemThemes.activate('observer-preview');
+  });
+  await expect(observer.locator('.ob-status')).toHaveCSS('color', 'rgb(245, 152, 222)');
+  await expect(list.locator('[aria-pressed=true]')).toHaveCount(1);
+  await observer.getByRole('button',{name:'Dejar de seguir'}).click();
+  await observer.getByRole('button',{name:'Ventana chica'}).click();
+  await expect(quick).toBeVisible();
+  await expect(hud).not.toHaveCSS('display','none');
+  await observer.getByRole('button',{name:'Agrandar'}).click();
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:info.outputPath('overlay-mobile.png')});
+  await observer.getByRole('button',{name:'Salir · Esc'}).click();
+  await expect(observer).toBeHidden();
+  await expect(tools).toBeVisible();
+  await expect(quick.locator('#viper-observer-open')).toBeInViewport({ratio: 1});
+});
+
+test('Actors Studio keeps the selected tool and actor draft when the service theme changes', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.locator('#viper-editor-quick').getByRole('button', {name:'Actors Studio'}).click();
+  const studio = page.locator('#viper-actor-studio');
+  const panel = page.locator('#viper-actor-panel');
+  await expect(studio).toBeVisible();
+  await expect(page.locator('#vp-hud-stage')).toBeHidden();
+  await expect(studio.locator('.st-tools .vp-btn .vp-icon')).toHaveCount(6);
+  await studio.getByRole('button',{name:'Vista',exact:true}).click();
+  const popover = studio.locator('.st-popover');
+  await expect(popover.locator('.vp-check')).toHaveCount(6);
+  const grid = popover.getByRole('checkbox', {name:'Grilla'});
+  const checked = await grid.isChecked();
+  await grid.click();
+  await expect(grid).toBeChecked({checked: !checked});
+  await grid.click();
+  await expect(popover.locator('.vp-range').first()).toBeVisible();
+  await studio.getByRole('button',{name:'Vista',exact:true}).click();
+  await studio.getByRole('button',{name:'Atajos (?)'}).click();
+  await expect(studio.getByRole('dialog',{name:'Atajos'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.actorStudio.addActor(g.sceneManager.camera.position.clone().set(0, 1, -4));
+  });
+  await expect(panel).toBeVisible();
+  const rotate = studio.getByRole('button',{name:'Rotar (E)'});
+  await rotate.click();
+  const name = panel.getByLabel('Nombre del personaje');
+  await name.fill('Guía del puerto');
+  await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    systemThemes.register({ schemaVersion: 1, id:'actor-preview', extends:'vanilla', name:'Preview',
+      version:'1', tokens:{'--vp-cyan':'#e293fa'}, styles:'' });
+    systemThemes.activate('actor-preview');
+  });
+  await expect(name).toHaveValue('Guía del puerto');
+  await expect(rotate).toHaveAttribute('aria-pressed','true');
+  await expect(rotate).toHaveCSS('background-color','rgb(226, 147, 250)');
+  await name.press('Tab');
+  await studio.getByRole('button',{name:'Maximizar mapa'}).click();
+  await expect(panel).toBeHidden();
+  await studio.getByRole('button',{name:'Restaurar mapa'}).click();
+  await expect(panel.getByLabel('Nombre del personaje')).toHaveValue('Guía del puerto');
+  for (const tab of ['Movimiento', 'Rutina', 'Diálogos', 'Apariencia']) {
+    await panel.getByRole('tab', {name:tab}).click();
+    await expect(panel.locator('.vp-tab[aria-selected=true]')).toHaveText(tab);
+    const overflow = await page.locator('.va-body, .va-tabs, .st-bar, .st-tools, .st-cast, .st-transport')
+      .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
+    expect(overflow, tab).toEqual([]);
+  }
+  for (const width of [1500, 1024]) {
+    await page.setViewportSize({width, height: 650});
+    await expect.poll(() => page.evaluate(() => {
+      const margins = getComputedStyle(document.body);
+      const panels = [
+        ['top', '.st-bar', 'height'], ['left', '.st-cast', 'width'],
+        ['right', '#viper-actor-panel', 'width'], ['bottom', '.st-transport', 'height'],
+      ] as const;
+      return panels.filter(([edge, selector, dimension]) => {
+        const box = document.querySelector(selector)!.getBoundingClientRect();
+        return box[dimension] !== parseFloat(margins.getPropertyValue('--st-' + edge));
+      }).map(([edge, selector, dimension]) => [edge, document.querySelector(selector)!.getBoundingClientRect()[dimension], margins.getPropertyValue('--st-' + edge)]);
+    })).toEqual([]);
+  }
+  await expect(studio.getByRole('button',{name:'Salir',exact:true})).toBeInViewport();
+  await studio.getByRole('button',{name:'Salir',exact:true}).click();
+  await expect(studio).toBeHidden();
+  expect(errors).toEqual([]);
+});

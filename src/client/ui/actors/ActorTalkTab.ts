@@ -55,7 +55,7 @@ export class ActorTalkTab implements ActorPanelTab {
 		return [el("section", { class: "va-section" },
 			el("h3", { class: "va-h" }, "¿Qué dice cuando le hablan?"),
 			el("div", { class: "va-note" }, "Escribí un mensaje y las respuestas que puede elegir el jugador."),
-			button("Escribir una conversación", () => this.create(addConversation(definition, "Conversación")), { icon: "plus", class: "primary wide", key: "talk-new" }),
+			button("Escribir una conversación", () => this.create(addConversation(definition, "Conversación")), { icon: "add", class: "primary wide", key: "talk-new" }),
 			button("Empezar con un ejemplo", () => this.create(technicianConversation(definition)), { class: "wide", key: "talk-example" }))];
 	}
 
@@ -68,8 +68,8 @@ export class ActorTalkTab implements ActorPanelTab {
 					definition.conversations.length > 1
 						? select({ label: "Conversación", key: "conversation", value: conversation.id, choices: definition.conversations.map((item) => ({ value: item.id, label: item.name })), onPick: (id) => { this.conversationId = id; this.ctx.refresh(); } })
 						: el("h3", { class: "va-h", attrs: { style: "flex:1" } }, "Conversación"),
-					definition.conversations.length < ACTOR_LIMITS.conversations && button("Agregar otra conversación", () => this.create(addConversation(definition, `Conversación ${definition.conversations.length + 1}`)), { icon: "plus", iconOnly: true, key: "talk-add" }),
-					button("Borrar esta conversación", () => { this.conversationId = null; this.edit("Borrar conversación", removeConversation(definition, conversation.id)); }, { icon: "trash", iconOnly: true, class: "danger", key: "talk-del" })),
+					definition.conversations.length < ACTOR_LIMITS.conversations && button("Agregar otra conversación", () => this.create(addConversation(definition, `Conversación ${definition.conversations.length + 1}`)), { icon: "add", iconOnly: true, key: "talk-add" }),
+					button("Borrar esta conversación", () => { this.conversationId = null; this.edit("Borrar conversación", removeConversation(definition, conversation.id)); }, { icon: "delete", iconOnly: true, class: "danger", key: "talk-del" })),
 				textField({ label: "Nombre de la conversación", key: `talk-name:${conversation.id}`, value: conversation.name, max: ACTOR_LIMITS.name, onCommit: (name) => this.edit("Cambiar nombre de conversación", updateConversation(definition, conversation.id, { name })) }),
 				segmented("Presentación", conversation.style, [{ id: "dialogue", label: "Conversación" }, { id: "menu", label: "Menú" }, { id: "bubble", label: "Sobre él" }], (style) => this.edit("Cambiar presentación", updateConversation(definition, conversation.id, { style }))),
 				button("Probar conversación", () => {
@@ -91,19 +91,19 @@ export class ActorTalkTab implements ActorPanelTab {
 		return el("div", { class: "va-card", attrs: { style: `margin-left:${Math.min(item.depth, 3) * 12}px` } }, el("div", { class: "va-fields" },
 			el("div", { class: "va-row" },
 				el("span", { class: "va-label", attrs: { style: "flex:1" } }, start ? "Primero dice" : parent ? `Si eligen «${parent.label}», dice` : "Nadie llega a este mensaje"),
-				!start && button("Borrar mensaje", () => this.edit("Borrar mensaje", removeNode(definition, conversation.id, node.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `node-del:${node.id}` })),
+				!start && button("Borrar mensaje", () => this.edit("Borrar mensaje", removeNode(definition, conversation.id, node.id)), { icon: "delete", iconOnly: true, class: "ghost", key: `node-del:${node.id}` })),
 			textField({ label: "Mensaje", key: `node:${node.id}`, value: node.text, max: ACTOR_LIMITS.line, multiline: true, onCommit: (text) => this.edit("Cambiar mensaje", updateNode(definition, conversation.id, node.id, text)) }),
 			issue && el("span", { class: "va-hint" }, issue.message),
 			...this.shot(conversation, node),
 			el("span", { class: "va-label" }, node.choices.length ? "El jugador puede responder" : "Sin respuestas: muestra «Continuar» y se cierra"),
 			...node.choices.map((choice) => this.choiceCard(conversation, node, choice, tree, issues.find((entry) => entry.path === `${path}.choices.${choice.id}`))),
-			node.choices.length < ACTOR_LIMITS.choices && button("Agregar respuesta", () => this.edit("Agregar respuesta", addChoice(definition, conversation.id, node.id)), { icon: "plus", key: `choice-add:${node.id}` })));
+			node.choices.length < ACTOR_LIMITS.choices && button("Agregar respuesta", () => this.edit("Agregar respuesta", addChoice(definition, conversation.id, node.id)), { icon: "add", key: `choice-add:${node.id}` })));
 	}
 	private shot(conversation: ActorConversation, node: ActorDialogueNode): (HTMLElement | null)[] {
 		const { definition } = this.ctx, set = (label: string, shot: ActorDialogueNode["shot"] | null) => this.edit(label, setNodeShot(definition, conversation.id, node.id, shot ?? null));
 		if (!node.shot) return [button("Añadir momento cinematográfico", () => set("Añadir momento cinematográfico", createDefaultShot()), { icon: "camera", key: `shot-add:${node.id}` })];
 		return [el("div", { class: "va-action" }, el("div", { class: "va-fields" },
-			el("div", { class: "va-row" }, el("span", { class: "va-label" }, "Momento cinematográfico"), button("Quitar la toma", () => set("Quitar momento cinematográfico", null), { icon: "trash", iconOnly: true, class: "ghost", key: `shot-del:${node.id}` })),
+			el("div", { class: "va-row" }, el("span", { class: "va-label" }, "Momento cinematográfico"), button("Quitar la toma", () => set("Quitar momento cinematográfico", null), { icon: "delete", iconOnly: true, class: "ghost", key: `shot-del:${node.id}` })),
 			...shotFields({ ctx: this.ctx, key: node.id, shot: node.shot, timed: false, pick: (mode) => this.ctx.overlay.pick(mode), save: (shot) => set("Cambiar toma",  shot),
 				session: () => { const live = this.ctx.lazySession("Cambiar toma"); return { preview: (shot) => live.preview(setNodeShot(definition, conversation.id, node.id, shot)), commit: () => live.commit() }; } })))];
 	}
@@ -114,7 +114,7 @@ export class ActorTalkTab implements ActorPanelTab {
 		return el("div", { class: `va-action${issue ? " bad" : ""}` }, el("div", { class: "va-fields" },
 			el("div", { class: "va-row" },
 				textField({ label: "Respuesta", key: `choice:${choice.id}`, value: choice.label, max: ACTOR_LIMITS.choice, onCommit: (label) => this.edit("Cambiar respuesta", updateChoice(definition, conversation.id, node.id, choice.id, { label })) }),
-				button("Quitar respuesta", () => this.edit("Quitar respuesta", removeChoice(definition, conversation.id, node.id, choice.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `choice-del:${choice.id}` })),
+				button("Quitar respuesta", () => this.edit("Quitar respuesta", removeChoice(definition, conversation.id, node.id, choice.id)), { icon: "delete", iconOnly: true, class: "ghost", key: `choice-del:${choice.id}` })),
 			select({
 				label: "Qué pasa después", key: `result:${choice.id}`, value: result.type === "goto" ? `goto:${result.nodeId}` : result.type,
 				choices: [
@@ -155,7 +155,7 @@ export class ActorTalkTab implements ActorPanelTab {
 					this.reactionId = next.reactions[next.reactions.length - 1]?.id ?? null;
 					this.edit("Agregar reacción", next);
 				} } }, el("b", {}, `Cuando ${trigger.label.charAt(0).toLowerCase()}${trigger.label.slice(1)}`))), el("button", { on: { click: () => { this.choosing = false; this.ctx.refresh(); } } }, "Cancelar"))
-				: definition.reactions.length < ACTOR_LIMITS.reactions && button("Agregar reacción", () => { this.choosing = true; this.ctx.refresh(); this.ctx.scrollTo("trigger:routine_end"); }, { icon: "plus", key: "reaction-add" }));
+				: definition.reactions.length < ACTOR_LIMITS.reactions && button("Agregar reacción", () => { this.choosing = true; this.ctx.refresh(); this.ctx.scrollTo("trigger:routine_end"); }, { icon: "add", key: "reaction-add" }));
 	}
 	private reactionCard(reaction: ActorReaction, issue?: { message: string }) {
 		const { definition, game } = this.ctx, open = reaction.id === this.reactionId, { effect } = reaction;
@@ -170,7 +170,7 @@ export class ActorTalkTab implements ActorPanelTab {
 		return el("div", { class: `va-action${issue ? " bad" : ""}` },
 			el("div", { class: "va-row" },
 				el("button", { key: `reaction:${reaction.id}`, attrs: { "aria-expanded": String(open) }, on: { click: () => { this.reactionId = open ? null : reaction.id; this.ctx.refresh(); } } }, `${trigger.label}: ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`),
-				button("Quitar reacción", () => this.edit("Quitar reacción", removeReaction(definition, reaction.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `reaction-del:${reaction.id}` })),
+				button("Quitar reacción", () => this.edit("Quitar reacción", removeReaction(definition, reaction.id)), { icon: "delete", iconOnly: true, class: "ghost", key: `reaction-del:${reaction.id}` })),
 			open && el("div", { class: "va-fields" },
 				reaction.trigger === "signal" && signalField(game, `reaction-signal:${reaction.id}`, reaction.signal ?? "", (signal) => save({ signal })),
 				select({

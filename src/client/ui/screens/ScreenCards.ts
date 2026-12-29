@@ -721,11 +721,11 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 		const library = options.libraryActions;
 		if (template.id.startsWith("lib:") && library?.isMine(template.id)) {
 			const wrap = document.createElement("div"); wrap.style.cssText = "display:flex;flex-direction:column;gap:6px;min-width:0;";
-			const row = document.createElement("div"); row.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;";
-			const status = document.createElement("span"); status.setAttribute("role", "status"); status.style.cssText = "font-size:11px;color:#94a3b8;min-height:14px;";
-			const actionButton = (label: string, run: () => Promise<void>, refresh = true) => {
+			const row = document.createElement("div"); row.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;";
+			const status = document.createElement("span"); status.setAttribute("role", "status"); status.style.cssText = "font-size:var(--vp-text-xs);color:var(--vp-muted);min-height:14px;";
+			const actionButton = (label: string, run: () => Promise<void>, refresh = true, danger = false) => {
 				const button = document.createElement("button"); button.type = "button"; button.textContent = label; button.setAttribute("aria-label", `${label}: ${template.name}`);
-				button.style.cssText = "padding:4px 7px;border:1px solid #35394a;border-radius:5px;background:#252834;color:#e2e8f0;font-size:10px;cursor:pointer;";
+				button.className = danger ? "vp-btn vp-btn--danger vp-btn--xs" : "vp-btn vp-btn--secondary vp-btn--xs";
 				button.onclick = async (event) => { event.stopPropagation(); try { status.textContent = refresh ? "Guardando…" : ""; await run(); if (refresh) { status.textContent = "Acción completada."; await library.refresh?.(); } } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
 				row.appendChild(button); return button;
 			};
@@ -734,12 +734,12 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 				actionButton(library.isPublished(template.id) ? "Retirar publicación" : "Publicar", () => library.publish(template.id, !library.isPublished(template.id)));
 				actionButton("Renombrar", renameAction, false);
 				actionButton("Duplicar", () => library.duplicate(template.id));
-				actionButton("Eliminar", removeAction, false);
+				actionButton("Eliminar", removeAction, false, true);
 			};
 			const renameAction = async () => {
-				row.replaceChildren(); const input = document.createElement("input"); input.value = template.name; input.maxLength = 60; input.setAttribute("aria-label", `Nuevo nombre para ${template.name}`);
-				const save = document.createElement("button"); save.type = "button"; save.textContent = "Guardar"; save.setAttribute("aria-label", "Guardar nombre");
-				const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancelar"; cancel.setAttribute("aria-label", "Cancelar renombrado");
+				row.replaceChildren(); const input = document.createElement("input"); input.className = "vp-input"; input.style.cssText = "flex:1 1 120px;min-width:0;padding:4px 8px;font-size:var(--vp-text-xs);"; input.value = template.name; input.maxLength = 60; input.setAttribute("aria-label", `Nuevo nombre para ${template.name}`);
+				const save = document.createElement("button"); save.type = "button"; save.className = "vp-btn vp-btn--primary vp-btn--xs"; save.textContent = "Guardar"; save.setAttribute("aria-label", "Guardar nombre");
+				const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "vp-btn vp-btn--secondary vp-btn--xs"; cancel.textContent = "Cancelar"; cancel.setAttribute("aria-label", "Cancelar renombrado");
 				row.append(input, save, cancel); cancel.onclick = () => { status.textContent = ""; renderActions(); };
 				save.onclick = async () => { if (!isValidDeathPresetName(input.value)) { status.textContent = "El nombre debe tener entre 1 y 60 caracteres."; return; } try { await library.rename(template.id, input.value.trim()); status.textContent = "Renombrada."; await library.refresh?.(); } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
 				input.onkeydown = (event) => { if (event.key === "Escape") { event.stopPropagation(); cancel.click(); } };

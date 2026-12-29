@@ -16,7 +16,7 @@ test('insets follow the cast, inspector, transport and maximized state', () => {
 	for (const width of [1280, 1500, 1920]) for (const castOpen of [false, true]) for (const inspectorOpen of [false, true]) for (const transport of [null, {}]) for (const maximized of [false, true]) {
 		sandbox.window.innerWidth = width;
 		const result = plain(view.insets({ ...state, castOpen, inspectorOpen, transport, maximized }));
-		assert.deepEqual(result, { top: 44, left: maximized ? 0 : castOpen && width >= 1500 ? 184 : 48, right: maximized ? 0 : !inspectorOpen ? 40 : width >= 1700 ? 300 : 292, bottom: !maximized && transport ? 44 : 0 });
+		assert.deepEqual(result, { top: 56, left: maximized ? 0 : castOpen ? 192 : 54, right: maximized ? 0 : !inspectorOpen ? 40 : width >= 1700 ? 300 : 292, bottom: !maximized && transport ? 54 : 0 });
 	}
 });
 

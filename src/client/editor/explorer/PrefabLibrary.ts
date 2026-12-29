@@ -21,7 +21,7 @@ export class PrefabLibrary {
   const bar = document.createElement("div"); bar.className = "vp-exp-search-row";
   this.input.setAttribute("aria-label", "Buscar prefabs"); this.input.placeholder = "Buscar prefabs"; this.input.className = "vp-input"; this.input.oninput = () => { this.query = this.input.value; this.render(true); };
   const refresh = document.createElement("button"); refresh.className = "vp-btn vp-btn--secondary vp-btn--xs"; refresh.textContent = "Actualizar"; refresh.onclick = () => cb.refresh(); bar.appendChild(this.input); bar.appendChild(refresh);
-  this.chips.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 8px";
+  this.chips.className = "vp-exp-chips";
   this.grid.className = "vp-exp-library-list";
   for (const part of [bar, this.chips, this.grid]) container.appendChild(part);
  }
@@ -44,7 +44,7 @@ export class PrefabLibrary {
   card.ondblclick = e => { if (!(e.target as HTMLElement).closest("button")) this.place(p); };
   card.ondragstart = e => { e.dataTransfer?.setData("text/plain", p.id); if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy"; };
   card.ondragend = e => { if (this.cb.isSceneDrop(e.clientX, e.clientY)) this.place(p); };
-  const thumb = document.createElement("div"); thumb.dataset.prefabThumb = p.id; thumb.className = "vp-exp-thumb"; thumb.style.backgroundImage = "linear-gradient(160deg, #33414d, #252d34)";
+  const thumb = document.createElement("div"); thumb.dataset.prefabThumb = p.id; thumb.className = "vp-exp-thumb";
   const title = document.createElement("strong"); title.textContent = p.name; title.className = "vp-exp-prefab-title";
   const desc = document.createElement("div"); desc.textContent = p.description || ""; desc.className = "vp-exp-prefab-desc";
   const meta = document.createElement("div"); meta.className = "vp-exp-meta";
@@ -52,8 +52,28 @@ export class PrefabLibrary {
   const data = p.preview ? undefined : p.data || p.currentVersion?.data; const count = data?.objects?.length ?? p.objectCount ?? 0;
   const updateMeta = (full: PlatformPrefabDto) => { const objects = p.preview ? undefined : (full.data || full.currentVersion?.data)?.objects; let size = p.preview?.size ?? this.bounds.get(`${p.id}:${p.version}`); if (!size && objects?.length) { const b = payloadBounds(objects); size = `${Math.round((b.max.x-b.min.x)*10)/10} × ${Math.round((b.max.z-b.min.z)*10)/10} m`; this.bounds.set(`${p.id}:${p.version}`, size); } const n = objects?.length ?? count; meta.textContent = `${size ? size + " · " : ""}${n} piezas${n >= 800 ? " · Pesado" : ""}${p.storageStatus && p.storageStatus !== "server" && !this.cb.isBuiltIn(p) ? " · Solo en este equipo" : ""}`; };
   updateMeta(p); if (p.preview) { thumb.style.background = `center / cover url("${p.preview.image}")`; } else this.thumbnails?.observe(thumb, JSON.stringify([p.id, p.version, this.seed(p)]), data?.objects); if (!p.preview && !data?.objects && this.cb.isBuiltIn(p)) void this.cb.load(p).then(full => { updateMeta(full); this.thumbnails?.update(thumb, (full.data || full.currentVersion?.data)?.objects); }).catch(() => {});
-  const actions = document.createElement("div"); actions.className = "vp-exp-prefab-actions"; const place = document.createElement("button"); place.textContent = "Colocar"; place.className = "vp-btn vp-btn--primary vp-btn--xs"; place.onclick = () => this.place(p);
-  const more = document.createElement("button"); more.className = "vp-btn vp-btn--secondary vp-btn--xs"; more.textContent = "⋯"; more.setAttribute("aria-label", `Más opciones para ${p.name}`); more.onclick = () => { const items: RowMenuItem[] = [{ label: "Exportar JSON", run: () => this.cb.export(p) }]; if (this.cb.canReroll(p)) items.push({ label: "Otra variación", run: () => this.cb.reroll(p) }); if (!this.cb.isBuiltIn(p)) { items.push({ label: "Guardar versión", run: () => this.cb.saveVersion(p) }); if (p.storageStatus && p.storageStatus !== "server") items.push({ label: "Sincronizar", run: () => this.cb.sync(p) }); items.push({ label: "Eliminar", danger: true, run: () => this.cb.delete(p) }); } const r = more.getBoundingClientRect(); openRowMenu({ x:r.left, y:r.bottom, items, returnFocus:more }); };
-  actions.append(place, more); card.append(thumb, title, desc, meta, actions); this.grid.appendChild(card);
+  const actions = document.createElement("div"); actions.className = "vp-exp-prefab-actions";
+  const place = document.createElement("button"); place.textContent = "Colocar"; place.className = "vp-btn vp-btn--primary vp-btn--xs vp-exp-btn-place"; place.onclick = () => this.place(p);
+  const items: RowMenuItem[] = [{ label: "Exportar JSON", run: () => this.cb.export(p) }];
+  if (this.cb.canReroll(p)) items.push({ label: "Otra variación", run: () => this.cb.reroll(p) });
+  if (!this.cb.isBuiltIn(p)) {
+   items.push({ label: "Guardar versión", run: () => this.cb.saveVersion(p) });
+   if (p.storageStatus && p.storageStatus !== "server") items.push({ label: "Sincronizar", run: () => this.cb.sync(p) });
+   items.push({ label: "Eliminar", danger: true, run: () => this.cb.delete(p) });
+  }
+  const secondary = document.createElement("button");
+  if (items.length === 1) {
+   secondary.className = "vp-btn vp-btn--secondary vp-btn--xs vp-exp-btn-json";
+   secondary.textContent = "Exportar JSON";
+   secondary.title = `Exportar JSON de ${p.name}`;
+   secondary.setAttribute("aria-label", `Exportar JSON de ${p.name}`);
+   secondary.onclick = () => this.cb.export(p);
+  } else {
+   secondary.className = "vp-btn vp-btn--secondary vp-btn--xs vp-exp-btn-more";
+   secondary.textContent = "⋯";
+   secondary.setAttribute("aria-label", `Más opciones para ${p.name}`);
+   secondary.onclick = () => { const r = secondary.getBoundingClientRect(); openRowMenu({ x: r.left, y: r.bottom, items, returnFocus: secondary }); };
+  }
+  actions.append(place, secondary); card.append(thumb, title, desc, meta, actions); this.grid.appendChild(card);
  }
 }

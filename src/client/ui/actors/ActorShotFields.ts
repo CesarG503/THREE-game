@@ -32,8 +32,8 @@ export function shotFields({ ctx, key, shot, timed, pick, save, session }: ShotF
 		usesObject ? el("div", { class: "va-row" },
 			button(target ? `${shot.view === "object" ? "Muestra" : "Mira"} «${target.userData.customName || "ese objeto"}»` : shot.view === "object" ? "Elegir el objeto en el mapa" : "Mira al jugador. Elegir un objeto", () => {
 				pick({ hint: shot.view === "object" ? "Hacé clic en el objeto que tiene que mostrar la cámara" : "Hacé clic en lo que mira el personaje", onObject: (object) => { ctx.overlay.endPick(); save(patch({ objectId: object.userData.uuid })); } });
-			}, { icon: "box", class: "wide", key: `shot-object:${key}` }),
-			shot.objectId && shot.view === "actor_pov" && button("Que mire al jugador", () => save(patch({ objectId: "" })), { icon: "x", iconOnly: true, key: `shot-object-clear:${key}` })) : null,
+			}, { icon: "package", class: "wide", key: `shot-object:${key}` }),
+			shot.objectId && shot.view === "actor_pov" && button("Que mire al jugador", () => save(patch({ objectId: "" })), { icon: "close", iconOnly: true, key: `shot-object-clear:${key}` })) : null,
 		timed ? range("Cuánto dura", 1, ACTOR_LIMITS.shotSecondsMax, 0.5, shot.seconds, (v) => `${String(v).replace(".", ",")} s`, (seconds) => ({ seconds })) : null,
 		segmented("Cómo entra y sale", shot.transition, [{ id: "smooth", label: "Suave" }, { id: "cut", label: "Corte" }], (transition) => save(patch({ transition }))),
 		el("details", { class: "va-section", key: `shot-more:${key}` }, el("summary", {}, shot.emoteId ? "Gesto y ajustes (con gesto)" : "Gesto y ajustes"), el("div", { class: "va-fields" },

@@ -316,3 +316,32 @@ test("ensureStaminaHUDDefaults aligns bars left with inventory above the hotbar"
   assert.ok(pcmSrc.includes('jump: { left: "calc(50% - 278px)", bottom: "132px" }'));
   assert.ok(pcmSrc.includes('stamina: { left: "calc(50% - 278px)", bottom: "154px" }'));
 });
+
+test("Actor Studio, actor dialogues and editor overlays are registered in vanillaSystemTheme", () => {
+  const systemSrc = readFileSync(
+    new URL("../packages/ui-theme-vanilla/src/system.ts", import.meta.url),
+    "utf8",
+  );
+  const studioCss = readFileSync(
+    new URL("../packages/ui-theme-vanilla/src/styles/actorStudioCss.ts", import.meta.url),
+    "utf8",
+  );
+  const talkView = readFileSync(
+    new URL("../src/client/ui/actors/ActorTalkView.ts", import.meta.url),
+    "utf8",
+  );
+  const nameplates = readFileSync(
+    new URL("../src/client/ui/actors/ActorNameplates.ts", import.meta.url),
+    "utf8",
+  );
+
+  for (const mod of ["actorPanelCss", "actorStudioCss", "actorTalkCss", "editorOverlayCss", "objectInspectorCss", "combatPanelsCss"]) {
+    assert.ok(systemSrc.includes(`./styles/${mod}`), `Missing style module import: ${mod}`);
+  }
+  assert.ok(studioCss.includes(".st-bar .st-focus"));
+  assert.equal(studioCss.includes("#0008"), false);
+  assert.equal(/ensureViperTheme|--viper-|viper-actor-talk-style/.test(talkView), false);
+  assert.ok(talkView.includes("injectVpSystemStyles()"));
+  assert.equal(/style\.cssText/.test(nameplates), false);
+  assert.ok(nameplates.includes("va-nameplate"));
+});

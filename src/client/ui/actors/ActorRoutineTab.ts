@@ -332,7 +332,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 			(this.director || game.actorStudio?.active) && button(game.actorStudio?.active && game.actorStudio.topRoute ? "Volver a la vista libre" : this.director?.active ? "Volver a la vista normal" : "Editar ruta desde arriba", () => game.actorStudio?.active ? game.actorStudio.toggleTopRoute() : (this.director.active ? this.closeDirector() : this.openDirector()), { icon: "camera", class: `wide ${this.director?.active ? "on" : "primary"}`, key: "director" }),
 			!this.director?.active && el("div", { class: "va-row" },
 				button(routine.points.length ? "Seguir dibujando" : "Dibujar ruta", () => this.draw(), { icon: "edit", class: "wide", key: "draw" })),
-			button("Usar un objeto", () => this.addPlacePoint(), { icon: "box", class: "wide", key: "use-object" }),
+			button("Usar un objeto", () => this.addPlacePoint(), { icon: "package", class: "wide", key: "use-object" }),
 		];
 	}
 	private routineHeader() {
@@ -344,8 +344,8 @@ export class ActorRoutineTab implements ActorPanelTab {
 					const next = addRoutine(definition, `Rutina ${definition.routines.length + 1}`);
 					this.routineId = next.routines[next.routines.length - 1]!.id; this.pointId = null;
 					this.edit("Agregar rutina", updateRoutine(next, this.routineId, { mode: "once" }));
-				}, { icon: "plus", iconOnly: true, key: "add-routine" }),
-				routine.id !== MAIN_ROUTINE_ID && button("Borrar esta rutina", () => { this.routineId = MAIN_ROUTINE_ID; this.edit("Borrar rutina", removeRoutine(definition, routine.id)); }, { icon: "trash", iconOnly: true, class: "danger", key: "del-routine" })),
+				}, { icon: "add", iconOnly: true, key: "add-routine" }),
+				routine.id !== MAIN_ROUTINE_ID && button("Borrar esta rutina", () => { this.routineId = MAIN_ROUTINE_ID; this.edit("Borrar rutina", removeRoutine(definition, routine.id)); }, { icon: "delete", iconOnly: true, class: "danger", key: "del-routine" })),
 			routine.id !== MAIN_ROUTINE_ID && textField({ label: "Nombre de la rutina", key: "routine-name", value: routine.name, max: ACTOR_LIMITS.name, onCommit: (name) => this.edit("Cambiar nombre de rutina", updateRoutine(definition, routine.id, { name })) }),
 			segmented("Repetición", routine.mode, [{ id: "once", label: "Una vez" }, { id: "loop", label: "Repetir" }, { id: "pingpong", label: "Ida y vuelta" }], (mode) => { if (mode === "loop" && ownPoints(routine).length > 1) this.autoRoute.loop(); else this.edit("Cambiar repetición", updateRoutine(definition, routine.id, { mode })); }),
 			routine.points.some((point) => point.kind === "place") && field("Si el lugar está ocupado", segmented("Si el lugar está ocupado", routine.busy, [{ id: "wait", label: "Espera su turno" }, { id: "skip", label: "Sigue de largo" }], (busy) => this.edit("Cambiar espera", updateRoutine(definition, routine.id, { busy })))));
@@ -361,7 +361,7 @@ export class ActorRoutineTab implements ActorPanelTab {
 		const doing = `${point.stop ? "Al llegar" : "Al pasar"}: ${point.actions.length ? point.actions.map((action) => ACTION_INFO[action.type].label.toLowerCase()).join(", ") : "nada todavía"}`;
 		const head = el("button", { key: `point:${point.id}`, class: "va-point-head", attrs: { "aria-expanded": String(open) }, on: { click: () => this.selectPoint(open ? null : point.id) } },
 			el("span", { class: `va-num ${broken || blocked || pending ? "bad" : point.kind === "place" ? "place" : point.stop ? "" : "pass"}` }, String(number)),
-			el("div", {}, el("b", {}, name), el("small", {}, doing)), icon(open ? "chevron-up" : "chevron-down"));
+			el("div", {}, el("b", {}, name), el("small", {}, doing)), icon(open ? "arrowUp" : "arrowDown"));
 		if (!open) return el("div", { class: `va-card${active ? " now" : ""}` }, head, (broken ?? pending) && el("div", { class: "va-point-body" }, el("div", { class: "va-note warn" }, (broken ?? pending)!.message)));
 		const move = (to: number) => this.change("Reordenar puntos", reorderPoint(definition, routine.id, point.id, to), point.id);
 		return el("div", { class: `va-card sel${active ? " now" : ""}` }, head, el("div", { class: "va-point-body" },
@@ -373,13 +373,13 @@ export class ActorRoutineTab implements ActorPanelTab {
 				this.edit("Cambiar al llegar o al pasar", actor);
 			}),
 			...point.actions.map((action, i) => this.actionCard(point, action, i, issues, now)),
-			this.menuFor === point.id ? this.actionMenu(point) : point.actions.length < ACTOR_LIMITS.actionsPerPoint && button("Agregar acción", () => { this.menuFor = point.id; this.ctx.refresh(); this.ctx.scrollTo("menu-end"); }, { icon: "plus", key: `add:${point.id}` }),
+			this.menuFor === point.id ? this.actionMenu(point) : point.actions.length < ACTOR_LIMITS.actionsPerPoint && button("Agregar acción", () => { this.menuFor = point.id; this.ctx.refresh(); this.ctx.scrollTo("menu-end"); }, { icon: "add", key: `add:${point.id}` }),
 			spot?.object && spot.place && el("details", { class: "va-section" }, el("summary", {}, "Ajustar el lugar"), el("div", { class: "va-fields" }, ...placeFields(this.ctx.editor, spot.object, spot.place))),
 			el("div", { class: "va-row" },
-				button("Mover antes", () => move(number - 2), { icon: "arrow-up", iconOnly: true, disabled: number === 1, key: `up:${point.id}` }),
-				button("Mover después", () => move(number), { icon: "arrow-down", iconOnly: true, disabled: number === ownPoints(routine).length, key: `down:${point.id}` }),
+				button("Mover antes", () => move(number - 2), { icon: "arrowUp", iconOnly: true, disabled: number === 1, key: `up:${point.id}` }),
+				button("Mover después", () => move(number), { icon: "arrowDown", iconOnly: true, disabled: number === ownPoints(routine).length, key: `down:${point.id}` }),
 				el("span", { class: "va-spacer" }),
-				button("Borrar punto", () => this.deletePoint(point.id), { icon: "trash", class: "danger", key: `del:${point.id}` }))));
+				button("Borrar punto", () => this.deletePoint(point.id), { icon: "delete", class: "danger", key: `del:${point.id}` }))));
 	}
 	private actionMenu(point: ActorRoutePoint) {
 		const types = (Object.keys(ACTION_INFO) as ActorAction["type"][]).filter((type) => point.stop || type === "say" || type === "signal");
@@ -405,9 +405,9 @@ export class ActorRoutineTab implements ActorPanelTab {
 		return el("div", { class: `va-action${issue ? " bad" : ""}${now?.actionId === action.id ? " now" : ""}` },
 			el("div", { class: "va-row" },
 				el("button", { key: `action:${action.id}`, attrs: { "aria-expanded": String(open) }, on: { click: () => { this.actionId = open ? null : action.id; this.ctx.refresh(); } } }, sentence),
-				button("Subir acción", () => move(index - 1), { icon: "arrow-up", iconOnly: true, class: "ghost", disabled: index === 0, key: `aup:${action.id}` }),
-				button("Bajar acción", () => move(index + 1), { icon: "arrow-down", iconOnly: true, class: "ghost", disabled: index === point.actions.length - 1, key: `adown:${action.id}` }),
-				button("Quitar acción", () => this.edit("Quitar acción", removeAction(definition, routine.id, point.id, action.id)), { icon: "trash", iconOnly: true, class: "ghost", key: `adel:${action.id}` })),
+				button("Subir acción", () => move(index - 1), { icon: "arrowUp", iconOnly: true, class: "ghost", disabled: index === 0, key: `aup:${action.id}` }),
+				button("Bajar acción", () => move(index + 1), { icon: "arrowDown", iconOnly: true, class: "ghost", disabled: index === point.actions.length - 1, key: `adown:${action.id}` }),
+				button("Quitar acción", () => this.edit("Quitar acción", removeAction(definition, routine.id, point.id, action.id)), { icon: "delete", iconOnly: true, class: "ghost", key: `adel:${action.id}` })),
 			open && el("div", { class: "va-fields" }, ...this.actionFields(point, action),
 				point.actions.length < ACTOR_LIMITS.actionsPerPoint && button("Duplicar acción", () => this.edit("Duplicar acción", duplicateAction(definition, routine.id, point.id, action.id)), { icon: "copy", key: `acopy:${action.id}` }), issue && el("span", { class: "va-hint" }, issue.message)));
 	}

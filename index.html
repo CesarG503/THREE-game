@@ -12,17 +12,122 @@
     </script>
     <style>
         #viper-route-loading { display:none; }
-        html[data-route-loading] #viper-route-loading { display:grid; position:fixed; inset:0; z-index:10040; place-content:center; gap:18px; text-align:center; background:#090b0e; color:#f1f5f9; font:18px system-ui,sans-serif; }
-        #viper-route-loading .loading-mark { width:32px; height:32px; margin:auto; border:3px solid #ffffff30; border-top-color:#7dd3fc; border-radius:50%; animation:viper-route-spin 1.2s linear infinite; }
+        html[data-route-loading] #viper-route-loading {
+            display:grid;
+            position:fixed;
+            inset:0;
+            z-index:10040;
+            place-items:center;
+            padding:24px;
+            box-sizing:border-box;
+            text-align:center;
+            color:var(--vp-text, #fffdf5);
+            font-family:var(--vp-font, "Nunito", system-ui, -apple-system, sans-serif);
+            background:
+                radial-gradient(circle, rgba(255,255,255,0.06) 1.5px, transparent 1.5px),
+                radial-gradient(circle at 82% 16%, color-mix(in srgb, var(--vp-magenta, #ff6eb4) 24%, transparent), transparent 36%),
+                radial-gradient(circle at 16% 84%, color-mix(in srgb, var(--vp-cyan, #33d6ff) 22%, transparent), transparent 34%),
+                var(--vp-bg, #1b2140);
+            background-size:26px 26px, 100% 100%, 100% 100%, 100% 100%;
+        }
+        #viper-route-loading .loading-card {
+            display:flex;
+            flex-direction:column;
+            align-items:center;
+            gap:14px;
+            width:min(380px, 100%);
+            padding:30px 26px 26px;
+            box-sizing:border-box;
+            border-radius:var(--vp-radius-xl, 22px);
+            border:3px solid var(--vp-ink, #101429);
+            border-top:6px solid var(--vp-cyan, #33d6ff);
+            background:var(--vp-panel, #283059);
+            box-shadow:
+                inset 0 3px 0 rgba(255,255,255,0.18),
+                0 8px 0 var(--vp-ink, #101429);
+        }
+        #viper-route-loading .loading-mark {
+            width:46px;
+            height:46px;
+            box-sizing:border-box;
+            border:5px solid var(--vp-panel-3, #1f2648);
+            border-top-color:var(--vp-cyan, #33d6ff);
+            border-right-color:var(--vp-amber, #ffd447);
+            border-radius:50%;
+            box-shadow:0 3px 0 var(--vp-ink, #101429);
+            animation:viper-route-spin 0.95s linear infinite;
+        }
+        #viper-route-loading .loading-title {
+            margin:0;
+            font-family:var(--vp-font-display, "Fredoka", "Nunito", system-ui, sans-serif);
+            font-size:22px;
+            font-weight:900;
+            line-height:1.2;
+            color:var(--vp-text, #fffdf5);
+            text-shadow:0 2.5px 0 var(--vp-ink, #101429);
+        }
+        #viper-route-loading .loading-sub {
+            margin:0;
+            font-size:13.5px;
+            font-weight:700;
+            line-height:1.4;
+            color:var(--vp-muted, #b8c2e6);
+        }
+        #viper-route-loading .loading-track {
+            position:relative;
+            width:100%;
+            height:12px;
+            margin-top:4px;
+            overflow:hidden;
+            box-sizing:border-box;
+            border-radius:999px;
+            border:2.5px solid var(--vp-ink, #101429);
+            background:var(--vp-panel-3, #1f2648);
+            box-shadow:inset 0 2px 0 rgba(16,20,41,0.45);
+        }
+        #viper-route-loading .loading-bar {
+            position:absolute;
+            inset:0 auto 0 0;
+            width:42%;
+            border-radius:999px;
+            background:linear-gradient(90deg, var(--vp-purple, #8d6bff), var(--vp-cyan, #33d6ff));
+            animation:viper-route-slide 1.35s ease-in-out infinite;
+        }
+        #viper-route-loading .loading-action {
+            margin-top:6px;
+            text-decoration:none;
+        }
+        html[data-route-loading="error"] #viper-route-loading .loading-card {
+            border-top-color:var(--vp-red, #ff6b7a);
+        }
+        html[data-route-loading="error"] #viper-route-loading .loading-mark,
+        html[data-route-loading="error"] #viper-route-loading .loading-track {
+            display:none;
+        }
         html[data-route-covered] #viper-route-loading > * { visibility:hidden; }
         @keyframes viper-route-spin { to { transform:rotate(360deg); } }
-        @media(prefers-reduced-motion:reduce) { #viper-route-loading .loading-mark { animation:none; } }
+        @keyframes viper-route-slide {
+            0% { transform:translateX(-110%); }
+            100% { transform:translateX(260%); }
+        }
+        @media(prefers-reduced-motion:reduce) {
+            #viper-route-loading .loading-mark,
+            #viper-route-loading .loading-bar { animation:none; }
+            #viper-route-loading .loading-bar { width:100%; opacity:0.65; }
+        }
     </style>
     <link rel="stylesheet" href="/resources/style/main.css">
 </head>
 
 <body>
-    <div id="viper-route-loading"><div class="loading-mark" aria-hidden="true"></div><div role="status">Preparando experiencia…</div></div>
+    <div id="viper-route-loading">
+        <div class="loading-card">
+            <div class="loading-mark" aria-hidden="true"></div>
+            <div class="loading-title" role="status">Preparando experiencia…</div>
+            <p class="loading-sub">Cargando el mundo, ya casi entramos.</p>
+            <div class="loading-track" aria-hidden="true"><div class="loading-bar"></div></div>
+        </div>
+    </div>
     <div id="loading">Cargando...</div>
     <div id="game-container"></div>
 
@@ -274,11 +379,29 @@
                         <input type="range" id="graphics-render-distance" class="vp-range" min="10" max="1000" step="10" value="50">
                         <span id="graphics-render-distance-val" class="vp-settings-range-val">50</span>
                     </div>
-                <label class="vp-config-row">Sombras<select class="vp-select" id="graphics-shadows" aria-label="Sombras">
-                    <option value="map">Como las pide el mapa</option><option value="low">Bajas</option><option value="off">Apagadas</option>
-                </select></label>
-                <label class="vp-config-row">Efectos de cámara del mapa<input type="checkbox" id="graphics-effects" checked></label>
                 </div>
+                <div class="vp-config-row">
+                    <label class="vp-settings-label-wrap" for="graphics-shadows">
+                        <span class="vp-settings-row-icon" data-vp-icon="sun" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Sombras</span>
+                    </label>
+                    <select class="vp-select vp-settings-select" id="graphics-shadows" aria-label="Sombras">
+                        <option value="map">Como las pide el mapa</option>
+                        <option value="low">Bajas</option>
+                        <option value="off">Apagadas</option>
+                    </select>
+                </div>
+                <label class="vp-check-row vp-config-row vp-settings-row--check" for="graphics-effects">
+                    <span class="vp-settings-label-wrap">
+                        <span class="vp-settings-row-icon" data-vp-icon="sparkles" aria-hidden="true"></span>
+                        <span class="vp-settings-label">Efectos de cámara del mapa</span>
+                    </span>
+                    <input type="checkbox" id="graphics-effects" class="vp-check" aria-label="Efectos de cámara del mapa" checked>
+                </label>
+                <p class="vp-settings-note">
+                    <span class="vp-settings-note-icon" data-vp-icon="info" aria-hidden="true"></span>
+                    <span>Si un mapa va lento, baja las sombras o apaga los efectos. Solo cambia en este equipo; el mapa queda igual.</span>
+                </p>
             </section>
 
             <section class="vp-config-group vp-settings-pane" id="char-settings" data-accent="purple" data-vp-group-icon="user" role="tabpanel" hidden>
@@ -286,14 +409,16 @@
                 <div class="vp-config-row">
                     <label class="vp-settings-label-wrap" for="char-model-type">
                         <span class="vp-settings-row-icon" data-vp-icon="package" aria-hidden="true"></span>
-                        <span class="vp-settings-label">Tipo de modelo</span>
+                        <span class="vp-settings-label">Tipo de Modelo</span>
                     </label>
                     <select id="char-model-type" class="vp-select vp-settings-select">
                         <option value="glb">Modelo (GLB)</option>
+                        <option value="mario">Mario · GLB</option>
                         <option value="polygon">Polígonos</option>
                         <option value="skin">Polígono Skin</option>
                     </select>
                 </div>
+                <p id="char-model-status" class="vp-field-hint vp-settings-status" role="status"></p>
             </section>
 
             <section class="vp-config-group" data-accent="green" data-vp-group-icon="sliders">
@@ -323,11 +448,13 @@
         </div>
 
         <div class="vp-modal-footer vp-settings-footer">
+            <div id="settings-platform-actions" class="vp-settings-actions-slot"></div>
             <button type="button" id="resume-btn" class="vp-btn vp-btn--primary vp-settings-resume">Reanudar</button>
             <div class="vp-settings-hint">
                 <span class="vp-settings-hint-item"><kbd>Esc</kbd> Alternar menú</span>
                 <span class="vp-settings-hint-item"><kbd>Tab</kbd> Cambiar cámara</span>
                 <span class="vp-settings-hint-item"><kbd>Click der.</kbd> Rotar vista</span>
+                <span class="vp-settings-hint-item"><kbd>Mayús + rueda</kbd> Acercar o alejar</span>
             </div>
         </div>
     </div>

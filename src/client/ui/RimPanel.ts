@@ -1,4 +1,4 @@
-import { createVpButton, createVpRadio } from "@viper/ui-components";
+import { createVpButton, createVpRadio, syncVpRange } from "@viper/ui-components";
 import { environmentGroup } from "./environmentMenu";
 import { CHECKPOINT, selectedCheckpoints, type Point } from "../checkpoints/CheckpointCircuit";
 import { MathUtils, type Object3D } from "three";
@@ -48,7 +48,8 @@ function range([title,min,max,step]: readonly [string,number,number,number], val
     field.step = String(step);
     field.value = String(value);
   }
-  slider.oninput = () => { number.value = slider.value; change(slider.valueAsNumber); };
+  syncVpRange(slider);
+  slider.oninput = () => { number.value = slider.value; syncVpRange(slider); change(slider.valueAsNumber); };
   number.onchange = () => {
     if (Number.isFinite(number.valueAsNumber)) slider.value = number.value;
     slider.oninput!(new Event("input"));
@@ -245,7 +246,7 @@ export class RimPanel {
     };
     tabs.append(button("+ Grupo",()=>create(false)),button("Duplicar",()=>create(true)));
     const head = element("div","","shader-actions");
-    const name = element("input","","rim-name");
+    const name = element("input","","vp-input rim-name");
     name.setAttribute("aria-label","Nombre del grupo");
     name.maxLength = 60;
     name.value = group.name;

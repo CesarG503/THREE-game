@@ -236,6 +236,26 @@ export const CONFIG_PANEL_CSS = `
   background: var(--vp-border-hover);
 }
 
+.vp-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.vp-role-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .vp-role-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .active-logic-block {
   border: 2px solid var(--vp-accent) !important;
   box-shadow: var(--vp-shadow-accent);

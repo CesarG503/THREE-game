@@ -1,16 +1,18 @@
+import { injectVpSystemStyles, syncVpRange } from '@viper/ui-components';
 import { RiftItem } from '../items/RiftItem';
 import { debrisImpact, makeRift, riftRanges, MAX_RIFT_BODIES } from '../../../server/shared/rift';
+
 export function riftPanel(menu: any, item: RiftItem) {
+  injectVpSystemStyles();
   const el = document.createElement('details');
-  el.style.cssText =
-    'color:#cae9ff;background:linear-gradient(130deg,#11182a,#102f43);border:1px solid #396279;border-radius:9px;padding:12px;margin:0 0 10px;font-size:13px';
-  el.innerHTML = `<summary style="cursor:pointer;font-weight:bold;letter-spacing:1px;color:#89f6ff">Magia · RIFT</summary>
-    <div style="display:flex;gap:10px;align-items:center;padding-top:10px"><img draggable="true" width="56" alt="RIFT" src="/assets/rift.svg" style="cursor:grab">
-    <div><b>Fractura</b><br>Mantén el clic para abrir el cielo. Sube o baja la mira para inclinar los bordes. Suelta para fracturar el suelo o cancela con clic derecho.</div></div>
-    <section style="margin:12px 0;display:grid;gap:7px"></section>
-    <div style="display:flex;gap:6px;flex-wrap:wrap"><button>Equipar</button><button>Restaurar terreno</button></div>
-    <p style="line-height:1.4;color:#a6c4d7;margin:9px 0 0">Arrastra el icono a una casilla. Para Play, cópialo al inventario inicial del rol. Se conservan las últimas 10 grietas de la sala hasta reiniciar.</p>
-    <output aria-live="polite"></output>`;
+  el.className = 'vp-weapon-panel vp-weapon-panel--rift';
+  el.innerHTML = `<summary class="vp-weapon-summary">Magia · RIFT</summary>
+    <div class="vp-weapon-hero"><img draggable="true" width="56" alt="RIFT" src="/assets/rift.svg">
+    <div class="vp-weapon-hero-desc"><b>Fractura</b>Mantén el clic para abrir el cielo. Sube o baja la mira para inclinar los bordes. Suelta para fracturar el suelo o cancela con clic derecho.</div></div>
+    <section class="vp-weapon-section"></section>
+    <div class="vp-weapon-actions"><button type="button" class="vp-btn vp-btn--accent vp-btn--sm">Equipar</button><button type="button" class="vp-btn vp-btn--secondary vp-btn--sm">Restaurar terreno</button></div>
+    <p class="vp-weapon-note">Arrastra el icono a una casilla. Para Play, cópialo al inventario inicial del rol. Se conservan las últimas 10 grietas de la sala hasta reiniciar.</p>
+    <output class="vp-weapon-output" aria-live="polite"></output>`;
   const options = el.querySelector('section')!;
   const fields = {
     length: 'Longitud · m',
@@ -49,19 +51,19 @@ export function riftPanel(menu: any, item: RiftItem) {
     debrisFriction: 'Fricción · %',
   };
   const physical = document.createElement('details');
-  physical.style.cssText = 'border:1px solid #32516c;border-radius:8px;padding:9px;background:#091826';
+  physical.className = 'vp-weapon-subgroup';
   physical.innerHTML =
-    '<summary style="color:#9cdfff;font-weight:600;cursor:pointer">Escombros físicos</summary><div style="display:grid;gap:7px;margin-top:9px"></div><small style="color:#a7bfd1;display:block;margin-top:8px">Hasta ' +
+    '<summary>Escombros físicos</summary><div class="vp-weapon-subgroup-body"></div><small class="vp-weapon-subgroup-hint">Hasta ' +
     MAX_RIFT_BODIES +
     ' cuerpos por sala. Cuando se alcanza el límite, los siguientes fragmentos son visuales.</small>';
   const settings = physical.querySelector('div')!;
   const bodyFields = document.createElement('fieldset');
-  bodyFields.style.cssText = 'display:grid;gap:7px;border:none;padding:0;margin:0;min-width:0';
+  bodyFields.className = 'vp-weapon-fieldset';
   const group = (name: string, hint: string) => {
     const box = document.createElement('details');
-    box.style.cssText = physical.style.cssText;
-    box.innerHTML = `<summary style="color:#9cdfff;font-weight:600;cursor:pointer">${name}</summary>
-      <div style="display:grid;gap:7px;margin-top:9px"></div><small style="display:block;color:#a7bfd1;margin-top:8px;line-height:1.4">${hint}</small>`;
+    box.className = 'vp-weapon-subgroup';
+    box.innerHTML = `<summary>${name}</summary>
+      <div class="vp-weapon-subgroup-body"></div><small class="vp-weapon-subgroup-hint">${hint}</small>`;
     return { box, content: box.querySelector('div')! };
   };
   const windup = group(
@@ -81,7 +83,7 @@ export function riftPanel(menu: any, item: RiftItem) {
     'Cada fragmento solo golpea una vez a cada jugador. La pausa agrupa golpes del mismo lanzamiento. Pon el daño o el empuje a cero para desactivarlo.',
   );
   const sample = document.createElement('div');
-  sample.style.cssText = 'background:#143149;border-radius:6px;color:#aff1ec;padding:9px;line-height:1.5';
+  sample.className = 'vp-weapon-sample';
   impacts.content.append(sample);
   function preview() {
     const cut = makeRift('demo', 'owner', 0, { x: 0, y: 0, z: 0 }, { dx: 1, dz: 0, tilt: 0 }, item.rift)!;
@@ -90,13 +92,12 @@ export function riftPanel(menu: any, item: RiftItem) {
   }
   for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
     const label = document.createElement('label');
-    label.style.cssText =
-      'display:grid;grid-template-columns:1fr minmax(50px,40%) 25px;align-items:center;gap:6px;';
+    label.className = key === 'damage' ? 'vp-weapon-damage-row' : 'vp-weapon-slider-row';
     const input = document.createElement('input'),
       n = document.createElement('b');
     input.type = key === 'damage' ? 'number' : 'range';
+    input.className = key === 'damage' ? 'vp-input' : 'vp-range';
     if (key === 'damage') {
-      label.style.gridTemplateColumns = '1fr 40%';
       n.hidden = true;
       input.onchange = () => {
         input.value = String(item.rift.damage);
@@ -106,10 +107,7 @@ export function riftPanel(menu: any, item: RiftItem) {
     input.min = String(riftRanges[key][0]);
     input.max = String(riftRanges[key][1]);
     input.value = String(item.rift[key]);
-    input.style.cssText = 'width:100%;accent-color:#65deef';
-    if (key === 'damage')
-      input.style.cssText +=
-        ';box-sizing:border-box;color:#e1f5ff;border-radius:6px;padding:6px 8px;border:1px solid #42708a;background:#081a29';
+    if (key !== 'damage') syncVpRange(input);
     input.setAttribute('aria-label', 'RIFT · ' + fields[key]);
     n.textContent = input.value;
     input.oninput = () => {
@@ -118,6 +116,7 @@ export function riftPanel(menu: any, item: RiftItem) {
         key === 'damage'
           ? Math.min(riftRanges.damage[1], Math.max(0, Math.round(input.valueAsNumber)))
           : input.valueAsNumber;
+      if (key !== 'damage') syncVpRange(input);
       n.textContent = input.value;
       preview();
     };
@@ -152,19 +151,19 @@ export function riftPanel(menu: any, item: RiftItem) {
     impacts.box.hidden = !item.rift.breakProps || !item.rift.debrisPhysics || !item.rift.debrisPlayers;
     preview();
     bodyFields.disabled = !item.rift.debrisPhysics;
-    bodyFields.style.opacity = bodyFields.disabled ? '.5' : '1';
   }
   for (const k of Object.keys(switches) as (keyof typeof switches)[]) {
     const line = document.createElement('label'),
       input = document.createElement('input');
+    line.className = 'vp-check-row';
     input.type = 'checkbox';
+    input.className = 'vp-check';
     input.checked = item.rift[k];
     input.onchange = () => {
       item.rift[k] = input.checked;
       sync();
     };
-    input.style.accentColor = '#65deef';
-    line.append(input, ' ' + switches[k]);
+    line.append(input, switches[k]);
     if (k === 'fallPhysics' || k === 'chainBreak' || k === 'fallPlayers') collapse.content.prepend(line);
     else if (k === 'impactSelf') structure.content.append(line);
     else if (k === 'keepRemnants' || k === 'structuralGravity') structure.content.prepend(line);
@@ -181,12 +180,9 @@ export function riftPanel(menu: any, item: RiftItem) {
     ev.dataTransfer?.setData('text/plain', item.id);
   };
   icon.ondragend = () => (menu.draggedItem = null);
-  const [equip, reset] = el.querySelectorAll('button');
-  for (const b of [equip, reset])
-    b.style.cssText =
-      'border:1px solid #426785;background:#183348;color:#dcfaff;padding:7px;border-radius:6px;cursor:pointer';
+  const [equip, reset] = el.querySelectorAll('.vp-weapon-actions > button');
   const out = el.querySelector('output')!;
-  equip.onclick = () => {
+  (equip as HTMLButtonElement).onclick = () => {
     const inv = menu.game.inventoryManager;
     let idx = inv.slots.findIndex((s: any) => s?.id === item.id);
     if (idx < 0) idx = inv.capacity >= 5 && !inv.slots[4] ? 4 : inv.slots.indexOf(null);
@@ -198,7 +194,7 @@ export function riftPanel(menu: any, item: RiftItem) {
     inv.selectSlot(idx);
     out.textContent = 'RIFT equipada en la casilla ' + (idx + 1);
   };
-  reset.onclick = () => {
+  (reset as HTMLButtonElement).onclick = () => {
     menu.game.rifts.restore();
     out.textContent = 'Grietas restauradas.';
   };

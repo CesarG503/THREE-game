@@ -77,7 +77,7 @@ export class ActorWorldOverlay {
 	private root = el("div", { attrs: { id: "viper-actor-overlay" } });
 	private hintText = el("span");
 	private hintControls = el("div", { class: "va-hint-controls" });
-	private hint = el("div", { class: "va-hintbar" }, el("div", { class: "va-hint-top" }, this.hintText, button("Listo", () => this.endPick(), { class: "primary" })), this.hintControls);
+	private hint = el("div", { class: "va-hintbar vp-surface" }, el("div", { class: "va-hint-top" }, this.hintText, button("Listo", () => this.endPick(), { class: "primary" })), this.hintControls);
 	private nodes = new Map<string, { node: HTMLButtonElement; handle: WorldHandle; width: number }>();
 	private lines = new Map<string, { mesh: THREE.Mesh; key: string }>();
 	private group = new THREE.Group();
@@ -91,7 +91,7 @@ export class ActorWorldOverlay {
 	private raycaster = new THREE.Raycaster();
 	private ghostMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false, side: THREE.DoubleSide });
 	private ghost = new THREE.Mesh(new THREE.BufferGeometry(), this.ghostMaterial);
-	private ghostLabel = el("div", { class: "va-ghost-label" });
+	private ghostLabel = el("div", { class: "va-ghost-label vp-badge dark vp-badge--compact" });
 	private ghostAt: THREE.Vector3 | null = null;
 	/** The last thing the pointer did, looked at once per frame. */
 	private pointer: PointerEvent | null = null;

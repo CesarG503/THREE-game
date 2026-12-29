@@ -63,15 +63,22 @@ export class TerrainPanel {
     const preset = this.preset; preset.className = 'vp-select'; preset.setAttribute('aria-label', 'Paisaje predefinido');
     Object.keys(TERRAIN_PRESETS).forEach(name => preset.add(new Option(name, name))); presets.append(preset);
     this.button(presets, 'Aplicar paisaje', () => this.commit(applyLandscape(this.settings,preset.value)));
-    this.landscapeHint.style.cssText='font-size:12px;line-height:1.5;color:#b4cfc1;margin:0;';
+    this.landscapeHint.className = 'vp-field-hint';
+    this.landscapeHint.style.margin = '0';
     this.element.append(presets,this.landscapeHint);
-    const shovel = this.button(presets,'Probar pala 3D',()=>{
-      this.refresh();
-      if(!this.settings.enabled) this.patch({enabled:true});
-      selectTool('dig');
-      this.worldEditor.start();
+    const shovel = createVpButton({
+      label: 'Probar pala 3D',
+      variant: 'success',
+      size: 'sm',
+      icon: 'edit',
+      onClick: () => {
+        this.refresh();
+        if(!this.settings.enabled) this.patch({enabled:true});
+        selectTool('dig');
+        this.worldEditor.start();
+      },
     });
-    shovel.style.background = '#206647';
+    presets.append(shovel);
     this.button(presets,'Regenerar excavaciones',()=> {
       if(this.settings.strokes.some(s=>s.tool==='dig')) this.patch({strokes:this.settings.strokes.filter(s=>s.tool!=='dig')});
     });
@@ -218,7 +225,7 @@ export class TerrainPanel {
     });
     this.canvas.width = this.canvas.height = 256;
     this.canvas.setAttribute('aria-label', 'Mapa para esculpir terreno');
-    this.canvas.style.cssText = 'width:100%;max-width:420px;aspect-ratio:1;display:block;touch-action:none;cursor:crosshair;border:1px solid var(--vp-muted);border-radius:6px;'; editor.append(this.canvas);
+    this.canvas.style.cssText = 'width:100%;max-width:420px;aspect-ratio:1;display:block;touch-action:none;cursor:crosshair;border:2.5px solid var(--vp-ink);border-radius:var(--vp-radius-sm);box-shadow:0 3px 0 var(--vp-ink);'; editor.append(this.canvas);
     this.canvas.onpointerdown = event => {
       if (event.button !== 0 || !this.settings.enabled) return;
       event.preventDefault(); this.canvas.setPointerCapture(event.pointerId);
@@ -245,18 +252,24 @@ export class TerrainPanel {
       if (child === this.canvas || child === history || child === this.readout) preview.append(child); else brushControls.append(child);
     }
     workspace.append(brushControls,preview); editor.append(workspace);
-    this.element.append(this.status); this.status.style.cssText = 'font-size:12px;color:var(--vp-text);margin:0;'; this.status.setAttribute('role','status');
+    this.element.append(this.status); this.status.className = 'vp-field-hint'; this.status.style.margin = '0'; this.status.setAttribute('role','status');
     this.refresh(); this.fit();
   }
-  private text(parent: HTMLElement, text: string) { const p = document.createElement('p'); p.textContent = text; p.style.cssText = 'font-size:12px;line-height:1.5;color:var(--vp-text);margin:3px 0;'; parent.append(p); }
+  private text(parent: HTMLElement, text: string) { const p = document.createElement('p'); p.className = 'vp-field-hint'; p.textContent = text; p.style.margin = '2px 0'; parent.append(p); }
   private section(name: string, open = false) {
-    const details = document.createElement('details'); details.open = open; details.style.cssText = 'border-top:1px solid var(--vp-ink);padding-top:8px;';
-    const summary = document.createElement('summary'); summary.textContent = name; summary.style.cssText = 'cursor:pointer;font-weight:600;margin-bottom:8px;';
-    const body = document.createElement('div'); body.style.cssText = 'display:grid;gap:8px;'; details.append(summary, body); this.element.append(details); return body;
+    const details = document.createElement('details'); details.className = 'vp-card'; details.open = open; details.style.cssText = 'padding:9px 12px;background:var(--vp-panel-3);';
+    const summary = document.createElement('summary'); summary.textContent = name; summary.style.cssText = 'cursor:pointer;font-family:var(--vp-font-display);font-weight:800;font-size:var(--vp-text-sm);color:var(--vp-text);list-style-position:inside;';
+    const body = document.createElement('div'); body.style.cssText = 'display:grid;gap:8px;padding-top:8px;'; details.append(summary, body); this.element.append(details); return body;
   }
   private row(parent: HTMLElement, name: string, control: HTMLElement) {
-    const row = document.createElement('label'); row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;';
-    const text = document.createElement('span'); text.textContent = name; row.append(text, control); parent.append(row); control.setAttribute('aria-label',name);
+    const isCheck = control instanceof HTMLInputElement && control.type === 'checkbox';
+    const row = document.createElement('label');
+    row.className = isCheck ? 'vp-check-row' : '';
+    if (!isCheck) row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:var(--vp-text-sm);font-weight:600;';
+    const text = document.createElement('span'); text.textContent = name;
+    if (isCheck) row.append(control, text);
+    else row.append(text, control);
+    parent.append(row); control.setAttribute('aria-label',name);
   }
   private button(parent: HTMLElement, name: string, click: () => void) {
     const button = createVpButton({ label: name, size: 'sm' });

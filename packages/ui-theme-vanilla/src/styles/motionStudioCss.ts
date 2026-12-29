@@ -118,6 +118,16 @@ export const MOTION_STUDIO_CSS = `
   text-align:left; white-space:normal; font-size:12px; border-radius:0;
 }
 .vp-motion-fields { padding:10px; border-top:1px solid var(--vp-border-subtle); }
+.vp-motion-audio { display:flex; flex-direction:column; gap:8px; border-top:1.5px solid var(--vp-border); padding-top:10px; }
+.vp-motion-audio-title { font:800 var(--vp-text-xs) var(--vp-font-display); color:var(--vp-accent); letter-spacing:.06em; }
+.vp-motion-audio-notice { font-size:var(--vp-text-xs); color:var(--vp-amber); min-height:0; }
+.vp-motion-audio-notice:empty { display:none; }
+.vp-motion-audio-card { display:flex; flex-direction:column; gap:6px; padding:9px; background:var(--vp-panel-3); }
+.vp-motion-audio-card :is(.vp-select,.vp-input) { padding:4px 8px; font-size:var(--vp-text-xs); border-radius:var(--vp-radius-sm); background-color:var(--vp-bg); }
+.vp-motion-audio-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.vp-motion-audio-field { display:flex; flex-direction:column; gap:3px; font-size:var(--vp-text-xs); color:var(--vp-muted); font-weight:600; }
+.vp-motion-audio-field .vp-input { width:100%; }
+.vp-motion-audio-loop { grid-column:1 / -1; font-size:var(--vp-text-xs); }
 .vp-motion-row, .vp-motion-value-row, .vp-motion-transport { display:flex; align-items:center; gap:6px; }
 .vp-motion-value-row, .vp-motion-transport { justify-content:space-between; }
 .vp-motion-transport {

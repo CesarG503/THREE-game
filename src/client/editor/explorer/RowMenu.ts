@@ -4,9 +4,9 @@ let currentClose: (() => void) | null = null;
 export function openRowMenu({ x, y, items, returnFocus }: { x: number; y: number; items: RowMenuItem[]; returnFocus: HTMLElement }): void {
  currentClose?.();
  const menu = document.createElement("div");
+ menu.className = "vp-surface vp-row-menu";
  menu.setAttribute("role", "menu");
  menu.tabIndex = -1;
- menu.style.cssText = "position:fixed;z-index:10000;min-width:190px;max-width:100vw;max-height:100vh;overflow:auto;box-sizing:border-box;padding:4px;background:#202733;color:white;border:1px solid #64748b;border-radius:5px;box-shadow:0 4px 18px #0009;font:12px sans-serif";
  const enabled: HTMLButtonElement[] = [];
  let closed = false;
  const close = () => {
@@ -24,12 +24,11 @@ export function openRowMenu({ x, y, items, returnFocus }: { x: number; y: number
  const outside = (event: Event) => { if (!menu.contains(event.target as Node)) close(); };
  const focusOutside = (event: Event) => { if (!menu.contains(event.target as Node)) close(); };
  for (const item of items) {
-  if (item === "separator") { const line = document.createElement("div"); line.setAttribute("role", "separator"); line.style.cssText = "border-top:1px solid #475569;margin:4px 0"; menu.appendChild(line); continue; }
-  const button = document.createElement("button"); button.type = "button"; button.setAttribute("role", "menuitem"); button.disabled = !!item.disabled; button.tabIndex = -1;
-  button.style.cssText = `display:flex;justify-content:space-between;gap:24px;width:100%;padding:6px 8px;border:0;background:transparent;color:${item.danger ? "#fca5a5" : "inherit"};text-align:left;font:inherit;cursor:pointer`;
+  if (item === "separator") { const line = document.createElement("div"); line.className = "vp-row-menu-sep"; line.setAttribute("role", "separator"); menu.appendChild(line); continue; }
+  const button = document.createElement("button"); button.type = "button"; button.className = item.danger ? "vp-row-menu-item is-danger" : "vp-row-menu-item"; button.setAttribute("role", "menuitem"); button.disabled = !!item.disabled; button.tabIndex = -1;
   const label = document.createElement("span"); label.textContent = item.label; button.appendChild(label);
-  if (item.hint) { const hint = document.createElement("span"); hint.textContent = item.hint; hint.style.opacity = ".65"; button.appendChild(hint); }
-  if (!item.disabled) enabled.push(button); else button.style.opacity = ".45";
+  if (item.hint) { const hint = document.createElement("span"); hint.className = "vp-row-menu-hint"; hint.textContent = item.hint; button.appendChild(hint); }
+  if (!item.disabled) enabled.push(button);
   button.addEventListener("click", () => { if (!closed && !item.disabled) { close(); item.run(); } });
   menu.appendChild(button);
  }

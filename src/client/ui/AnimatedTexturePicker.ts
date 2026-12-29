@@ -71,9 +71,20 @@ export class AnimatedTexturePicker {
   private commit(recipe) { const path=animatedTexturePath(recipe);this.apply(path);this.refresh(path); }
   private openEditor() {
     const dialog = document.createElement("dialog");
-    dialog.style.cssText="width:96vw;height:94vh;max-width:none;max-height:none;padding:0;background:#10141b;border:1px solid #65747d";
+    dialog.style.cssText = [
+      "width:96vw",
+      "height:94vh",
+      "max-width:none",
+      "max-height:none",
+      "padding:0",
+      "overflow:hidden",
+      "background:var(--vp-bg)",
+      "border:3px solid var(--vp-ink)",
+      "border-radius:var(--vp-radius-xl, 22px)",
+      "box-shadow:0 10px 0 var(--vp-ink)",
+    ].join(";");
     const frame=document.createElement("iframe");frame.src="/shaderbrew.html";frame.title="Editor de materiales ShaderBrew";
-    frame.style.cssText="width:100%;height:100%;border:0";
+    frame.style.cssText="width:100%;height:100%;border:0;display:block;background:var(--vp-bg);";
     dialog.append(frame);document.body.append(dialog);
     const recipe = readAnimatedTexture(this.currentPath);
     const receive=(event: MessageEvent)=>{

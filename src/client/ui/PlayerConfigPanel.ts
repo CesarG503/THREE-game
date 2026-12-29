@@ -3,10 +3,14 @@
 import { compileUiPackToTheme, type UiPackDocument } from "@viper/ui-engine/core";
 import {
     HUDConfigEditor,
+    applyVpConfigGroup,
     createVpBadge,
     createVpButton,
+    createVpCallout,
     createVpIcon,
     createVpTabs,
+    injectVpSystemStyles,
+    syncVpRange,
 } from '@viper/ui-components'
 import { injectConfigPanelStyles } from './configPanelStyles'
 import { vanillaTheme } from '@viper/ui-theme-vanilla'
@@ -31,6 +35,7 @@ export class PlayerConfigPanel {
     }
 
     createUI(parentContainer) {
+        injectVpSystemStyles();
         injectConfigPanelStyles();
         this.container = document.createElement('div');
         this.container.className = 'vp-config-root';
@@ -137,16 +142,11 @@ export class PlayerConfigPanel {
     }
 
     renderSpawnPanel(parentContainer) {
-        parentContainer.className = 'player-config-scroll';
+        parentContainer.className = 'vp-config-scroll player-config-scroll';
         parentContainer.style.flexDirection = 'column';
-        parentContainer.style.padding = '20px';
+        parentContainer.style.gap = 'var(--vp-space-3)';
+        parentContainer.style.padding = 'var(--vp-space-3)';
         parentContainer.style.overflowY = 'auto';
-
-        const title = document.createElement('h2');
-        title.className = 'vp-config-section-title';
-        title.textContent = "Gestión de Puntos de Aparición";
-        title.style.fontSize = "var(--vp-text-lg)";
-        parentContainer.appendChild(title);
 
         // Scan Scene
         const spawns = [];
@@ -158,11 +158,6 @@ export class PlayerConfigPanel {
             });
         }
 
-        const stats = document.createElement('div');
-        stats.style.marginBottom = "20px";
-        stats.innerHTML = `<p>Total Puntos de Aparición detectados: <strong style="color:var(--vp-success)">${spawns.length}</strong></p>`;
-        parentContainer.appendChild(stats);
-
         // Group by Team
         const teams = Object.create(null);
         spawns.forEach(s => {
@@ -172,21 +167,42 @@ export class PlayerConfigPanel {
             teams[t]++;
         });
 
+        const overviewGroup = document.createElement('div');
+        const overviewHead = document.createElement('div');
+        overviewHead.textContent = "Gestión de Puntos de Aparición";
+        applyVpConfigGroup(overviewGroup, overviewHead, "mapPin", "var(--vp-cyan)");
+        overviewGroup.appendChild(overviewHead);
+
+        const statsRow = document.createElement('div');
+        statsRow.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;";
+        const statsLabel = document.createElement('span');
+        statsLabel.className = 'vp-field-hint';
+        statsLabel.textContent = "Total Puntos de Aparición detectados:";
+        statsRow.append(statsLabel, createVpBadge({ text: String(spawns.length), tone: "success", size: "compact" }));
+        overviewGroup.appendChild(statsRow);
+        parentContainer.appendChild(overviewGroup);
+
         // 1. Global Default
         const globalBox = document.createElement('div');
-        globalBox.className = 'vp-card';
-        globalBox.style.marginBottom = "16px";
-        globalBox.innerHTML = "<h3 class='vp-config-section-title' style='margin-top:0;'>Asignación Global</h3><p style='color:var(--vp-muted);font-size:var(--vp-text-md);margin:0 0 10px;'>Rol por defecto para jugadores sin equipo o si no hay regla específica.</p>";
+        const globalHead = document.createElement('div');
+        globalHead.textContent = "Asignación Global";
+        applyVpConfigGroup(globalBox, globalHead, "settings", "var(--vp-purple)");
+        globalBox.appendChild(globalHead);
+
+        const globalHint = document.createElement('p');
+        globalHint.className = 'vp-field-hint';
+        globalHint.style.margin = '0';
+        globalHint.textContent = "Rol por defecto para jugadores sin equipo o si no hay regla específica.";
+        globalBox.appendChild(globalHint);
 
         const globalRow = document.createElement('div');
-        globalRow.style.display = 'flex';
-        globalRow.style.gap = '10px';
-        globalRow.style.alignItems = 'center';
+        globalRow.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
 
         const globalSel = this.createProfileSelector(this.manager.assignments.defaultProfileId);
         const globalBtn = createVpButton({
             label: "Aplicar a Todo",
-            variant: "secondary",
+            icon: "check",
+            variant: "primary",
             size: "sm",
             onClick: () => {
                 this.manager.setDefaultProfile(globalSel.value);
@@ -194,26 +210,26 @@ export class PlayerConfigPanel {
             },
         });
 
-        globalRow.appendChild(globalSel);
-        globalRow.appendChild(globalBtn);
+        globalRow.append(globalSel, globalBtn);
         globalBox.appendChild(globalRow);
         parentContainer.appendChild(globalBox);
 
         // 2. Team Assignments
         const teamSection = document.createElement('div');
-        teamSection.innerHTML = "<h3 class='vp-config-section-title'>Asignación por Equipos</h3>";
+        const teamHead = document.createElement('div');
+        teamHead.textContent = "Asignación por Equipos";
+        applyVpConfigGroup(teamSection, teamHead, "users", "var(--vp-green)");
+        teamSection.appendChild(teamHead);
 
         Object.keys(teams).sort().forEach(teamId => {
             const teamRow = document.createElement('div');
             teamRow.className = 'vp-config-row';
-            teamRow.style.marginBottom = "8px";
 
             const info = document.createElement('div');
             info.textContent = `Equipo ${teamId} · ${teams[teamId]} puntos de aparición`;
 
             const actions = document.createElement('div');
-            actions.style.display = 'flex';
-            actions.style.gap = '10px';
+            actions.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
 
             const currentProfile = this.manager.assignments.teamProfiles?.[teamId] || 'default';
             const sel = this.createProfileSelector(currentProfile);
@@ -222,49 +238,51 @@ export class PlayerConfigPanel {
                 label: "Asignar",
                 variant: "accent",
                 size: "sm",
+                icon: "checkCircle",
                 onClick: () => {
                     this.manager.setTeamProfile(teamId, sel.value);
                     alert(`Rol asignado al Equipo ${teamId}`);
                 },
             });
 
-            actions.appendChild(sel);
-            actions.appendChild(btn);
-
-            teamRow.appendChild(info);
-            teamRow.appendChild(actions);
+            actions.append(sel, btn);
+            teamRow.append(info, actions);
             teamSection.appendChild(teamRow);
         });
 
         if (Object.keys(teams).length === 0) {
-            teamSection.innerHTML += "<p class='vp-empty' style='padding:16px;'>No se han detectado equipos (spawns con propiedad team).</p>";
+            const empty = document.createElement('p');
+            empty.className = 'vp-empty';
+            empty.style.cssText = 'padding:16px;margin:0;';
+            empty.textContent = "No se han detectado equipos (spawns con propiedad team).";
+            teamSection.appendChild(empty);
         }
 
         parentContainer.appendChild(teamSection);
     }
 
     renderApplyTab(parentContainer) {
-        parentContainer.className = 'player-config-scroll';
+        parentContainer.className = 'vp-config-scroll player-config-scroll';
         parentContainer.style.flexDirection = 'column';
-        parentContainer.style.padding = '20px';
+        parentContainer.style.gap = 'var(--vp-space-3)';
+        parentContainer.style.padding = 'var(--vp-space-3)';
         parentContainer.style.overflowY = 'auto';
 
-        const title = document.createElement('h2');
-        title.className = 'vp-config-section-title';
-        title.textContent = "Aplicar Roles en Tiempo Real";
-        title.style.fontSize = "var(--vp-text-lg)";
-        parentContainer.appendChild(title);
+        const applyGroup = document.createElement('div');
+        const applyHead = document.createElement('div');
+        applyHead.textContent = "Aplicar Roles en Tiempo Real";
+        applyVpConfigGroup(applyGroup, applyHead, "users", "var(--vp-green)");
+        applyGroup.appendChild(applyHead);
 
-        const teamHint = document.createElement("p");
-        teamHint.style.cssText = "color:#b7cbda;font-size:13px;line-height:1.5;margin:0 0 12px";
-        teamHint.textContent = "Asigna el mismo número o nombre a compañeros de equipo antes de Play. Si se deja vacío, se usa el equipo asociado al rol en Puntos de Aparición cuando sea único.";
-        parentContainer.appendChild(teamHint);
+        const teamHint = createVpCallout({
+            tone: "accent",
+            text: "Asigna el mismo número o nombre a compañeros de equipo antes de Play. Si se deja vacío, se usa el equipo asociado al rol en Puntos de Aparición cuando sea único.",
+        });
+        applyGroup.appendChild(teamHint);
 
         const listContainer = document.createElement('div');
-        listContainer.style.display = 'flex';
-        listContainer.style.flexDirection = 'column';
-        listContainer.style.gap = '10px';
-        parentContainer.appendChild(listContainer);
+        listContainer.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
+        applyGroup.appendChild(listContainer);
 
         // Gather players
         const players = [];
@@ -287,7 +305,12 @@ export class PlayerConfigPanel {
         }
 
         if (players.length === 0) {
-            listContainer.innerHTML = "<p class='vp-empty' style='padding:16px;'>No hay jugadores conectados.</p>";
+            const empty = document.createElement('p');
+            empty.className = 'vp-empty';
+            empty.style.cssText = 'padding:16px;margin:0;';
+            empty.textContent = "No hay jugadores conectados.";
+            listContainer.appendChild(empty);
+            parentContainer.appendChild(applyGroup);
             return;
         }
 
@@ -302,14 +325,12 @@ export class PlayerConfigPanel {
             strong.textContent = player.name;
             nameEl.appendChild(strong);
             if (player.isLocal) {
-                nameEl.appendChild(createVpBadge({ text: "Local", tone: "success", size: "sm" }));
+                nameEl.appendChild(createVpBadge({ text: "Local", tone: "success", size: "compact" }));
             }
             infoBox.appendChild(nameEl);
 
             const actionsBox = document.createElement('div');
-            actionsBox.style.display = 'flex';
-            actionsBox.style.gap = '10px';
-            actionsBox.style.alignItems = 'center';
+            actionsBox.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
 
             // Determine current assignment
             let currentProfileId = this.manager.assignments.defaultProfileId; // fallback
@@ -319,20 +340,23 @@ export class PlayerConfigPanel {
 
             const team = document.createElement("input");
             team.type = "text";
+            team.className = "vp-input";
             team.maxLength = 64;
             team.placeholder = "Por rol";
             team.value = this.manager.assignments.playerTeams?.[player.id] ?? "";
-            team.style.cssText = "background:#111;color:#fff;border:1px solid #586878;border-radius:4px;padding:7px;width:110px";
+            team.style.cssText = "width:130px;padding:6px 10px;";
             team.setAttribute("aria-label", "Equipo de " + player.name);
             team.disabled = !!this.game.roomDay?.linked;
             team.onchange = () => {
                 team.value = team.value.trim();
-                this.manager.setPlayerTeam(player.id,team.value);
+                this.manager.setPlayerTeam(player.id, team.value);
             };
             const label = document.createElement("label");
-            label.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px";
-            label.append("Equipo",team);
-            actionsBox.style.flexWrap = "wrap";
+            label.style.cssText = "display:flex;align-items:center;gap:8px;";
+            const labelText = document.createElement("span");
+            labelText.className = "vp-field-label";
+            labelText.textContent = "Equipo";
+            label.append(labelText, team);
             actionsBox.append(label);
             const sel = this.createProfileSelector(currentProfileId);
 
@@ -340,6 +364,7 @@ export class PlayerConfigPanel {
                 label: "Aplicar Rol",
                 variant: "accent",
                 size: "sm",
+                icon: "check",
                 onClick: () => {
                     this.manager.setPlayerProfile(player.id, sel.value);
                     // Si es el jugador local, forzamos aplicar cambios inmediatamente
@@ -350,13 +375,12 @@ export class PlayerConfigPanel {
                 },
             });
 
-            actionsBox.appendChild(sel);
-            actionsBox.appendChild(btn);
-
-            row.appendChild(infoBox);
-            row.appendChild(actionsBox);
+            actionsBox.append(sel, btn);
+            row.append(infoBox, actionsBox);
             listContainer.appendChild(row);
         });
+
+        parentContainer.appendChild(applyGroup);
     }
 
     createProfileSelector(selectedId) {
@@ -447,13 +471,13 @@ export class PlayerConfigPanel {
         header.append(teamColorLabel);
         this.contentArea.appendChild(header);
 
-        // Properties Grid
+        // Properties Grid (strictly 2 balanced columns)
         const grid = document.createElement('div');
-        grid.style.cssText = "display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px;";
+        grid.className = 'vp-role-grid';
 
         // Stats Column
         const statsCol = document.createElement('div');
-        statsCol.style.cssText = "display:flex; flex-direction:column; gap:14px;";
+        statsCol.className = 'vp-role-col';
 
         const makeGroup = (parent, titleText, iconName, accentCss) => {
             const group = document.createElement('div');
@@ -793,7 +817,7 @@ export class PlayerConfigPanel {
 
         // Appearance / Logic Column
         const extraCol = document.createElement('div');
-        extraCol.style.cssText = "display:flex; flex-direction:column; gap:14px;";
+        extraCol.className = 'vp-role-col';
 
         const appearanceGroup = makeGroup(extraCol, "Skin y Color de Rol", "palette", "var(--vp-magenta)");
 
@@ -864,8 +888,9 @@ export class PlayerConfigPanel {
             const file = e.target.files[0];
             if (!file) return;
 
-            const originalText = skinUploadBtn.textContent;
-            skinUploadBtn.textContent = "Subiendo...";
+            const labelNode = (skinUploadBtn.lastElementChild || skinUploadBtn);
+            const originalText = labelNode.textContent;
+            labelNode.textContent = "Subiendo...";
             skinUploadBtn.disabled = true;
             try {
                 const asset = await uploadAsset(file, {
@@ -882,7 +907,7 @@ export class PlayerConfigPanel {
             } catch (err) {
                 console.error("No se pudo subir la skin", err);
                 alert(err instanceof Error ? err.message : "No se pudo subir la skin");
-                skinUploadBtn.textContent = originalText;
+                labelNode.textContent = originalText;
             } finally {
                 skinUploadBtn.disabled = false;
                 skinInput.value = "";
@@ -1012,10 +1037,12 @@ export class PlayerConfigPanel {
         // Animation System Selector
         const systemLabel = document.createElement('label');
         systemLabel.className = 'vp-field-label';
+        systemLabel.htmlFor = 'player-config-anim-style';
         systemLabel.textContent = "Estilo de Animación";
         animContainer.appendChild(systemLabel);
 
         const systemSelect = document.createElement('select');
+        systemSelect.id = 'player-config-anim-style';
         systemSelect.className = 'vp-select';
         
         const systems = AnimationRegistry.list();
@@ -1034,21 +1061,25 @@ export class PlayerConfigPanel {
         animContainer.appendChild(systemSelect);
 
         const motionInfo = document.createElement("div");
-        motionInfo.style.cssText = "background:#112337;border:1px solid #304b68;border-radius:8px;padding:10px;margin:0 0 12px;display:grid;gap:8px;color:#deecff;font-size:12px;line-height:1.45";
+        motionInfo.className = "vp-card";
+        motionInfo.style.cssText = "padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:color-mix(in srgb, var(--vp-cyan) 10%, var(--vp-panel-3));border-left:4px solid var(--vp-cyan);";
         const swordToggle = document.createElement("label");
-        swordToggle.style.cssText = "display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:600";
+        swordToggle.className = "vp-check-row";
+        swordToggle.style.setProperty("--vp-item-accent", "var(--vp-cyan)");
         const automatic = document.createElement("input");
         automatic.type = "checkbox";
-        automatic.style.cssText = "accent-color:#71e2cb;margin:0";
+        automatic.className = "vp-check";
         automatic.checked = profile.proceduralSword !== false;
         automatic.onchange = () => {
             this.manager.updateProfile(profile.id, { proceduralSword: automatic.checked });
             this.render();
         };
-        swordToggle.append(automatic, "Usar combate procedural al equipar espadas");
+        const swordCaption = document.createElement("span");
+        swordCaption.textContent = "Usar combate procedural al equipar espadas";
+        swordToggle.append(automatic, swordCaption);
         if (profile.animationStyle !== "procedural") motionInfo.appendChild(swordToggle);
         const help = document.createElement("span");
-        help.style.color = "#b6cde4";
+        help.className = "vp-field-hint";
         help.textContent = profile.animationStyle === "procedural" || automatic.checked
             ? "La mirada sigue la cámara. Mayús derecha para agacharte y mantenla al avanzar para arrastrarte. Salta junto a un obstáculo bajo para recoger las piernas."
             : "La espada conservará las animaciones anteriores.";
@@ -1243,37 +1274,76 @@ export class PlayerConfigPanel {
         cameraContainer.appendChild(cameraSelect);
         worldGroup.appendChild(cameraContainer);
 
-        const profileLabel = document.createElement('label');
-        profileLabel.textContent = "Cámara del rol";
-        profileLabel.style.cssText = "display:block;color:var(--vp-text);margin:8px 0 5px";
-        const profileSelect = document.createElement('select');
-        profileSelect.className = "vp-select";
         const gameConfig = this.manager.game.constructionMenu?.logicSystem?.gameConfig ?? this.manager.game.logicSystem?.gameConfig ?? this.manager.game.gameConfig ?? {};
         const cameraProfiles = Array.isArray(gameConfig.cameraProfiles) ? gameConfig.cameraProfiles : [];
+
+        const profileField = document.createElement('div');
+        profileField.className = 'vp-field';
+        const profileLabel = document.createElement('label');
+        profileLabel.className = 'vp-field-label';
+        profileLabel.textContent = "Cámara del rol";
+        const profileSelect = document.createElement('select');
+        profileSelect.className = "vp-select";
         const motor = document.createElement('option'); motor.value = ""; motor.textContent = "Motor predeterminado"; profileSelect.appendChild(motor);
         cameraProfiles.forEach(cameraProfile => { const option = document.createElement('option'); option.value = cameraProfile.id; option.textContent = cameraProfile.name; profileSelect.appendChild(option); });
         profileSelect.value = profile.cameraProfileId || "";
         profileSelect.onchange = () => { this.manager.updateProfile(profile.id, roleInitialCameraPatch(profile, profileSelect.value)); };
-        profileLabel.appendChild(profileSelect); extraCol.appendChild(profileLabel);
+        profileField.append(profileLabel, profileSelect);
+        worldGroup.appendChild(profileField);
 
-        const vehicleLabel = document.createElement('label'); vehicleLabel.textContent = "Cámara en vehículo"; vehicleLabel.style.cssText = "display:block;color:var(--vp-text);margin:8px 0 5px";
-        const vehicleSelect = document.createElement('select'); vehicleSelect.className = "vp-select";
+        const vehicleField = document.createElement('div');
+        vehicleField.className = 'vp-field';
+        const vehicleLabel = document.createElement('label');
+        vehicleLabel.className = 'vp-field-label';
+        vehicleLabel.textContent = "Cámara en vehículo";
+        const vehicleSelect = document.createElement('select');
+        vehicleSelect.className = "vp-select";
         const vehicleDefault = document.createElement('option'); vehicleDefault.value = ""; vehicleDefault.textContent = "Motor predeterminado"; vehicleSelect.appendChild(vehicleDefault);
         cameraProfiles.filter(cameraProfile => cameraProfile.style === 'third-person' || cameraProfile.style === 'first-person').forEach(cameraProfile => { const option = document.createElement('option'); option.value = cameraProfile.id; option.textContent = cameraProfile.name; vehicleSelect.appendChild(option); });
         vehicleSelect.value = profile.vehicleCameraProfileId || "";
         vehicleSelect.onchange = () => this.manager.updateProfile(profile.id, { vehicleCameraProfileId: vehicleSelect.value });
-        vehicleLabel.appendChild(vehicleSelect); extraCol.appendChild(vehicleLabel);
-        const allowedLabel = document.createElement('div'); allowedLabel.textContent = "Cámaras que puede elegir (Tab)"; allowedLabel.style.cssText = "color:var(--vp-text);margin:8px 0 5px"; extraCol.appendChild(allowedLabel);
+        vehicleField.append(vehicleLabel, vehicleSelect);
+        worldGroup.appendChild(vehicleField);
+
+        const allowedField = document.createElement('div');
+        allowedField.className = 'vp-field';
+        const allowedLabel = document.createElement('span');
+        allowedLabel.className = 'vp-field-label';
+        allowedLabel.textContent = "Cámaras que puede elegir (Tab)";
+        allowedField.appendChild(allowedLabel);
         const allowedIds = Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : [];
-        cameraProfiles.forEach(cameraProfile => {
-            const row = document.createElement('label'); row.style.cssText = "display:block;color:#ccc;font:12px system-ui;margin:3px 0";
-            const checkbox = document.createElement('input'); checkbox.type = "checkbox"; checkbox.className = "vp-check"; checkbox.checked = allowedIds.includes(cameraProfile.id);
-            checkbox.onchange = () => { const next = new Set(Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : []); if (checkbox.checked) next.add(cameraProfile.id); else next.delete(cameraProfile.id); this.manager.updateProfile(profile.id, { allowedCameraProfileIds: [...next] }); };
-            row.append(checkbox, document.createTextNode(` ${cameraProfile.name}`)); extraCol.appendChild(row);
-        });
+        if (cameraProfiles.length === 0) {
+            const emptyCams = document.createElement('span');
+            emptyCams.className = 'vp-field-hint';
+            emptyCams.textContent = "Aún no hay perfiles en Camera Studio.";
+            allowedField.appendChild(emptyCams);
+        } else {
+            const allowedList = document.createElement('div');
+            allowedList.style.cssText = "display:flex;flex-direction:column;gap:6px;";
+            cameraProfiles.forEach(cameraProfile => {
+                const row = document.createElement('label');
+                row.className = "vp-check-row";
+                const checkbox = document.createElement('input');
+                checkbox.type = "checkbox";
+                checkbox.className = "vp-check";
+                checkbox.checked = allowedIds.includes(cameraProfile.id);
+                checkbox.onchange = () => {
+                    const next = new Set(Array.isArray(profile.allowedCameraProfileIds) ? profile.allowedCameraProfileIds : []);
+                    if (checkbox.checked) next.add(cameraProfile.id);
+                    else next.delete(cameraProfile.id);
+                    this.manager.updateProfile(profile.id, { allowedCameraProfileIds: [...next] });
+                };
+                const text = document.createElement('span');
+                text.textContent = cameraProfile.name;
+                row.append(checkbox, text);
+                allowedList.appendChild(row);
+            });
+            allowedField.appendChild(allowedList);
+        }
+        worldGroup.appendChild(allowedField);
 
                 // --- HUD DEL ROL ---
-        const hudGroup = makeGroup(extraCol, "HUD del Rol", "widget", "var(--vp-cyan)");
+        const hudGroup = makeGroup(statsCol, "HUD del Rol", "widget", "var(--vp-cyan)");
 
         // --- HUD CONFIG BUTTON (unified @viper/ui-components editor) ---
         const engineHudBtn = createVpButton({
@@ -1331,7 +1401,7 @@ export class PlayerConfigPanel {
                 onSave: (config) => {
                     const updated = engineConfigToLegacyHudSettings(config, profile.hudSettings || {});
                     this.manager.updateProfile(profile.id, { hudSettings: updated });
-                    grid.querySelector(".role-inventory")?.replaceWith(roleInventory(this.game, this.manager, this.manager.getProfile(profile.id)));
+                    this.contentArea.querySelector(".role-inventory")?.replaceWith(roleInventory(this.game, this.manager, this.manager.getProfile(profile.id)));
                     const activeProfile = this.manager.getCurrentProfile?.();
                     if (activeProfile && activeProfile.id === profile.id && this.game?.hud) {
                         this.game.hud.createHUD(updated);
@@ -1366,7 +1436,7 @@ export class PlayerConfigPanel {
 
 
         // --- APLICAR CONFIGURACION ---
-        const applyGroup = makeGroup(extraCol, "Aplicar Configuración", "check", "var(--vp-purple)");
+        const applyGroup = makeGroup(statsCol, "Aplicar Configuración", "check", "var(--vp-purple)");
 
         const modeContainer = document.createElement('div');
         modeContainer.innerHTML = "<p style='color:var(--vp-muted);font-size:var(--vp-text-md);margin:0;'>Aplica este rol al jugador local para probarlo en tiempo real.</p>";
@@ -1389,7 +1459,9 @@ export class PlayerConfigPanel {
         applyGroup.appendChild(applyBtn);
 
         grid.appendChild(extraCol);
-        if (this.game.inventoryManager) grid.append(roleInventory(this.game,this.manager,profile));
+        if (this.game.inventoryManager) {
+            this.contentArea.appendChild(roleInventory(this.game, this.manager, profile));
+        }
         this.contentArea.appendChild(grid);
     }
 
@@ -1507,16 +1579,11 @@ export class PlayerConfigPanel {
                 range.max = max;
                 range.step = (key === 'respawnDelay' || key === 'staminaMax' || key === 'crouchSpeed' || key === 'runSpeed' || key === 'bodyPartsDuration' || key === 'damageFlashIntensity') ? '0.1' : '1';
                 range.value = value;
-                const syncRangePct = (v: number) => {
-                    const span = Math.max(0.0001, Number(max) - Number(min));
-                    const pct = Math.max(0, Math.min(100, ((v - Number(min)) / span) * 100));
-                    range.style.setProperty('--vp-range-pct', `${pct}%`);
-                };
-                syncRangePct(Number(value));
+                syncVpRange(range);
                 range.oninput = (e) => {
                     const v = parseFloat(e.target.value);
                     valDisp.textContent = v;
-                    syncRangePct(v);
+                    syncVpRange(range);
                     this.manager.updateProfile(profile.id, { [key]: v });
                     // Apply immediately in-game without re-rendering editor to avoid breaking drag focus
                     this.manager.applyConfiguration();

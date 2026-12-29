@@ -1,3 +1,4 @@
+import { createVpIcon } from "@viper/ui-engine/core";
 import {
 	CONTENT_RATING_LABELS, DIFFICULTY_LABELS, FEEDBACK_CHOICES, FEEDBACK_LABELS, LANGUAGE_LABELS, PLAY_MODE_LABELS,
 	type FeedbackChoice, type GameCard, type GameDetail,
@@ -8,7 +9,7 @@ import { createAvatar } from "../platform/avatar";
 import { closeButton, openDialog, showNotice, stateBlock } from "../platform/dialog";
 import { createButton, createElement } from "../platform/dom";
 import { openReportDialog } from "../social/ReportDialog";
-import { PLAY_ICON, createCover, gameMeta, peoplePlaying } from "./cards";
+import { createCover, gameMeta, peoplePlaying } from "./cards";
 
 export interface GameSheetOptions {
 	slug: string;
@@ -63,7 +64,7 @@ export function openGameSheet(options: GameSheetOptions): { close(): void } {
 
 		const main = createElement("div", "pf-row vd-sheet-actions");
 		const play = createButton("pf-btn is-primary vd-play", "Jugar", () => options.play(game.slug));
-		play.insertAdjacentHTML("afterbegin", PLAY_ICON);
+		play.prepend(createVpIcon("play", { size: 16 }));
 		main.appendChild(play);
 		if (detail) main.append(...secondaryActions(detail));
 		body.appendChild(main);

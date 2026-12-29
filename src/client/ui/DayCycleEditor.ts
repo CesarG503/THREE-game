@@ -1,3 +1,5 @@
+import { createVpButton, injectVpSystemStyles, type VpButtonSize, type VpButtonVariant } from "@viper/ui-components";
+import type { VpIconName } from "@viper/ui-engine/core";
 import { CameraShaderPanel } from "./CameraShaderPanel";
 import { normalizeCameraLayers, cameraEffects } from "../fx/CameraShaderSettings";
 import { chances, dayModes } from "../platform/dayCycle";
@@ -25,12 +27,31 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", cls = "") 
   return node;
 }
 
-function button(text: string, action: () => void, title = text, cls = "") {
-  const btn = el("button", text, cls);
-  btn.type = "button";
-  btn.title = title;
-  btn.setAttribute("aria-label", title);
-  btn.onclick = action;
+function stateIcon(k: TimelineKeyframe): VpIconName {
+  if (k.skyType === "night" || k.icon === "🌙") return "moon";
+  if (k.skyType === "sunset" || k.icon === "🌇") return "descent";
+  if (k.icon === "🌅" || k.label.toLowerCase().includes("amanecer")) return "ascent";
+  if (k.skyType === "cloudy" || k.skyType === "fog") return "clouds";
+  return "sun";
+}
+
+function button(
+  text: string,
+  action: () => void,
+  title = text,
+  cls = "",
+  opts: { icon?: VpIconName; variant?: VpButtonVariant; size?: VpButtonSize } = {},
+) {
+  const btn = createVpButton({
+    label: text || undefined,
+    icon: opts.icon,
+    variant: opts.variant ?? "secondary",
+    size: opts.size ?? "xs",
+    title,
+    ariaLabel: title,
+    className: cls || undefined,
+    onClick: action,
+  });
   return btn;
 }
 
@@ -41,7 +62,7 @@ function label(text: string, input: HTMLElement) {
 }
 
 function field(type: string, title: string, value: string, save: (v: string) => void) {
-  const input = el("input");
+  const input = el("input", "", "vp-input");
   input.type = type;
   input.title = title;
   input.setAttribute("aria-label", title);
@@ -51,7 +72,7 @@ function field(type: string, title: string, value: string, save: (v: string) => 
 }
 
 function select(title: string, entries: Record<string,string>, value: string, save: (value: string) => void) {
-  const input = el("select");
+  const input = el("select", "", "vp-select");
   input.setAttribute("aria-label", title);
   for (const [key, text] of Object.entries(entries)) input.add(new Option(text, key));
   input.value = value;
@@ -88,6 +109,7 @@ export class DayCycleEditor {
   private editOverride = false;
 
   constructor(private host: Host) {
+    injectVpSystemStyles();
     this.notice.setAttribute("role", "status");
     this.element.append(this.nav, this.strip, this.cards, this.notice);
     this.camera = new CameraShaderPanel(layers => {
@@ -142,14 +164,17 @@ export class DayCycleEditor {
     for (const p of profiles) {
       const group = el("div", "", "day-tab");
       group.dataset.active = String(p.id === active);
-      const duplicate = button("⧉", () => add(this.host.config().dayNightProfiles.find(row => row.id === p.id)), "Duplicar ciclo · " + p.name, "day-duplicate");
-      group.append(button(p.name, () => this.activate(profiles, p, mode)), duplicate);
+      const duplicate = button("", () => add(this.host.config().dayNightProfiles.find(row => row.id === p.id)), "Duplicar ciclo · " + p.name, "day-duplicate", { icon: "copy", variant: "secondary" });
+      group.append(button(p.name, () => this.activate(profiles, p, mode), p.name, "", { variant: p.id === active ? "accent" : "secondary" }), duplicate);
       tabs.append(group);
     }
     const actions = el("div", "", "day-actions");
-    actions.append(button("+ Ciclo", () => add(), "Agregar Nueva Configuración de Ciclo"),
-      button("Todos los ciclos (" + profiles.length + ")", () => this.openPlanner(), "Ver todos los ciclos", "day-primary"),
-      el("span", dayModes[mode]), button("+ Agregar Estado", this.host.addState, "Agregar Nuevo Estado / Hora al Día"));
+    actions.append(
+      button("Ciclo", () => add(), "Agregar Nueva Configuración de Ciclo", "", { icon: "add" }),
+      button("Todos los ciclos (" + profiles.length + ")", () => this.openPlanner(), "Ver todos los ciclos", "day-primary", { icon: "layers", variant: "accent" }),
+      el("span", dayModes[mode]),
+      button("Agregar Estado", this.host.addState, "Agregar Nuevo Estado / Hora al Día", "", { icon: "add", variant: "success" }),
+    );
     this.nav.replaceChildren(actions, tabs);
     const current = tabs.querySelector<HTMLElement>('[data-active="true"]');
     if (current) tabs.scrollLeft = current.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - current.offsetWidth) / 2;
@@ -222,22 +247,22 @@ export class DayCycleEditor {
         }
         if (mode === "random" || mode === "weighted") top.append(el("output"));
         for (const step of [-1, 1]) {
-          const move = button(step < 0 ? "↑" : "↓", () => {
+          const move = button("", () => {
             profiles.splice(i + step, 0, ...profiles.splice(i, 1));
             draw();
-          }, (step < 0 ? "Subir " : "Bajar ") + p.name);
+          }, (step < 0 ? "Subir " : "Bajar ") + p.name, "", { icon: step < 0 ? "arrowUp" : "arrowDown", variant: "icon" });
           move.disabled = !profiles[i + step];
           top.append(move);
         }
-        top.append(button("⧉", () => {
+        top.append(button("", () => {
           profiles.splice(i + 1, 0, copyProfile(profiles, p));
           draw();
-        }, "Duplicar ciclo · " + p.name));
-        const remove = button("×", () => {
+        }, "Duplicar ciclo · " + p.name, "", { icon: "copy", variant: "icon" }));
+        const remove = button("", () => {
           profiles.splice(i, 1);
           if (active === p.id) active = profiles[0].id;
           draw();
-        }, "Eliminar " + p.name);
+        }, "Eliminar " + p.name, "", { icon: "delete", variant: "danger" });
         remove.disabled = profiles.length < 2 || p.isDefault;
         top.append(remove);
         const signals = el("div", "", "day-actions");
@@ -292,14 +317,16 @@ export class DayCycleEditor {
       card.dataset.id = k.id;
       const title = el("div", "", "day-actions");
       const selectState = () => this.commit(config.dayNightTimeline, k.id);
-      title.append(button((k.icon + " " + k.label).trim(), selectState, "Seleccionar " + k.label, "day-title"),
-        button("✎", () => {
+      title.append(
+        button(k.label, selectState, "Seleccionar " + k.label, "day-title", { icon: stateIcon(k), variant: "ghost" }),
+        button("", () => {
           const text = prompt("Nombre del estado", k.label)?.trim();
           if (text) this.patch(k, { label: text });
-        }, "Renombrar " + k.label));
-      if (states.length > 1) title.append(button("×", () => {
+        }, "Renombrar " + k.label, "", { icon: "edit", variant: "icon" }),
+      );
+      if (states.length > 1) title.append(button("", () => {
         this.commit(removeKeyframeFromTimeline(config.dayNightTimeline, k.id), config.selectedEnvironmentStateId);
-      }, "Eliminar " + k.label));
+      }, "Eliminar " + k.label, "", { icon: "close", variant: "danger" }));
       const times = el("div", "", "day-times");
       const changeTime = (kind: "Inicio" | "Fin" | "Duración", v: string) => {
         const states = config.dayNightTimeline;

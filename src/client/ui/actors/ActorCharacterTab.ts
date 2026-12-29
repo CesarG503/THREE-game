@@ -81,9 +81,9 @@ export class ActorCharacterTab implements ActorPanelTab {
 			...this.assets.map((asset) => {
 				// Players load these files without the creator's session.
 				const note = asset.visibility === "PRIVATE" ? `«${asset.name}» es privada: los jugadores no podrían verla` : "";
-				return asset.kind === "MODEL" ? tile("glb", asset.id, asset.name, icon("box", 28), note) : tile("skin", asset.id, asset.name, faceThumb(getAssetFileUrl(asset.id)), note);
+				return asset.kind === "MODEL" ? tile("glb", asset.id, asset.name, icon("package", 28), note) : tile("skin", asset.id, asset.name, faceThumb(getAssetFileUrl(asset.id)), note);
 			}),
-			tile("glb", null, "En 3D", icon("box", 28)),
+			tile("glb", null, "En 3D", icon("package", 28)),
 		];
 		const file = el("input", { attrs: { type: "file", accept: "image/png", hidden: "" } });
 		file.addEventListener("change", () => void this.upload(file.files?.[0], "CHARACTER_SKIN"));
@@ -97,7 +97,7 @@ export class ActorCharacterTab implements ActorPanelTab {
 			this.modelNote(),
 			getStoredAuth() && el("div", { class: "va-row" },
 				button("Subir una skin", () => file.click(), { icon: "upload", key: "upload", class: "wide" }),
-				button("Subir un modelo", () => model.click(), { icon: "box", key: "upload-model", class: "wide" })),
+				button("Subir un modelo", () => model.click(), { icon: "package", key: "upload-model", class: "wide" })),
 			this.uploading && el("span", { class: "va-hint", attrs: { role: "status" } }, "Subiendo…"),
 			el("span", { class: "va-hint" }, "Skins PNG de 64×64 o modelos GLB."), file, model);
 	}

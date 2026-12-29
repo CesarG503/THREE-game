@@ -1,3 +1,5 @@
+import { injectVpSystemStyles } from "@viper/ui-components";
+
 export interface PlateInput { id: string; name: string; title: string; mode: "near" | "always"; x: number; y: number; distance: number; visible: boolean; muted: boolean }
 export interface PlateViewport { left: number; top: number; width: number; height: number }
 export interface PlateLayout { plate: PlateInput; left: number; top: number; width: number; height: number; scale: number; opacity: number }
@@ -39,9 +41,10 @@ export class ActorNameplates {
   candidates.forEach((plate, i) => {
    let slot = this.slots[i];
    if (!slot) {
+    injectVpSystemStyles();
     const node = document.createElement('div'), name = document.createElement('div'), title = document.createElement('div');
-    node.style.cssText = 'position:fixed;left:0;top:0;z-index:900;pointer-events:none;text-align:center;color:#fff;text-shadow:0 1px 3px #000,0 0 5px #000;font:14px sans-serif;white-space:nowrap;transform-origin:top left;visibility:hidden';
-    name.style.fontWeight = '700'; title.style.fontSize = '12px'; node.append(name, title); this.host.appendChild(node);
+    node.className = 'va-nameplate';
+    name.className = 'va-nameplate-name'; title.className = 'va-nameplate-title'; node.append(name, title); this.host.appendChild(node);
     slot = { node, name, title, id: '', width: 0, height: 0 }; this.slots.push(slot);
    }
    if (slot.id !== plate.id || slot.name.textContent !== plate.name || slot.title.textContent !== plate.title) {

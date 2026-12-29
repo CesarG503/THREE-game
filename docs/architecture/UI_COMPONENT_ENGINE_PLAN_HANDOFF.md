@@ -4,7 +4,7 @@ Empieza aquí si vas a migrar una pantalla, crear un control, ampliar Vanilla o 
 
 **Integración de main en aparicio (2026-12-29).** Se mantiene el gestor global con Vanilla Toon y el editor HUD por rol. Los menús ya unificados siguen usando las primitivas compartidas. El editor de partida incorpora Cámaras, el grafo de secuencias y los perfiles de servidor. La biblioteca admite miniaturas, recientes y versiones. El inventario inicial copia objetos de la barra del motor y admite hasta diez ranuras.
 
-El tema del servicio agrupa también los estilos de plataforma, descubrimiento, creadores, social, entorno, biomas, cámaras, ciclos, portales, grupos y ajustes de aparición, áreas aleatorias, secuencias e inventario inicial. Al revisar las nuevas superficies, quedan estilos locales en controles de actores, combate y temporizadores. Conserva los colores de datos del mapa y comprueba cada flujo antes de dar por cerrada su revisión visual.
+El tema del servicio agrupa también los estilos de plataforma, descubrimiento, creadores, social, entorno, biomas, cámaras, ciclos, portales, grupos y ajustes de aparición, áreas aleatorias, secuencias e inventario inicial. Al revisar las nuevas superficies, los paneles de armas (`SwordPanel`, `SkillSlots`, `VortexSettings`, `RiftPanel`) ya usan `combatPanelsCss.ts`; solo quedan estilos locales en combate en vivo y temporizadores. Conserva los colores de datos del mapa y comprueba cada flujo antes de dar por cerrada su revisión visual.
 
 | Para trabajar en… | Lectura |
 | --- | --- |
@@ -116,7 +116,11 @@ Consulta las firmas exportadas en [system/index.ts](../../packages/ui-components
 | Iconos | `createVpIcon` y `VpIconName` | Elige un alias del [subconjunto Solar](../../packages/ui-engine/src/icons/solarSubset.ts) (`90` alias × `3` estilos = `270` iconos offline). Comprueba el icono offline. Un icono decorativo no sustituye la etiqueta accesible. |
 | Iconos sobre un lienzo 2D | `drawVpCanvasIcon(ctx, alias, x, y, tamaño, tono)` de `@viper/ui-engine/core` | Usa coordenadas del centro y tono `light` o `dark`. Registra una vez el evento `vp-icons-change` en el lienzo para redibujar cuando se cargue el icono local o cambie el estilo global. |
 
-La lista vigente de los 36 módulos de estilo del servicio está en [system.ts](../../packages/ui-theme-vanilla/src/system.ts). El CSS base del HUD se mantiene separado en `vanillaThemeCss.ts`.
+Los accesos flotantes, las herramientas, la cámara libre, las barras de prefabs y Observer usan el tema del servicio mediante `editorOverlayCss.ts`. Observer oculta `#vp-hud-stage` solo en pantalla completa y conserva el seguimiento al cambiar de tema.
+
+Actors Studio usa `actorStudioCss.ts` para el espacio de trabajo y `actorPanelCss.ts` para el inspector compartido con el editor. Los controles de `actorUi.ts` usan los componentes de servicio e iconos Solar. Los márgenes que reserva `StudioView.insets()` para la cámara se comparten con el CSS mediante `--st-top`, `--st-left`, `--st-right` y `--st-bottom`. Los diálogos en partida y placas de nombre (`ActorTalkView.ts`, `ActorNameplates.ts`) consumen `actorTalkCss.ts` con tokens `--vp-*`. Al probar otro tema, comprueba que se conserven herramienta, selección, texto y foco.
+
+La lista vigente de los 42 módulos de estilo del servicio está en [system.ts](../../packages/ui-theme-vanilla/src/system.ts) (incluidos `objectInspectorCss.ts` para las propiedades de objeto dentro del panel `H` y `combatPanelsCss.ts` para Defensa astral y RIFT). El CSS base del HUD se mantiene separado en `vanillaThemeCss.ts`.
 
 ### Ejemplo de composición en una pantalla
 
@@ -301,7 +305,7 @@ La migración de las UIs actuales está **cerrada**. Usa el [plan vigente](UI_CO
 
 | Fase | Primer recorrido | Criterio para cerrar |
 | --- | --- | --- |
-| D.2 · Futuras UIs / opcionales | `HUD_EDITOR_CSS`, `settingsPanelCss.ts`, `editorExplorerCss.ts` y `chatCss.ts` ya están en `ui-theme-vanilla`. Solo queda aplicar el estándar a nuevas UIs y, si se editan, limpiar estilos locales de [ObjectInspector.ts](../../src/client/ui/ObjectInspector.ts), [UIPositionSelector.ts](../../packages/ui-components/src/editor/UIPositionSelector.ts) y [environmentMenu.css](../../src/client/ui/environmentMenu.css). | Cada superficie toma su presentación del tema. Quedan identificados y justificados los datos y medidas funcionales inline. El editor y su previsualización mantienen ámbitos separados. |
+| D.2 · Futuras UIs / opcionales | `HUD_EDITOR_CSS`, `settingsPanelCss.ts`, `editorExplorerCss.ts`, `objectInspectorCss.ts` y `chatCss.ts` ya están en `ui-theme-vanilla`. Solo queda aplicar el estándar a nuevas UIs y, si se editan, limpiar estilos locales de [UIPositionSelector.ts](../../packages/ui-components/src/editor/UIPositionSelector.ts) y [environmentMenu.css](../../src/client/ui/environmentMenu.css). | Cada superficie toma su presentación del tema. Quedan identificados y justificados los datos y medidas funcionales inline. El editor y su previsualización mantienen ámbitos separados. |
 | F · Iconos | [Registro Solar](../../packages/ui-engine/src/icons/index.ts), alias y [generador](../../scripts/sync-solar-icons.mjs). | Dos proveedores resuelven los mismos alias offline. Se conservan los estilos fijados explícitamente y se actualizan los iconos ya montados. |
 | G · Experiencias | [ThemeResolver](../../packages/ui-engine/src/registry/ThemeResolver.ts), bridge, editor y [UiPackStorage](../../src/client/ui/UiPackStorage.ts). | Los widgets heredados y sustituidos coinciden en edición y partida. Se conservan ajustes, compatibilidad y propiedad. |
 | H · Segundo tema | Crear un tema de contraste, provisionalmente Minimal. Usa primero la prueba de ida y vuelta. | Cambian controles, tipografía, iconos y HUD base sin bifurcar pantallas. Regresar a Vanilla deja un solo tema activo y conserva el estado. |

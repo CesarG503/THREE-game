@@ -13,11 +13,11 @@
 }
 .vp-environment > section:first-child h3 { grid-column: 1/-1; }
 .vp-environment .vp-check-row label { flex: 1; }
-.vp-environment :is(.vp-input,.vp-select), .vp-env-modal :is(.vp-input,.vp-select) {
+:where(.vp-environment) :is(.vp-input,.vp-select), :where(.vp-env-modal) :is(.vp-input,.vp-select) {
   min-width: 0; max-width: 100%; width: auto; height: 34px; padding-block: 4px; font-size: var(--vp-text-md);
 }
-.vp-environment .vp-input[type=number] { width: 92px; padding: 4px 6px; }
-.vp-environment .vp-color { width: 42px; height: 30px; }
+:where(.vp-environment) .vp-input[type=number] { width: 92px; padding: 4px 6px; }
+:where(.vp-environment) .vp-color { width: 42px; height: 30px; }
 .vp-environment .vp-check { flex-shrink: 0; }
 .vp-environment .vp-btn { height: auto; min-height: 30px; white-space: normal; }
 .vp-environment .vp-btn--icon { color: var(--env-control, var(--vp-text)); }

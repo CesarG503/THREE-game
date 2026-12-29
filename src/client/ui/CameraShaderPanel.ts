@@ -1,4 +1,4 @@
-import { createVpButton } from "@viper/ui-components";
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 import { environmentGroup } from "./environmentMenu";
 import { artShaderControls } from "./ArtShaderControls";
 import { isArtEffect } from "../fx/ArtSettings";
@@ -137,11 +137,13 @@ export class CameraShaderPanel {
       range.max = "100";
       range.value = String(Math.round(row.strength * 100));
       range.setAttribute("aria-label", "Intensidad de " + name);
+      syncVpRange(range);
       const value = document.createElement("output");
       value.textContent = range.value + "%";
       range.oninput = () => {
         row.strength = Number(range.value) / 100;
         value.textContent = range.value + "%";
+        syncVpRange(range);
         this.source = this.apply(this.layers);
       };
       const move = (offset: number) => {

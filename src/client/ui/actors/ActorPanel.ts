@@ -7,7 +7,7 @@ import { ActorTalkTab } from "./ActorTalkTab";
 import { placeFields, placeHandles } from "./ActorPlacePanel";
 import { ActorWorldOverlay } from "./ActorWorldOverlay";
 import { objectPlaces, toWorld, worldYaw } from "./actorPlaces";
-import { button, el, ensureActorStyles, rerender, segmented, textField } from "./actorUi";
+import { button, el, rerender, segmented, textField } from "./actorUi";
 
 export interface ActorPanelTab {
 	readonly id: string;
@@ -54,11 +54,11 @@ export class ActorPanel implements ActorPanelContext {
 	private currentSize: ActorPanelSize = "compact";
 	private previousSize: "compact" | "expanded" = "compact";
 	private expandButton = button("Expandir panel", () => this.setSize(this.currentSize === "expanded" ? "compact" : "expanded"), { icon: "maximize", iconOnly: true, class: "va-expand ghost" });
-	private collapseButton = button("Contraer panel", () => this.game.actorStudio?.active ? this.game.actorStudio.toggleInspector() : this.setSize(this.currentSize === "collapsed" ? this.previousSize : "collapsed"), { icon: "arrow-right", iconOnly: true, class: "va-collapse ghost" });
+	private collapseButton = button("Contraer panel", () => this.game.actorStudio?.active ? this.game.actorStudio.toggleInspector() : this.setSize(this.currentSize === "collapsed" ? this.previousSize : "collapsed"), { icon: "arrowRight", iconOnly: true, class: "va-collapse ghost" });
 	private resize = () => this.updatePanelSpace();
 	private nameSlot = el("div");
 	private status = el("div", { class: "va-status", attrs: { role: "status" } });
-	private tabBar = el("div", { class: "va-tabs", attrs: { role: "tablist" } });
+	private tabBar = el("div", { class: "va-tabs vp-tabs", attrs: { role: "tablist" } });
 	private body = el("div", { class: "va-body" });
 	private foot = el("div", { class: "va-foot" });
 	private tabs: ActorPanelTab[];
@@ -72,12 +72,11 @@ export class ActorPanel implements ActorPanelContext {
 	private stopListening: () => void;
 
 	constructor(readonly game: any) {
-		ensureActorStyles();
 		this.editor = createActorEditor(game);
 		this.overlay = new ActorWorldOverlay(game);
 		const character = new ActorCharacterTab(this);
 		this.tabs = [character, { id: "movement", label: "Movimiento", render: () => character.renderMovement() }, new ActorRoutineTab(this), new ActorTalkTab(this)];
-		this.head.append(this.status, this.nameSlot, button("Actors Studio", () => game.actorStudio?.open(), { icon: "camera", class: "va-studio-open", title: "Abrir en Actors Studio, con cámara libre" }), this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "va-close ghost" }));
+		this.head.append(this.status, this.nameSlot, button("Actors Studio", () => game.actorStudio?.open(), { icon: "camera", class: "va-studio-open", title: "Abrir en Actors Studio, con cámara libre" }), this.expandButton, this.collapseButton, button("Cerrar", () => game.editorSelection?.clear("scene"), { icon: "close", iconOnly: true, class: "va-close ghost" }));
 		this.root.append(this.head, this.tabBar, this.body, this.warnings, this.foot);
 		for (const control of [this.expandButton, this.collapseButton]) control.addEventListener("pointerdown", (event) => event.preventDefault());
 		// Editor shortcuts (Delete, C, H…) act on the scene: they must not fire from a focused panel button.
@@ -236,7 +235,7 @@ export class ActorPanel implements ActorPanelContext {
 		});
 		this.tabBar.hidden = this.tabs.length < 2;
 		this.tabBar.style.display = this.tabs.length < 2 ? "none" : "";
-		rerender(this.tabBar, () => this.tabs.map((tab) => el("button", { key: tab.id, class: tab.id === this.active ? "on" : "", attrs: { role: "tab", "aria-selected": String(tab.id === this.active) }, on: { click: () => this.openTab(tab.id) } }, tab.id === "talk" ? "Diálogos" : tab.label)));
+		rerender(this.tabBar, () => this.tabs.map((tab) => el("button", { key: tab.id, class: tab.id === this.active ? "vp-tab on is-active" : "vp-tab", attrs: { role: "tab", "aria-selected": String(tab.id === this.active) }, on: { click: () => this.openTab(tab.id) } }, tab.id === "talk" ? "Diálogos" : tab.label)));
 		rerender(this.body, () => (this.tabs.find((tab) => tab.id === this.active) ?? this.tabs[0]!).render());
 		this.refreshPreview();
 	}
@@ -253,9 +252,9 @@ export class ActorPanel implements ActorPanelContext {
 		this.warnings.replaceChildren();
 		rerender(this.body, () => [
 			el("div", { class: "va-row" }, el("h3", { class: "va-h", attrs: { style: "flex:1" } }, places.length > 1 ? "Lugares de actividad" : "Lugar de actividad"),
-				button("Cerrar", () => this.game.editorSelection?.clear("scene"), { icon: "x", iconOnly: true, class: "ghost", key: "place-close" })),
+				button("Cerrar", () => this.game.editorSelection?.clear("scene"), { icon: "close", iconOnly: true, class: "ghost", key: "place-close" })),
 			...places.map((place) => el("div", { class: "va-card" }, el("div", { class: "va-fields" }, ...placeFields(editor, object, place),
-				button("Quitar este lugar", () => editor.applyPlaceEdit(object, "Quitar lugar", places.filter((item) => item.id !== place.id)), { icon: "trash", class: "danger", key: `place-del:${place.id}` })))),
+				button("Quitar este lugar", () => editor.applyPlaceEdit(object, "Quitar lugar", places.filter((item) => item.id !== place.id)), { icon: "delete", class: "danger", key: `place-del:${place.id}` })))),
 		]);
 		rerender(this.foot, () => [el("span", { class: "va-spacer" }), ...this.historyButtons()]);
 	}
@@ -287,7 +286,7 @@ export class ActorPanel implements ActorPanelContext {
 				&& button("Solo la rutina", () => actorSystem.startPreview(this.object.userData.uuid, true), { key: "play-isolated", title: "Prueba la rutina sin que nadie se acerque ni lleguen señales" }),
 			state.status === "playing" && button("Pausar", () => actorSystem.pausePreview(), { icon: "pause", class: "primary", key: "play" }),
 			state.status === "paused" && button("Seguir", () => actorSystem.resumePreview(), { icon: "play", class: "primary", key: "play" }),
-			running && button("Reiniciar", () => actorSystem.restartPreview(), { icon: "rotate-ccw", iconOnly: true, key: "restart" }),
+			running && button("Reiniciar", () => actorSystem.restartPreview(), { icon: "restart", iconOnly: true, key: "restart" }),
 			running && button("Detener", () => actorSystem.stopPreview(), { icon: "stop", iconOnly: true, key: "stop" }),
 			el("span", { class: "va-spacer" }),
 			...this.historyButtons(),

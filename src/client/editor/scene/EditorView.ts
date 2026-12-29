@@ -1,3 +1,4 @@
+import { createVpButton } from "@viper/ui-components";
 import { offersInteraction } from "../../input/interactionPrompt";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
@@ -41,13 +42,11 @@ export class EditorView {
 		this.game.inputManager?.reset();
 		this.camera.open();
 		this.gizmo = new SceneGizmo((view) => this.camera.lookFrom(view));
-		this.gizmo.root.style.cssText = "position:fixed;right:18px;top:66px;z-index:985";
-		this.bar = document.createElement("div"); this.bar.id = "viper-editor-view-bar";
-		this.bar.style.cssText = "position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:985;display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:10px;background:rgba(12,18,29,.85);color:#e8f1f5;font:13px system-ui;box-shadow:0 2px 8px #0008";
+		this.bar = document.createElement("div");
+		this.bar.id = "viper-editor-view-bar";
+		this.bar.className = "vp-surface";
 		this.hint = document.createElement("span");
-		const exit = document.createElement("button");
-		exit.type = "button"; exit.textContent = "Salir";
-		exit.style.cssText = "border:1px solid #5ce1e6;border-radius:7px;background:#102631;color:#eff;padding:5px 10px;cursor:pointer;font:600 13px system-ui";
+		const exit = createVpButton({ label: "Salir", icon: "logout", size: "sm", variant: "accent" });
 		exit.onpointerdown = (event) => event.preventDefault();
 		exit.onclick = () => this.close();
 		this.bar.append(this.hint, exit);
@@ -71,11 +70,6 @@ export class EditorView {
 
 	/** The player's own HUD says nothing here, and the button in the bar shows the view is on. */
 	private mark(on: boolean) {
-		if (!document.getElementById("viper-editor-view-style")) {
-			const style = document.createElement("style"); style.id = "viper-editor-view-style";
-			style.textContent = "body.viper-editor-view :is(#inventory-container,#crosshair,#game-hud-layer){visibility:hidden!important}body.viper-prefab-editing #viper-editor-view-bar{display:none!important}#viper-editor-quick [aria-pressed=true]{background:#1d6470!important;color:#fff!important}";
-			document.head.append(style);
-		}
 		document.body.classList.toggle("viper-editor-view", on);
 		document.getElementById("viper-free-camera")?.setAttribute("aria-pressed", String(on));
 	}

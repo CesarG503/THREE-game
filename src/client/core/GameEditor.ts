@@ -1,7 +1,6 @@
 import { tintSpawn } from "../platform/spawnAppearance";
 import { mapTransform, placedByArea, placeInEditor, RANDOM_AREA } from "../placement/RandomArea";
 import { releaseGeometry } from "../map/releaseGeometry";
-import { EditorToolStrip } from "../editor/EditorToolStrip";
 import { authoredState, startRelativeSequence, stepRelativeSequence } from "../utils/RelativeMotion";
 import { doorOf, inDoorway, syncDoorBody } from "../utils/Doors";
 import { applySavedOpacity } from "../map/savedOpacity";
@@ -30,60 +29,6 @@ import {
 	interpolateWaypointScale,
 	normalizeMovementWaypoint,
 } from "../utils/MovementWaypointUtils";
-
-export function setupEditorUI(this: any) {
-	// The two panels where everything starts are named on screen, with their keys: nobody has to guess them.
-	const quick = document.createElement("div");
-	quick.id = "viper-editor-quick";
-	quick.style.cssText = "position:fixed;right:18px;top:18px;z-index:990;display:flex;gap:8px;max-width:calc(100vw - 36px);flex-wrap:wrap;justify-content:flex-end";
-	const action = (label: string, key: string, title: string, run: () => void) => {
-		const node = document.createElement("button");
-		node.type = "button";
-		node.title = title;
-		node.textContent = key ? `${label} · ${key}` : label;
-		node.style.cssText = "border:1px solid #5ce1e6;border-radius:8px;background:#102631;color:#eff;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
-		node.onpointerdown = (event) => event.preventDefault(); // the keys keep going to the scene
-		node.onclick = run;
-		quick.appendChild(node);
-		return node;
-	};
-	action("Actors Studio", "", "Abrir Actors Studio", () => this.actorStudio?.toggle());
-	action("Catálogo", "E", "Objetos, personajes, ajustes y guardado", () => this.constructionMenu?.toggle());
-	action("Escena", "H", "Lista de objetos y prefabricados", () => this.editorExplorer?.toggleVisibility());
-	action("Prefabs", "", "Abrir biblioteca de prefabs", () => this.editorExplorer?.togglePrefabLibrary());
-	const fly = action("Cámara libre", "", "Volar por el mapa mientras editas", () => this.editorView?.toggle());
-	fly.id = "viper-free-camera"; fly.setAttribute("aria-pressed", "false");
-	action("Guardar", "", "Guardar o cargar este mapa", () => { const menu = this.constructionMenu; if (!menu) return; if (!menu.isVisible) menu.toggle(); menu.switchTab("saveload"); });
-	const observerButton = document.createElement("button");
-	observerButton.id = "viper-observer-open";
-	observerButton.type = "button";
-	observerButton.textContent = "Observer";
-	observerButton.setAttribute("aria-label", "Abrir VIPER Observer");
-	observerButton.title = "Mirar el mapa volando o seguir a alguien";
-	observerButton.style.cssText = "border:1px solid #365766;border-radius:8px;background:#102631;color:#b9d3da;padding:8px 12px;cursor:pointer;font:600 13px system-ui";
-	observerButton.onclick = () => {
-		if (!this.observerCamera?.openView()) this.showToast?.(this.actorStudio?.active ? "Cerrá primero Actors Studio" : "No tenés permiso para observar este mapa", "info");
-	};
-	quick.appendChild(observerButton);
-	document.body.appendChild(quick);
-	this.editorToolStrip = new EditorToolStrip(this);
-	const aerialStatus = document.createElement("div");
-	aerialStatus.id = "aerial-grid-status";
-	aerialStatus.style.cssText = `
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            color: #00FF00;
-            font-family: sans-serif;
-            font-size: 18px;
-            font-weight: bold;
-            display: none;
-            text-shadow: 1px 1px 2px black;
-            pointer-events: none;
-        `;
-	aerialStatus.textContent = "G: Suelo No Fijado";
-	document.body.appendChild(aerialStatus);
-}
 
 export function saveMap(this: any) {
 	const objects: any[] = [];

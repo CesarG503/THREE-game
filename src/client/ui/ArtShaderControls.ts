@@ -1,3 +1,4 @@
+import { syncVpRange } from "@viper/ui-components";
 import { artControls, artNames, normalizeArt, type ArtId, type ArtValues } from "../fx/ArtSettings";
 
 const looks: Record<ArtId, Record<string, ArtValues>> = {
@@ -117,6 +118,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
       slider.oninput = () => {
         values[key] = slider.valueAsNumber;
         number.value = slider.value;
+        syncVpRange(slider);
         if (key === "colorCount") update();
         else apply();
       };
@@ -128,7 +130,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
         update();
       };
       row.append(slider, number);
-      sync.push(() => { slider.value = number.value = String(values[key]); });
+      sync.push(() => { slider.value = number.value = String(values[key]); syncVpRange(slider); });
     }
   }
   for (const refresh of sync) refresh();

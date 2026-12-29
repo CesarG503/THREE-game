@@ -1,3 +1,4 @@
+import { injectVpSystemStyles } from "@viper/ui-components";
 import { updateMap, uploadAsset, type PlatformMap } from "../../platform/api";
 import { coverCrop, openCreatorAuth } from "../../platform/creator";
 import { trackEngine } from "../../platform/telemetry";
@@ -30,6 +31,7 @@ export function openCoverDialog(game: any, map: PlatformMap, onSaved: (map: Plat
 	let url: string | null = null;
 	let shot: Blob | null = null;
 	let closed = false;
+	injectVpSystemStyles();
 	const dialog = openDialog({ label: "Portada", onClose: () => { closed = true; if (url) URL.revokeObjectURL(url); } });
 	const body = createElement("div", "pf-dialog-body");
 	const preview = createElement("img", "creator-preview");
@@ -37,10 +39,10 @@ export function openCoverDialog(game: any, map: PlatformMap, onSaved: (map: Plat
 	preview.hidden = true;
 	const status = createElement("p", "pf-muted");
 	status.setAttribute("aria-live", "polite");
-	const choice = createElement("label", "creator-check");
-	const players = createElement("input");
+	const choice = createElement("label", "vp-check-row");
+	const players = createElement("input", "vp-check");
 	players.type = "checkbox";
-	choice.append(players, "Mostrar a los jugadores");
+	choice.append(createElement("span", "", "Mostrar a los jugadores"), players);
 	const actions = createElement("div", "pf-row");
 	const use = createButton("pf-btn is-primary", "Usar como portada", () => void save());
 	const retry = createButton("pf-btn", "Reintentar", () => void capture());

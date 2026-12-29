@@ -108,20 +108,20 @@ export class CameraPreviewStage {
       this.overlay?.remove();
       this.canvas = document.createElement("canvas");
       // Preserve a familiar landscape camera frame even when the surrounding studio is very wide and short.
-      this.canvas.style.cssText = "width:auto;height:100%;aspect-ratio:16/9;max-width:100%;display:block;margin:auto;border-radius:8px;background:#0d1117";
+      this.canvas.style.cssText = "width:auto;height:100%;aspect-ratio:16/9;max-width:100%;display:block;margin:auto;border-radius:var(--vp-radius-sm,8px);background:var(--vp-ink,#101429)";
       this.canvas.dataset.cameraPreviewCanvas = "1";
       host.appendChild(this.canvas);
       this.ctx = this.canvas.getContext("2d");
       this.overlay = document.createElement("div");
       this.overlay.dataset.cameraPreviewOverlay = "1";
       this.overlay.style.cssText = "position:absolute;z-index:2;display:flex;gap:6px;align-items:center;padding:6px";
-      const play = document.createElement("button"); play.type = "button"; play.dataset.previewControl = "play"; play.textContent = "Pausar";
+      const play = document.createElement("button"); play.type = "button"; play.className = "vp-btn vp-btn--secondary vp-btn--xs"; play.dataset.previewControl = "play"; play.textContent = "Pausar";
       play.addEventListener("click", () => this.isPlaying ? this.pause() : this.play());
-      const restart = document.createElement("button"); restart.type = "button"; restart.dataset.previewControl = "restart"; restart.textContent = "Reiniciar";
+      const restart = document.createElement("button"); restart.type = "button"; restart.className = "vp-btn vp-btn--secondary vp-btn--xs"; restart.dataset.previewControl = "restart"; restart.textContent = "Reiniciar";
       restart.addEventListener("click", () => this.restart());
-      const recenter = document.createElement("button"); recenter.type = "button"; recenter.dataset.previewControl = "recenter"; recenter.textContent = "Probar recentrado";
+      const recenter = document.createElement("button"); recenter.type = "button"; recenter.className = "vp-btn vp-btn--secondary vp-btn--xs"; recenter.dataset.previewControl = "recenter"; recenter.textContent = "Probar recentrado";
       recenter.addEventListener("click", () => { if (!this.profile || this.profile.orientationMode === "locked") return; this.poseDirty = true; this.controller.theta += 2 * Math.PI / 3; (this.controller as any).manualInputAge = 0; });
-      this.label = document.createElement("span"); this.label.dataset.previewFallback = "1";
+      this.label = document.createElement("span"); this.label.className = "vp-badge dark vp-badge--compact"; this.label.dataset.previewFallback = "1";
       this.overlay.append(play, restart, recenter, this.label); host.appendChild(this.overlay);
     }
     this.demo = demo;
@@ -422,18 +422,18 @@ export class CameraPreviewStage {
 
   private drawAnchorPrompt(width: number, height: number) {
     if (!this.ctx) return;
-    this.ctx.fillStyle = "#0d1721";
+    this.ctx.fillStyle = "#1b2140";
     this.ctx.fillRect(0, 0, width, height);
-    this.ctx.strokeStyle = "rgba(86, 219, 243, .4)";
-    this.ctx.lineWidth = 1;
+    this.ctx.strokeStyle = "rgba(90, 216, 255, 0.55)";
+    this.ctx.lineWidth = 2;
     this.ctx.strokeRect(14, 14, width - 28, height - 28);
-    this.ctx.fillStyle = "#e7f4fb";
+    this.ctx.fillStyle = "#f5f6ff";
     this.ctx.textAlign = "center";
     this.ctx.textBaseline = "middle";
-    this.ctx.font = "600 18px system-ui, sans-serif";
+    this.ctx.font = "800 18px Fredoka, Nunito, system-ui, sans-serif";
     this.ctx.fillText("Elige una cámara del mapa para ver el encuadre real", width / 2, height / 2 - 12, width - 44);
-    this.ctx.fillStyle = "#9db3c2";
-    this.ctx.font = "13px system-ui, sans-serif";
+    this.ctx.fillStyle = "#aeb8df";
+    this.ctx.font = "600 13px Nunito, system-ui, sans-serif";
     this.ctx.fillText("La plantilla sigue siendo un borrador", width / 2, height / 2 + 17, width - 44);
   }
 

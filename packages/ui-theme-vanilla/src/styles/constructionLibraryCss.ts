@@ -230,4 +230,50 @@ export const CONSTRUCTION_LIBRARY_CSS = `
   letter-spacing: .03em;
 }
 .vp-lib-hint { margin-top: auto; color: var(--vp-muted); font-size: 12px; text-align: center; }
+
+/* ---- Logic / Material Draft Group ---- */
+.vp-lib-logic-group {
+  width: 100%;
+  box-sizing: border-box;
+  gap: 8px;
+  padding: 12px;
+}
+.vp-lib-logic-group .vp-config-group-head {
+  margin: 0 0 2px;
+}
+.vp-lib-draft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.vp-lib-draft-row .vp-field-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--vp-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.vp-lib-draft-input {
+  width: 104px;
+  min-width: 0;
+  flex: 0 0 auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.vp-lib-draft-input[type="text"] {
+  width: 132px;
+  text-align: left;
+}
+.vp-lib-draft-select {
+  width: 136px;
+  max-width: 56%;
+  flex: 0 0 auto;
+}
+.vp-lib-draft-check {
+  width: 100%;
+  box-sizing: border-box;
+}
 `;

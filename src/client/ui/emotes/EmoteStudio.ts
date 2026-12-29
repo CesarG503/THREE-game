@@ -445,7 +445,7 @@ export class EmoteStudio {
 	}
 
 	private buildGuide(): HTMLDivElement {
-		const guide = el("div", "es-guide es-glass");
+		const guide = el("div", "es-guide vp-surface");
 		const head = el("div", "es-guide-head");
 		head.append(el("div", "es-guide-title", "Cómo hacer un emote"), ibutton("check", "Entendido", () => this.showGuide(false), "primary"));
 		const steps: [string, string][] = [
@@ -2115,12 +2115,13 @@ export class EmoteStudio {
 		body.append(fieldRow("Luz", light));
 		body.append(rangeField("Intensidad", p?.intensity ?? 1, 0, 2, 0.05, (v) => v.toFixed(2), (v) => this.editClip((c) => { c.presentation ??= {}; c.presentation.intensity = v; }, false, "intensity")));
 		const kind = document.createElement("select");
+		kind.className = "vp-select";
 		for (const [id, label] of [["none", "Ninguno"], ["color", "Color"], ["gradient", "Degradado"]]) kind.append(new Option(label, id, false, (p?.background?.kind ?? "none") === id));
 		kind.value = p?.background?.kind ?? "none";
 		kind.addEventListener("change", () => this.editClip((c) => { c.presentation ??= {}; if (kind.value === "none") delete c.presentation.background; else c.presentation.background = { kind: kind.value as "color" | "gradient", colors: p?.background?.colors?.length ? p.background.colors : ["#18243a", "#080b12"] }; if (!Object.keys(c.presentation).length) delete c.presentation; }, true, "background"));
 		body.append(fieldRow("Fondo", kind));
 		const colorCount = p?.background?.kind === "gradient" ? 2 : 1;
-		for (let i = 0; i < colorCount; i++) { const input = document.createElement("input"); input.type = "color"; input.value = p?.background?.colors?.[i] ?? (i ? "#080b12" : "#18243a"); input.title = `Color ${i + 1}`; input.addEventListener("input", () => this.editClip((c) => { c.presentation ??= {}; c.presentation.background ??= { kind: kind.value as "color" | "gradient", colors: [] }; c.presentation.background.colors ??= []; c.presentation.background.colors[i] = input.value; }, false, `backgroundColor${i}`)); body.append(fieldRow(`Color ${i + 1}`, input)); }
+		for (let i = 0; i < colorCount; i++) { const input = document.createElement("input"); input.type = "color"; input.className = "vp-color"; input.value = p?.background?.colors?.[i] ?? (i ? "#080b12" : "#18243a"); input.title = `Color ${i + 1}`; input.addEventListener("input", () => this.editClip((c) => { c.presentation ??= {}; c.presentation.background ??= { kind: kind.value as "color" | "gradient", colors: [] }; c.presentation.background.colors ??= []; c.presentation.background.colors[i] = input.value; }, false, `backgroundColor${i}`)); body.append(fieldRow(`Color ${i + 1}`, input)); }
 		return card;
 	}
 

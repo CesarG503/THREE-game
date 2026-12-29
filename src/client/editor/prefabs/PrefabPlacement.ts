@@ -89,12 +89,12 @@ export class PrefabPlacement {
 
 	private makeBar(name: string, size: THREE.Vector3) {
 		this.bar = document.createElement("div");
-		this.bar.style.cssText = "position:fixed;z-index:10000;bottom:90px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;max-width:95vw;padding:10px;background:#20242e;color:white;border:1px solid #687280;border-radius:8px;box-shadow:0 3px 16px #0009;font:14px sans-serif";
-		const label = document.createElement("span"); const n = (v: number) => v.toLocaleString("es", { maximumFractionDigits: 1 }); this.label = label; this.caption = `${name} · ${n(size.x)} × ${n(size.z)} m, ${n(size.y)} m de alto`; label.style.cssText = "flex-basis:100%;text-align:center;font-weight:600"; this.bar.append(label);
-		const button = (text: string, action: () => void, key = "") => { const b = document.createElement("button"); b.textContent = key ? `${text} (${key})` : text; b.setAttribute("aria-label", text); b.style.cssText = "padding:7px 10px;background:#394251;color:white;border:1px solid #8995a5;border-radius:4px;cursor:pointer"; b.onclick = action; this.bar.append(b); return b; };
+		this.bar.className = "vp-surface vp-prefab-bar";
+		const label = document.createElement("span"); const n = (v: number) => v.toLocaleString("es", { maximumFractionDigits: 1 }); this.label = label; this.caption = `${name} · ${n(size.x)} × ${n(size.z)} m, ${n(size.y)} m de alto`; label.className = "vp-prefab-label"; this.bar.append(label);
+		const button = (text: string, action: () => void, key = "") => { const b = document.createElement("button"); b.textContent = key ? `${text} (${key})` : text; b.setAttribute("aria-label", text); b.type = "button"; b.className = "vp-btn vp-btn--sm " + (key === "Enter" ? "vp-btn--success" : "vp-btn--secondary"); b.onclick = action; this.bar.append(b); return b; };
 		button("Girar", () => this.turn(Math.PI / 2), "R"); this.magnet = button("Imán (G): sí", () => this.toggleSnap());
 		button("Bajar", () => this.raise(-0.25), "Av Pág"); button("Subir", () => this.raise(0.25), "Re Pág"); button("Colocar", () => this.confirm(), "Enter"); button("Cancelar", () => this.cancel(), "Esc");
-		this.warning = document.createElement("span"); this.warning.setAttribute("role", "status"); this.warning.style.cssText = "color:#ffdb8a;flex-basis:100%;text-align:center"; this.bar.append(this.warning); document.body.append(this.bar);
+		this.warning = document.createElement("span"); this.warning.setAttribute("role", "status"); this.warning.className = "vp-prefab-warning"; this.bar.append(this.warning); document.body.append(this.bar);
 	}
 	private toggleSnap() { this.snap = !this.snap; this.magnet.textContent = `Imán (G): ${this.snap ? "sí" : "no"}`; this.magnet.setAttribute("aria-label", this.magnet.textContent ?? "Imán"); this.apply(); }
 	private raise(n: number) { this.height += n; this.apply(); }

@@ -1,4 +1,4 @@
-import { createVpButton } from "@viper/ui-components";
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 
 import { calculateSolarCyclePosition } from "../platform/timelineDefaults";
 import { normalizeSolarVisualTimeline, sampleSolarVisualPoints, solarPointTime, formatSolarPointTime, type CelestialBody, type SolarVisualPoint, type SolarVisualTimeline } from "../platform/solarVisualTimeline";
@@ -126,6 +126,7 @@ export class SolarVisualTimelineEditor {
     this.sliders.forEach(({ input, value }, key) => {
       input.value = String(point![key as "size" | "glowIntensity" | "glowSize"]);
       value.textContent = `${Number(input.value).toFixed(2)}x`;
+      syncVpRange(input);
     });
     this.bodyButtons.forEach((button, body) => {
       button.setAttribute("aria-pressed", String(body === this.body));

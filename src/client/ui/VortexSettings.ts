@@ -1,3 +1,4 @@
+import { syncVpRange } from '@viper/ui-components';
 import { vortexControls, vortexOptions, type VortexOptions } from '../../../server/shared/vortex';
 import type { SkillKit } from '../../../server/shared/sword';
 
@@ -51,16 +52,16 @@ export function vortexSettings(kit: SkillKit, key: string) {
   const o = kit.vortex;
   const tabs = document.createElement('div'),
     fields = document.createElement('div');
-  tabs.style.cssText =
-    'display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 10px;border-top:1px solid #475571;padding-top:12px';
+  tabs.className = 'vp-tabs vortex-tuning-tabs';
+  fields.className = 'vortex-tuning-fields';
   box.append(tabs, fields);
   const wheel = key.startsWith('Wheel');
   if (wheel) o.hold = false;
   const buttons = sections.map(([title], idx) => {
     const b = document.createElement('button');
     b.type = 'button';
+    b.className = 'vp-tab';
     b.textContent = title;
-    b.style.cssText = 'flex:1;padding:5px 6px;font-size:12px;outline:none';
     b.onclick = () => show(idx);
     tabs.append(b);
     return b;
@@ -68,8 +69,7 @@ export function vortexSettings(kit: SkillKit, key: string) {
   function show(index: number) {
     buttons.forEach((b, i) => {
       b.setAttribute('aria-pressed', String(i === index));
-      b.style.background = i === index ? '#ffcf8a' : '#1d2940';
-      b.style.color = i === index ? '#37230c' : '#dce6fa';
+      b.classList.toggle('is-active', i === index);
     });
     const [, items, hint] = sections[index]!;
     fields.replaceChildren();
@@ -77,15 +77,16 @@ export function vortexSettings(kit: SkillKit, key: string) {
     if (index === 0) {
       const l = document.createElement('label'),
         check = document.createElement('input');
-      l.style.gridTemplateColumns = '1fr 20px';
+      l.className = 'vp-check-row';
       check.type = 'checkbox';
+      check.className = 'vp-check';
       check.checked = o.hold;
       check.disabled = wheel;
       check.onchange = () => {
         o.hold = check.checked;
         show(0);
       };
-      l.append('Mantener sin límite hasta soltar', check);
+      l.append(check, 'Mantener sin límite hasta soltar');
       fields.append(l);
     }
     for (const [id, name, unit] of items) {
@@ -93,8 +94,9 @@ export function vortexSettings(kit: SkillKit, key: string) {
       const label = document.createElement('label'),
         input = document.createElement('input'),
         value = document.createElement('b');
-      label.style.gridTemplateColumns = 'minmax(94px,1.3fr) minmax(44px,1fr) 68px';
+      label.className = 'blade-kit-slider-row';
       input.type = 'range';
+      input.className = 'vp-range';
       input.setAttribute('aria-label', name);
       input.min = String(min);
       input.step = String(step);
@@ -102,10 +104,10 @@ export function vortexSettings(kit: SkillKit, key: string) {
         input.disabled = true;
         label.style.opacity = '.6';
       }
-      value.style.cssText = 'text-align:right;font-variant-numeric:tabular-nums;color:#ffdcaa';
       values.set(id, () => {
         input.max = String(id === 'core' ? Math.min(o.structures, max) : max);
         input.value = String(o[id]);
+        syncVpRange(input);
         value.textContent = input.disabled ? '∞' : o[id] + ' ' + unit;
       });
       input.oninput = () => {
@@ -126,8 +128,8 @@ export function vortexSettings(kit: SkillKit, key: string) {
           ? 'Mantén el control para volar. Suéltalo para lanzar hacia donde miras tras la carga mínima de 0,85 s.'
           : hint;
     reset.type = 'button';
+    reset.className = 'vp-btn vp-btn--secondary vp-btn--xs';
     reset.textContent = 'Restablecer ' + sections[index]![0].toLowerCase();
-    reset.style.fontSize = '11px';
     reset.onclick = () => {
       const defaults: VortexOptions = vortexOptions();
       for (const [id] of items) o[id] = defaults[id];

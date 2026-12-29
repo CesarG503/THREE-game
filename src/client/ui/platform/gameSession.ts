@@ -1,3 +1,4 @@
+import { createVpButton, injectVpSystemStyles } from "@viper/ui-components";
 import type { JoinRejection } from "../../../../server/shared/platformContract";
 import { getStoredAuth } from "../../platform/auth";
 import { openDialog, showNotice, stateBlock, type PlatformDialog } from "./dialog";
@@ -16,6 +17,7 @@ const REJECTIONS: Record<JoinRejection, [string, string]> = {
  */
 export function attachPlatformSession(game: any): { dispose(): void } {
 	injectPlatformStyles();
+	injectVpSystemStyles();
 	const leave = () => game.router.navigate("lobby");
 	let rejection: PlatformDialog | null = null;
 	let leaving = false;
@@ -37,25 +39,49 @@ export function attachPlatformSession(game: any): { dispose(): void } {
 	};
 
 	const panel = document.getElementById("settings-panel");
-	const row = createElement("div", "pf-row pf-pause-actions");
-	row.appendChild(createButton("pf-btn is-small", "Salir del juego", leave));
-	const friends = createButton("pf-btn is-small", "Amigos", () => {
-		void import("../social/SocialPanel").then(({ openSocialPanel }) => openSocialPanel({
-			currentRoom: game.gameMode === "play" && game.activePlatformMap?.isPublished ? game.roomId : null,
-			openAuth: leave,
-			play: (slug) => {
-				if (game.gameMode === "editor" && !window.confirm("Vas a salir del editor. Lo que no guardaste se pierde. ¿Salir igual?")) return;
-				game.router.navigate("play", slug);
-			},
-		}));
+	const actionsSlot = panel?.querySelector("#settings-platform-actions");
+	const row = createElement("div", "vp-settings-actions");
+	row.setAttribute("role", "group");
+	row.setAttribute("aria-label", "Acciones de sesión");
+	const friends = createVpButton({
+		label: "Amigos",
+		variant: "tinted",
+		accent: "var(--vp-cyan)",
+		size: "sm",
+		icon: "users",
+		onClick: () => {
+			void import("../social/SocialPanel").then(({ openSocialPanel }) => openSocialPanel({
+				currentRoom: game.gameMode === "play" && game.activePlatformMap?.isPublished ? game.roomId : null,
+				openAuth: leave,
+				play: (slug) => {
+					if (game.gameMode === "editor" && !window.confirm("Vas a salir del editor. Lo que no guardaste se pierde. ¿Salir igual?")) return;
+					game.router.navigate("play", slug);
+				},
+			}));
+		},
 	});
-	const cover = createButton("pf-btn is-small", "Usar esta vista como portada", () => {
-		void import("../creator/CoverCapture").then(({ openCoverDialog }) => openCoverDialog(game, game.activePlatformMap, (map) => {
-			game.activePlatformMap = { ...game.activePlatformMap, coverAssetId: map.coverAssetId, coverAsset: map.coverAsset };
-			showNotice("Portada actualizada");
-		}));
+	const cover = createVpButton({
+		label: "Usar esta vista como portada",
+		variant: "tinted",
+		accent: "var(--vp-amber)",
+		size: "sm",
+		icon: "camera",
+		onClick: () => {
+			void import("../creator/CoverCapture").then(({ openCoverDialog }) => openCoverDialog(game, game.activePlatformMap, (map) => {
+				game.activePlatformMap = { ...game.activePlatformMap, coverAssetId: map.coverAssetId, coverAsset: map.coverAsset };
+				showNotice("Portada actualizada");
+			}));
+		},
 	});
-	row.append(friends, cover);
+	const leaveBtn = createVpButton({
+		label: "Salir del juego",
+		variant: "danger",
+		size: "sm",
+		icon: "logout",
+		className: "vp-settings-leave",
+		onClick: leave,
+	});
+	row.append(friends, cover, leaveBtn);
 	const refresh = () => {
 		const auth = getStoredAuth();
 		friends.hidden = !auth;
@@ -63,7 +89,11 @@ export function attachPlatformSession(game: any): { dispose(): void } {
 	};
 	document.addEventListener("gamePauseChanged", refresh);
 	refresh();
-	panel?.querySelector("h2")?.after(row);
+	if (actionsSlot) {
+		actionsSlot.appendChild(row);
+	} else {
+		panel?.querySelector(".vp-modal-footer")?.prepend(row);
+	}
 
 	return {
 		dispose() {

@@ -1,27 +1,66 @@
+import { applyVpConfigGroup, createVpButton, injectVpSystemStyles } from "@viper/ui-components"
 import { startingItem, itemTemplate, type Loadout } from "../items/InitialInventory"
 import type { ItemLike } from "../types"
 import { createSlot, drawFuel, drawSlot, inventoryCount, inventoryDragType, layoutInventory } from "./modules/InventorySlots"
 
 export function roleInventory(game: any, manager: any, profile: any) {
+  injectVpSystemStyles()
   const inv = game.inventoryManager
   const panel = document.createElement("section")
   panel.className = "role-inventory"
   panel.setAttribute("aria-label", "Inventario inicial")
-  panel.innerHTML = `
-    <header><h4>Inventario inicial</h4><output aria-live="polite"></output></header>
-    <p>Arrastra un objeto de tu barra a una casilla para copiarlo con sus propiedades.</p>
-    <div class="role-kit-scroll"><div class="role-kit-slots" role="group" aria-label="Casillas iniciales"></div></div>
-    <div class="role-kit-actions">
-      <label><span></span><select class="vp-select" aria-label="Objeto del inventario inicial"></select></label>
-      <button class="vp-btn vp-btn--danger" type="button">Quitar</button>
-    </div>
-    <label class="role-kit-restock"><input class="vp-check" type="checkbox"> Reponer el inventario al reaparecer</label>
-    <small></small>`
-  const row = panel.querySelector<HTMLElement>(".role-kit-slots")!
-  const list = panel.querySelector("select")!
-  const label = panel.querySelector("span")!
-  const remove = panel.querySelector("button")!
-  const restock = panel.querySelector("input")!
+
+  const header = document.createElement("header")
+  const heading = document.createElement("h4")
+  heading.textContent = "Inventario inicial"
+  const counter = document.createElement("output")
+  counter.className = "vp-badge vp-badge--accent vp-badge--compact"
+  counter.setAttribute("aria-live", "polite")
+  applyVpConfigGroup(panel, heading, "package", "var(--vp-amber)")
+  header.append(heading, counter)
+
+  const desc = document.createElement("p")
+  desc.className = "vp-field-hint"
+  desc.textContent = "Arrastra un objeto de tu barra a una casilla para copiarlo con sus propiedades."
+
+  const scroll = document.createElement("div")
+  scroll.className = "role-kit-scroll"
+  const row = document.createElement("div")
+  row.className = "role-kit-slots"
+  row.setAttribute("role", "group")
+  row.setAttribute("aria-label", "Casillas iniciales")
+  scroll.append(row)
+
+  const actions = document.createElement("div")
+  actions.className = "role-kit-actions"
+  const fieldLabel = document.createElement("label")
+  fieldLabel.className = "role-kit-picker"
+  const label = document.createElement("span")
+  label.className = "vp-field-label"
+  const list = document.createElement("select")
+  list.className = "vp-select"
+  list.setAttribute("aria-label", "Objeto del inventario inicial")
+  fieldLabel.append(label, list)
+  const remove = createVpButton({ label: "Quitar", variant: "danger", size: "sm", icon: "delete" })
+  actions.append(fieldLabel, remove)
+
+  const restockRow = document.createElement("label")
+  restockRow.className = "vp-check-row role-kit-restock"
+  const restock = document.createElement("input")
+  restock.className = "vp-check"
+  restock.type = "checkbox"
+  const restockText = document.createElement("span")
+  restockText.textContent = "Reponer el inventario al reaparecer"
+  restockRow.append(restock, restockText)
+
+  const footer = document.createElement("div")
+  footer.className = "role-kit-footer"
+  footer.append(actions, restockRow)
+
+  const hint = document.createElement("small")
+  hint.className = "vp-field-hint"
+
+  panel.append(header, desc, scroll, footer, hint)
   const kit: Loadout = structuredClone(profile.initialInventory ?? { slots: [], restock: true })
   if (!Array.isArray(kit.slots)) kit.slots = []
   const settings = profile.hudSettings ?? {}

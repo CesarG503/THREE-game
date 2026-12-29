@@ -1,4 +1,4 @@
-import { createVpButton } from "@viper/ui-components";
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 import { environmentGroup } from "./environmentMenu";
 /**
  * "Paisaje 3D" section of the construction menu's settings: edits
@@ -54,10 +54,10 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 	environmentGroup(root, title, "mountains", "var(--vp-green)");
 	root.appendChild(title);
 	root.appendChild(
-		h("div", "font-size:12px; color:var(--vp-muted);", "Montañas, ciudad neón, islas… generadas por código alrededor del mapa. No tienen colisión ni se pueden seleccionar."),
+		h("div", "font-size:var(--vp-text-xs); color:var(--vp-muted);", "Montañas, ciudad neón, islas… generadas por código alrededor del mapa. No tienen colisión ni se pueden seleccionar."),
 	);
 
-	const body = h("div", "display:flex; flex-direction:column; gap:8px; padding:12px; background:var(--vp-panel-3); border:1px solid var(--vp-ink); border-radius:8px;");
+	const body = h("div", "display:flex; flex-direction:column; gap:8px; padding:12px; background:var(--vp-panel-3); border:2px solid var(--vp-ink); border-radius:var(--vp-radius-sm); box-shadow:inset 0 2px 0 rgba(16,20,41,0.35);");
 	const rowStyle = "display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; color:var(--vp-text);";
 	const controls: Array<() => void> = []; // sync functions: draft → inputs
 
@@ -95,7 +95,8 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 		enable.checked = enabled;
 		body.style.opacity = enabled ? "1" : "0.45";
 	});
-	const enableRow = h("label", "display:flex; align-items:center; gap:10px; font-size:15px; cursor:pointer;");
+	const enableRow = h("label", "cursor:pointer;");
+	enableRow.className = "vp-check-row";
 	enableRow.append(enable, h("span", "", "Mostrar paisaje 3D"));
 	root.appendChild(enableRow);
 
@@ -120,11 +121,13 @@ export function createMapLandscapePanel(game: PanelGame): MapLandscapePanel {
 		const show = () => (out.textContent = `${Number(draft[key]).toFixed(step < 1 ? 1 : 0)}${unit}`);
 		r.addEventListener("input", () => {
 			(draft as unknown as Record<string, unknown>)[key] = Number(r.value);
+			syncVpRange(r);
 			show();
 			preview();
 		});
 		controls.push(() => {
 			r.value = String(draft[key]);
+			syncVpRange(r);
 			show();
 		});
 		return [r, out] as const;

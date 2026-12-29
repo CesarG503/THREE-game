@@ -24,6 +24,8 @@ export interface VehicleVisual extends MotorbikeVisual {
 	setLamps: (lamps: VehicleLamps) => void;
 	setLinks: (state: VehicleLinkState) => void;
 	animate?: (dt: number, state: MotionInput) => void;
+	/** The way a long body came, to tell it to whoever arrives later. */
+	chainTrail?: () => number[];
 	motionProblems?: () => string[];
 	/** Animations that came in the file. */
 	clipNames?: () => string[];
@@ -292,7 +294,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		motions = definition.motions?.length && (definition.look.kind === "parts" || model) ? new VehicleMotions(definition.motions, joints, model, model ? loadedClips : [], model ?? body, motionOwned) : null;
 		root.userData.visualRestOnly = !definition.life && !(definition.motions ?? []).some(m => ["parked", "idle", "always"].includes(m.when));
 	};
-	const wireAnimate = () => { root.animate = motions || chain || life ? (dt, state) => { motions?.animate(dt, state); life?.animate(dt, state); chain?.update(dt, state.speed); } : undefined; };
+	const wireAnimate = () => { root.animate = motions || chain || life ? (dt, state) => { motions?.animate(dt, state); life?.animate(dt, state); if (chain && root.userData.vehicleTrail) { chain.follow(root.userData.vehicleTrail); delete root.userData.vehicleTrail; } chain?.update(dt, state.speed); } : undefined; root.chainTrail = chain ? () => chain?.trail() ?? [] : undefined; };
 	/** Pieces that bend are cut finer: a change there needs the body made again. */
 	const waves = (d: VehicleDefinition) => (d.motions ?? []).flatMap(m => m.play.kind === "wave" ? [m.play.joint ?? "*"] : []).sort();
 	/** Finds again what lights up: pieces may have moved to a door or a steering wheel. */

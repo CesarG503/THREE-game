@@ -42,12 +42,35 @@ class WaveSurface {
 	}
 	dispose() { if (this.base) { this.mesh.geometry.dispose(); this.mesh.geometry = this.original; } else { const current = Array.isArray(this.mesh.material) ? this.mesh.material : [this.mesh.material]; if (current.every(m => this.materials.includes(m))) this.mesh.material = this.originalMaterial; this.materials.forEach(m => m.dispose()); } }
 }
+const TRAIL_POINTS = 12;
+/** The way a long body came, as told by whoever drives it: centimetres from the vehicle, three numbers for each point. */
+export const validTrail = (trail: unknown) => trail === undefined || Array.isArray(trail) && trail.length <= TRAIL_POINTS * 3 && trail.length % 3 === 0 && trail.every((n) => Number.isInteger(n) && Math.abs(n) <= 20000);
 export class VehicleChainPath {
 	private points: TrailPoint[] = []; private along: number[] = []; private distance = 0;
 	constructor(private chain: VehicleChain, private root: THREE.Object3D, private segments: Map<string, THREE.Object3D>, private ground?: (point: THREE.Vector3) => number | null, private scaleRoot = root) {}
 	private seed(position: THREE.Vector3, rotation: THREE.Quaternion, scale: number) {
 		this.points = []; const reach = Math.max(0, ...this.chain.segments.map(s => s.at)) * scale;
 		for (let d = 0; d <= reach + 0.1; d += 0.1) { const p = position.clone().add(new THREE.Vector3(0, 0, d).applyQuaternion(rotation)), y = this.ground?.(p); if (y != null) p.y = y; this.points.push({ position: p, rotation: rotation.clone() }); }
+	}
+	/** The way it came, short enough to be told to somebody who was not here to see it. */
+	trail(): number[] {
+		const reach = Math.max(0, ...this.chain.segments.map(s => s.at)) * (Math.abs(this.scaleRoot.getWorldScale(new THREE.Vector3()).z) || 1), length = Math.min(this.along.at(-1) ?? 0, reach); if (this.points.length < 2 || this.along.length !== this.points.length || !(length > 0)) return [];
+		const out: number[] = [], from = this.points[0].position;
+		for (let k = 1, i = 0; k <= TRAIL_POINTS; k++) { const at = length * k / TRAIL_POINTS; while (i < this.along.length - 2 && this.along[i + 1] < at) i++; const span = this.along[i + 1] - this.along[i], p = this.points[i].position.clone().lerp(this.points[i + 1].position, span ? Math.min(1, (at - this.along[i]) / span) : 0).sub(from); for (const v of [p.x, p.y, p.z]) out.push(Math.max(-20000, Math.min(20000, Math.round(v * 100))) || 0); }
+		return out;
+	}
+	/** Takes the way somebody else saw, unless what was seen here already agrees: whoever was watching notices nothing. */
+	follow(told: readonly THREE.Vector3[]) {
+		if (told.length < 2) return false; this.root.updateWorldMatrix(true, false);
+		const position = this.root.getWorldPosition(new THREE.Vector3()), rotation = this.root.getWorldQuaternion(new THREE.Quaternion()), up = new THREE.Vector3(0, 1, 0).applyQuaternion(rotation), near = new THREE.Vector3(), line = new THREE.Line3();
+		const off = (p: THREE.Vector3) => { let best = Infinity; for (let i = 1; i < this.points.length; i++) best = Math.min(best, line.set(this.points[i - 1].position, this.points[i].position).closestPointToPoint(p, true, near).distanceTo(p)); return best; };
+		if (this.points.length > 1 && told.every((p) => off(p) < 0.12)) return false;
+		// The vehicle here may be a little behind where it was when this was told.
+		let first = 0; for (let i = 1; i < told.length; i++) if (told[i].distanceTo(position) < told[first].distanceTo(position)) first = i;
+		const back = new THREE.Vector3(0, 0, 1).applyQuaternion(rotation), rest = told.slice(first).filter((p, i) => i > 0 || p.clone().sub(position).dot(back) > 0.02); if (rest.length < 2) return false;
+		const curve = new THREE.CatmullRomCurve3([position, ...rest]), steps = Math.ceil(curve.getLength() / 0.1), look = new THREE.Matrix4();
+		this.points = Array.from({ length: steps + 1 }, (_, i) => { const p = curve.getPointAt(i / steps), t = curve.getTangentAt(i / steps); return { position: p, rotation: i ? new THREE.Quaternion().setFromRotationMatrix(look.lookAt(t, new THREE.Vector3(), up)) : rotation.clone() }; });
+		return true;
 	}
 	update(dt: number, speed = 0) {
 		this.root.updateWorldMatrix(true, false);

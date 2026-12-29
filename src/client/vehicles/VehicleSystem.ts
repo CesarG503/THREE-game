@@ -1,6 +1,7 @@
 import { VehicleFeedback } from './VehicleFeedback';
 import { vehicleHudSelection } from './vehicleHudSelection';
 import { keyName, OPERATION_KEYS, USE_NAMES, vehicleComfort, vehicleSignalKey } from './vehicleComfort';
+import { validTrail } from './vehicleMotions';
 import { engineAllows, engineOn, holdsExit, leaveWheel, operationNotice, operationOf, parked, receiveOperation, shareOperation, tickOperation, toggleEngine, toggleParking, validOperation } from './vehicleOperation';
 import { isTextInput } from '../input/keyboardGuards';
 import type { PadState } from '../input/InputManager';
@@ -1400,6 +1401,7 @@ export class VehicleSystem {
       gravityTransitionRemaining: Math.max(0, vehicleGravity(bike).duration - vehicleGravity(bike).elapsed),
       fuel: bike.userData.logicProperties.consumableUse,
       speed, verticalSpeed, steering, lean,
+      ...(bike.chainTrail && (bike !== this.mounted || !this.isDriver || Date.now() < this.trailUntil) ? { trail: bike.chainTrail() } : undefined),
       ...(isRigid(bike) ? { suspension: this.wheeled.wheels(bike)?.map(wheel => Math.round(wheel.length * 1000) / 1000) } : undefined),
       ...(vehicleDefinition(bike)?.craft ? { power: Math.round((this.wheeled.craft(bike)?.power ?? 0) * 100) / 100 } : undefined),
       ...(bike === this.mounted && this.isDriver && this.body.has(bike) ? (() => { const lamps = this.ownLamps(); return { lights: lamps.on, braking: lamps.braking, high: lamps.high, reverse: lamps.reverse, turn: lamps.turn, cabin: lamps.cabin, engine: lamps.engine, flashPhase: (Date.now() / 1000) % (2 / 3) }; })() : undefined),
@@ -1432,7 +1434,7 @@ export class VehicleSystem {
       (state.rotation === undefined || (Array.isArray(state.rotation) && state.rotation.length === 4 && state.rotation.every((v: any) => typeof v === 'number' && Number.isFinite(v)) && Math.abs(Math.hypot(...state.rotation) - 1) < 0.01)) &&
       (state.velocity === undefined || (Array.isArray(state.velocity) && state.velocity.length === 3 && state.velocity.every((v: any) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1000))) &&
       (state.jetpackActive === undefined || typeof state.jetpackActive === 'boolean') &&
-      VehicleBoost.valid(state.turbo) && validLampState(state) && validLinkControls(state.linkControls) && validOperation(state.operation) && (state.horn === undefined || typeof state.horn === 'boolean') &&
+      VehicleBoost.valid(state.turbo) && validLampState(state) && validLinkControls(state.linkControls) && validOperation(state.operation) && validTrail(state.trail) && (state.horn === undefined || typeof state.horn === 'boolean') &&
       (state.jetpackVFX === undefined || typeof state.jetpackVFX === 'string') &&
       (state.suspension === undefined || (Array.isArray(state.suspension) && state.suspension.length <= VEHICLE_LIMITS.wheels && state.suspension.every((v: any) => typeof v === 'number' && Math.abs(v) < 5))) &&
       (state.power === undefined || (typeof state.power === 'number' && state.power >= 0 && state.power <= 1)) &&
@@ -1460,6 +1462,21 @@ export class VehicleSystem {
     if (collider) this.physicsOf(bike).releaseRider(bike, collider, 1.5);
   }
 
+  /** Somebody who just arrived did not see the way a long body came: for a moment, whoever drives tells it too. */
+  private trailUntil = 0;
+  private present?: Set<string>;
+  private watchArrivals(players: Map<string, unknown>) {
+    const present = this.present ??= new Set();
+    for (const id of players.keys()) if (!present.has(id)) this.trailUntil = Date.now() + 3000;
+    if (players.size !== present.size || this.trailUntil > Date.now()) this.present = new Set(players.keys());
+  }
+  private takeTrail(bike: MotorbikeVisual, state: any) {
+    if (!state.trail?.length || !bike.chainTrail && !vehicleDefinition(bike)?.chain) return;
+    const at = new THREE.Vector3(state.position.x, state.position.y, state.position.z), points: THREE.Vector3[] = [];
+    for (let i = 0; i < state.trail.length; i += 3) points.push(new THREE.Vector3(state.trail[i], state.trail[i + 1], state.trail[i + 2]).multiplyScalar(0.01).add(at));
+    bike.userData.vehicleTrail = points;
+  }
+
   receivePark(playerId: string, state: any) {
     if (!this.validNetworkState(state)) return;
     const bike = this.bikes.find(candidate => candidate.userData.uuid === state.uuid);
@@ -1483,6 +1500,7 @@ export class VehicleSystem {
     this.remoteMotionSamples.delete(bike);
     receiveVehicleGravity(bike, state.gravityOrientation, this.networkGravityFrame(state), state.gravityTransitionRemaining ?? 0);
     this.applyRemoteTransform(bike, state.position, state.yaw, state.rotation ? new THREE.Quaternion().fromArray(state.rotation) : undefined);
+    this.takeTrail(bike, state);
     this.physicsOf(bike).reset(bike, state.velocity);
     bike.userData.vehicleToppled = state.toppled === true;
     bike.userData.vehicleSurfaceSupported = state.surfaceSupported === true;
@@ -1548,6 +1566,7 @@ export class VehicleSystem {
   syncRemote(dt: number) {
     const network = this.game.networkManager;
     if (!network) return;
+    this.watchArrivals(network.remotePlayers);
     for (const bike of this.bikes) {
       const remote = [...network.remotePlayers.entries()].filter(([, player]: any) =>
         this.validNetworkState(player.state?.motorbike) && player.state.motorbike.uuid === bike.userData.uuid) as Array<[string, any]>;
@@ -1602,6 +1621,7 @@ export class VehicleSystem {
         let sample = this.remoteMotionSamples.get(bike);
         if (!sample || sample.state !== state) {
           sample = { state, age: 0 };
+          this.takeTrail(bike, state);
           this.remoteMotionSamples.set(bike, sample);
         } else {
           sample.age = Math.min(0.1, sample.age + frameDt);

@@ -147,7 +147,7 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 		const p = at(scale), open = openness([p[0], p[1] + 0.95 * scale, p[2]]); if (open < 4 || !covered(p, 1 + Math.round(TALL * scale / cell), scale)) continue;
 		cabin = better(cabin, { at: p, scale, open, score: scale * 4 + open * 0.12 - torso(p, scale) * 2 - Math.abs(p[0]) / size[0] * 1.5 - p[2] / size[2] * 1.5 });
 	}
-	if (cabin && (cabin.scale >= LEAST || cabin.open >= 5) && !(controller === "tracked" && solid && cabin.scale < 0.75)) {
+	if (cabin && (cabin.scale >= LEAST || cabin.open >= 5) && !(controller === "tracked" && solid && cabin.scale < 0.85)) {
 		if (cabin.scale < LEAST && 0.85 / cabin.scale <= 2.2) return { kind: "cabina", seats: [place(cabin.at, LEAST)], confidence: 0.6, grow: Number((0.85 / cabin.scale).toFixed(2)), reason: "Tiene cabina, pero es chico para una persona." };
 		// Two abreast: the driver goes to the left.
 		if (cabin.scale >= LEAST) { const { at: [x, y, z], scale } = cabin, side = 0.34 * scale, fits = (dx: number) => { const p: Vec3 = [dx, y, z], i = index(p); return i >= 0 && sides(i) >= 3 && d[3][i] < NONE && head(p, scale) <= 0.03 && torso(p, scale) <= 0.1; };
@@ -157,7 +157,7 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 	const unseen = (sure: boolean): RoomResult => ({ kind: "cerrado", seats: [place([0, 0, 0], 1, "sit", true)], confidence: sure ? 0.7 : 0.5, reason: "No tiene un lugar a la vista: la persona viaja adentro y no se dibuja." });
 	if (solid && ["tracked", "plane", "helicopter", "hover"].includes(controller)) return unseen(controller !== "hover");
 	if (tub) return { kind: "tina", seats: [place([Math.abs(tub.at[0]) < cell ? 0 : tub.at[0], tub.at[1], tub.at[2]], tub.scale)], confidence: controller === "hover" || tub.open < 3 ? 0.5 : 0.75, reason: "Adentro, entre los costados." };
-	if (solid) return unseen(size[0] >= 1.2 && size[1] < size[0] * 1.5);
+	if (solid) return unseen(size[1] < size[0] * 1.5 && (controller === "boat" || size[0] >= 1.2));
 	return { kind: "dudoso", seats: [], confidence: 0, reason: "No encontré un lugar claro." };
 
 	/** Along the spine: wide, level, off the head and off the tail. */
@@ -171,6 +171,6 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 			const slope = Math.abs(tops[z - span] - tops[z + span]) / span / 2, score = Math.min(1, width * cell / 0.5) - slope * 1.5 - Math.abs(zp + 0.05) * 2 - (high < 0.12 ? 0.6 : 0) - (high > 0.9 ? 0.7 : 0);
 			if (!best || score > best.score) best = { at: [0, min[1] + (y + 1) * cell + 0.02, min[2] + (z + 0.5) * cell], score };
 		}
-		return best ? { kind: "lomo", seats: [place(best.at, 1, "ride")], confidence: best.score > 0 ? 0.7 : 0.4, reason: "Sobre el lomo." } : { kind: "dudoso", seats: [], confidence: 0, reason: "No encontré el lomo." };
+		return best ? { kind: "lomo", seats: [place(best.at, 1, "ride")], confidence: 0.5, reason: "Sobre el lomo." } : { kind: "dudoso", seats: [], confidence: 0, reason: "No encontré el lomo." };
 	}
 }

@@ -1,4 +1,6 @@
 import { shadowCentre, StillShadow } from "../map/StillShadow";
+import { byKind } from "../map/byKind";
+import { ParkedShadows } from "../vehicles/parkedShadows";
 import { DEFAULT_MAP_DISTANCE, mapViewDistance, MapVisualZones } from "../map/MapVisualZones";
 import { trackEngine } from "../platform/telemetry";
 import {updateSubsurface} from "../fx/SubsurfaceMaterial";
@@ -80,6 +82,9 @@ export class SceneManager {
   private still = false;
   private shadowCentre = new THREE.Vector3();
   private stillShadow: StillShadow | null = null;
+  private readonly parked = new ParkedShadows();
+  private vehicles: THREE.Object3D[] = [];
+  private vehiclesAge = 0;
   private frameMsAverage = 16.7;
   private lastRenderScaleChange = 0;
   /** A larger image that turned out too heavy is not tried again at once: every change stops the game for a moment. */
@@ -852,9 +857,11 @@ export class SceneManager {
     }
     this.sunMoonVisual.updateCameraPosition();
     if (!this.stillShadow && this.dirLight) {
-      const { still } = this.mapZones, kept = this.stillShadow = new StillShadow(this.renderer, this.dirLight, this.camera, () => still);
+      const { still } = this.mapZones, kept = this.stillShadow = new StillShadow(this.renderer, this.dirLight, this.camera, () => still, () => this.parked);
       still.skips = (camera) => kept.skips(camera);
     }
+    if (this.vehiclesAge++ % 10 === 0) this.vehicles = [...byKind(this.scene.children, "motorbike")];
+    this.parked.update(this.vehicles.filter((vehicle) => vehicle.parent === this.scene));
     this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld(skipWorldRender));
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }

@@ -2,6 +2,8 @@ import * as THREE from "three";
 
 /** What it needs to know about the pieces that are drawn together. */
 interface Still { shown: THREE.BatchedMesh[]; version: number }
+/** Whole objects that also stand still, such as parked vehicles. They know nothing of this: they are left out of the pass of what moves. */
+interface Resting { shown: readonly THREE.Object3D[]; version: string }
 
 /**
  * The sun's shadow of everything that stands still, drawn once and kept. Each frame starts from that copy and draws only
@@ -15,24 +17,32 @@ export class StillShadow {
 	private mode: "whole" | "still" | "moving" = "whole";
 	/** How many times the still part has been drawn. */
 	redrawn = 0;
+	private hidden: THREE.Object3D[] = [];
+	private release: () => void;
 
-	constructor(private renderer: THREE.WebGLRenderer, private light: THREE.DirectionalLight, private camera: THREE.Camera, private still: () => Still) {
+	constructor(private renderer: THREE.WebGLRenderer, private light: THREE.DirectionalLight, private camera: THREE.Camera, private still: () => Still, private resting: () => Resting = () => ({ shown: [], version: "" })) {
 		const shadow = light.shadow, place = shadow.updateMatrices;
 		// The renderer calls this for the sun with its shadow map bound and cleared, right before drawing what casts.
 		shadow.updateMatrices = (from) => { place.call(shadow, from); if (this.mode !== "still") this.start(); };
+		// What was left out comes back as soon as the shadow is drawn, before anything else looks at it.
+		const map = renderer.shadowMap, draw = map.render;
+		const own = map.render = (...pass) => { try { draw.apply(map, pass); } finally { if (this.mode !== "still") this.back(); } };
+		this.release = () => { this.back(); shadow.updateMatrices = place; if (map.render === own) map.render = draw; };
 	}
 
 	/** Batches ask before drawing themselves into a shadow. */
 	skips(shadowCamera: THREE.Camera): boolean { return this.mode === "moving" && shadowCamera === this.light.shadow.camera; }
 
+	private back(): void { for (const object of this.hidden) object.visible = true; this.hidden.length = 0; }
+
 	private start(): void {
 		this.mode = "whole";
-		const { renderer, light: { shadow } } = this, { shown, version } = this.still(), map = shadow.map;
-		if (!StillShadow.enabled || !map?.depthTexture || !shown.length || renderer.shadowMap.type === THREE.VSMShadowMap) return;
-		const key = `${version}|${this.camera.layers.mask}|${map.width}x${map.height}|${shadow.matrix.elements.join()}`;
+		const { renderer, light: { shadow } } = this, { shown, version } = this.still(), resting = this.resting(), map = shadow.map;
+		if (!StillShadow.enabled || !map?.depthTexture || !shown.length && !resting.shown.length || renderer.shadowMap.type === THREE.VSMShadowMap) return;
+		const key = `${version}|${resting.version}|${this.camera.layers.mask}|${map.width}x${map.height}|${shadow.matrix.elements.join()}`;
 		if (key === this.key && this.kept) this.copy(this.kept, map);
 		else {
-			this.mode = "still"; this.root.children = shown;
+			this.mode = "still"; this.root.children = [...shown, ...resting.shown];
 			try { renderer.shadowMap.render([this.light], this.root as THREE.Scene, this.camera); } finally { this.mode = "whole"; this.root.children = []; }
 			if (this.kept?.width !== map.width || this.kept.height !== map.height) {
 				this.kept?.depthTexture?.dispose(); this.kept?.dispose();
@@ -42,6 +52,7 @@ export class StillShadow {
 			this.copy(map, this.kept); this.key = key; this.redrawn++;
 		}
 		this.mode = "moving";
+		for (const object of resting.shown) if (object.visible) { object.visible = false; this.hidden.push(object); }
 	}
 
 	private copy(from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget): void {
@@ -54,7 +65,7 @@ export class StillShadow {
 		gl.bindFramebuffer(gl.FRAMEBUFFER, frame(this.light.shadow.map!));
 	}
 
-	dispose(): void { this.kept?.depthTexture?.dispose(); this.kept?.dispose(); this.kept = null; this.key = ""; }
+	dispose(): void { this.release(); this.kept?.depthTexture?.dispose(); this.kept?.dispose(); this.kept = null; this.key = ""; }
 }
 
 const eye = new THREE.Vector3(), basis = new THREE.Matrix4(), turn = new THREE.Quaternion(), back = new THREE.Quaternion(), zero = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);

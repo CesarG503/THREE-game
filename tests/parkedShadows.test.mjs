@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import * as THREE from "three";
+import { createServer } from "vite";
+const server = await createServer({ configFile: false, cacheDir: "node_modules/.cache/vite-parked", server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", logLevel: "error" });
+after(() => server.close());
+const { ParkedShadows } = await server.ssrLoadModule("/src/client/vehicles/parkedShadows.ts"), { StillShadow } = await server.ssrLoadModule("/src/client/map/StillShadow.ts");
+const car = () => { const root = new THREE.Group(), door = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()); door.castShadow = true; root.add(door); return { root, door }; };
+const wait = (p, list, n, each) => { for (let i = 0; i < n; i++) { each?.(i); p.update(list); } };
+test("a parked vehicle is kept; moving it, opening a door or hiding a piece takes it out and later it returns under another name", () => {
+	const p = new ParkedShadows(), a = car(), b = car(), list = [a.root, b.root]; wait(p, list, 5); assert.equal(p.shown.length, 0); wait(p, list, 40); assert.equal(p.shown.length, 2);
+	for (const change of [() => { a.root.position.x += 0.01; }, () => { a.door.rotation.y += 0.2; }, () => { a.door.geometry = new THREE.SphereGeometry(); }, () => { a.door.visible = !a.door.visible; }]) { const name = p.version; change(); wait(p, list, 13); assert.deepEqual([...p.shown], [b.root]); wait(p, list, 40); assert.equal(p.shown.length, 2); assert.notEqual(p.version, name); }
+});
+test("what never stops is never kept, and what leaves is forgotten", () => {
+	const p = new ParkedShadows(), a = car(), b = car(); wait(p, [a.root, b.root], 120, (i) => { a.door.rotation.x = Math.sin(i / 7); }); assert.deepEqual([...p.shown], [b.root]); p.update([a.root]); assert.equal(p.shown.length, 0); b.root.visible = false; wait(p, [b.root], 60); assert.equal(p.shown.length, 0);
+});
+test("everything is visible again after each shadow, even when drawing it fails, and the renderer is given back", () => {
+	const light = new THREE.DirectionalLight(), a = car(), drawn = []; light.shadow.map = { depthTexture: { type: THREE.UnsignedIntType }, width: 8, height: 8 }; let fail = false;
+	const render = (lights, root) => { light.shadow.updateMatrices(light); drawn.push([...root.children].filter((c) => c.visible).length); if (fail) throw new Error("x"); };
+	const gl = new Proxy({}, { get: (_, k) => typeof k === "string" && k === k.toUpperCase() ? 1 : () => {} }), renderer = { shadowMap: { render, type: THREE.PCFShadowMap }, getContext: () => gl, properties: { get: () => ({ __webglFramebuffer: {} }) }, initRenderTarget() {} };
+	const s = new StillShadow(renderer, light, new THREE.PerspectiveCamera(), () => ({ shown: [], version: 0 }), () => ({ shown: [a.root], version: "a" })), scene = { children: [a.root, car().root] };
+	renderer.shadowMap.render([light], scene); assert.deepEqual(drawn, [1, 1]); assert.equal(a.root.visible, true); assert.equal(s.redrawn, 1);
+	renderer.shadowMap.render([light], scene); assert.deepEqual(drawn, [1, 1, 1]); assert.equal(s.redrawn, 1); fail = true; assert.throws(() => renderer.shadowMap.render([light], scene)); assert.equal(a.root.visible, true);
+	s.dispose(); assert.equal(renderer.shadowMap.render, render);
+});

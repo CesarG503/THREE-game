@@ -1,12 +1,13 @@
+import { skillSlots } from './SkillSlots';
 import { impactStyles, impactPresets, type ImpactStyle } from '../combat/ImpactFrames';
 import { SwordItem, bladeSequence, type BladeStyle } from '../items/SwordItem';
 export function swordPanel(menu: any, item: SwordItem) {
   const panel = document.createElement('details');
   panel.style.cssText =
     'color:#d8e6fa;background:linear-gradient(128deg,#16132b,#142841);border:1px solid #655375;border-radius:10px;padding:12px;margin-bottom:10px;font:13px/1.5 system-ui;';
-  panel.innerHTML = `<summary style="cursor:pointer;letter-spacing:.6px;font-weight:bold;color:#ffdaa1">Espada · Filo astral</summary>
- <div style="display:flex;gap:12px;margin:12px 0;align-items:center"><img alt="Filo astral" draggable="true" width="62" src="/assets/astral-sword.svg" style="cursor:grab"><div><b>Tres clics</b> para encadenar cortes. Usa el <b>clic derecho</b> para el golpe fuerte.</div></div>
- <div><b>Shift + dirección</b> · Impulso<br><b>Z</b> · Lluvia astral</div>
+  panel.innerHTML = `<summary style="cursor:pointer;letter-spacing:.6px;font-weight:bold;color:#ffdaa1">Espada · Defensa astral</summary>
+ <div style="display:flex;gap:12px;margin:12px 0;align-items:center"><img alt="Defensa astral" draggable="true" width="62" src="/assets/astral-sword.svg" style="cursor:grab"><div><b>Defensa astral</b><br>Arrastra la espada al inventario para guardar una copia con tus ajustes.</div></div>
+ <div data-skills></div>
  <label style="display:grid;gap:5px;margin:10px 0">Impact Frames<select aria-label="Impact Frames" style="padding:7px;background:#11172a;border:1px solid #535684;border-radius:5px;color:white"><option value="auto">Secuencia según el ataque</option>${Object.entries(
    impactStyles,
  )
@@ -16,7 +17,7 @@ export function swordPanel(menu: any, item: SwordItem) {
    )}<option value="custom">Mi secuencia…</option><option value="none">Sin destellos</option></select></label>
  <div data-beats hidden></div><section></section>
  <label><input type="checkbox"> Elegir colores</label><div hidden><label>Luz <input type="color" value="#ffe799"></label> <label>Tinta <input type="color" value="#16112f"></label></div>
- <p style="color:#b3c8e0">La vista previa produce destellos breves. Arrastra la espada al inventario para guardar una copia.</p>
+ <p style="color:#b3c8e0">La vista previa produce destellos breves.</p>
  <button>Probar impacto</button> <button>Equipar</button><output style="display:block" aria-live="polite"></output>`;
   const image = panel.querySelector('img')!;
   image.ondragstart = (e) => {
@@ -51,7 +52,8 @@ export function swordPanel(menu: any, item: SwordItem) {
     timeline.append(caption);
     opt.beats.forEach((beat, i) => {
       const row = document.createElement('div');
-      row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) 52px 26px 26px;gap:4px;margin:5px 0';
+      row.style.cssText =
+        'display:grid;grid-template-columns:minmax(0,1fr) 52px 26px 26px;gap:4px;margin:5px 0';
       const style = document.createElement('select'),
         frames = document.createElement('input');
       for (const [key, [name]] of Object.entries(impactStyles)) style.add(new Option(name, key));
@@ -59,7 +61,7 @@ export function swordPanel(menu: any, item: SwordItem) {
       style.value = beat.style;
       frames.type = 'number';
       frames.min = '1';
-      frames.max = beat.style === 'negative' ? '2' : '6';
+      frames.max = beat.style === 'negative' ? '2' : '18';
       frames.value = String(beat.frames);
       frames.title = 'Fotogramas';
       frames.setAttribute('aria-label', 'Fotogramas ' + (i + 1));
@@ -95,7 +97,7 @@ export function swordPanel(menu: any, item: SwordItem) {
     if (opt.beats.length < 6)
       timeline.append(
         button('+ Estilo', () => {
-          opt.beats.push({ style: 'electric', frames: 2 });
+          opt.beats.push({ style: 'electric', frames: 6 });
           refresh();
         }),
       );
@@ -107,11 +109,12 @@ export function swordPanel(menu: any, item: SwordItem) {
   };
   for (const [key, name, min, max, factor, unit] of [
     ['intensity', 'Intensidad', 0, 100, 100, '%'],
-    ['speed', 'Velocidad', 50, 200, 100, '%'],
+    ['speed', 'Velocidad', 25, 200, 100, '%'],
     ['stop', 'Pausa base', 0, 120, 1, 'ms'],
   ] as const) {
     const l = document.createElement('label');
-    l.style.cssText = 'display:grid;align-items:center;grid-template-columns:1fr 40% 52px;gap:4px;margin:7px 0';
+    l.style.cssText =
+      'display:grid;align-items:center;grid-template-columns:1fr 40% 52px;gap:4px;margin:7px 0';
     const input = document.createElement('input'),
       v = document.createElement('b');
     input.type = 'range';
@@ -155,7 +158,7 @@ export function swordPanel(menu: any, item: SwordItem) {
   };
   equip!.onclick = () => {
     const inv = menu.game.inventoryManager;
-    let i = inv.slots.findIndex((s: any) => s?.id === item.id);
+    let i = inv.getCurrentItem()?.id === item.id ? inv.currentSlotIndex : -1;
     if (i < 0) i = inv.slots.indexOf(null);
     if (i >= 0) {
       inv.setItem(i, item.clone());
@@ -164,5 +167,6 @@ export function swordPanel(menu: any, item: SwordItem) {
     panel.querySelector('output')!.textContent =
       i < 0 ? 'Arrastra la espada a la casilla que quieras reemplazar.' : 'Equipada en la casilla ' + (i + 1);
   };
+  panel.querySelector('[data-skills]')!.append(skillSlots(menu, item));
   return panel;
 }

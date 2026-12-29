@@ -1,12 +1,12 @@
 import * as T from 'three';
 import { Item } from './Item';
 import type { ItemContext } from '../types';
-import { SWORD_ID } from '../../../server/shared/sword';
+import { SWORD_ID, skillKit, type SkillKit } from '../../../server/shared/sword';
 import { impactStyles, type ImpactStyle } from '../combat/ImpactFrames';
 import createSword from '../combat/vendor/lightweight-sword.js';
 
 export type BladeStyle = ImpactStyle | 'auto' | 'none' | 'custom';
-export type BladeOptions = {
+export type BladeOptions = SkillKit & {
   style: BladeStyle;
   intensity: number;
   speed: number;
@@ -23,21 +23,25 @@ function settings(o?: Partial<BladeOptions>): BladeOptions {
     ? o.beats
         .slice(0, 6)
         .filter((b) => b && Object.hasOwn(impactStyles, b.style))
-        .map((b) => ({ style: b.style, frames: Math.round(num(b.frames, 1, b.style === 'negative' ? 2 : 6, 2)) }))
+        .map((b) => ({
+          style: b.style,
+          frames: Math.round(num(b.frames, 1, b.style === 'negative' ? 2 : 18, 6)),
+        }))
     : [];
   return {
+    ...skillKit(o),
     beats: beats.length
       ? beats
       : [
-          { style: 'manga', frames: 2 },
-          { style: 'critical', frames: 3 },
+          { style: 'manga', frames: 6 },
+          { style: 'critical', frames: 7 },
         ],
     style:
       o?.style && (Object.hasOwn(impactStyles, o.style) || o.style === 'none' || o.style === 'custom')
         ? o.style
         : 'auto',
     intensity: num(o?.intensity, 0, 1, 0.88),
-    speed: num(o?.speed, 0.5, 2, 1),
+    speed: num(o?.speed, 0.25, 2, 1),
     stop: num(o?.stop, 0, 120, 55),
     primary: color(o?.primary),
     ink: color(o?.ink),
@@ -97,7 +101,7 @@ export function bladeSequence(
   if (!o || o.style === 'auto' || o.style === 'none') return preset;
   return {
     stopMs: preset.stopMs,
-    beats: o.style === 'custom' ? o.beats : [{ style: o.style, frames: o.style === 'negative' ? 2 : 4 }],
+    beats: o.style === 'custom' ? o.beats : [{ style: o.style, frames: o.style === 'negative' ? 2 : 10 }],
   };
 }
 export class SwordItem extends Item {
@@ -105,7 +109,7 @@ export class SwordItem extends Item {
   equippedHand = 'right';
   blade: BladeOptions;
   constructor(options?: Partial<BladeOptions>) {
-    super(SWORD_ID, 'Filo astral', '/assets/astral-sword.svg');
+    super(SWORD_ID, 'Defensa astral', '/assets/astral-sword.svg');
     this.maxStack = 1;
     this.blade = settings(options);
   }
@@ -113,7 +117,7 @@ export class SwordItem extends Item {
     return new SwordItem(this.blade);
   }
   use({ game, isRightClick }: ItemContext) {
-    game?.blade?.press(isRightClick ? 'heavy' : 'cut');
+    game?.blade?.pressSlot(isRightClick ? 1 : 0);
     return false;
   }
   getDisplayMesh() {
@@ -126,7 +130,7 @@ export class SwordItem extends Item {
       m = blade();
     m.rotation.set(0, -Math.PI / 2, 0);
     grip.add(m);
-    grip.name = 'Filo astral';
+    grip.name = 'Defensa astral';
     return grip;
   }
 }

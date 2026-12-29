@@ -51,7 +51,7 @@ export function setupGameInput(this: Game) {
 		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
 		if (this.interaction?.blocksScene) return;
 		if ((key==="shift" || key==="z") && !e.ctrlKey && !e.metaKey && !e.altKey && this.inventoryManager?.getCurrentItem()?.id===SWORD_ID && !this.interaction?.blocksGameplayActions) {
-			if (!e.repeat) this.blade?.press(key==="shift"?"dash":"rain");
+			if (!e.repeat) this.blade?.pressSlot(key==="shift"?2:3);
 			return;
 		}
 

@@ -6996,9 +6996,9 @@ test('Astral sword equips from library, keeps six impact modes, dashes laterally
  page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())});
  await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()});
  await page.getByText('Librería de Objetos',{exact:true}).click();
- await page.getByText('Espada · Filo astral',{exact:true}).click();
- const panel=page.locator('details').filter({has:page.getByText('Espada · Filo astral',{exact:true})}).last();
- const select=panel.getByRole('combobox');
+ await page.getByText('Espada · Defensa astral',{exact:true}).click();
+ const panel=page.locator('details').filter({has:page.getByText('Espada · Defensa astral',{exact:true})}).last();
+ const select=panel.getByRole('combobox',{name:'Impact Frames',exact:true});
  await expect(select.locator('option')).toHaveCount(9);
  await select.selectOption('custom');
  await panel.getByRole('button',{name:'+ Estilo'}).click()
@@ -7023,17 +7023,32 @@ test('Astral sword equips from library, keeps six impact modes, dashes laterally
    fx.clear();
    return {draws,style:selected.blade.style,held:c.polygonModelSkin.heldItemMesh.name,restored:sm.renderer.getRenderTarget()===null}
  });
- expect(outcome).toEqual({draws:[0,2,5,4,1,3],style:'electric',held:'Filo astral',restored:true});
+ expect(outcome).toEqual({draws:[0,2,5,4,1,3],style:'electric',held:'Defensa astral',restored:true});
  const lateral=await page.evaluate(()=>{
    const g=(window as any).game;
+   g.character.noClip=false;
+   g.character.isFlying=false;
+   // Use the playable role speed on this 100 m platform. Admin flight
+   // speeds carry the test character beyond its edge before the run ends.
+   g.character.setStats({speed:10,runSpeed:15});
+   g.startSprint=g.character.getPosition().clone();
    g.inputManager.keys.right=true;
    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Shift',code:'ShiftLeft'}))
    if(g.inputManager.keys.crouch)throw Error('Shift activated crouch during dash')
+   if(!g.blade.dash.roll)throw Error('Expected a roll before the lateral sprint')
    const v=g.blade.dash.dir.dot(g.cameraController.getRightDirection());
    g.inputManager.keys.right=false;return v;
  })
  expect(lateral).toBeGreaterThan(.98)
- await page.waitForTimeout(320)
+ await page.waitForFunction(()=>!(window as any).game.blade.running)
+ const travel=await page.evaluate(()=>{
+   const g=(window as any).game;
+   const delta=g.character.getPosition().clone().sub(g.startSprint);
+   return {x:delta.dot(g.cameraController.getRightDirection()),y:delta.y,dead:g.character.isDead}
+ })
+ expect(travel.x).toBeGreaterThan(3)
+ expect(Math.abs(travel.y)).toBeLessThan(.5)
+ expect(travel.dead).toBe(false)
  await page.keyboard.press('z')
  await expect.poll(()=>page.evaluate(()=>(window as any).game.blade.effects.pool.some((e:any)=>e.kind==='rain'))).toBeTruthy()
  expect(errors).toEqual([])
@@ -7076,8 +7091,65 @@ test('Astral sword sends a confirmed multiplayer cut only once, whiffs have no i
   await cut()
   await expect.poll(()=>other.evaluate(()=>(window as any).game.flashes)).toBe(1)
   const damage=await other.evaluate(()=>{const c=(window as any).game.character;return c.maxHealth-c.currentHealth})
-  expect([18,21]).toContain(damage)
+  expect([18,14,32]).toContain(damage)
   expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(1)
+  // The server times all eight waves independently of the render loop. The
+  // entire volley gets one screen impact, even for the receiving player.
+  await other.evaluate(()=>{
+    const g=(window as any).game,n=g.networkManager,receive=n.onBlade
+    g.character.setStats({maxHealth:500});g.character.currentHealth=500
+    g.waves=[]
+    n.onBlade=(e:any)=>{if(e.type==='bladeHit'&&e.move==='barrage')g.waves.push(e.wave);receive(e)}
+  })
+  await page.waitForTimeout(700)
+  await page.evaluate(()=>(window as any).game.useCurrentItem(true))
+  await expect(page.locator('[data-timing=combat]')).toBeVisible()
+  await page.waitForTimeout(420)
+  await cut()
+  await expect.poll(()=>other.evaluate(()=>(window as any).game.waves.length)).toBe(8)
+  expect(await other.evaluate(()=>(window as any).game.waves)).toEqual([0,1,2,3,4,5,6,7])
+  expect(await other.evaluate(()=>(window as any).game.flashes)).toBe(2)
+  expect(await page.evaluate(()=>(window as any).game.flashes)).toBe(2)
   expect(errors).toEqual([])
  }finally{close()}
+})
+
+test('Astral sword can exchange key assignments and time the defense with a real wall in the lane',async({page})=>{
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+ await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+ await page.getByText('Librería de Objetos',{exact:true}).click()
+ await page.getByText('Espada · Defensa astral',{exact:true}).click()
+ const kit=page.locator('.blade-kit')
+ await kit.getByRole('button',{name:'Lluvia astral · Z'}).click()
+ await kit.getByLabel('Habilidad de la ranura').selectOption('guard')
+ await kit.getByText('Barra de ritmo · Ajustes').click()
+ await kit.getByLabel('Dificultad').selectOption('Experto')
+ await expect(kit.getByLabel('Zona verde')).toHaveValue('14')
+ await kit.getByLabel('Dificultad').selectOption('Normal')
+ await page.getByRole('button',{name:'Equipar',exact:true}).click()
+ await page.evaluate(async()=>{
+   const g=(window as any).game;g.constructionMenu.toggle()
+   await g.blade.effects.preload()
+   const path=performance.getEntriesByType('resource').find(e=>e.name.includes('@dimforge_rapier3d-compat.js'))!.name
+   const {default:R}=await import(path)
+   g.wall=g.world.createCollider(R.ColliderDesc.cuboid(2,3,.35).setTranslation(0,1,-4))
+   const f=g.character.getPosition().set(0,0,-1)
+   g.cameraController.getForwardDirection=()=>f
+ })
+ await expect(page.getByRole('button',{name:'Defensa astral · Z'})).toBeVisible()
+ await page.keyboard.press('z')
+ await expect(page.locator('[data-timing=combat]')).toBeVisible()
+ await page.evaluate(()=>{const g=(window as any).game;g.useCurrentItem(false)})
+ await expect(page.locator('[data-timing=combat]')).toHaveCount(0)
+ const result=await page.evaluate(()=>{
+   const g=(window as any).game,b=g.blade,n=g.networkManager,a=b.motion.get(b.own)?.cue
+   return {lanes:b.lanes(a.dx,a.dz),move:a?.move,guard:b.guarding}
+ })
+ expect(result).toMatchObject({move:'barrage',guard:false})
+ expect(result.lanes).toHaveLength(9)
+ for(const distance of result.lanes)expect(distance).toBeCloseTo(3.65,1)
+ await page.waitForTimeout(700)
+ expect(errors).toEqual([])
 })

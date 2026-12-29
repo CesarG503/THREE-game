@@ -1,65 +1,157 @@
-import type { BladeMove } from '../../../server/shared/sword';
-import { BLADE_MOVES } from '../../../server/shared/sword';
+import {
+  BLADE_MOVES,
+  BINDINGS,
+  timingAt,
+  type BladeClock,
+  type Skill,
+  type SkillKit,
+} from '../../../server/shared/sword';
 
-const actions = [
-  [
-    'cut',
-    'IZQ',
+export const skills = {
+  cut: [
     'Combo de tres cortes',
     '#66e8ff',
     'M5 34Q9 9 39 6Q15 16 5 34M15 40Q16 20 41 16Q23 24 15 40M26 39Q29 28 39 27Z',
+    'Encadena hasta tres cortes. El ritmo se mide a partir del primero.',
   ],
-  ['heavy', 'DER', 'Golpe fuerte', '#ff7a68', 'M6 5L30 22L28 26L39 29L25 30L20 42L20 31L6 37L16 27L2 24L18 23Z'],
-  ['dash', 'SHIFT', 'Impulso direccional', '#b298ff', 'M2 14L25 14L17 5L43 22L15 39L24 28H1L29 22Z'],
-  [
-    'rain',
-    'Z',
+  heavy: [
+    'Golpe fuerte',
+    '#ff7a68',
+    'M6 5L30 22L28 26L39 29L25 30L20 42L20 31L6 37L16 27L2 24L18 23Z',
+    'Un golpe de 42 de daño en un arco frontal.',
+  ],
+  guard: [
+    'Defensa astral',
+    '#83c4ff',
+    'M22 2L39 9L36 28L22 42L8 28L5 9ZM22 7L10 12L12 26L22 36L32 26L34 12ZM22 11L26 23L22 30L18 23Z',
+    'Protege durante 3 s. Clic izquierdo para soltar ocho hojas de Azure Blade Barrage hasta 19 m.',
+  ],
+  dash: [
+    'Carrera astral',
+    '#c2a0ff',
+    'M2 14L25 14L17 5L43 22L15 39L24 28H1L29 22Z',
+    'Corre 2,3 s. A los lados o hacia atrás empieza con una voltereta. Recarga al terminar.',
+  ],
+  rain: [
     'Lluvia astral',
     '#ffcf67',
     'M20 4H25V23L30 26L25 28L22 41L19 28L14 26L20 23ZM8 8H11V18L15 20L11 22L9 32L7 22L3 20L8 18ZM33 8H36V18L41 20L37 22L35 32L33 22L29 20L33 18Z',
+    'Invoca espadas en un área de 5,5 m frente a ti.',
   ],
-] as const;
+  empty: [
+    'Sin habilidad',
+    '#a6a6b8',
+    'M20 8H24V20H36V24H24V36H20V24H8V20H20Z',
+    'Elige una habilidad para este botón.',
+  ],
+} as const;
+
+export function skillButton(move: Skill | null, index: number) {
+  const [name, color, path] = skills[move ?? 'empty'];
+  const key = BINDINGS[index]!;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.title = name + ' · ' + key;
+  b.setAttribute('aria-label', b.title);
+  b.style.cssText = `position:relative;pointer-events:auto;cursor:pointer;display:grid;place-items:center;width:clamp(38px,6vh,56px);aspect-ratio:1;padding:0;background:radial-gradient(ellipse at 35% 24%,${color}63,#170d32 62%);border-radius:50%;border:2px solid #ebc883;color:${color};box-shadow:inset 0 0 1px 2px #402312,0 0 0 2px #79512e,0 4px 10px #0008;`;
+  b.innerHTML = `<svg viewBox="0 0 44 44" width="78%" style="pointer-events:none;filter:drop-shadow(0 0 5px currentColor)" fill="currentColor"><path d="${path}"/></svg><span style="position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;font:700 15px system-ui;color:white;text-shadow:0 1px 5px black"></span><b style="position:absolute;top:85%;padding:2px 6px;background:#1c1328;border:1px solid #cba25a;border-radius:9px;font:700 10px system-ui;color:#fff4d4">${key}</b>`;
+  return b;
+}
+export function timingBar() {
+  const bar = document.createElement('div');
+  bar.style.cssText =
+    'position:relative;height:12px;margin:8px 0;border:1px solid #ffda91;border-radius:7px;background:linear-gradient(#fc646a,#8c182c);box-shadow:0 0 0 2px #170f1e,0 4px 14px #0008';
+  bar.innerHTML =
+    '<div style="position:absolute;inset:0;margin:auto;background:linear-gradient(#7affba,#00af69);box-shadow:0 0 10px #56ffb499;border-inline:1px solid white"></div><b style="position:absolute;top:-5px;height:22px;width:4px;background:white;box-shadow:0 0 0 1px #452445,0 0 8px white;border-radius:2px;transform:translateX(-50%)"></b>';
+  return bar;
+}
 export class BladeHUD {
   private root = document.createElement('div');
   private label = document.createElement('div');
+  private bar = timingBar();
   private buttons: HTMLButtonElement[] = [];
-  constructor(press: (move: BladeMove) => void) {
+  private kit?: SkillKit;
+  private feedback = '';
+  private until = 0;
+  constructor(private press: (i: number) => void) {
     this.root.style.cssText =
       'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:14px;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
     this.label.style.cssText =
-      'position:absolute;bottom:100%;left:0;right:0;letter-spacing:2px;text-shadow:0 1px 4px #000,0 1px 8px #000;text-align:center;';
+      'position:absolute;bottom:108%;left:-28px;right:-28px;letter-spacing:1px;text-shadow:0 1px 4px #000,0 1px 8px #000;text-align:center;';
     this.root.append(this.label);
-    for (const [move, key, name, color, path] of actions) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.title = name + ' · ' + key;
-      b.setAttribute('aria-label', name);
-      b.style.cssText = `position:relative;pointer-events:auto;cursor:pointer;display:grid;place-items:center;width:clamp(38px,6vh,56px);aspect-ratio:1;padding:0;background:radial-gradient(ellipse at 35% 24%,${color}63,#170d32 62%);border-radius:50%;border:2px solid #ebc883;color:${color};box-shadow:inset 0 0 1px 2px #402312,0 0 0 2px #79512e,0 4px 10px #0008;`;
-      b.innerHTML = `<svg viewBox="0 0 44 44" width="78%" style="filter:drop-shadow(0 0 5px currentColor)" fill="currentColor"><path d="${path}"/></svg><span style="position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;font:700 16px system-ui;color:white;text-shadow:0 1px 5px black"></span><b style="position:absolute;top:85%;padding:2px 6px;background:#1c1328;border:1px solid #cba25a;border-radius:9px;font:700 10px system-ui;color:#fff4d4">${key}</b>`;
-      b.onpointerdown = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        press(move);
-      };
-      this.root.append(b);
-      this.buttons.push(b);
-    }
+    this.bar.dataset.timing = 'combat';
     document.body.append(this.root);
   }
-  show(visible: boolean, now: number, ready: Partial<Record<BladeMove, number>>, step: number) {
-    this.root.style.display = visible ? 'flex' : 'none';
-    if (!visible) return;
-    const title = step ? 'COMBO  ' + [1, 2, 3].map((i) => (i <= step ? '◆' : '◇')).join(' ') : 'FILO ASTRAL';
-    if (this.label.textContent !== title) this.label.textContent = title;
-    actions.forEach(([key], i) => {
-      const text = this.buttons[i]!.querySelector('span')!,
-        ms = (ready[key] ?? 0) - now;
-      const v = ms > 0 && key !== 'cut' ? (ms * 0.001).toFixed(1) : '';
+  notice(text: string, now: number) {
+    this.feedback = text;
+    this.until = now + 360;
+  }
+  hide() {
+    this.root.style.display = 'none';
+    this.until = 0;
+  }
+  show(now: number, kit: SkillKit, state: BladeClock) {
+    this.root.style.display = 'flex';
+    if (this.kit !== kit) {
+      this.kit = kit;
+      for (const b of this.buttons) b.remove();
+      this.buttons = kit.slots.map(({ skill }, i) => {
+        const b = skillButton(skill, i);
+        b.onpointerdown = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.press(i);
+        };
+        this.root.append(b);
+        return b;
+      });
+    }
+    const step = now - state.last <= 930 ? state.step : 0;
+    const w = state.window && state.window.end > now ? state.window : undefined;
+    const running = (state.ready.dash ?? 0) - now > BLADE_MOVES.dash.recovery && state.lock > now;
+    let title = step
+      ? 'COMBO  ' + [1, 2, 3].map((i) => (i <= step ? '◆' : '◇')).join(' ')
+      : running
+        ? 'CARRERA ASTRAL'
+        : 'DEFENSA ASTRAL';
+    if (w) {
+      const key = BINDINGS[kit.slots.findIndex((s) => s.skill === w.skill)];
+      if (w.skill === 'guard')
+        title = 'IZQ · Azure Blade Barrage  ' + ((w.end - now) / 1000).toFixed(1) + ' s';
+      else if (w.skill !== 'cut' || w.mode === 'require')
+        title = key + ' · ' + (w.mode === 'require' ? 'Pulsa en verde' : 'Pulsa de nuevo');
+    }
+    if (this.until > now) title = this.feedback;
+    if (this.label.firstChild?.nodeValue !== title)
+      this.label.replaceChildren(document.createTextNode(title));
+    if (w && w.mode !== 'off') {
+      if (!this.bar.parentNode) this.label.append(this.bar);
+      const { green, x } = timingAt(now - w.start, kit.rhythm);
+      const mark = this.bar.lastElementChild as HTMLElement;
+      mark.style.backgroundColor = green ? '#ecff9c' : '#ffffff';
+      (this.bar.firstElementChild as HTMLElement).style.width = kit.rhythm.width + '%';
+      (this.bar.lastElementChild as HTMLElement).style.left = x * 100 + '%';
+    } else this.bar.remove();
+    kit.slots.forEach(({ skill }, i) => {
+      const b = this.buttons[i]!,
+        text = b.querySelector('span')!;
+      const ms = skill ? (state.ready[skill] ?? 0) - now : 0;
+      const active = (skill === 'dash' && running) || skill === w?.skill;
+      b.style.outline = active ? '2px solid #8ffff4' : '';
+      const v =
+        skill === 'dash' && running
+          ? '▶'
+          : skill === 'guard' && active
+            ? '◆'
+            : ms > 0 && skill !== 'cut'
+              ? (ms * 0.001).toFixed(1)
+              : '';
       if (text.textContent === v) return;
       text.textContent = v;
-      text.style.background = v
-        ? `conic-gradient(#050420bf ${Math.min(100, (ms / BLADE_MOVES[key].recovery) * 100)}%,transparent 0)`
-        : 'transparent';
+      text.style.background =
+        v && skill && !active
+          ? `conic-gradient(#050420bf ${Math.min(100, (ms / BLADE_MOVES[skill].recovery) * 100)}%,transparent 0)`
+          : 'transparent';
     });
   }
   dispose() {

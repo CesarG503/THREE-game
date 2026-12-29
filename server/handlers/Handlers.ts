@@ -1,5 +1,5 @@
 import { SWORD_ID } from "../shared/sword.js"
-import { bladeAction, hasBlade, moveBlade } from "./BladeCombat.js"
+import { bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
@@ -101,6 +101,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     const session=room.sessions?.get(roomId)
     const seat = session?.seats.get(playerId)
     if(msg.state?.motorbike)session?.vehiclePose(msg.state.motorbike)
+    if(msg.state?.equippedWeapon!==SWORD_ID||msg.state.motorbike)cancelBlade(ws,room)
     if (seat?.role) msg.state = { ...msg.state, roleId:seat.role }
     msg.position=session?.position(playerId,msg.position)??msg.position
     room.updatePlayer(roomId, playerId, {
@@ -223,7 +224,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     if (!result.ok) logger.warn(`Room:${roomId}`, `Hit from ${playerId} rejected: ${result.reason}`)
   })
 
-  router.register<PlayerDiedMessage>("playerDied", ({ roomId, playerId, room }, msg) => {
+  router.register<PlayerDiedMessage>("playerDied", ({ roomId, playerId, room, ws }, msg) => {
     const event = room.combat.recordDeath(
       roomId,
       playerId,
@@ -232,6 +233,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       (id) => Boolean(room.getPlayer(roomId, id)),
     )
     if (!event) return
+    cancelBlade(ws,room)
     room.sessions?.get(roomId)?.position(playerId)
     room.broadcast(roomId, event, null) // include the victim
     const matchUpdate = room.recordMatchKill(roomId, event.killerId, event.victimId)
@@ -248,6 +250,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
+    if(msg.actionType==="bladeCancel"){cancelBlade(ws,room);return}
     if(msg.actionType==="bladeStart" || msg.actionType==="bladeContact"){
       bladeAction({ws,roomId,playerId,room},msg.actionType==="bladeContact",data)
       return
@@ -353,7 +356,11 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
 
     if (msg.actionType === "dropItem" && data?.dropId && data?.itemData && data?.position && data?.direction) {
       const swordRoom = data.itemData.id === SWORD_ID ? room.sessions.get(roomId) : undefined
-      if (swordRoom && !hasBlade(swordRoom, playerId, data.itemData.uid)) return
+      if (swordRoom) {
+        const kit=bladeKitFor(swordRoom,playerId,data.itemData.uid,data.slot)
+        if(!kit)return
+        data.itemData.blade={...data.itemData.blade,...kit}
+      }
       const spell = data.itemData.id === RIFT_ID
       if (spell) {
         const uid = data.itemData.uid
@@ -381,7 +388,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
         return
       }
       if (spell) room.rifts.get(roomId)?.drop(data.itemData.uid)
-      if (swordRoom) moveBlade(swordRoom, data.itemData.uid, "")
+      if (swordRoom) moveBlade(swordRoom, data.itemData.uid, "",data.itemData.blade)
 
       room.broadcast(roomId, {
         type:       "playerAction",
@@ -410,7 +417,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
         return
       }
       const swordRoom = groundItem.itemData.id === SWORD_ID ? room.sessions.get(roomId) : undefined
-      if (swordRoom && groundItem.itemUid) moveBlade(swordRoom, groundItem.itemUid, playerId)
+      if (swordRoom && groundItem.itemUid) moveBlade(swordRoom, groundItem.itemUid, playerId,groundItem.itemData.blade)
       if (groundItem.itemData.id === RIFT_ID && groundItem.itemUid && room.sessions.has(roomId)) {
         room.rifts.get(roomId)?.pickup(groundItem.itemUid, playerId, groundItem.itemData.rift as RiftSettings)
       }

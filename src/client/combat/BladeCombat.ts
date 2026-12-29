@@ -2,13 +2,17 @@ import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
 import {
   SWORD_ID,
-  nextCombo,
+  bladeClock,
+  advanceBlade,
+  guarding,
+  BARRAGE,
+  RUN_MS,
+  ROLL_MS,
+  DEFENSE_MS,
   strike,
-  moveLock,
   inReach,
   type BladeCue,
   type BladeHit,
-  type BladeStep,
   type BladeMove,
 } from '../../../server/shared/sword';
 import { impactPresets, type ImpactSequence } from './ImpactFrames';
@@ -16,6 +20,7 @@ import { BladeHUD } from './BladeHUD';
 import { BladeEffects } from './BladeEffects';
 import { SwordItem, bladeSequence } from '../items/SwordItem';
 
+const up = new T.Vector3(0, 1, 0);
 type Motion = { cue: BladeCue; age: number; previous: number };
 function model(avatar: any): T.Object3D | undefined {
   return avatar?.currentType === 'polygon'
@@ -27,16 +32,23 @@ function model(avatar: any): T.Object3D | undefined {
 export class BladeCombat {
   private hud?: BladeHUD;
   private effects: BladeEffects;
-  private ready: Partial<Record<BladeMove, number>> = {};
+  private clock = bladeClock();
+  private item?: SwordItem;
+  private bufferedAge?: number;
   private pending?: BladeCue;
   private motion = new Map<string, Motion>();
   private seen = new Set<string>();
-  private last = -Infinity;
-  private step: BladeStep = 3;
-  private lock = 0;
+
   private buffered = 0;
-  private dash?: { dir: T.Vector3; time: number };
-  private delayed?: { move: BladeMove; dx: number; dz: number; until: number };
+  private dash?: { dir: T.Vector3; start: number; roll: boolean };
+  private delayed?: {
+    move: BladeMove;
+    dx: number;
+    dz: number;
+    until: number;
+    roll: boolean;
+    elapsed?: number;
+  };
   private fallback = new Map<any, { model: T.Object3D; grip: T.Group }>();
   private lastFeedback = '';
   constructor(private g: any) {
@@ -79,6 +91,13 @@ export class BladeCombat {
     );
   }
   private cancel() {
+    if (this.clock.window || this.pending || this.dash) {
+      if (this.g.networkManager?.isConnected) this.g.networkManager.sendPlayerAction('bladeCancel', {});
+    }
+    if (this.motion.delete(this.own)) this.effects.stopRun(this.own);
+    this.clock.window = undefined;
+    this.clock.last = -Infinity;
+    this.bufferedAge = undefined;
     this.pending = undefined;
     this.dash = undefined;
     this.buffered = 0;
@@ -86,64 +105,106 @@ export class BladeCombat {
   }
   newRound() {
     this.reset();
-    this.lock = 0;
-    this.last = -Infinity;
-    this.step = 3;
-    this.ready = {};
+    this.clock = bladeClock();
     this.seen.clear();
   }
   reset() {
+    this.restorePose();
     this.cancel();
     this.motion.clear();
     this.g.impacts?.clear();
-    this.hud?.show(false, 0, {}, 0);
+    this.hud?.hide();
     for (const item of this.fallback.values()) item.grip.removeFromParent();
     this.fallback.clear();
     this.effects.update(Infinity);
   }
+  pressSlot(i: number) {
+    if (!this.available()) return;
+    if (i === 0 && this.guarding) {
+      this.press('barrage');
+      return;
+    }
+    const move = this.equipped?.blade.slots[i]?.skill;
+    if (move) this.press(move);
+  }
+  get guarding() {
+    return !!this.equipped && guarding(this.clock, this.now());
+  }
+  get running() {
+    return !!this.dash && this.now() - this.dash.start < RUN_MS && !!this.equipped;
+  }
+  private bind() {
+    if (this.item === this.equipped) return;
+    this.cancel();
+    this.item = this.equipped;
+  }
   press(move: BladeMove) {
     if (!this.available()) return;
+    this.bind();
     const g = this.g,
-      now = this.now();
-    if (now < this.lock || now < (this.ready[move] ?? 0) || g.impacts.stopped) {
-      if (move === 'cut' && this.lock - now < 210) this.buffered = now + 245;
+      now = this.now(),
+      kit = this.equipped!.blade;
+    const w = this.clock.window;
+    const elapsed = w ? now - w.start : undefined;
+    if (move !== 'barrage' && (now < this.clock.lock || g.impacts.stopped)) {
+      if (move === 'cut' && this.clock.lock - now < 180 && w?.mode !== 'require' && !this.guarding) {
+        this.buffered = now + 210;
+        this.bufferedAge =
+          elapsed === undefined ? undefined : Math.max(elapsed, this.clock.lock - (w?.start ?? now) - 45);
+      }
       return;
     }
     const face = g.cameraController.getForwardDirection().clone() as T.Vector3;
     const dir = face.clone();
+    let roll = false;
     if (move === 'dash') {
       const k = g.inputManager.keys;
       const x = Number(!!k.right) - Number(!!k.left),
         z = Number(!!k.forward) - Number(!!k.backward);
       if (x || z) dir.multiplyScalar(z).addScaledVector(g.cameraController.getRightDirection(), x);
+      roll = (x !== 0 || z < 0) && !g.character.isFlying && !g.character.noClip;
     }
     dir.y = 0;
     if (dir.lengthSq() < 0.001) return;
     dir.normalize();
-    this.step = move === 'cut' ? nextCombo(this.last, this.step, now) : 1;
-    this.last = move === 'cut' ? now : -Infinity;
+    const age =
+      this.buffered && move === 'cut' && this.bufferedAge !== undefined ? this.bufferedAge : elapsed;
     this.buffered = 0;
-    this.ready[move] = now + strike(move, this.step).recovery;
-    this.lock = now + moveLock(move, this.step);
+    const action = advanceBlade(this.clock, kit, move, now, 0, age);
+    if (!action) return;
+    if (g.networkManager?.isConnected) {
+      this.delayed = { move, dx: dir.x, dz: dir.z, until: now + 240, roll, elapsed: age };
+      this.send();
+    }
+    if (action.kind === 'focus') return;
+    if (action.kind === 'miss') {
+      this.motion.delete(this.own);
+      this.hud?.notice('FUERA DE RITMO', now);
+      return;
+    }
+    const { step, grade, factor } = action;
+    if (grade)
+      this.hud?.notice(
+        (grade === 'good' ? 'PERFECTO' : 'FUERA DE RITMO') + ' · ' + Math.round(factor * 100) + ' %',
+        now,
+      );
     const cue: BladeCue = {
       type: 'bladeCue',
       id: 'local-' + now,
       owner: this.own,
       origin: g.character.getPosition(),
       move,
-      step: this.step,
+      step,
       stamp: now,
       dx: dir.x,
       dz: dir.z,
+      roll,
+      grade,
+      factor,
     };
-    if (move === 'dash') this.dash = { dir, time: 0 };
-    else g.character.cancelProtectionOnAttack?.();
+    if (move === 'dash') this.dash = { dir, start: now, roll };
+    else if (move !== 'guard') g.character.cancelProtectionOnAttack?.();
     this.animate(cue);
-    // Ensure the normal equipment update is sent before an immediate equip-and-click.
-    if (g.networkManager?.isConnected) {
-      this.delayed = { move, dx: dir.x, dz: dir.z, until: now + 240 };
-      this.send();
-    }
   }
   private send() {
     const n = this.g.networkManager,
@@ -154,23 +215,51 @@ export class BladeCombat {
       return;
     }
     if (n.lastWeapon !== SWORD_ID) return;
-    n.sendPlayerAction('bladeStart', { uid: this.equipped?.uid, move: d.move, dx: d.dx, dz: d.dz });
+    const item = this.equipped!;
+    n.sendPlayerAction('bladeStart', {
+      uid: item.uid,
+      slot: this.g.inventoryManager.currentSlotIndex,
+      ...(this.g.gameMode === 'play' ? {} : { kit: { slots: item.blade.slots, rhythm: item.blade.rhythm } }),
+      ...(d.move === 'barrage' ? { clearance: this.lanes(d.dx, d.dz) } : {}),
+      move: d.move,
+      dx: d.dx,
+      dz: d.dz,
+      roll: d.roll,
+      elapsed: d.elapsed,
+    });
     this.delayed = undefined;
   }
-  // Replace horizontal motion, leaving slope resolution, gravity and collision to Rapier.
+  // Integrate only this frame. The controller resolves slopes and obstacles.
+  // No positional catch-up after backgrounding or hit stop.
   displace(v: T.Vector3, dt: number) {
+    if (dt <= 0) return;
+    if (this.guarding) v.multiplyScalar(0.42);
     const d = this.dash;
-    if (!d || dt <= 0) return;
+    if (!d) return;
+    const age = this.now() - d.start;
     if (!this.available()) {
+      this.cancel();
+      return;
+    }
+    if (age >= RUN_MS) {
       this.dash = undefined;
       return;
     }
-    const start = d.time;
-    d.time = Math.min(0.19, start + dt);
-    const curve = (t: number) => 1 - (1 - t / 0.19) ** 2;
-    v.copy(d.dir).multiplyScalar(5.4 * (curve(d.time) - curve(start)));
-    if (d.time >= 0.19) this.dash = undefined;
+    const rolling = d.roll && age < ROLL_MS;
+    if (!rolling && age > ROLL_MS && v.lengthSq() > 0.00001) {
+      const next = v.clone().setY(0).normalize();
+      const diff = Math.atan2(next.x * d.dir.z - next.z * d.dir.x, next.dot(d.dir));
+      d.dir.applyAxisAngle(up, T.MathUtils.clamp(diff, -dt * 7, dt * 7));
+    }
+    const actor = this.g.character;
+    const sprint = Math.max(9.5, actor.runSpeed * 1.12, actor.speed * (actor.noClip ? 2.2 : 1.55));
+    const speed =
+      sprint *
+      (rolling ? 0.86 + 0.38 * Math.sin((Math.PI * age) / ROLL_MS) : 1 + 0.33 * Math.exp(-age / 180));
+    const fade = T.MathUtils.smoothstep(age, RUN_MS - 240, RUN_MS);
+    v.multiplyScalar(fade).addScaledVector(d.dir, Math.min(0.06, dt) * speed * (1 - fade));
   }
+
   private animate(a: BladeCue) {
     this.motion.set(a.owner, { cue: a, age: Math.max(0, this.now() - a.stamp), previous: performance.now() });
     this.effects.swing(a);
@@ -180,14 +269,23 @@ export class BladeCombat {
     const g = this.g,
       own = this.own;
     if (event.type === 'bladeCue') {
+      if (event.cancelled) {
+        this.motion.delete(event.owner);
+        this.effects.stopRun(event.owner);
+        return;
+      }
       if (event.owner !== own) this.animate(event);
-      else if (this.equipped && event.move !== 'dash') {
+      else if (
+        event.move !== 'barrage' &&
+        this.equipped &&
+        this.item === this.equipped &&
+        strike(event.move, event.step).max
+      ) {
         this.pending = event;
-        this.step = event.step;
       }
       return;
     }
-    const key = event.id + '|' + event.victim;
+    const key = event.id + '|' + event.victim + '|' + (event.wave ?? 0);
     if (this.seen.has(key)) return;
     this.seen.add(key);
     if (this.seen.size > 128) this.seen.delete(this.seen.values().next().value!);
@@ -199,7 +297,7 @@ export class BladeCombat {
       g.character.takeDamage(event.damage, {
         shooterPlayerId: event.owner,
         weaponId: SWORD_ID,
-        weaponLabel: 'Filo astral',
+        weaponLabel: 'Defensa astral',
         projectileId: event.id,
         headshot: false,
       });
@@ -212,7 +310,7 @@ export class BladeCombat {
     const opt = this.equipped?.blade;
 
     const name =
-      event.move === 'rain'
+      event.move === 'rain' || event.move === 'barrage'
         ? 'magic'
         : event.move === 'heavy'
           ? 'heavy'
@@ -229,6 +327,30 @@ export class BladeCombat {
       target: model(actor),
       intensity: opt?.style === 'none' ? 0 : (opt?.intensity ?? 0.85) * (victim ? 0.66 : 1),
       stopMs: Math.round((((opt?.stop ?? 55) * preset.stopMs) / 55) * (victim ? 0.65 : 1)),
+    });
+  }
+  // Measure the static corridor once. No per-wave raycasts or contact packets.
+  private lanes(dx: number, dz: number) {
+    const { character, world } = this.g;
+    const start = character.getPosition(),
+      dir = new T.Vector3(dx, 0, dz);
+    start.y += 1.05;
+    return Array.from({ length: BARRAGE.lanes }, (_, i) => {
+      const side = ((2 * i) / (BARRAGE.lanes - 1) - 1) * BARRAGE.width;
+      const origin = start.clone();
+      origin.x += dz * side;
+      origin.z -= dx * side;
+      const hit = world.castRay(
+        new R.Ray(origin, dir),
+        BARRAGE.range,
+        true,
+        R.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined,
+        character.collider,
+        undefined,
+        (col: R.Collider) => !col.parent()?.isKinematic(),
+      );
+      return hit?.timeOfImpact ?? BARRAGE.range;
     });
   }
   private contact(a: BladeCue) {
@@ -263,6 +385,29 @@ export class BladeCombat {
       if (targets.length >= strike(a.move, a.step).max) break;
     }
     if (targets.length) n.sendPlayerAction('bladeContact', { uid: this.equipped?.uid, id: a.id, targets });
+  }
+  // Add sword motion over the existing rig for one render only. Restore
+  // before the next animation tick, even if changing weapons mid-roll.
+  private saved = new WeakMap<T.Object3D, { q: T.Quaternion; p: T.Vector3 }>();
+  private touched: T.Object3D[] = [];
+  private layer(bone?: T.Object3D) {
+    if (!bone) return;
+    let base = this.saved.get(bone);
+    if (!base) {
+      base = { q: new T.Quaternion(), p: new T.Vector3() };
+      this.saved.set(bone, base);
+    }
+    base.q.copy(bone.quaternion);
+    base.p.copy(bone.position);
+    this.touched.push(bone);
+  }
+  restorePose() {
+    for (const o of this.touched) {
+      const base = this.saved.get(o)!;
+      o.quaternion.copy(base.q);
+      o.position.copy(base.p);
+    }
+    this.touched.length = 0;
   }
   private pose(actor: any, motion: Motion | undefined, now: number) {
     const skin = actor?.polygonModelSkin,
@@ -300,33 +445,103 @@ export class BladeCombat {
     let swing = 0,
       side = 1,
       raise = 0,
-      turn = 0;
+      turn = 0,
+      block = 0,
+      run = 0,
+      fold = 0,
+      cast = 0;
+    const rig = actor.currentType === 'skin' && !skin.isFirstPerson ? skin : null;
+    const pivot = rig?.pivotGroup;
+    this.layer(pivot);
     if (motion) {
       const { cue: a, age } = motion;
-      side = a.step === 2 ? -1 : 1;
-      const spec = strike(a.move, a.step);
-      const ratio = T.MathUtils.clamp((age - spec.windup + 92) / 184, 0, 1);
-      swing = Math.sin(Math.PI * ratio);
-      const weight = Math.min(1, age / 65) * T.MathUtils.clamp(1 - (age - spec.windup - 95) / 150, 0, 1);
-      turn = (1 - 2 * T.MathUtils.smoothstep(ratio, 0, 1)) * weight * side;
-      if (a.move === 'heavy' || a.move === 'rain') raise = weight * (1 - ratio);
+      const smooth = T.MathUtils.smoothstep;
+      if (a.move === 'guard') {
+        block = smooth(age, 0, 160) * (1 - smooth(age, DEFENSE_MS - 155, DEFENSE_MS));
+      } else if (a.move === 'dash') {
+        const roll = a.roll && age < ROLL_MS;
+        run = smooth(age, 0, roll ? 140 : 190) * (1 - smooth(age, RUN_MS - 250, RUN_MS));
+        if (roll) {
+          const progress = smooth(age, 0, ROLL_MS);
+          fold = Math.sin(Math.PI * progress);
+          if (pivot) {
+            const axis = new T.Vector3(a.dz, 0, -a.dx)
+              .applyQuaternion(root.quaternion.clone().invert())
+              .normalize();
+            pivot.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(axis, 2 * Math.PI * progress));
+            pivot.position.y += 0.06 * fold;
+          } else if (!skin?.isFirstPerson) {
+            this.layer(root);
+            const center = new T.Vector3(0, 0.85, 0);
+            root.quaternion.premultiply(
+              new T.Quaternion().setFromAxisAngle(new T.Vector3(a.dz, 0, -a.dx), 2 * Math.PI * progress),
+            );
+            root.position.y += 0.85 - 0.15 * fold;
+            root.position.sub(center.applyQuaternion(root.quaternion));
+          }
+        }
+      } else if (a.move === 'barrage') {
+        block = 1 - smooth(age, 0, 170);
+        cast = smooth(age, 0, 180) * (1 - smooth(age, 1010, 1430));
+        swing = cast * (0.55 + 0.1 * Math.cos((age * Math.PI) / 60));
+      } else {
+        side = a.step === 2 ? -1 : 1;
+        const spec = strike(a.move, a.step);
+        const ratio = T.MathUtils.clamp((age - spec.windup + 92) / 184, 0, 1);
+        swing = Math.sin(Math.PI * ratio);
+        const weight = smooth(age, 0, 65) * (1 - smooth(age, spec.windup + 95, spec.windup + 265));
+        turn = (1 - 2 * smooth(ratio, 0, 1)) * weight * side;
+        if (a.move === 'heavy' || a.move === 'rain') raise = weight * (1 - ratio);
+      }
     }
-    const arm =
-      actor.currentType === 'polygon'
-        ? actor.polygonModel?.polyLeftArm
-        : actor.currentType === 'skin'
-          ? skin?.leftArmGroup
-          : null;
-    if (arm && !skin?.isFirstPerson) {
+    const stride = Math.sin(t * 15) * run * (1 - fold);
+    const arm = actor.currentType === 'polygon' ? actor.polygonModel?.polyLeftArm : rig?.leftArmGroup;
+    if (arm) {
+      this.layer(arm);
       arm.rotation.set(
-        -0.92 - 0.6 * swing - 1.62 * raise + 0.045 * Math.sin(3 * t),
-        0.17 + turn * 1.28,
-        -0.25 - 0.45 * turn,
+        -0.92 -
+          0.6 * swing -
+          1.62 * raise +
+          0.045 * Math.sin(3 * t) -
+          0.44 * block +
+          0.95 * run -
+          0.84 * fold -
+          0.6 * cast +
+          0.27 * stride,
+        0.17 + turn * 1.28 + 0.48 * block,
+        -0.25 - 0.45 * turn - 0.33 * block - 0.3 * run,
       );
-      if (actor.currentType === 'skin')
-        skin.rightArmGroup.rotation.set(-0.34 - 0.8 * raise, -0.3 * swing, 0.22 + 0.38 * swing);
+      const free = rig?.rightArmGroup ?? actor.polygonModel?.polyRightArm;
+      if (free) {
+        this.layer(free);
+        free.rotation.set(
+          -0.34 - 0.8 * raise - 0.98 * block - 0.6 * stride - 0.85 * fold - 0.42 * cast,
+          -0.3 * swing - 0.56 * block,
+          0.22 + 0.38 * swing + 0.24 * block,
+        );
+      }
     }
-    grip.rotation.set(0.12 + 1.26 * swing + 0.62 * raise, turn * 1.04 - 0.35, 0.35 * side * swing);
+    if (rig) {
+      const torso = rig.upperBodyGroup;
+      this.layer(torso);
+      torso.rotation.y += turn * 0.47 + 0.26 * block - 0.22 * cast - 0.12 * stride;
+      torso.rotation.x += 0.14 * block + 0.18 * run + 0.32 * fold + 0.11 * swing;
+      if (pivot) pivot.position.y -= 0.07 * block + 0.04 * swing;
+      for (const [leg, sign] of [
+        [rig.leftLegGroup, 1],
+        [rig.rightLegGroup, -1],
+      ] as const) {
+        this.layer(leg);
+        leg.rotation.z += sign * 0.16 * block;
+        leg.rotation.x = T.MathUtils.lerp(leg.rotation.x + sign * 0.26 * block, -1.18 + sign * 0.35, fold);
+      }
+    }
+    this.layer(grip);
+    grip.rotation.set(
+      0.12 + 1.26 * swing + 0.62 * raise + 0.2 * block + 0.44 * run,
+      turn * 1.04 - 0.35 + 1.18 * block - 0.88 * run,
+      0.35 * side * swing + 0.65 * block + 0.18 * run,
+    );
   }
   update() {
     const now = this.now(),
@@ -336,28 +551,45 @@ export class BladeCombat {
     const equipped = this.equipped,
       available = !!equipped && this.available();
     if (equipped && !this.hud) {
-      this.hud = new BladeHUD((m) => this.press(m));
+      this.hud = new BladeHUD((i) => this.pressSlot(i));
       void this.effects.preload();
     }
-    this.hud?.show(available, now, this.ready, now - this.last <= 930 ? this.step : 0);
-    if (!available) this.cancel();
-    else {
+    this.bind();
+    if (!available) {
+      this.cancel();
+      this.hud?.hide();
+    } else {
+      if (this.dash && !this.running) this.dash = undefined;
+      this.hud?.show(now, equipped!.blade, this.clock);
       this.send();
       const a = this.pending;
-      if (a && now - a.stamp >= strike(a.move, a.step).windup) {
-        this.pending = undefined;
-        if (now - a.stamp < strike(a.move, a.step).windup + 440) this.contact(a);
+      if (a) {
+        const age = now - a.stamp;
+        if (age >= strike(a.move, a.step).windup) {
+          this.pending = undefined;
+          if (age < strike(a.move, a.step).windup + 440) this.contact(a);
+        }
       }
-      if (this.buffered > now && now >= this.lock && !g.impacts.stopped) this.press('cut');
+      if (this.buffered <= now) {
+        this.buffered = 0;
+        this.bufferedAge = undefined;
+      }
+      if (this.buffered && now >= this.clock.lock && !g.impacts.stopped) this.press('cut');
     }
     for (const [id, m] of this.motion) {
-      if (!g.impacts.stopped || id !== this.own) m.age += perf - m.previous;
+      const skill = m.cue.move;
+      const duration =
+        skill === 'dash' ? RUN_MS : skill === 'guard' ? DEFENSE_MS : skill === 'barrage' ? 1450 : 0;
+      if (duration) m.age = now - m.cue.stamp;
+      else if (!g.impacts.stopped || id !== this.own) m.age += perf - m.previous;
       m.previous = perf;
-      if (m.age > strike(m.cue.move, m.cue.step).windup + 300) this.motion.delete(id);
+      if (m.age >= (duration || strike(m.cue.move, m.cue.step).windup + 300)) this.motion.delete(id);
     }
-    if (equipped && !g.character.isDead) this.pose(g.character, this.motion.get(this.own), now);
+    if (equipped && !g.character.isDead && !g.vehicleSystem?.mounted)
+      this.pose(g.character, this.motion.get(this.own), now);
     for (const [id, p] of net?.remotePlayers ?? [])
-      if (p.state?.equippedWeapon === SWORD_ID) this.pose(p, this.motion.get(id), now);
+      if (p.state?.equippedWeapon === SWORD_ID && !p.state?.motorbike && !p.state?.isDead)
+        this.pose(p, this.motion.get(id), now);
     for (const [actor, item] of this.fallback) {
       if (
         actor.currentType === 'skin' ||

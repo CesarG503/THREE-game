@@ -22,47 +22,47 @@ export const impactPresets: Record<string, ImpactSequence> = {
   strike: {
     stopMs: 34,
     beats: [
-      { style: 'manga', frames: 2 },
-      { style: 'ink', frames: 2, mix: 0.46 },
+      { style: 'manga', frames: 6 },
+      { style: 'ink', frames: 4, mix: 0.46 },
     ],
   },
   counter: {
     stopMs: 42,
     beats: [
       { style: 'negative', frames: 1 },
-      { style: 'red', frames: 3, mix: 0.74 },
+      { style: 'red', frames: 8, mix: 0.74 },
     ],
   },
   finisher: {
     stopMs: 68,
     beats: [
-      { style: 'manga', frames: 2 },
-      { style: 'critical', frames: 4, zoom: 0.13 },
-      { style: 'ink', frames: 2, mix: 0.4 },
+      { style: 'manga', frames: 6 },
+      { style: 'critical', frames: 6, zoom: 0.13 },
+      { style: 'ink', frames: 4, mix: 0.4 },
     ],
   },
   heavy: {
     stopMs: 75,
     beats: [
-      { style: 'ink', frames: 2 },
-      { style: 'red', frames: 3 },
+      { style: 'ink', frames: 4 },
+      { style: 'red', frames: 8 },
       { style: 'negative', frames: 1 },
-      { style: 'critical', frames: 3, mix: 0.5 },
+      { style: 'critical', frames: 6, mix: 0.5 },
     ],
   },
   magic: {
     stopMs: 60,
     beats: [
       { style: 'negative', frames: 1 },
-      { style: 'electric', frames: 4 },
-      { style: 'critical', frames: 4, mix: 0.65 },
+      { style: 'electric', frames: 8 },
+      { style: 'critical', frames: 6, mix: 0.65 },
     ],
   },
   explosion: {
     stopMs: 44,
     beats: [
-      { style: 'critical', frames: 3 },
-      { style: 'ink', frames: 3, mix: 0.55 },
+      { style: 'critical', frames: 6 },
+      { style: 'ink', frames: 4, mix: 0.55 },
     ],
   },
 };
@@ -77,13 +77,29 @@ export interface ImpactOptions {
   priority?: number;
   rays?: number;
 }
-// Nominal 60 Hz beats. A dropped frame skips expired beats instead of
-// replaying them in a burst. VFX and HUD never depend on the stopped clock.
+// Nominal 60 Hz beats. VFX and HUD never depend on the stopped clock.
 export function sampleImpact(sequence: ImpactSequence, ms: number, speed = 1) {
   let frame = Math.max(0, ms) * 0.06 * T.MathUtils.clamp(speed, 0.25, 3);
   for (const beat of sequence.beats) {
     if (frame < beat.frames) return { beat, phase: frame / beat.frames };
     frame -= beat.frames;
+  }
+}
+// Begin on presentation, not packet arrival. Limit how many nominal
+// frames a single draw can consume (shader compilation / low FPS).
+export class ImpactClock {
+  private last?: number;
+  private elapsed = 0;
+  sample(sequence: ImpactSequence, now: number, speed = 1) {
+    const delta = this.last === undefined ? 0 : Math.max(0, now - this.last);
+    this.last = now;
+    if (delta > 650) return;
+    const current = sampleImpact(sequence, this.elapsed);
+    if (!current) return;
+    const remaining = current.beat.frames * (1 - current.phase);
+    const step = Math.min(remaining, 2, delta * 0.06 * T.MathUtils.clamp(speed, 0.25, 3));
+    this.elapsed += (step + (step >= remaining ? 1e-6 : 0)) / 0.06;
+    return sampleImpact(sequence, this.elapsed);
   }
 }
 const fragment = /*glsl*/ `
@@ -144,7 +160,7 @@ void main(){
  gl_FragColor=vec4(mix(base,clamp(color,0.,1.),strength),1.);
 }`;
 export class ImpactFrames {
-  private active?: { sequence: ImpactSequence; options: ImpactOptions; start: number; drawn?: boolean };
+  private active?: { sequence: ImpactSequence; options: ImpactOptions; start: number; timer: ImpactClock };
   private reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   private pausedUntil = 0;
   private last = -Infinity;
@@ -204,7 +220,7 @@ export class ImpactFrames {
     this.last = now;
     this.pausedUntil = now + T.MathUtils.clamp(options.stopMs ?? sequence.stopMs, 0, 120);
     if (this.reduced.matches || options.intensity === 0) return;
-    this.active = { sequence, options, start: now };
+    this.active = { sequence, options, start: now, timer: new ImpactClock() };
   }
   get stopped() {
     return this.enabled && !document.hidden && performance.now() < this.pausedUntil;
@@ -217,14 +233,13 @@ export class ImpactFrames {
   render(renderer: T.WebGLRenderer, aspect: number) {
     if (!this.active) return;
     const { sequence, options, start } = this.active;
-    const elapsed = performance.now() - start;
-    const sample = sampleImpact(sequence, this.active.drawn || elapsed > 180 ? elapsed : 0, options.speed);
-    this.active.drawn = true;
+    if (renderer.getRenderTarget() || renderer.xr.isPresenting) return;
+    const now = performance.now();
+    const sample = now - start > 2600 ? undefined : this.active.timer.sample(sequence, now, options.speed);
     if (!sample || document.hidden || !this.enabled || this.reduced.matches) {
       this.active = undefined;
       return;
     }
-    if (renderer.getRenderTarget() || renderer.xr.isPresenting) return;
     const { beat, phase } = sample,
       u = this.uniforms,
       style = impactStyles[beat.style];

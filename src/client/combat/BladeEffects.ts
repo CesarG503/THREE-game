@@ -1,17 +1,42 @@
 import * as T from 'three';
-import { strikeCenter, strike, type BladeCue } from '../../../server/shared/sword';
+import { RUN_MS, strikeCenter, strike, type BladeCue } from '../../../server/shared/sword';
 
 // MIT exports from 00GameDevs. Their optional bloom compositors would redraw the
 // world. Share the game's existing world pass and pool the scene objects instead.
 const loaders = {
+  barrage: () => import('./AzureBarrage'),
+  wind: async () => {
+    const { default: create } = await import('./vendor/spiral-gale.js');
+    return {
+      default: () => {
+        const fx = create({ color: '#84e6ff', size: 0.73, detail: 0.7, density: 0.22 });
+        let previous = 0;
+        return {
+          group: fx.group,
+          reset: () => {
+            previous = 0;
+            fx.reset();
+          },
+          setTime: (s: number) => {
+            if (s >= RUN_MS * 0.001 && previous < RUN_MS * 0.001) fx.stop();
+            fx.update(Math.max(0, s - previous));
+            previous = s;
+          },
+          dispose: () => fx.dispose(),
+        };
+      },
+    };
+  },
   slash: () => import('./vendor/fierce-slash.js'),
   hit: () => import('./vendor/crimson-slash-hit.js'),
   rain: () => import('./vendor/xianxia-sword-rain.js'),
 };
 type Kind = keyof typeof loaders;
 type Effect = { group: T.Group; reset(): void; setTime(seconds: number): void; dispose(): void };
-type Entry = { kind: Kind; fx: Effect; start: number; duration: number };
+type Entry = { follow?: string; kind: Kind; fx: Effect; start: number; duration: number };
 const options = {
+  barrage: {},
+  wind: {},
   slash: {
     quality: 'low',
     comboMode: 'single',
@@ -38,7 +63,7 @@ const options = {
     swordScale: 0.63,
   },
 };
-const max = { slash: 4, hit: 4, rain: 2 };
+const max = { barrage: 2, wind: 5, slash: 4, hit: 4, rain: 2 };
 function gust(): Effect {
   const group = new T.Group();
   const mat = new T.MeshBasicMaterial({
@@ -94,7 +119,16 @@ export class BladeEffects {
   private now() {
     return this.g.networkManager?.serverNow?.() ?? Date.now();
   }
-  private show(kind: Kind, p: T.Vector3, angle: number, start: number, duration: number, scale = 1, bank = 0) {
+  private show(
+    kind: Kind,
+    p: T.Vector3,
+    angle: number,
+    start: number,
+    duration: number,
+    scale = 1,
+    bank = 0,
+    follow?: string,
+  ) {
     if (
       this.disposed ||
       document.hidden ||
@@ -105,7 +139,7 @@ export class BladeEffects {
     const make = this.factories[kind];
     if (!make) {
       void this.preload().then(() => {
-        if (this.factories[kind]) this.show(kind, p, angle, start, duration, scale, bank);
+        if (this.factories[kind]) this.show(kind, p, angle, start, duration, scale, bank, follow);
       });
       return;
     }
@@ -120,6 +154,7 @@ export class BladeEffects {
     }
     const { fx } = e;
     e.start = start;
+    e.follow = follow;
     e.duration = duration;
     fx.reset();
     if (!fx.group.userData.ignorePlacementRaycast)
@@ -137,7 +172,13 @@ export class BladeEffects {
     const p = new T.Vector3().copy(strikeCenter(a)),
       yaw = Math.atan2(a.dx, a.dz);
     if (p.distanceToSquared(this.g.sceneManager.camera.position) > 95 ** 2) return;
+    if (a.move === 'guard') return;
+    if (a.move === 'barrage') {
+      this.show('barrage', p, yaw, a.stamp, 2400);
+      return;
+    }
     if (a.move === 'dash') {
+      this.show('wind', p.clone(), yaw - Math.PI / 2, a.stamp, RUN_MS + 800, 1, 0, a.owner);
       let d = this.dashes.find((d) => !d.fx.group.parent);
       if (!d) {
         if (this.dashes.length >= 6) return;
@@ -165,6 +206,9 @@ export class BladeEffects {
   hit(p: T.Vector3, stamp: number, angle: number) {
     this.show('hit', p.clone().add(new T.Vector3(0, -1.05, 0)), angle, stamp, 850);
   }
+  stopRun(owner: string) {
+    for (const e of this.pool) if (e.follow === owner) e.fx.group.removeFromParent();
+  }
   update(now: number) {
     for (const e of this.pool) {
       const group = e.fx.group;
@@ -172,6 +216,21 @@ export class BladeEffects {
       const age = now - e.start;
       if (age >= e.duration || document.hidden) group.removeFromParent();
       else if (age >= 0) {
+        if (e.follow && age < RUN_MS) {
+          const n = this.g.networkManager;
+          const actor =
+            e.follow === (n?.playerId ?? 'self') ? this.g.character : n?.remotePlayers.get(e.follow);
+          const pos = actor?.currentPosition ?? actor?.getPosition?.();
+          if (!pos) {
+            group.removeFromParent();
+            continue;
+          }
+          const dx = pos.x - group.position.x,
+            dz = pos.z - group.position.z;
+          if (dx * dx + dz * dz > 0.0001) group.rotation.y = Math.atan2(-dz, dx);
+          group.position.copy(pos);
+          group.position.y += 0.84;
+        }
         group.visible = true;
         e.fx.setTime(age * 0.001);
       }

@@ -1,3 +1,4 @@
+import { SWORD_ID, GUARD_FACTOR } from "../../../server/shared/sword";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { GLBModel } from "./models/glb/GLBModel";
@@ -782,13 +783,14 @@ export class CharacterController {
     const noPitchTilt = !!isUsingJetpackCameraDir;
     const visualCrouch = isCrouchingActive && !isSuperman;
 
-    this.glbModel.update(dt, hasInput);
-    this.polygonModel.update(dt, hasInput);
+    const bladeRun=!!this.game?.blade?.running;
+    this.glbModel.update(dt, hasInput||bladeRun);
+    this.polygonModel.update(dt, hasInput||bladeRun);
     // Moving, jumping, attacking, crouching or flying ends an emote with a short fade.
     if (this.polygonModelSkin.emotePlayer?.active && (hasInput || input.keys.jump || input.keys.attack || visualCrouch || isSuperman || !isGrounded)) {
       this.polygonModelSkin.emotePlayer.stop();
     }
-    this.polygonModelSkin.update(dt, hasInput, visualCrouch, input.keys.attack || !!this.game?.rifts?.charging, isGrounded, this.verticalVelocity, isSuperman, noPitchTilt, this.isRunning);
+    this.polygonModelSkin.update(dt, hasInput||bladeRun, visualCrouch, input.keys.attack || !!this.game?.rifts?.charging, isGrounded, this.verticalVelocity, isSuperman, noPitchTilt, this.isRunning||bladeRun);
 
     if (this.particleSystem) this.particleSystem.update(dt);
 
@@ -1426,6 +1428,8 @@ export class CharacterController {
       };
     }
 
+    // Blade contacts arrive with the server's guard already applied.
+    if(source?.shooterPlayerId && source.weaponId!==SWORD_ID && this.game?.blade?.guarding)amount*=GUARD_FACTOR;
     let appliedDamage = amount;
     if (this.isRespawnProtectionActive() && this.respawnProtectionConfig) {
       const protection = this.respawnProtectionConfig;

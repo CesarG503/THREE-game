@@ -1,0 +1,246 @@
+import {
+  BINDINGS,
+  RHYTHMS,
+  SKILLS,
+  defaultMode,
+  skillKit,
+  type Skill,
+  type TimingMode,
+} from '../../../server/shared/sword';
+import { skillButton, skills, timingBar } from '../combat/BladeHUD';
+import { SwordItem } from '../items/SwordItem';
+
+export function skillSlots(menu: any, item: SwordItem) {
+  const kit = item.blade;
+  const root = document.createElement('div');
+  root.innerHTML = `<style>
+ .blade-kit {color:#d6e4ff;font:13px/1.4 system-ui;background:#0b1326bb;border-radius:12px;padding:12px;min-width:0}
+ .blade-kit header{display:flex;align-items:center;justify-content:space-between;color:#f5d6a1;letter-spacing:1px;font-size:11px;font-weight:800}
+ .blade-kit button:not([aria-label]),.blade-kit select{font:inherit;background:#1d2940;color:#e0edff;border:1px solid #4b5b78;border-radius:6px;padding:5px 8px;cursor:pointer;min-width:0}
+ .blade-kit button:hover{filter:brightness(1.35)}
+ .blade-kit label{display:grid;grid-template-columns:33% minmax(0,1fr);gap:5px;align-items:center;margin-top:7px}
+ .blade-kit input{width:100%;accent-color:#83dfed;min-width:0}
+ .blade-kit small{display:block;color:#a8bbd5;font-size:12px;margin:8px 0}
+ .blade-kit [data-row]{display:flex;gap:clamp(9px,2vw,22px);padding:16px 0 20px;justify-content:center}
+ .blade-kit [aria-pressed=true]{outline:2px solid #8bffed;outline-offset:4px}
+ .blade-kit summary{color:#8de4f0;cursor:pointer;font-weight:600;padding:6px 0}
+ .blade-kit footer{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+ </style>
+ <header>HABILIDADES · 4 RANURAS <button type="button" data-reset>Restablecer</button></header>
+ <div data-row></div>
+ <label>Habilidad<select aria-label="Habilidad de la ranura"></select></label>
+ <label>Ritmo<select aria-label="Modo de ritmo"></select></label>
+ <small data-desc></small>
+ <details><summary>Barra de ritmo · Ajustes</summary>
+ <label>Dificultad<select aria-label="Dificultad"><option>Fácil</option><option>Normal</option><option>Experto</option><option disabled>Personalizada</option></select></label>
+ <div data-example style="margin:13px 3px"></div>
+ <div data-sliders></div>
+ <small>Un recorrido va de un extremo al otro. Pulsa en verde para mejorar el daño. Con «Exigir verde», fallar cancela la habilidad.</small>
+ </details>
+ <footer><button data-save type="button">Nueva copia</button><button data-copy type="button">Traer de mi espada</button></footer>
+ <small data-result aria-live="polite">Selecciona una ranura o arrástrala a otra para intercambiar sus teclas.</small>`;
+  root.className = 'blade-kit';
+  const row = root.querySelector<HTMLElement>('[data-row]')!,
+    info = root.querySelector<HTMLElement>('[data-result]')!;
+  const [ability, mode, difficulty] = Array.from(root.querySelectorAll('select')) as [
+    HTMLSelectElement,
+    HTMLSelectElement,
+    HTMLSelectElement,
+  ];
+  const preview = document.createElement('aside');
+  preview.style.cssText =
+    'text-align:left;width:100%;min-width:0;padding:14px;box-sizing:border-box;border-radius:12px;background:radial-gradient(ellipse at 80% 0,#314b63,transparent 56%),#0f1428;color:#e4f3ff;font:13px/1.4 system-ui';
+  const previewTitle = document.createElement('strong');
+  previewTitle.style.cssText = 'color:#a2e9ff;letter-spacing:1px;font-size:11px';
+  previewTitle.textContent = 'EN PARTIDA';
+  const previewList = document.createElement('div');
+  const status = document.createElement('div');
+  status.style.cssText = 'font-weight:bold;color:#ffdd94;margin-top:12px';
+  const art = document.createElement('img');
+  art.src = '/assets/astral-sword.svg';
+  art.alt = '';
+  art.style.cssText = 'width:50px;float:right;margin-left:8px';
+  const title = document.createElement('h3');
+  title.textContent = 'Defensa astral';
+  title.style.cssText = 'font:bold 18px system-ui;margin:4px 0 18px;color:#fff4da';
+  preview.append(art, previewTitle, title, previewList, status);
+  const showPreview = () => {
+    const host = menu.panelPlaceholder;
+    if (!host || !root.closest('details')?.open) return;
+    host.replaceChildren(preview);
+  };
+  let index = 0,
+    drag = -1;
+  for (const id of SKILLS) ability.add(new Option(skills[id][0], id));
+  ability.add(new Option('Vaciar ranura', ''));
+  const swap = (i: number, j: number) => {
+    [kit.slots[i], kit.slots[j]] = [kit.slots[j]!, kit.slots[i]!];
+  };
+  function render() {
+    previewList.replaceChildren();
+    row.replaceChildren();
+    kit.slots.forEach(({ skill }, i) => {
+      const b = skillButton(skill, i);
+      b.draggable = true;
+      b.setAttribute('aria-pressed', String(i === index));
+      b.onclick = () => {
+        index = i;
+        render();
+      };
+      b.ondragstart = (e) => {
+        drag = i;
+        e.dataTransfer?.setData('text/plain', BINDINGS[i]!);
+      };
+      b.ondragend = () => {
+        drag = -1;
+      };
+      b.ondragover = (e) => {
+        if (drag >= 0) e.preventDefault();
+      };
+      b.ondrop = (e) => {
+        if (drag < 0) return;
+        e.preventDefault();
+        swap(i, drag);
+        index = i;
+        drag = -1;
+        render();
+      };
+      row.append(b);
+      const line = document.createElement('div');
+      const [name, color] = skills[skill ?? 'empty'];
+      line.style.cssText =
+        'display:flex;align-items:center;gap:12px;border-top:1px solid #ffffff1c;padding:12px 0;cursor:pointer';
+      const icon = b.cloneNode(true) as HTMLButtonElement;
+      icon.style.width = '38px';
+      icon.style.minWidth = '38px';
+      icon.removeAttribute('aria-pressed');
+      icon.removeAttribute('aria-label');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.draggable = false;
+      icon.tabIndex = -1;
+      const words = document.createElement('div');
+      words.style.color = i === index ? color : '#d3e3f6';
+      const sub = document.createElement('small');
+      sub.style.cssText = 'display:block;font-size:11px;color:#96adcc';
+      sub.textContent = { off: 'Sin ritmo', bonus: 'Daño por ritmo', require: 'Exige verde' }[
+        kit.slots[i]!.mode
+      ];
+      words.append(name, sub);
+      line.append(icon, words);
+      line.onclick = () => {
+        index = i;
+        render();
+      };
+      previewList.append(line);
+    });
+    const slot = kit.slots[index]!,
+      id = slot.skill;
+    ability.value = id ?? '';
+    mode.replaceChildren(new Option('Sin barra', 'off'));
+    if (id !== 'dash') mode.add(new Option('Ajustar daño', 'bonus'));
+    mode.add(new Option('Exigir verde', 'require'));
+    mode.value = slot.mode;
+    mode.disabled = !id;
+    const hint =
+      slot.mode === 'off' || id === 'guard' || (id === 'cut' && slot.mode === 'bonus')
+        ? ''
+        : ' Pulsa la misma tecla dos veces para preparar y ejecutar.';
+    root.querySelector('[data-desc]')!.textContent =
+      BINDINGS[index] + ' · ' + skills[id ?? 'empty'][3] + hint;
+  }
+  ability.onchange = () => {
+    const skill = (ability.value || null) as Skill | null;
+    const old = kit.slots.findIndex((a) => a.skill === skill);
+    if (skill && old >= 0) swap(index, old);
+    else kit.slots[index] = { skill, mode: defaultMode(skill) };
+    render();
+  };
+  mode.onchange = () => {
+    kit.slots[index]!.mode = mode.value as TimingMode;
+    render();
+  };
+  const bar = timingBar();
+  root.querySelector('[data-example]')!.append(bar);
+  const refresh: (() => void)[] = [];
+  function sync() {
+    const r = kit.rhythm;
+    status.textContent = 'Acierto ' + r.good + ' %   ·   Fallo ' + r.miss + ' %';
+    for (const f of refresh) f();
+    difficulty.value =
+      Object.entries(RHYTHMS).find(([, v]) =>
+        Object.keys(v).every((k) => v[k as keyof typeof r] === r[k as keyof typeof r]),
+      )?.[0] ?? 'Personalizada';
+    (bar.firstElementChild as HTMLElement).style.width = r.width + '%';
+    const mark = bar.lastElementChild as HTMLElement;
+    mark.getAnimations().forEach((a) => a.cancel());
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      mark.animate([{ left: '0%' }, { left: '100%' }], {
+        duration: r.passMs,
+        direction: 'alternate',
+        iterations: Infinity,
+      });
+  }
+  for (const [key, name, min, max, unit] of [
+    ['passMs', 'Recorrido', 400, 1800, 'ms'],
+    ['width', 'Zona verde', 8, 65, '%'],
+    ['good', 'Acierto', 100, 250, '%'],
+    ['miss', 'Fallo', 0, 100, '%'],
+  ] as const) {
+    const l = document.createElement('label');
+    l.style.gridTemplateColumns = '1fr minmax(50px,1.4fr) 62px';
+    const slider = document.createElement('input'),
+      value = document.createElement('b');
+    slider.type = 'range';
+    slider.min = '' + min;
+    slider.max = '' + max;
+    slider.step = key === 'passMs' ? '10' : '1';
+    slider.setAttribute('aria-label', name);
+    slider.oninput = () => {
+      kit.rhythm[key] = slider.valueAsNumber;
+      sync();
+    };
+    l.append(name, slider, value);
+    root.querySelector('[data-sliders]')!.append(l);
+    refresh.push(() => {
+      slider.value = '' + kit.rhythm[key];
+      value.textContent = slider.value + ' ' + unit;
+    });
+  }
+  difficulty.onchange = () => {
+    Object.assign(kit.rhythm, RHYTHMS[difficulty.value as keyof typeof RHYTHMS]);
+    sync();
+  };
+  root.querySelector<HTMLButtonElement>('[data-reset]')!.onclick = () => {
+    Object.assign(kit, skillKit());
+    render();
+    sync();
+  };
+  root.querySelector<HTMLButtonElement>('[data-copy]')!.onclick = () => {
+    const from = menu.game.inventoryManager.getCurrentItem();
+    if (!(from instanceof SwordItem)) {
+      info.textContent = 'Selecciona la espada de origen en tu inventario.';
+      return;
+    }
+    Object.assign(kit, skillKit(from.blade));
+    render();
+    sync();
+    info.textContent = 'Habilidades copiadas. Puedes ajustarlas sin modificar la espada de origen.';
+  };
+  root.querySelector<HTMLButtonElement>('[data-save]')!.onclick = () => {
+    const inv = menu.game.inventoryManager,
+      i = inv.slots.indexOf(null);
+    if (i >= 0) inv.setItem(i, item.clone());
+    info.textContent = i < 0 ? 'No quedan casillas libres.' : 'Espada guardada en la casilla ' + (i + 1);
+  };
+  render();
+  sync();
+  queueMicrotask(() => {
+    const parent = root.closest('details');
+    parent?.addEventListener('toggle', () => {
+      if (parent.open) showPreview();
+      else if (preview.parentElement === menu.panelPlaceholder)
+        menu.panelPlaceholder.textContent = 'Selecciona un elemento para editar';
+    });
+  });
+  return root;
+}

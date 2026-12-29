@@ -351,6 +351,7 @@ function updateMapFarmingZones(game: any, dt: number) {
 }
 
 export function animate(this: any) {
+	this.blade?.restorePose();
 	if (this.isDisposed) return;
 	this.animationFrameId = requestAnimationFrame(this.animate);
 
@@ -761,7 +762,7 @@ export function animate(this: any) {
 				this._netAttackLatch = true;
 			}
 
-			const isRunning = this.character ? this.character.isRunning : false;
+			const isRunning = this.blade?.running || !!this.character?.isRunning;
 			const isMoving = this.inputManager ? (this.inputManager.keys.forward || this.inputManager.keys.backward || this.inputManager.keys.left || this.inputManager.keys.right) : false;
 			const isCrouching = this.inputManager ? (this.inputManager.keys.crouch && !isRunning) : false;
 			const isAttacking = this.inputManager ? this.inputManager.keys.attack : false;
@@ -781,7 +782,7 @@ export function animate(this: any) {
 				skinAssetId: this.character.activeSkinAssetId || null,
 				roleId: this.character.activeRoleId || null,
 				roleVisual: this.character.roleVisual || null,
-				isMoving: !recovering && isMoving,
+				isMoving: !recovering && (isMoving || this.blade?.running),
 				isCrouching: isCrouching,
 				isRunning: isRunning,
 				isAttacking: !recovering && sendAttacking,

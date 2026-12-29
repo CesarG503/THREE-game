@@ -1,4 +1,4 @@
-import { SWORD_ID } from "../../../server/shared/sword"
+import { SWORD_ID,skillKit } from "../../../server/shared/sword"
 import { riftSettings, RIFT_ID } from "../../../server/shared/rift"
 import { portalSides } from "./portalSides"
 import { receiveGarage } from "../editor/spawnGarage"
@@ -65,10 +65,13 @@ export function roomRules(map:any,version=""):RoomRules {
   const roles = Array.isArray(map.playerConfig?.profiles) ? map.playerConfig.profiles : []
   const swordRoles=roles.filter((p:any)=>Array.isArray(p?.initialInventory?.slots) &&
     p.initialInventory.slots.some((i:any)=>i?.id===SWORD_ID)).map((p:any)=>p.id)
+  const swordKits=roles.flatMap((p:any)=>
+    (Array.isArray(p?.initialInventory?.slots) ? p.initialInventory.slots : []).flatMap((item:any,slot:number)=>item?.id===SWORD_ID ?
+      [{role:p.id,slot,kit:skillKit(item.blade)}]:[]))
   const riftKits=roles.flatMap((p:any)=>
     (Array.isArray(p?.initialInventory?.slots) ? p.initialInventory.slots : []).flatMap((item:any,slot:number)=>item?.id===RIFT_ID ?
       [{role:p.id,slot,settings:riftSettings(item.rift)}]:[]))
-  return {...(swordRoles.length?{swordRoles}:{}),...(riftKits.length?{riftKits}:{}),name:String(s.matchName||"Mi partida").slice(0,80),wait,minimum,limit,delay,
+  return {...(swordRoles.length?{swordRoles,swordKits}:{}),...(riftKits.length?{riftKits}:{}),name:String(s.matchName||"Mi partida").slice(0,80),wait,minimum,limit,delay,
     mode:matchmaking, portals, profiles:profiles.filter(m=>portals.some(p=>p.profileId===m.id)), lobbyLimit:bounded(s.lobbyLimit,required,1024,Math.max(32,required)),
     returnDelay:wait && s.returnToLobby ? bounded(s.returnDelay,0,600,5) : undefined,
     late:s.allowLateJoin!==false,distribution:s.distribution??"balanced",fallback:s.defaultSpawn==="personalizado"?"personalizado":

@@ -1,5 +1,5 @@
 import { SWORD_ID } from "../shared/sword.js"
-import { bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
+import { shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
@@ -215,6 +215,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   // ── Combat facts (verified death data) ─────────────────────────────────
 
   router.register<PlayerHitMessage>("playerHit", ({ roomId, playerId, room }, msg) => {
+    if(shielded(room,roomId,playerId,Date.now()))return
     const result = room.combat.recordHit(roomId, playerId, {
       projectileId: msg.projectileId,
       damage: msg.damage,
@@ -266,6 +267,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       if(result){
         room.broadcast(roomId,result.frame,result.frame.done?null:playerId)
         for(const [id,event] of result.victims){
+          if(shielded(room,roomId,id,Date.now()))continue
           room.combat.recordDebrisHit(roomId,id,result.cut,event.damage)
           room.sendToPlayer(roomId,id,event)
         }
@@ -278,6 +280,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       const target=room.getPlayer(roomId,id), socket=room.getSocket(roomId,id), session=room.sessions.get(roomId)
       if(!target || !socket || socket.matchHidden || target.state.motorbike || room.combat.isDead(roomId,id)) return
       if(session && (session.stage!=="game" || !session.isReady(id) || !session.isReady(playerId))) return
+      if(shielded(room,roomId,id,Date.now()))return
       const impact=room.rifts.get(roomId)?.contact(playerId,data,target.position)
       if(impact){
         room.combat.recordDebrisHit(roomId,id,impact.cut,impact.event.damage)

@@ -164,7 +164,10 @@ export class RiftSystem {
     if (this.pending) height = Math.max(height, this.pending.effect.ridge.lift(x, z));
     for (const entry of this.live.values())
       if (!entry.hit && entry.effect) height = Math.max(height, entry.effect.ridge.lift(x, z));
-    if (height < 0.012 || this.cuts.some((c) => this.now() >= c.time + RIFT_IMPACT_MS && riftMask(c, x, z) > 0))
+    if (
+      height < 0.012 ||
+      this.cuts.some((c) => this.now() >= c.time + RIFT_IMPACT_MS && riftMask(c, x, z) > 0)
+    )
       return;
     const ground = terrain.settings.enabled ? terrain.surfaceHeight(x, z) : 0;
     if (ground == null) return;
@@ -186,14 +189,28 @@ export class RiftSystem {
           !data.every(Number.isFinite)
         )
           continue;
-        const [start, stamp, dx, dz, tilt, length, width, flash, lightning, ridge = 13, shake, shakeRadius, aura] =
-          data;
+        const [
+          start,
+          stamp,
+          dx,
+          dz,
+          tilt,
+          length,
+          width,
+          flash,
+          lightning,
+          ridge = 13,
+          shake,
+          shakeRadius,
+          aura,
+        ] = data;
         // A suspended client may never send its cancellation packet.
         if (Math.abs(stamp * 250 - now) > 1800) continue;
         if (start > now + 500 || this.cuts.some((c) => c.owner === id && c.time >= start)) continue;
         const p = player.currentPosition;
         if (!p) continue;
-        const show = keep.size < available && this.g.sceneManager.camera.position.distanceToSquared(p) <= 100 ** 2;
+        const show =
+          keep.size < available && this.g.sceneManager.camera.position.distanceToSquared(p) <= 100 ** 2;
         // A long cut can reach a player outside the preview's drawing distance.
         const position = (listener ??= this.g.character.getPosition() as T.Vector3);
         if (!show && position.distanceToSquared(p) > 170 ** 2) continue;
@@ -276,7 +293,15 @@ export class RiftSystem {
     if (!frame.pose.length) this.live.get(frame.id)?.fall?.transfer(frame.driver);
     this.physics.receive(frame, this.cuts, this.now());
   }
+  vortexShake(power: number) {
+    this.shake.power = Math.max(this.shake.power, power);
+  }
+  addScar(cut: RiftCast) {
+    this.receive({ type: 'riftState', cuts: [...this.cuts, cut].slice(-MAX_RIFTS), live: cut.id });
+  }
   receive(state: RiftSync) {
+    if (state.vortices) this.g.blade?.vortex.sync(state.vortices);
+
     if (!state.cuts.length) {
       this.clear();
       return;
@@ -296,20 +321,25 @@ export class RiftSystem {
     this.dirtyAt = 0;
     const own = this.g.networkManager.playerId ?? 'self';
     for (const cut of this.cuts) {
-      if (cut.owner === own) this.ready = cut.time + 1000 * cut.cooldown;
+      if (!cut.vortex && cut.owner === own) this.ready = cut.time + 1000 * cut.cooldown;
       if (
         cut.id === state.live &&
         !prior.some((old) => old.id === cut.id) &&
         !document.hidden &&
         now - cut.time < 950
       ) {
+        if (cut.vortex) {
+          this.live.set(cut.id, { cut, hit: true });
+          continue;
+        }
         const effect = cut.owner === own ? this.pending?.effect : this.previews.get(cut.owner);
         if (cut.owner === own) this.pending = undefined;
         else this.previews.delete(cut.owner);
         this.live.set(cut.id, { cut, hit: false, effect });
       }
     }
-    for (const [k, f] of this.pendingFalls) if (!this.cuts.some((c) => c.id === f.id)) this.pendingFalls.delete(k);
+    for (const [k, f] of this.pendingFalls)
+      if (!this.cuts.some((c) => c.id === f.id)) this.pendingFalls.delete(k);
     for (const [id, entry] of this.live) {
       if (!state.live || !this.cuts.some((c) => c.id === id)) {
         entry.effect?.dispose();
@@ -328,7 +358,8 @@ export class RiftSystem {
   private hit(c: RiftCast) {
     const g = this.g,
       ch = g.character;
-    if (c.owner === (g.networkManager.playerId ?? 'self') || !ch || ch.isDead || ch.noClip || !c.damage) return;
+    if (c.owner === (g.networkManager.playerId ?? 'self') || !ch || ch.isDead || ch.noClip || !c.damage)
+      return;
     const p = ch.getPosition(),
       mask = riftMask(c, p.x, p.z);
     const height = g.proceduralTerrain?.surfaceHeight(p.x, p.z) ?? 0;
@@ -357,7 +388,8 @@ export class RiftSystem {
         return p.height + p.fracture;
       },
       (o) =>
-        g.editorHierarchy?.getNode(o.userData.uuid)?.metadata?.prefabInstanceId ?? o.userData.prefabInstanceId,
+        g.editorHierarchy?.getNode(o.userData.uuid)?.metadata?.prefabInstanceId ??
+        o.userData.prefabInstanceId,
     );
     for (const part of broken) {
       const obj = part.object,
@@ -387,7 +419,10 @@ export class RiftSystem {
       const c = event.cut;
       const falling = parts.filter(
         (p) =>
-          (p.collapse || p.detached) && c.fallPhysics && c.structuralGravity && (p.prefab || p.solid !== false),
+          (p.collapse || p.detached) &&
+          c.fallPhysics &&
+          c.structuralGravity &&
+          (p.prefab || p.solid !== false),
       );
       const fallSet = new Set(falling);
       const immediate = parts.filter((p) => !fallSet.has(p));
@@ -427,6 +462,10 @@ export class RiftSystem {
   private shatter(event: Live, parts: Break[]) {
     const now = this.now();
     if (document.hidden || now >= event.cut.time + FALL_MS) return;
+    if (event.cut.vortex) {
+      this.g.blade?.vortex.absorb(event.cut.vortex, parts);
+      return;
+    }
     if (now < debrisEnd(event.cut)) this.physics.launch(event.cut, parts);
     if (event.cut.chips > 0 && this.g.sceneManager.camera.position.distanceToSquared(event.cut) < 180 ** 2) {
       const count = Math.min(180 - (event.chips ?? 0), parts.length * event.cut.chips);
@@ -549,7 +588,7 @@ export class RiftSystem {
       const c = event.cut,
         ms = now - c.time,
         own = c.owner === (g.networkManager.playerId ?? 'self');
-      if (!event.inert && ms < 2200)
+      if (!event.inert && !c.vortex && ms < 2200)
         this.shake.add(
           c,
           g.character.getPosition(),
@@ -576,8 +615,12 @@ export class RiftSystem {
         this.live.delete(id);
         continue;
       }
-      if (event.inert || ms > 4100) continue;
-      if (!event.effect && (own || shown < 4) && g.sceneManager.camera.position.distanceToSquared(c) < 180 ** 2) {
+      if (event.inert || c.vortex || ms > 4100) continue;
+      if (
+        !event.effect &&
+        (own || shown < 4) &&
+        g.sceneManager.camera.position.distanceToSquared(c) < 180 ** 2
+      ) {
         event.effect = new RiftEffect(g);
         shown++;
       }
@@ -609,7 +652,10 @@ export class RiftSystem {
   restore() {
     const net = this.g.networkManager;
     if (net.isConnected && net.riftSync) net.sendPlayerAction('riftReset', {});
-    else this.clear();
+    else {
+      this.g.blade?.vortex.clear();
+      this.clear();
+    }
   }
   mapLoading() {
     const snapshot = this.g.networkManager.isConnected ? this.cuts : [];

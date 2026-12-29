@@ -1,5 +1,7 @@
 import {
-  BINDINGS,
+  keyLabel,
+  validBinding,
+  bindings,
   RHYTHMS,
   SKILLS,
   defaultMode,
@@ -21,16 +23,18 @@ export function skillSlots(menu: any, item: SwordItem) {
  .blade-kit label{display:grid;grid-template-columns:33% minmax(0,1fr);gap:5px;align-items:center;margin-top:7px}
  .blade-kit input{width:100%;accent-color:#83dfed;min-width:0}
  .blade-kit small{display:block;color:#a8bbd5;font-size:12px;margin:8px 0}
- .blade-kit [data-row]{display:flex;gap:clamp(9px,2vw,22px);padding:16px 0 20px;justify-content:center}
+ .blade-kit [data-row]{display:flex;gap:22px 13px;flex-wrap:wrap;padding:16px 0 20px;justify-content:center}
  .blade-kit [aria-pressed=true]{outline:2px solid #8bffed;outline-offset:4px}
  .blade-kit summary{color:#8de4f0;cursor:pointer;font-weight:600;padding:6px 0}
  .blade-kit footer{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
  </style>
- <header>HABILIDADES · 4 RANURAS <button type="button" data-reset>Restablecer</button></header>
+ <header>HABILIDADES <div><button data-less type="button" title="Quitar última ranura">−</button> <span data-count></span> <button data-more type="button" title="Añadir ranura">+</button></div> <button type="button" data-reset>Restablecer</button></header>
  <div data-row></div>
+ <label>Activar con<button type="button" data-key></button></label>
  <label>Habilidad<select aria-label="Habilidad de la ranura"></select></label>
  <label>Ritmo<select aria-label="Modo de ritmo"></select></label>
  <small data-desc></small>
+ <div data-tune style="background:#132038;border-radius:9px;padding:4px 10px 12px;margin-bottom:8px"></div>
  <details><summary>Barra de ritmo · Ajustes</summary>
  <label>Dificultad<select aria-label="Dificultad"><option>Fácil</option><option>Normal</option><option>Experto</option><option disabled>Personalizada</option></select></label>
  <div data-example style="margin:13px 3px"></div>
@@ -76,11 +80,139 @@ export function skillSlots(menu: any, item: SwordItem) {
   const swap = (i: number, j: number) => {
     [kit.slots[i], kit.slots[j]] = [kit.slots[j]!, kit.slots[i]!];
   };
+  const less = root.querySelector<HTMLButtonElement>('[data-less]')!,
+    more = root.querySelector<HTMLButtonElement>('[data-more]')!,
+    record = root.querySelector<HTMLButtonElement>('[data-key]')!,
+    tune = root.querySelector<HTMLElement>('[data-tune]')!;
+  less.onclick = () => {
+    if (kit.slots.length > 1) {
+      kit.slots.pop();
+      kit.keys.pop();
+      render();
+    }
+  };
+  more.onclick = () => {
+    const next: Skill | undefined = (['vortex', ...SKILLS] as Skill[]).find(
+      (id) => !kit.slots.some((s) => s.skill === id),
+    );
+    if (!next || kit.slots.length >= SKILLS.length) return;
+    index = kit.slots.length;
+    kit.slots.push({ skill: next, mode: defaultMode(next) });
+    kit.keys = bindings(kit.keys, kit.slots.length);
+    render();
+  };
+  let recording: AbortController | undefined;
+  record.onclick = () => {
+    recording?.abort();
+    recording = new AbortController();
+    const { signal } = recording;
+    record.textContent = 'Escuchando… · Esc cancela';
+    info.textContent =
+      'Pulsa una tecla, un botón del ratón o la rueda. WASD, espacio y Shift derecho se reservan para el movimiento.';
+    // Keep the next mouse click from also toggling the button underneath.
+    const shield = document.createElement('div');
+    shield.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:crosshair;pointer-events:auto';
+    shield.oncontextmenu = (e) => e.preventDefault();
+    document.body.append(shield);
+    signal.addEventListener('abort', () => shield.remove());
+    const active = () => root.isConnected && !!root.offsetWidth;
+    const capture = (e: KeyboardEvent | WheelEvent | MouseEvent) => {
+      if (!active()) {
+        recording?.abort();
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const key =
+        e instanceof KeyboardEvent
+          ? e.code
+          : e instanceof WheelEvent
+            ? e.deltaY > 0
+              ? 'WheelDown'
+              : 'WheelUp'
+            : 'Mouse' + e.button;
+      if (key === 'Escape') {
+        info.textContent = 'Asignación cancelada.';
+        render();
+        return;
+      }
+      if (!validBinding(key) || e.metaKey || e.ctrlKey || e.altKey) {
+        info.textContent = 'Control reservado. Prueba otro o pulsa Esc para cancelar.';
+        return;
+      }
+      const old = kit.keys.indexOf(key);
+      if (old >= 0) kit.keys[old] = kit.keys[index]!;
+      kit.keys[index] = key;
+      info.textContent =
+        keyLabel(key) + (old >= 0 && old !== index ? ' · Controles intercambiados' : ' · Asignado');
+      render();
+    };
+    const opts = { capture: true, passive: false, signal };
+    window.addEventListener('keydown', capture, opts);
+    window.addEventListener('mousedown', capture, opts);
+    window.addEventListener('wheel', capture, opts);
+    const timer = setTimeout(() => {
+      info.textContent = 'Captura finalizada.';
+      render();
+    }, 10000);
+    window.addEventListener('blur', () => render(), { signal });
+    signal.addEventListener('abort', () => clearTimeout(timer));
+  };
+  function control(
+    label: string,
+    min: number,
+    max: number,
+    unit: string,
+    value: number,
+    set: (n: number) => void,
+  ) {
+    const l = document.createElement('label'),
+      slider = document.createElement('input'),
+      n = document.createElement('b');
+    l.style.gridTemplateColumns = '1fr minmax(50px,1.4fr) 60px';
+    slider.type = 'range';
+    slider.min = String(min);
+    slider.max = String(max);
+    slider.value = String(value);
+    slider.setAttribute('aria-label', label);
+    n.textContent = value + unit;
+    slider.oninput = () => {
+      set(slider.valueAsNumber);
+      n.textContent = slider.value + unit;
+    };
+    l.append(label, slider, n);
+    tune.append(l);
+  }
   function render() {
+    recording?.abort();
+    index = Math.min(kit.slots.length - 1, index);
+    less.disabled = kit.slots.length <= 1;
+    more.disabled = kit.slots.length >= SKILLS.length;
+    root.querySelector('[data-count]')!.textContent = kit.slots.length + ' / ' + SKILLS.length;
+    record.textContent = keyLabel(kit.keys[index]!) + ' · Cambiar';
+    tune.replaceChildren();
+    const idNow = kit.slots[index]!.skill;
+    tune.hidden = !idNow;
+    if (idNow) {
+      const settings = kit.tuning[idNow];
+      const l = document.createElement('label'),
+        box = document.createElement('input');
+      l.style.gridTemplateColumns = 'auto 20px';
+      box.type = 'checkbox';
+      box.checked = settings.chain;
+      box.onchange = () => (settings.chain = box.checked);
+      l.append('Permitir otros combos durante la habilidad', box);
+      tune.append(l);
+      control('Recarga', 60, 250, ' %', settings.cooldown, (n) => (settings.cooldown = n));
+      if (idNow !== 'dash') control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
+      if (idNow === 'dash') control('Velocidad', 60, 150, ' %', kit.runSpeed, (n) => (kit.runSpeed = n));
+      if (idNow === 'guard') control('Empuje', 0, 14, ' m/s', kit.push, (n) => (kit.push = n));
+      if (idNow === 'vortex') control('Radio', 6, 16, ' m', kit.vortexRadius, (n) => (kit.vortexRadius = n));
+    }
     previewList.replaceChildren();
     row.replaceChildren();
     kit.slots.forEach(({ skill }, i) => {
-      const b = skillButton(skill, i);
+      const b = skillButton(skill, i, kit.keys);
       b.draggable = true;
       b.setAttribute('aria-pressed', String(i === index));
       b.onclick = () => {
@@ -89,7 +221,7 @@ export function skillSlots(menu: any, item: SwordItem) {
       };
       b.ondragstart = (e) => {
         drag = i;
-        e.dataTransfer?.setData('text/plain', BINDINGS[i]!);
+        e.dataTransfer?.setData('text/plain', kit.keys[i]!);
       };
       b.ondragend = () => {
         drag = -1;
@@ -146,7 +278,7 @@ export function skillSlots(menu: any, item: SwordItem) {
         ? ''
         : ' Pulsa la misma tecla dos veces para preparar y ejecutar.';
     root.querySelector('[data-desc]')!.textContent =
-      BINDINGS[index] + ' · ' + skills[id ?? 'empty'][3] + hint;
+      keyLabel(kit.keys[index]!) + ' · ' + skills[id ?? 'empty'][3] + hint;
   }
   ability.onchange = () => {
     const skill = (ability.value || null) as Skill | null;
@@ -211,7 +343,7 @@ export function skillSlots(menu: any, item: SwordItem) {
     sync();
   };
   root.querySelector<HTMLButtonElement>('[data-reset]')!.onclick = () => {
-    Object.assign(kit, skillKit());
+    Object.assign(kit, skillKit(new SwordItem().blade));
     render();
     sync();
   };

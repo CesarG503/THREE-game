@@ -4,6 +4,16 @@ import { riftPoint, riftWidth, type RiftCast } from '../../../server/shared/rift
 
 // One footprint for clipping, exposed ground and the collider.
 export function footprint(c: RiftCast, scale = 1): Polygon {
+  if (c.round) {
+    const r = c.width / 2;
+    return [
+      Array.from({ length: 24 }, (_, i): Pair => {
+        const a = (i * Math.PI) / 12,
+          p = riftPoint(c, r + r * scale * Math.cos(a), r * scale * Math.sin(a));
+        return [p.x, p.z];
+      }),
+    ];
+  }
   const taper = Math.min(c.length * 0.5, c.width * 0.38);
   const at = (d: number, s: number): Pair => {
     const { x, z } = riftPoint(c, d, s * riftWidth(c, d) * scale);

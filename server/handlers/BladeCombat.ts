@@ -16,6 +16,17 @@ import {
   type SkillKit,
   type BladeClock,
 } from '../shared/sword.js';
+import {
+  CHARGE_MS,
+  createVortex,
+  throwVortex,
+  FLIGHT_MS,
+  PULSE_MS,
+  vortexHit,
+  scarTime,
+  vortexScar,
+  type Vortex,
+} from '../shared/vortex.js';
 import type { PlayRoom } from '../game/PlayRoom.js';
 import type { HandlerContext } from './MessageRouter.js';
 
@@ -25,18 +36,26 @@ type State = {
   clock: BladeClock;
   uid?: string;
   kit?: SkillKit;
-  cue?: BladeCue;
+  contacts?: Map<string, BladeCue>;
+  volley?: BladeCue;
+  vortex?: Vortex;
   stance?: BladeCue;
 };
 const states = new WeakMap<object, State>();
 export function cancelBlade(ws: object, room?: HandlerContext['room'], now = Date.now()) {
   const s = states.get(ws);
   if (!s) return;
+  if (s.vortex && now < s.vortex.launch && room) {
+    stopVortex(s.vortex, room, s.room, now);
+    s.vortex = undefined;
+  }
   if (s.stance && now < s.clock.lock) room?.broadcast(s.room, { ...s.stance, stamp: now, cancelled: true });
   s.stance = undefined;
+  s.clock.defense = undefined;
   s.clock.window = undefined;
   s.clock.last = -Infinity;
-  s.cue = undefined;
+  s.contacts?.clear();
+  s.volley = undefined;
 }
 
 // A pickup retains the original loadout even across roles and inventory slots.
@@ -96,7 +115,7 @@ export function bladeAction(
     states.set(ws, s);
   }
   if (contact) {
-    const a = s.cue;
+    const a = s.contacts?.get(data.id);
     if (
       !a ||
       s.uid !== data.uid ||
@@ -108,7 +127,7 @@ export function bladeAction(
     const age = now - a.stamp,
       rule = strike(a.move, a.step);
     if (a.move === 'barrage' || age < rule.windup - 45 || age > rule.windup + 475) return;
-    s.cue = undefined;
+    s.contacts!.delete(a.id);
     let hits = 0;
     for (const id of new Set<string>(data.targets)) {
       if (hits >= rule.max) break;
@@ -130,26 +149,44 @@ export function bladeAction(
   const kit = session ? bladeKitFor(session, playerId, data.uid, data.slot) : skillKit(data.kit);
   if (!kit) return;
   if (s.uid !== data.uid) cancelBlade(ws, room, now);
+  if (move === 'vortex') {
+    const scars = room.rifts?.get(roomId);
+    if (!scars || ![p.position.x, p.position.y, p.position.z].every(Number.isFinite)) return;
+    const v = s.vortex;
+    if (v && now < v.launch && scars.vortices.has(v.id)) {
+      if (throwVortex(v, now, dx / len, dz / len)) {
+        if (s.clock.lock === v.stamp + CHARGE_MS) s.clock.lock = now + 150;
+        room.broadcast(roomId, vortexCue(v, now));
+      }
+      return;
+    }
+    if (scars.vortices.size >= 8) return;
+  }
   const active = s.clock.window && now < s.clock.window.end;
   const outcome = advanceBlade(s.clock, active && s.kit ? s.kit : kit, move, now, 22, data.elapsed);
   if (!outcome) return;
   s.uid = data.uid;
   if (!active) s.kit = kit;
   if (outcome.kind !== 'cast') {
-    if (outcome.kind === 'miss') cancelBlade(ws, room, now);
+    // Missing one timing window must not cancel a concurrent dash, volley or vortex.
+    if (outcome.kind === 'miss' && move === 'barrage' && s.stance?.move === 'guard') {
+      room.broadcast(roomId, { ...s.stance, stamp: now, cancelled: true });
+      s.stance = undefined;
+    }
     return;
   }
   const { step, factor, grade } = outcome;
   const rule = strike(move, step);
   const damage = Math.round(rule.damage * factor);
   const id =
-    rule.max === 0
+    rule.max === 0 && move !== 'vortex'
       ? playerId + '@' + now
       : room.combat.registerShot(roomId, playerId, {
           origin: p.position,
           damage,
           weaponId: SWORD_ID,
-          weaponLabel: 'Defensa astral',
+          weaponLabel: move === 'vortex' ? 'Vórtice astral' : 'Defensa astral',
+          ...(move === 'vortex' ? { blast: { enabled: true, impacts: 20, damage } } : {}),
           ...(move === 'barrage' ? { blast: { enabled: true, impacts: BARRAGE.count, damage } } : {}),
         })?.projectileId;
   if (!id) return;
@@ -164,12 +201,23 @@ export function bladeAction(
     dx: dx / len,
     dz: dz / len,
     factor,
+    push: s.kit?.push,
     grade,
     roll: move === 'dash' && data.roll === true,
   };
-  s.stance = rule.max ? undefined : cue;
+  s.stance = rule.max || move === 'vortex' ? undefined : cue;
 
-  s.cue = rule.max ? cue : undefined;
+  if (move === 'vortex') {
+    const v = (s.vortex = createVortex(cue, s.kit!.vortexRadius));
+    room.rifts.get(roomId)!.vortices.set(v.id, v);
+    cue.vortex = { ...v };
+    startVortex({ ws, room, roomId, playerId }, v, s);
+  } else if (move === 'barrage') s.volley = cue;
+  else if (rule.max) {
+    const contacts = (s.contacts ??= new Map());
+    for (const [key, c] of contacts) if (now - c.stamp > 1200) contacts.delete(key);
+    contacts.set(id, cue);
+  }
   room.broadcast(roomId, cue);
   if (move === 'barrage') startVolley({ ws, room, roomId, playerId }, cue, data.clearance, s);
 }
@@ -195,6 +243,7 @@ function applyHit(
     !inReach(a, target.position, wave === undefined ? 0.35 : 0)
   )
     return false;
+  if (shielded(room, roomId, id, now)) return false;
   const defender = states.get(peer);
   const blocked =
     target.state.equippedWeapon === SWORD_ID &&
@@ -223,6 +272,12 @@ function applyHit(
     damage,
     point: { ...target.position, y: target.position.y + 1.05 },
     blocked,
+    ...(a.move === 'barrage' && a.push && !blocked
+      ? { impulse: { x: a.dx * a.push * 0.2, y: 0, z: a.dz * a.push * 0.2 } }
+      : {}),
+    ...(blocked && wave === undefined && defender?.kit?.push
+      ? { counter: { x: -a.dx * defender.kit.push, y: 0, z: -a.dz * defender.kit.push } }
+      : {}),
     wave,
   });
   return true;
@@ -249,7 +304,7 @@ function startVolley(
     const now = Date.now(),
       age = now - a.stamp;
     if (
-      state.cue !== a ||
+      state.volley !== a ||
       states.get(ws) !== state ||
       room.getSocket(roomId, playerId) !== ws ||
       room.sessions?.get(roomId) !== state.round ||
@@ -270,7 +325,108 @@ function startVolley(
       if (applyHit(room, roomId, a, id, now, wave)) counts[wave] = counts[wave]! + 1;
     }
     if (age < end) setTimeout(tick, 36).unref();
-    else state.cue = undefined;
+    else state.volley = undefined;
   }
   setTimeout(tick, BARRAGE.start).unref();
+}
+
+function vortexCue(v: Vortex, stamp: number, cancelled = false): BladeCue {
+  return {
+    type: 'bladeCue',
+    owner: v.owner,
+    id: v.id,
+    stamp,
+    step: 1,
+    move: 'vortex',
+    origin: v.origin,
+    dx: v.dx,
+    dz: v.dz,
+    vortex: { ...v },
+    cancelled,
+  };
+}
+function stopVortex(v: Vortex, room: HandlerContext['room'], roomId: string, now: number) {
+  if (room.rifts.get(roomId)?.vortices.delete(v.id)) room.broadcast(roomId, vortexCue(v, now, true));
+}
+export function shielded(room: HandlerContext['room'], roomId: string, id: string, now: number) {
+  const peer = room.getSocket(roomId, id);
+  const v = peer && states.get(peer)?.vortex;
+  return !!(v && v.owner === id && now < v.launch && room.rifts?.get(roomId)?.vortices.has(v.id));
+}
+
+// The trajectory outlives the sword after launch. Exactly one terminal wave;
+// a suspended process resumes at the current wave instead of replaying hits.
+function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, state: State) {
+  const scars = room.rifts.get(roomId)!;
+  let phase = 0,
+    lastWave = -1;
+  function tick() {
+    const now = Date.now();
+    if (room.rifts.get(roomId) !== scars || scars.vortices.get(v.id) !== v) return;
+    const match = room.sessions.get(roomId);
+    if (
+      match !== state.round ||
+      (match && match.stage !== 'game') ||
+      room.getSocket(roomId, playerId) !== ws ||
+      (now < v.launch &&
+        (ws.matchHidden ||
+          room.combat.isDead(roomId, playerId) ||
+          room.getPlayer(roomId, playerId)?.state.equippedWeapon !== SWORD_ID))
+    ) {
+      stopVortex(v, room, roomId, now);
+      return;
+    }
+    const blast = now >= v.launch + FLIGHT_MS;
+    while (phase < 3 && now >= scarTime(v, phase)) {
+      const update = scars.scar(vortexScar(v, phase++), now);
+      if (update) room.broadcast(roomId, update);
+    }
+    const wave = blast ? 19 : Math.floor((now - v.stamp) / PULSE_MS);
+    if (wave > lastWave) {
+      lastWave = wave;
+      const session = room.sessions.get(roomId);
+      for (const p of room.getRoomPlayers(roomId)) {
+        if (
+          p.id === playerId ||
+          p.state.motorbike ||
+          room.getSocket(roomId, p.id)?.matchHidden ||
+          (session && !session.isReady(p.id)) ||
+          shielded(room, roomId, p.id, now) ||
+          room.combat.isDead(roomId, p.id)
+        )
+          continue;
+        const hit = vortexHit(v, now, p.position, blast);
+        if (!hit) continue;
+        if (
+          !room.combat.recordHit(roomId, p.id, {
+            projectileId: v.id,
+            headshot: false,
+            damage: hit.damage,
+            blastImpact: wave + 1,
+          }).ok
+        )
+          continue;
+        room.sendToPlayer(roomId, p.id, {
+          type: 'bladeHit',
+          owner: playerId,
+          id: v.id,
+          move: 'vortex',
+          step: 1,
+          stamp: now,
+          victim: p.id,
+          wave,
+          ...hit,
+          point: { ...p.position },
+        });
+      }
+    }
+    if (blast) {
+      scars.vortices.delete(v.id);
+      if (state.vortex === v) state.vortex = undefined;
+      return;
+    }
+    const next = Math.min(scarTime(v, phase), v.stamp + (wave + 1) * PULSE_MS);
+    setTimeout(tick, Math.max(10, Math.min(100, next - now))).unref();
+  }
+  setTimeout(tick, 90).unref();
 }

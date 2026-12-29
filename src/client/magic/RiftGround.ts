@@ -10,6 +10,15 @@ type Plane = (v: V) => number;
 function planes(c: RiftCast): Plane[] {
   const along = (v: V) => (v[0] - c.x) * c.dx + (v[2] - c.z) * c.dz - riftStart;
   const across = (v: V) => (v[2] - c.z) * c.dx - (v[0] - c.x) * c.dz;
+  if (c.round) {
+    const r = c.width / 2;
+    return Array.from({ length: 24 }, (_, i) => {
+      const a = ((i + 0.5) * Math.PI) / 12,
+        x = Math.cos(a),
+        z = Math.sin(a);
+      return (v: V) => r * Math.cos(Math.PI / 24) - (along(v) - r) * x - across(v) * z;
+    });
+  }
   const sides = [-1, 1].flatMap((sign) => [
     (v: V) => c.width * 0.5 - sign * across(v),
     (v: V) => c.width * 0.235 + along(v) * (0.265 / 0.38) - sign * across(v),
@@ -111,7 +120,9 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
 export function meshCollider(game: any, geo: T.BufferGeometry, body?: RAPIER.RigidBody) {
   const p = geo.getAttribute('position');
   if (!p.count) return;
-  const indices = geo.index ? new Uint32Array(geo.index.array) : Uint32Array.from({ length: p.count }, (_, i) => i);
+  const indices = geo.index
+    ? new Uint32Array(geo.index.array)
+    : Uint32Array.from({ length: p.count }, (_, i) => i);
   return game.world.createCollider(
     RAPIER.ColliderDesc.trimesh(p.array as Float32Array, indices),
     body,

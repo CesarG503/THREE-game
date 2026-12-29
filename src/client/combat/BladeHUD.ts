@@ -1,6 +1,7 @@
+import { MIN_CHARGE, type Vortex } from '../../../server/shared/vortex';
 import {
-  BLADE_MOVES,
-  BINDINGS,
+  keyLabel,
+  cooldown,
   timingAt,
   type BladeClock,
   type Skill,
@@ -18,7 +19,7 @@ export const skills = {
     'Golpe fuerte',
     '#ff7a68',
     'M6 5L30 22L28 26L39 29L25 30L20 42L20 31L6 37L16 27L2 24L18 23Z',
-    'Un golpe de 42 de daño en un arco frontal.',
+    'Golpea en un arco frontal.',
   ],
   guard: [
     'Defensa astral',
@@ -38,6 +39,12 @@ export const skills = {
     'M20 4H25V23L30 26L25 28L22 41L19 28L14 26L20 23ZM8 8H11V18L15 20L11 22L9 32L7 22L3 20L8 18ZM33 8H36V18L41 20L37 22L35 32L33 22L29 20L33 18Z',
     'Invoca espadas en un área de 5,5 m frente a ti.',
   ],
+  vortex: [
+    'Vórtice astral',
+    '#ffb766',
+    'M2 27Q8 12 26 8Q44 6 42 17Q33 10 20 17Q8 21 2 27M42 17Q37 35 18 36Q3 38 2 27Q12 34 24 27Q34 23 42 17M15 22a7 7 0 1 0 14 0a7 7 0 1 0 -14 0',
+    'Asciende protegido. Apunta y pulsa otra vez para lanzar. Se dispara solo tras 3,2 s.',
+  ],
   empty: [
     'Sin habilidad',
     '#a6a6b8',
@@ -46,15 +53,16 @@ export const skills = {
   ],
 } as const;
 
-export function skillButton(move: Skill | null, index: number) {
+export function skillButton(move: Skill | null, index: number, keys: string[]) {
   const [name, color, path] = skills[move ?? 'empty'];
-  const key = BINDINGS[index]!;
+  const key = keyLabel(keys[index]!);
   const b = document.createElement('button');
   b.type = 'button';
   b.title = name + ' · ' + key;
   b.setAttribute('aria-label', b.title);
   b.style.cssText = `position:relative;pointer-events:auto;cursor:pointer;display:grid;place-items:center;width:clamp(38px,6vh,56px);aspect-ratio:1;padding:0;background:radial-gradient(ellipse at 35% 24%,${color}63,#170d32 62%);border-radius:50%;border:2px solid #ebc883;color:${color};box-shadow:inset 0 0 1px 2px #402312,0 0 0 2px #79512e,0 4px 10px #0008;`;
-  b.innerHTML = `<svg viewBox="0 0 44 44" width="78%" style="pointer-events:none;filter:drop-shadow(0 0 5px currentColor)" fill="currentColor"><path d="${path}"/></svg><span style="position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;font:700 15px system-ui;color:white;text-shadow:0 1px 5px black"></span><b style="position:absolute;top:85%;padding:2px 6px;background:#1c1328;border:1px solid #cba25a;border-radius:9px;font:700 10px system-ui;color:#fff4d4">${key}</b>`;
+  b.innerHTML = `<svg viewBox="0 0 44 44" width="78%" style="pointer-events:none;filter:drop-shadow(0 0 5px currentColor)" fill="currentColor"><path d="${path}"/></svg><span style="position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;font:700 15px system-ui;color:white;text-shadow:0 1px 5px black"></span><b style="position:absolute;top:85%;padding:2px 6px;background:#1c1328;border:1px solid #cba25a;border-radius:9px;font:700 10px system-ui;color:#fff4d4"></b>`;
+  b.querySelector('b')!.textContent = key;
   return b;
 }
 export function timingBar() {
@@ -90,13 +98,18 @@ export class BladeHUD {
     this.root.style.display = 'none';
     this.until = 0;
   }
-  show(now: number, kit: SkillKit, state: BladeClock) {
+  show(now: number, kit: SkillKit, state: BladeClock, charging?: Vortex) {
     this.root.style.display = 'flex';
-    if (this.kit !== kit) {
+    if (
+      this.kit !== kit ||
+      this.buttons.length !== kit.slots.length ||
+      kit.slots.some((s, i) => this.buttons[i]?.dataset.code !== s.skill + '|' + kit.keys[i])
+    ) {
       this.kit = kit;
       for (const b of this.buttons) b.remove();
       this.buttons = kit.slots.map(({ skill }, i) => {
-        const b = skillButton(skill, i);
+        const b = skillButton(skill, i, kit.keys);
+        b.dataset.code = skill + '|' + kit.keys[i];
         b.onpointerdown = (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -108,18 +121,26 @@ export class BladeHUD {
     }
     const step = now - state.last <= 930 ? state.step : 0;
     const w = state.window && state.window.end > now ? state.window : undefined;
-    const running = (state.ready.dash ?? 0) - now > BLADE_MOVES.dash.recovery && state.lock > now;
+    const running = (state.runUntil ?? 0) > now;
     let title = step
       ? 'COMBO  ' + [1, 2, 3].map((i) => (i <= step ? '◆' : '◇')).join(' ')
       : running
         ? 'CARRERA ASTRAL'
         : 'DEFENSA ASTRAL';
     if (w) {
-      const key = BINDINGS[kit.slots.findIndex((s) => s.skill === w.skill)];
+      const key = keyLabel(kit.keys[kit.slots.findIndex((s) => s.skill === w.skill)]!);
       if (w.skill === 'guard')
         title = 'IZQ · Azure Blade Barrage  ' + ((w.end - now) / 1000).toFixed(1) + ' s';
       else if (w.skill !== 'cut' || w.mode === 'require')
         title = key + ' · ' + (w.mode === 'require' ? 'Pulsa en verde' : 'Pulsa de nuevo');
+    }
+    if (charging && !w) {
+      const key = keyLabel(kit.keys[kit.slots.findIndex((s) => s.skill === 'vortex')] ?? '');
+      title =
+        (now - charging.stamp < MIN_CHARGE ? 'CARGANDO VÓRTICE' : key + ' · LANZAR VÓRTICE') +
+        '  ' +
+        ((charging.launch - now) / 1000).toFixed(1) +
+        ' s';
     }
     if (this.until > now) title = this.feedback;
     if (this.label.firstChild?.nodeValue !== title)
@@ -136,10 +157,10 @@ export class BladeHUD {
       const b = this.buttons[i]!,
         text = b.querySelector('span')!;
       const ms = skill ? (state.ready[skill] ?? 0) - now : 0;
-      const active = (skill === 'dash' && running) || skill === w?.skill;
+      const active = (charging && skill === 'vortex') || (skill === 'dash' && running) || skill === w?.skill;
       b.style.outline = active ? '2px solid #8ffff4' : '';
       const v =
-        skill === 'dash' && running
+        active && (skill === 'dash' || skill === 'vortex')
           ? '▶'
           : skill === 'guard' && active
             ? '◆'
@@ -150,7 +171,7 @@ export class BladeHUD {
       text.textContent = v;
       text.style.background =
         v && skill && !active
-          ? `conic-gradient(#050420bf ${Math.min(100, (ms / BLADE_MOVES[skill].recovery) * 100)}%,transparent 0)`
+          ? `conic-gradient(#050420bf ${Math.min(100, (ms / cooldown(kit, skill)) * 100)}%,transparent 0)`
           : 'transparent';
     });
   }

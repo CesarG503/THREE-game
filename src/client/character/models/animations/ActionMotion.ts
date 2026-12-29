@@ -417,6 +417,16 @@ export class ActionMotion {
       p.carry = Math.max(p.carry, smooth(t, 0.06, 0.25) * (1 - smooth(t, 0.72, 1)));
       return;
     }
+    if(move==="vortex"){
+      const weight=smooth(ms,0,310);
+      mix(j.armR,weight,-2.7,.1,-.36);
+      mix(j.armL,weight,-1.95,-.49,.79);
+      mix(j.torso,weight,-.23,.15,.06);
+      mix(j.legL,weight,-.66,.18,.1);
+      mix(j.legR,weight,.18,-.08,-.28);
+      b.kneeL=lerp(b.kneeL,.83,weight);b.kneeR=lerp(b.kneeR,.43,weight);
+      mix(p.grip,weight,.2,.06,.37);return
+    }
     if (move === "guard" || move === "barrage") {
       const block =
         move === "guard"

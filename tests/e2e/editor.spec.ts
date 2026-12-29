@@ -7375,3 +7375,93 @@ test('Mario loading respects newer choices and keeps the prior character on fail
   await expect(menu).toHaveValue('skin')
   expect(await page.evaluate(()=>(window as any).game.character.polygonModelSkin.model.visible)).toBe(true)
 })
+
+test('Astral sword resizes its kit, captures keyboard and mouse controls and chains a strike while running',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',err=>errors.push(err.message))
+  await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+  await page.getByText('Librería de Objetos',{exact:true}).click()
+  await page.getByText('Espada · Defensa astral',{exact:true}).click()
+  const kit=page.locator('.blade-kit')
+  await kit.getByTitle('Añadir ranura').click()
+  await expect(kit.locator('[data-row] button')).toHaveCount(6)
+  await kit.getByTitle('Quitar última ranura').click()
+  await kit.getByTitle('Quitar última ranura').click()
+  await kit.getByTitle('Quitar última ranura').click()
+  await expect(kit.locator('[data-row] button')).toHaveCount(3)
+  await kit.getByTitle('Añadir ranura').click()
+  await kit.locator('[data-key]').click()
+  await page.keyboard.press('g')
+  await expect(kit.getByRole('button',{name:'Vórtice astral · G'})).toBeVisible()
+  await kit.getByRole('button',{name:'Carrera astral · SHIFT'}).click()
+  await expect(kit.getByLabel('Permitir otros combos durante la habilidad')).toBeChecked()
+  await kit.locator('[data-key]').click()
+  await page.mouse.click(60,60,{button:'middle'})
+  await expect(kit.getByRole('button',{name:'Carrera astral · MED'})).toBeVisible()
+  await page.getByRole('button',{name:'Equipar',exact:true}).click()
+  await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()})
+  await page.mouse.click(600,400,{button:'middle'})
+  await page.waitForFunction(()=>(window as any).game.blade.running)
+  await page.waitForTimeout(250)
+  expect(await page.evaluate(()=>{
+    const g=(window as any).game;g.useCurrentItem(false)
+    return [g.blade.running,g.blade.motion.get(g.blade.own)?.cue.move]
+  })).toEqual([true,'cut'])
+  expect(errors).toEqual([])
+})
+
+test('Vortex lifts and protects the caster, pulls once per wave, releases early and persists only scars for late peers',async({page,context})=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  const other=await context.newPage()
+  try{
+    for(const p of [page,other]){
+      p.on('console',m=>{if(m.text().includes('Shader Error'))errors.push(m.text())})
+      if(p!==page)await openEditor(p)
+      await connect(p)
+    }
+    await other.evaluate(async()=>{
+      const g=(window as any).game,c=g.character,n=g.networkManager,receive=n.onBlade
+      const point={x:3,y:.12,z:-2}
+      c.rigidBody.setTranslation(point,true);c.rigidBody.setNextKinematicTranslation(point);c.noClip=false;c.isFlying=false
+      c.setStats({maxHealth:500});c.currentHealth=500
+      g.waves=[]
+      n.onBlade=(e:any)=>{if(e.type==='bladeHit'&&e.move==='vortex')g.waves.push(e.wave);receive(e)}
+      await g.blade.vortex.preload()
+    })
+    await page.evaluate(async()=>{
+      const g=(window as any).game,m=g.constructionMenu,c=g.character
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false;c.setStats({maxHealth:500});c.currentHealth=500
+      g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone());g.inventoryManager.selectSlot(6)
+      await g.blade.vortex.preload()
+      const dir=c.getPosition().set(0,0,-1)
+      g.cameraController.getForwardDirection=()=>dir
+    })
+    await page.waitForFunction(()=>(window as any).game.networkManager.lastWeapon==='magic_astral_blade')
+    await page.keyboard.press('v')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.charging)
+    await page.waitForFunction(()=>(window as any).game.character.getPosition().y>1.1)
+    expect(await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character
+      c.takeDamage(100,{shooterPlayerId:'other',weaponId:'test'})
+      return c.currentHealth
+    })).toBe(500)
+    await page.waitForTimeout(385)
+    await page.keyboard.press('v')
+    await expect.poll(()=>room.rifts.get('E2E')?.snapshot().cuts.length,{timeout:6500}).toBe(3)
+    const stamps=room.rifts.get('E2E')!.snapshot().cuts.map(c=>c.time)
+    expect(stamps[2]-stamps[0]).toBeLessThan(4190)
+    const seen=await other.evaluate(()=>{
+      const g=(window as any).game;return {waves:g.waves,health:g.character.currentHealth}
+    })
+    expect(seen.waves.length).toBeGreaterThan(0)
+    expect(seen.waves.length).toBe(new Set(seen.waves).size)
+    expect(seen.health).toBeLessThan(500)
+    const late=await context.newPage()
+    await openEditor(late);await connect(late)
+    await expect.poll(()=>late.evaluate(()=>{
+      const g=(window as any).game;return [g.rifts.cuts.length,g.blade.vortex.casts.size,g.rifts.live.size]
+    })).toEqual([3,0,0])
+    expect(errors).toEqual([])
+  }finally{close()}
+})

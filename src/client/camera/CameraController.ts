@@ -104,6 +104,8 @@ export class CameraController {
   /** Nearest other subject for "pair" framing; set by the game (remote players) or the preview stage. */
   pairTargetProvider: ((from: THREE.Vector3) => THREE.Vector3 | null) | null = null;
   private profileFraming: "single" | "pair" = "single";
+  vortexActive=false;
+  private vortexBlend=0;
   private pairExtraDistance = 0;
   private pairMidpoint = new THREE.Vector3();
   /** Profile in control of the view (null = engine defaults). Read by the panel to say what is active. */
@@ -362,6 +364,12 @@ export class CameraController {
     return true;
   }
 
+  private get framedPitch() {
+    if(!this.vortexBlend)return this.phi;
+    const pitch=THREE.MathUtils.lerp(this.phi,.04,.78*this.vortexBlend);
+    return THREE.MathUtils.clamp(pitch,this.minPhi,this.maxPhi);
+  }
+
   /** Pair framing: follow the midpoint and pull back with the separation (bounded by the profile's max distance). */
   private framePair(characterPosition: THREE.Vector3, dt: number): THREE.Vector3 {
     let extra = 0;
@@ -373,6 +381,12 @@ export class CameraController {
         subject = this.pairMidpoint.copy(characterPosition).add(other).multiplyScalar(0.5);
         extra = Math.min(Math.max(0, 20 - this.thirdPersonDistance), gap * 0.6);
       }
+    }
+    this.vortexBlend+=((this.vortexActive?1:0)-this.vortexBlend)*(1-Math.exp(-4*Math.min(dt,.1)));
+    if(this.vortexBlend>.001){
+      extra=Math.max(extra,Math.max(0,10.5-this.thirdPersonDistance)*this.vortexBlend);
+      subject=this.pairMidpoint.copy(subject);
+      subject.y+=1.32*this.vortexBlend;
     }
     this.pairExtraDistance += (extra - this.pairExtraDistance) * (1 - Math.exp(-4 * Math.min(dt, 0.1)));
     return subject;
@@ -1450,8 +1464,8 @@ export class CameraController {
     const currentOffset = (closeOffset + (farOffset - closeOffset) * zoomFactor + this.dynamicOffset * (1 - zoomFactor)) * lateralFraming * (1 - Math.min(1, rescue));
     const currentLookAtY = closeLookAtHeight + (farLookAtHeight - closeLookAtHeight) * zoomFactor + rescue * 0.85;
 
-    const horizontalDist = distance * Math.cos(this.phi);
-    const verticalDist = distance * Math.sin(this.phi) + rescue * 1.35;
+    const horizontalDist = distance * Math.cos(this.framedPitch);
+    const verticalDist = distance * Math.sin(this.framedPitch) + rescue * 1.35;
     const lateralOffset = right.clone().multiplyScalar(currentOffset);
 
     targetCameraPos
@@ -1596,8 +1610,8 @@ export class CameraController {
     peek = this.peek += THREE.MathUtils.clamp(peek - this.peek, -1.2 * safeDt, 0.8 * safeDt);
     currentLookAtY += peek;
     const armLength = distance + this.pairExtraDistance;
-    let horizontalDist = armLength * Math.cos(this.phi);
-    const verticalDist = armLength * Math.sin(this.phi) + rescue * 1.35;
+    let horizontalDist = armLength * Math.cos(this.framedPitch);
+    const verticalDist = armLength * Math.sin(this.framedPitch) + rescue * 1.35;
     const collides = this.mode === 'third-person-collision' && !!scene && this.collisionResponse !== "none";
     if (collides) this.refreshCollidables(scene!, armLength + CAMERA_TRAIL);
     const pivot = characterPosition.clone().addScaledVector(up, currentLookAtY);

@@ -21,6 +21,13 @@ import type { Vector3 } from '../types.js';
 // Per-room, bounded, newest cuts replace the oldest. A snapshot is inert on arrival.
 export class RoomRifts {
   private falls = new RoomFalls();
+  readonly vortices = new Map<string, import('../shared/vortex.js').Vortex>();
+  scar(cut: RiftCast, now: number) {
+    if (this.history.some((c) => c.id === cut.id)) return;
+    this.history.push(cut);
+    if (this.history.length > MAX_RIFTS) this.history.shift();
+    return this.snapshot(cut.id, now);
+  }
   private history: RiftCast[] = [];
   private ready = new Map<string, number>();
   private serial = 0;
@@ -65,6 +72,7 @@ export class RoomRifts {
     return {
       type: 'riftState',
       cuts: this.history.slice(),
+      vortices: [...this.vortices.values()],
       live,
       ...(!live ? { debris: [...this.frames.values()], falls: this.falls.snapshot() } : {}),
     };
@@ -75,7 +83,12 @@ export class RoomRifts {
     const updates: (DebrisFrame | FallFrame)[] = this.falls.transfer(from, to, now);
     for (const [id, frame] of this.frames)
       if (frame.driver === from && from !== to) {
-        const next = { ...frame, driver: to, stamp: now, velocity: now - frame.stamp > 450 ? [] : frame.velocity };
+        const next = {
+          ...frame,
+          driver: to,
+          stamp: now,
+          velocity: now - frame.stamp > 450 ? [] : frame.velocity,
+        };
         this.frames.set(id, next);
         updates.push(next);
       }
@@ -235,7 +248,8 @@ export class RoomRifts {
     if (cut.fallPhysics && cut.structuralGravity && cut.breakProps) {
       const used = this.history.reduce(
         (n, c) =>
-          n + (c.fallPhysics && c.breakProps && c.structuralGravity && now < c.time + FALL_MS ? c.fallBodies : 0),
+          n +
+          (c.fallPhysics && c.breakProps && c.structuralGravity && now < c.time + FALL_MS ? c.fallBodies : 0),
         0,
       );
       if (used >= 24) cut.fallPhysics = false;
@@ -261,6 +275,7 @@ export class RoomRifts {
     return this.snapshot(cut.id, now);
   }
   clear() {
+    this.vortices.clear();
     this.history = [];
     this.falls.clear();
     this.frames.clear();

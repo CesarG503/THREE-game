@@ -1,3 +1,4 @@
+import { SKILLS } from "./sword.js"
 import { validSides, type PortalSide } from "./portalTeams.js"
 import type { DayPlan, Point } from "./daySync.js"
 
@@ -137,7 +138,7 @@ function validPortals(r:RoomRules) {
 export function validRules(r:RoomRules) {
   return !!r && (r.swordRoles==null || Array.isArray(r.swordRoles) && r.swordRoles.length<=1024 && r.swordRoles.every(role=>label(role))) &&
     (r.swordKits==null || Array.isArray(r.swordKits) && r.swordKits.length<=1024 &&
-     r.swordKits.every(k=>k && label(k.role) && integer(k.slot,99) && Array.isArray(k.kit?.slots) && k.kit.slots.length===4)) &&
+     r.swordKits.every(k=>k && label(k.role) && integer(k.slot,99) && Array.isArray(k.kit?.slots) && k.kit.slots.length>=1 && k.kit.slots.length<=SKILLS.length)) &&
     (r.riftKits==null || Array.isArray(r.riftKits) && r.riftKits.length<=1024 &&
     r.riftKits.every(k=>k && label(k.role) && integer(k.slot,99) && !!k.settings && typeof k.settings==="object")) && [r.name,r.defaultRole,r.version].every(label) && typeof r.wait==="boolean" && typeof r.late==="boolean" &&
     (r.mode==null || ["single","groups","portals"].includes(r.mode)) &&

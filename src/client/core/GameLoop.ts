@@ -698,6 +698,7 @@ export function animate(this: any) {
 				}
 			}
 
+			this.cameraController.vortexActive = !isSpectator && !!this.blade?.vortex.framing;
 			this.cameraController.pairTargetProvider ??= (from: any) => {
 				let best: any = null, bestDistance = Infinity;
 				this.networkManager?.remotePlayers?.forEach((rp: any) => {

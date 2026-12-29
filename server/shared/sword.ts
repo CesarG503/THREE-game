@@ -1,14 +1,55 @@
+import { CHARGE_MS } from './vortex.js';
 import type { Vector3 } from '../types.js';
 
 export const SWORD_ID = 'magic_astral_blade';
-export const SKILLS = ['cut', 'guard', 'dash', 'rain', 'heavy'] as const;
+export const SKILLS = ['cut', 'guard', 'dash', 'rain', 'heavy', 'vortex'] as const;
 export type Skill = (typeof SKILLS)[number];
 export type BladeMove = Skill | 'barrage';
-export const BINDINGS = ['IZQ', 'DER', 'SHIFT', 'Z'] as const;
+export const DEFAULT_KEYS = ['Mouse0', 'Mouse2', 'ShiftLeft', 'KeyZ', 'KeyV', 'KeyG'];
+export function validBinding(code: unknown): code is string {
+  return (
+    typeof code === 'string' &&
+    /^(Mouse[0-4]|WheelUp|WheelDown|Key[B-CE-RT-VX-Z]|Digit[0-9]|Numpad[0-9]|ShiftLeft|BracketLeft|BracketRight|Comma|Period|Slash|Minus|Equal|Semicolon|Quote)$/.test(
+      code,
+    )
+  );
+}
+const labels: Record<string, string> = {
+  Mouse0: 'IZQ',
+  Mouse2: 'DER',
+  Mouse1: 'MED',
+  Mouse3: 'M4',
+  Mouse4: 'M5',
+  ShiftLeft: 'SHIFT',
+  WheelUp: '↑ RUEDA',
+  WheelDown: '↓ RUEDA',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Minus: '-',
+  Equal: '=',
+  Semicolon: ';',
+  Quote: "'",
+};
+export function keyLabel(key: string) {
+  return labels[key] ?? key.replace(/^(Key|Digit)/, '').replace('Numpad', 'N');
+}
+export type SkillTuning = { chain: boolean; damage: number; cooldown: number };
+
 export type TimingMode = 'off' | 'bonus' | 'require';
 export type SkillSlot = { skill: Skill | null; mode: TimingMode };
 export type Rhythm = { passMs: number; width: number; good: number; miss: number };
-export type SkillKit = { slots: SkillSlot[]; rhythm: Rhythm };
+export type SkillKit = {
+  slots: SkillSlot[];
+  rhythm: Rhythm;
+  keys: string[];
+  tuning: Record<Skill, SkillTuning>;
+  push: number;
+  runSpeed: number;
+  vortexRadius: number;
+};
 export const DEFENSE_MS = 3000,
   RUN_MS = 2300,
   ROLL_MS = 490,
@@ -27,7 +68,8 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
   const field = (key: keyof Rhythm, min: number, max: number) =>
     Math.round(Number.isFinite(r?.[key]) ? Math.max(min, Math.min(max, r![key])) : RHYTHMS.Normal[key]);
   const seen = new Set<Skill>();
-  const slots = BINDINGS.map((_, index): SkillSlot => {
+  const count = Array.isArray(raw?.slots) ? Math.min(SKILLS.length, Math.max(1, raw.slots.length)) : 4;
+  const slots = DEFAULT_KEYS.slice(0, count).map((_, index): SkillSlot => {
     const o = Array.isArray(raw?.slots) ? raw.slots[index] : undefined;
     const skill =
       o === undefined
@@ -42,6 +84,23 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
   });
   return {
     slots,
+    keys: bindings(raw?.keys, count),
+    tuning: Object.fromEntries(
+      SKILLS.map((id) => {
+        const o = raw?.tuning?.[id];
+        return [
+          id,
+          {
+            chain: o?.chain === true,
+            damage: bounded(o?.damage, 10, 200, 100),
+            cooldown: bounded(o?.cooldown, 60, 250, 100),
+          },
+        ];
+      }),
+    ) as SkillKit['tuning'],
+    push: bounded(raw?.push, 0, 14, 5),
+    runSpeed: bounded(raw?.runSpeed, 60, 150, 100),
+    vortexRadius: bounded(raw?.vortexRadius, 6, 16, 12),
     rhythm: {
       passMs: field('passMs', 400, 1800),
       width: field('width', 8, 65),
@@ -50,6 +109,24 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
     },
   };
 }
+function bounded(x: unknown, min: number, max: number, fallback: number) {
+  return typeof x === 'number' && Number.isFinite(x) ? Math.round(Math.max(min, Math.min(x, max))) : fallback;
+}
+export function bindings(keys: unknown, count: number) {
+  const used = new Set<string>();
+  return DEFAULT_KEYS.slice(0, count).map((d, i) => {
+    const k = Array.isArray(keys) ? keys[i] : undefined;
+    const key =
+      validBinding(k) && !used.has(k) ? k : !used.has(d) ? d : DEFAULT_KEYS.find((x) => !used.has(x))!;
+    used.add(key);
+    return key;
+  });
+}
+export function cooldown(kit: SkillKit, move: BladeMove, step: BladeStep = 1) {
+  const skill = move === 'barrage' ? 'guard' : move;
+  const rule = strike(move, step);
+  return Math.max(rule.windup + 80, Math.round((rule.recovery * kit.tuning[skill].cooldown) / 100));
+}
 export function timingAt(elapsed: number, r: Rhythm) {
   const x = 1 - Math.abs(1 - ((Math.max(0, elapsed) / r.passMs) % 2));
   return { x, green: Math.abs(x - 0.5) <= r.width / 200 + 1e-9 };
@@ -57,16 +134,18 @@ export function timingAt(elapsed: number, r: Rhythm) {
 export type BeatWindow = { skill: Skill; start: number; end: number; mode: TimingMode };
 export type BladeClock = {
   lock: number;
+  runUntil?: number;
   ready: Partial<Record<BladeMove, number>>;
   last: number;
   step: BladeStep;
   window?: BeatWindow;
+  defense?: BeatWindow;
 };
 export function bladeClock(): BladeClock {
   return { lock: 0, ready: {}, last: -Infinity, step: 3 };
 }
 export function guarding(clock: BladeClock, now: number) {
-  return clock.window?.skill === 'guard' && now < clock.window.end;
+  return !!clock.defense && now < clock.defense.end;
 }
 
 export type BladeStep = 1 | 2 | 3;
@@ -80,10 +159,12 @@ export type BladeCue = {
   origin: Vector3;
   dx: number;
   dz: number;
+  vortex?: import('./vortex.js').Vortex;
   roll?: boolean;
   cancelled?: boolean;
   grade?: 'good' | 'miss';
   factor?: number;
+  push?: number;
 };
 export type BladeHit = {
   type: 'bladeHit';
@@ -95,6 +176,8 @@ export type BladeHit = {
   victim: string;
   wave?: number;
   blocked?: boolean;
+  impulse?: Vector3;
+  counter?: Vector3;
   damage: number;
   point: Vector3;
 };
@@ -104,6 +187,7 @@ export const BLADE_MOVES = {
   rain: { recovery: 11000, windup: 680, range: 5.5, damage: 68, cos: -1, max: 12 },
   guard: { recovery: 5000, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
   barrage: { recovery: 1450, windup: BARRAGE.start, range: BARRAGE.range, damage: 10, cos: 0, max: 8 },
+  vortex: { recovery: 24000, windup: 0, range: 0, damage: 110, cos: -1, max: 0 },
   dash: { recovery: 3200, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
 };
 export function strike(move: BladeMove, step: BladeStep) {
@@ -171,15 +255,18 @@ export function advanceBlade(
   const skill = release ? 'guard' : requested;
   const slot = kit.slots.find((a) => a.skill === skill);
   if (!slot) return;
-  const active = w?.skill === skill ? w : undefined;
+  const tune = kit.tuning[skill];
+  const active = release ? (guarding(s, now) ? s.defense : undefined) : w?.skill === skill ? w : undefined;
   if (release) {
     if (!active) return;
+    s.defense = undefined;
   } else {
-    if (now + grace < Math.max(s.lock, s.ready[skill] ?? 0) || guarding(s, now)) return;
+    if (now + grace < Math.max(s.lock, s.ready[skill] ?? 0) || (guarding(s, now) && !kit.tuning.guard.chain))
+      return;
     if (skill === 'guard') {
-      s.window = { skill, start: now, end: now + DEFENSE_MS, mode: slot.mode };
-      s.lock = now + DEFENSE_MS;
-      s.ready.guard = now + BLADE_MOVES.guard.recovery;
+      s.defense = s.window = { skill, start: now, end: now + DEFENSE_MS, mode: slot.mode };
+      s.lock = now + (tune.chain ? 180 : DEFENSE_MS);
+      s.ready.guard = now + cooldown(kit, skill);
       s.last = -Infinity;
       return { kind: 'cast', move: skill, step: 1, factor: 1 };
     }
@@ -191,7 +278,7 @@ export function advanceBlade(
   }
   const step = skill === 'cut' ? nextCombo(s.last, s.step, now) : 1;
   let grade: 'good' | 'miss' | undefined;
-  s.window = undefined;
+  s.window = guarding(s, now) ? s.defense : undefined;
   if (active && active.mode !== 'off') {
     const age = now - active.start;
     // Allow bounded network jitter between two ordered input messages.
@@ -205,8 +292,12 @@ export function advanceBlade(
   }
   s.step = step;
   s.last = skill === 'cut' ? now : -Infinity;
-  s.lock = now + moveLock(requested, step);
-  s.ready[requested] = now + strike(requested, step).recovery + (skill === 'dash' ? RUN_MS : 0);
+  const cd = cooldown(kit, requested, step);
+  const lock =
+    skill === 'vortex' ? CHARGE_MS : skill === 'cut' || skill === 'heavy' ? cd : moveLock(requested, step);
+  s.lock = now + (tune.chain ? Math.min(lock, Math.max(150, strike(requested, step).windup + 60)) : lock);
+  if (skill === 'dash') s.runUntil = now + RUN_MS;
+  s.ready[requested] = now + cd + (skill === 'dash' ? RUN_MS : 0);
   if (skill === 'cut' && step !== 3 && slot.mode !== 'off') {
     s.window = {
       skill,
@@ -215,7 +306,13 @@ export function advanceBlade(
       end: now + (slot.mode === 'require' ? DEFENSE_MS : 930),
     };
   }
-  return { kind: 'cast', move: requested, step, grade, factor: grade ? kit.rhythm[grade] / 100 : 1 };
+  return {
+    kind: 'cast',
+    move: requested,
+    step,
+    grade,
+    factor: ((grade ? kit.rhythm[grade] / 100 : 1) * tune.damage) / 100,
+  };
 }
 export function barrageBlocked(a: BladeCue, p: Vector3, clearance: number[]) {
   const x = p.x - a.origin.x,

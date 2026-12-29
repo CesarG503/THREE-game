@@ -858,3 +858,11 @@ test("an automatic race starts once with the variant finish rule, and default el
   assert.equal(check().compare,"!=")
   assert.equal(check().metric,"aliveTeams")
 })
+
+test('Play accepts one to six loadout slots, including the new five-slot sword',()=>{
+ const rules=roomRules(roomMap(),'v1')
+ for(const count of [0,1,3,4,5,6,7]){
+   const swordKits=[{role:'knight',slot:0,kit:{slots:Array(count).fill(null)}}]
+   assert.equal(validRules({...rules,swordKits}), count>=1&&count<=6)
+ }
+})

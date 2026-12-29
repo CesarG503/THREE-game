@@ -28,8 +28,14 @@ function settings(o?: Partial<BladeOptions>): BladeOptions {
           frames: Math.round(num(b.frames, 1, b.style === 'negative' ? 2 : 18, 6)),
         }))
     : [];
+  const kit = skillKit(o);
+  if (!o?.slots) {
+    kit.slots.push({ skill: 'vortex', mode: 'off' });
+    kit.keys.push('KeyV');
+    kit.tuning.dash.chain = true;
+  }
   return {
-    ...skillKit(o),
+    ...kit,
     beats: beats.length
       ? beats
       : [
@@ -117,7 +123,7 @@ export class SwordItem extends Item {
     return new SwordItem(this.blade);
   }
   use({ game, isRightClick }: ItemContext) {
-    game?.blade?.pressSlot(isRightClick ? 1 : 0);
+    game?.blade?.pressKey(isRightClick ? 'Mouse2' : 'Mouse0');
     return false;
   }
   getDisplayMesh() {

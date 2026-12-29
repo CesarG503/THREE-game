@@ -140,6 +140,8 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
 }
 export interface RiftCast extends RiftSettings {
   id: string;
+  vortex?: string;
+  round?: boolean;
   crushed?: string[];
   projectileId?: string;
   debrisDriver?: string;
@@ -168,6 +170,7 @@ export interface DebrisFrame {
 }
 export type RiftSync = {
   type: 'riftState';
+  vortices?: import('./vortex.js').Vortex[];
   cuts: RiftCast[];
   live?: string;
   debris?: DebrisFrame[];
@@ -209,6 +212,7 @@ export function riftPoint(c: RiftCast, d: number, side = 0) {
   return { x: c.x + c.dx * (d + riftStart) - c.dz * side, z: c.z + c.dz * (d + riftStart) + c.dx * side };
 }
 export function riftWidth(c: RiftCast, d: number) {
+  if (c.round) return Math.sqrt(Math.max(0, d * (c.length - d)));
   const edge = Math.max(0, Math.min(1, Math.min(d, c.length - d) / (c.width * 0.38)));
   return c.width * 0.5 * (0.47 + 0.53 * edge);
 }
@@ -217,7 +221,7 @@ export function riftMask(c: RiftCast, x: number, z: number) {
   if (d <= 0 || d >= c.length) return 0;
   const lateral = (z - c.z) * c.dx - (x - c.x) * c.dz;
   const w = riftWidth(c, d);
-  const shift = 0.32 * Math.sin(d * 0.59 + c.x) + 0.19 * Math.sin(d * 1.79 + c.z);
+  const shift = c.round ? 0 : 0.32 * Math.sin(d * 0.59 + c.x) + 0.19 * Math.sin(d * 1.79 + c.z);
   const border = Math.min(d, c.length - d, w - Math.abs(lateral - shift));
   const t = Math.min(1, Math.max(0, border / Math.min(1.95, c.width * 0.32)));
   return t * t * (3 - 2 * t);
@@ -244,7 +248,8 @@ export interface DebrisImpact {
 // Shared by the room and offline play. Energy above the speed floor controls
 // damage. Momentum controls knockback, with a small upward deflection on landing.
 export function debrisImpact(c: RiftCast, hit: DebrisContact, stamp: number): DebrisImpact | undefined {
-  if (!c.debrisPlayers || !c.debrisPhysics || !c.breakProps || (hit.victim === c.owner && !c.impactSelf)) return;
+  if (!c.debrisPlayers || !c.debrisPhysics || !c.breakProps || (hit.victim === c.owner && !c.impactSelf))
+    return;
   const [x, y, z] = hit.velocity.map((v) => v * 0.01);
   const speed = Math.hypot(x!, y!, z!);
   if (!Number.isFinite(speed) || speed <= c.impactSpeed || speed > 55) return;
@@ -277,6 +282,8 @@ export interface FallFrame {
   pose: number[];
   shape: number[];
   done: boolean;
+  vortex?: string;
+  round?: boolean;
   crushed?: string[];
 }
 export type FallReport = Pick<FallFrame, 'id' | 'slot' | 'key' | 'pose' | 'shape' | 'done'> & {
@@ -288,7 +295,8 @@ export function fallEnergy(c: RiftCast, frame: Pick<FallFrame, 'shape' | 'pose'>
   return height < c.fallMinHeight ? 0 : (mass * 9.81 * height) / 1000;
 }
 export function crushImpact(c: RiftCast, frame: FallFrame, victim: string): DebrisImpact | undefined {
-  if (!c.fallPlayers || !c.fallPhysics || !c.structuralGravity || (c.owner === victim && !c.impactSelf)) return;
+  if (!c.fallPlayers || !c.fallPhysics || !c.structuralGravity || (c.owner === victim && !c.impactSelf))
+    return;
   const energy = fallEnergy(c, frame);
   const damage = Math.min(c.fallMaxDamage, Math.round((energy * c.fallDamage) / 55));
   if (!damage) return;

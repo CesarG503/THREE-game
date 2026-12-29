@@ -8,8 +8,22 @@ import type { Game } from "../Game";
 
 export function setupGameInput(this: Game) {
 	this.placementRotationIndex = 0;
-	this.inputManager.shiftActionActive = () => this.inventoryManager?.getCurrentItem()?.id === SWORD_ID;
+	this.inputManager.shiftActionActive = () => !!this.blade?.hasKey('ShiftLeft');
 	const { signal } = this.inputEvents;
+    const skillInput = (e: KeyboardEvent | MouseEvent | WheelEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTextInput(document.activeElement as HTMLElement|null)
+        || this.cameraController?.isUIOpen || this.cameraController?.isPaused || this.interaction?.blocksScene
+        || this.inventoryManager?.getCurrentItem()?.id !== SWORD_ID) return;
+      if(e instanceof MouseEvent && !(e instanceof WheelEvent) && (e.button===0||e.button===2))return;
+      const key=e instanceof KeyboardEvent?e.code:e instanceof WheelEvent?(e.deltaY>0?'WheelDown':'WheelUp'):'Mouse'+e.button;
+      if(!this.blade?.hasKey(key))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(!(e instanceof KeyboardEvent && e.repeat))this.blade.pressKey(key)
+    };
+    const capture={signal,capture:true,passive:false};
+    window.addEventListener('keydown',skillInput,capture);
+    window.addEventListener('mousedown',skillInput,capture);
+    window.addEventListener('wheel',skillInput,capture);
 	window.addEventListener("blur", () => {
 		this.fuelZoneSystem?.interaction.release();
 		this.rimSystem?.releaseFocus();
@@ -50,12 +64,6 @@ export function setupGameInput(this: Game) {
 		const key = e.key.toLowerCase();
 		if (this.checkpointSystem?.recovery?.active && key !== "escape") return;
 		if (this.interaction?.blocksScene) return;
-		const skin = this.character?.polygonModelSkin;
-		const crouching = e.code === "ShiftRight" && skin?.motion?.enabled(skin);
-		if (!crouching && (key==="shift" || key==="z") && !e.ctrlKey && !e.metaKey && !e.altKey && this.inventoryManager?.getCurrentItem()?.id===SWORD_ID && !this.interaction?.blocksGameplayActions) {
-			if (!e.repeat) this.blade?.pressSlot(key==="shift"?2:3);
-			return;
-		}
 
 		if (key === "x" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
 			this.inputManager?.enabled && !this.cameraController?.isPaused && !this.cameraController?.isUIOpen &&

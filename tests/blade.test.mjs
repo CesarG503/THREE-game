@@ -194,3 +194,93 @@ test('a defending player receives reduced sword damage once, and play ignores a 
  bladeAction(ctx,false,{move:'guard',dx:0,dz:-1,slot:3,uid:'sword',kit:skillKit()},2300)
  assert.equal(events.length,before+1)
 })
+
+test('custom kit bounds controls, keeps old swords intact and chains without bypassing an individual cooldown',async()=>{
+ const {SwordItem}=await load('src/client/items/SwordItem')
+ const old=skillKit()
+ assert.equal(new SwordItem(old).blade.slots.length,4)
+ const kit=new SwordItem().blade
+ assert.equal(kit.slots[4].skill,'vortex')
+ assert.equal(kit.keys[4],'KeyV')
+ kit.tuning.cut.damage=120
+ kit.tuning.dash.cooldown=150
+ const clock=bladeClock()
+ assert.equal(advanceBlade(clock,kit,'dash',1000).kind,'cast')
+ assert.equal(clock.ready.dash,1000+RUN_MS+4800)
+ assert.equal(advanceBlade(clock,kit,'cut',1050),undefined)
+ assert.equal(advanceBlade(clock,kit,'cut',1200).factor,1.2)
+ assert.equal(advanceBlade(clock,kit,'dash',1600),undefined)
+ assert.equal(advanceBlade(clock,kit,'cut',1700).step,2)
+ assert.equal(clock.runUntil,1000+RUN_MS)
+ const invalid=skillKit({slots:Array(15).fill({skill:'vortex'}),keys:['KeyQ','KeyQ','Escape','KeyW','WheelDown','Mouse3'],vortexRadius:900})
+ assert.equal(invalid.slots.length,6)
+ assert.equal(new Set(invalid.keys).size,6)
+ assert.equal(invalid.keys.includes('KeyW'),false)
+ assert.equal(invalid.keys.includes('Escape'),false)
+ assert.equal(invalid.slots.filter(s=>s.skill).length,1)
+ assert.equal(invalid.vortexRadius,16)
+ assert.equal(skillKit({slots:[{skill:'dash'}]}).slots.length,1)
+})
+
+test('server keeps an outstanding rain contact while a different attack starts and applies a single guard recoil',()=>{
+ const {ctx,events,hit}=fight(),kit=skillKit()
+ kit.tuning.rain.chain=true
+ const start=(move,now)=>bladeAction(ctx,false,{move,kit,dx:0,dz:-1},now)
+ start('rain',1000)
+ const rain=events.at(-1)
+ start('cut',1750)
+ const cut=events.at(-1)
+ assert.equal(cut.move,'cut')
+ hit(rain.id,1760,['b'])
+ hit(rain.id,1790,['b'])
+ assert.equal(events.filter(e=>e.type==='bladeHit'&&e.move==='rain').length,1)
+ const peer={editor:true}
+ ctx.room.getSocket=(_,id)=>id==='b'?peer:ctx.ws
+ bladeAction({...ctx,ws:peer,playerId:'b'},false,{move:'guard',kit:{...kit,push:7},dx:0,dz:1},1800)
+ hit(cut.id,1880,['b']);hit(cut.id,1910,['b'])
+ const counter=events.filter(e=>e.counter)
+ assert.equal(counter.length,1)
+ assert.equal(counter[0].counter.z,7)
+})
+
+test('vortex rejects early release, changes direction once and has bounded attraction, blast and persistent terrain',async()=>{
+ const {createVortex,throwVortex,vortexPoint,vortexHit,vortexScar,FLIGHT_MS}=await load('server/shared/vortex')
+ const {riftMask}=await load('server/shared/rift')
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const c=createVortex({id:'a#1',owner:'a',origin:{x:0,y:0,z:0},stamp:1000,dx:0,dz:-1},12)
+ assert.equal(throwVortex(c,1400,1,0),false)
+ assert.ok(vortexHit(c,1700,{x:3,y:0,z:0},false).impulse.x<0)
+ assert.equal(vortexHit(c,1700,{x:24,y:0,z:0},false),undefined)
+ assert.equal(throwVortex(c,2000,1,0),true)
+ assert.equal(throwVortex(c,2010,-1,0),false)
+ const t=c.launch+FLIGHT_MS,end=vortexPoint(c,t)
+ assert.equal(end.x,32)
+ const hit=vortexHit(c,t,{x:34,y:0,z:0},true)
+ assert.ok(hit.impulse.x>0 && hit.damage>90)
+ const room=new RoomRifts()
+ for(let i=0;i<3;i++){
+   const cast=vortexScar(c,i)
+   assert.equal(cast.damage,0)
+   assert.ok(room.scar(cast,t))
+   assert.equal(room.scar(cast,t),undefined)
+ }
+ const {cuts}=room.snapshot()
+ assert.equal(cuts.length,3)
+ assert.ok(riftMask(cuts[2],32,0)>.95)
+ assert.equal(riftMask(cuts[2],42,10),0)
+ assert.equal(room.clear().cuts.length,0)
+})
+
+test('chaining keeps guard independent of a second timing window and consumes the barrage once',()=>{
+ const kit=skillKit(), clock=bladeClock()
+ kit.tuning.guard.chain=true
+ kit.slots[3].mode='require'
+ advanceBlade(clock,kit,'guard',0)
+ assert.equal(advanceBlade(clock,kit,'rain',300).kind,'focus')
+ assert.ok(guarding(clock,400))
+ assert.equal(advanceBlade(clock,kit,'rain',800).kind,'cast')
+ assert.ok(guarding(clock,900))
+ assert.equal(advanceBlade(clock,kit,'barrage',1500).grade,'good')
+ assert.equal(advanceBlade(clock,kit,'barrage',1550),undefined)
+ assert.equal(guarding(clock,1600),false)
+})

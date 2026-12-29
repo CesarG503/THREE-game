@@ -884,6 +884,7 @@ export class SceneManager {
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }
 
+  worldEffect?:(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.Camera)=>boolean;
   private renderWorld(skipWorldRender = false) {
     this.animatedTextures.update(this.scene);
     updateSubsurface(this.scene);
@@ -900,7 +901,7 @@ export class SceneManager {
       this.renderer.clear(true, true, true);
       this.renderer.render(this.deathScene.scene, this.deathScene.camera);
     } else {
-      this.cameraShaders.render();
+      if(!this.worldEffect?.(this.renderer,this.scene,this.camera))this.cameraShaders.render();
       if (this.deathScene) {
         this.deathScene.syncToGameCamera(this.camera);
         this.renderer.clearDepth();

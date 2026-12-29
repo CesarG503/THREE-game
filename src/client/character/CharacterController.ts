@@ -1463,6 +1463,7 @@ export class CharacterController {
     source?: { shooterPlayerId?: string | null; projectileId?: string | null; weaponId?: string | null; weaponLabel?: string | null; headshot?: boolean } | null,
   ) {
     if (this.isDead || this.noClip || !Number.isFinite(amount) || amount <= 0) return;
+    if ((source?.shooterPlayerId||source?.projectileId)&&this.game?.blade?.vortex?.charging)return;
     if (source && (source.shooterPlayerId || source.projectileId)) {
       this.lastDamageSource = {
         shooterPlayerId: source.shooterPlayerId ?? null,

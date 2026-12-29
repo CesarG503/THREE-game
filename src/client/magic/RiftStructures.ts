@@ -57,7 +57,10 @@ function part(object: T.Object3D): Part | undefined {
   if (geo && !geo.boundingBox) geo.computeBoundingBox();
   const local = geo?.boundingBox as T.Box3 | undefined;
   const bounds = local ? local.clone().applyMatrix4(object.matrixWorld) : new T.Box3().setFromObject(object);
-  if (bounds.isEmpty() || ![...bounds.min, ...bounds.max].every((x) => Number.isFinite(x) && Math.abs(x) < 1e8))
+  if (
+    bounds.isEmpty() ||
+    ![...bounds.min, ...bounds.max].every((x) => Number.isFinite(x) && Math.abs(x) < 1e8)
+  )
     return;
   const hull: Pair[] = [],
     axes: Pair[] = [];
@@ -77,7 +80,8 @@ function part(object: T.Object3D): Part | undefined {
       if (l > 1e-6) axes.push([-z / l, x / l]);
     }
   } else {
-    for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) hull.push([x, z]);
+    for (const x of [bounds.min.x, bounds.max.x])
+      for (const z of [bounds.min.z, bounds.max.z]) hull.push([x, z]);
     axes.push([1, 0], [0, 1]);
   }
   const data = object.userData;
@@ -216,7 +220,11 @@ export function structuralBreaks(
     if (!hits.length) continue;
     p.over = hits.find((s) => s.owner.structuralGravity)?.owner;
     p.base = base((min.x + max.x) / 2, (min.z + max.z) / 2);
-    if (min.y > p.base + 2.2 || max.y < p.base - 15) continue;
+    if (min.y > p.base + 2.2 || max.y < p.base - 15) {
+      const nearby = hits.filter((s) => s.owner.vortex && min.y <= s.owner.y + 14 && max.y >= s.owner.y - 12);
+      if (!nearby.length) continue;
+      hits.splice(0, hits.length, ...nearby);
+    }
     const owner = hits[hits.length - 1].owner;
     p.owner = owner;
     const item: Break = { object: o, bounds: p.bounds, owner, collapse: false, solid: p.solid };
@@ -319,7 +327,8 @@ export function structuralBreaks(
   const present = (p: Part) => !p.owner || !!p.area || !p.owner.structuralGravity;
   const contact = (p: Part, q: Part) =>
     present(q) &&
-    ((!p.area && !q.area) || clipping.intersection(p.area ?? [[outline(p)]], q.area ?? [[outline(q)]]).length > 0);
+    ((!p.area && !q.area) ||
+      clipping.intersection(p.area ?? [[outline(p)]], q.area ?? [[outline(q)]]).length > 0);
   const anchored = (members: Part[]) => {
     const pending = members.slice(),
       seen = new Set<Part>(),
@@ -379,7 +388,13 @@ export function structuralBreaks(
       if (p.fixed) continue;
       // A previously destroyed base must not reappear or deal damage twice.
       if (p.hit && !p.area && p.owner !== cause) continue;
-      const hit = p.hit ?? { object: p.object, bounds: p.bounds, owner: cause, collapse: true, solid: p.solid };
+      const hit = p.hit ?? {
+        object: p.object,
+        bounds: p.bounds,
+        owner: cause,
+        collapse: true,
+        solid: p.solid,
+      };
       if (!p.hit) result.push(hit);
       hit.owner = p.owner = cause;
       hit.collapse = true;
@@ -448,9 +463,15 @@ export function structuralBreaks(
 // Local-only debris. One instance buffer per cast, no extra dynamic collision bodies.
 export class RiftDebris {
   readonly mesh: T.InstancedMesh;
-  private chunks: { start: T.Vector3; velocity: T.Vector3; scale: T.Vector3; delay: number; spin: number }[] = [];
+  private chunks: { start: T.Vector3; velocity: T.Vector3; scale: T.Vector3; delay: number; spin: number }[] =
+    [];
   private dummy = new T.Object3D();
-  constructor(scene: T.Scene, cut: RiftCast, parts: Break[], limit = Math.min(parts.length * cut.chips, 180)) {
+  constructor(
+    scene: T.Scene,
+    cut: RiftCast,
+    parts: Break[],
+    limit = Math.min(parts.length * cut.chips, 180),
+  ) {
     this.mesh = new T.InstancedMesh(
       shardTemplate(true),
       new T.MeshStandardMaterial({ roughness: 0.91, flatShading: true }),
@@ -484,7 +505,9 @@ export class RiftDebris {
           ),
         );
       const d = (start.x - cut.x) * cut.dx + (start.z - cut.z) * cut.dz;
-      const kick = collapse ? 0.9 + (piece.fallSpeed ?? 0) * (0.18 + 0.12 * Math.cos(id)) : 4 + Math.cos(id) * 3;
+      const kick = collapse
+        ? 0.9 + (piece.fallSpeed ?? 0) * (0.18 + 0.12 * Math.cos(id))
+        : 4 + Math.cos(id) * 3;
       const velocity = new T.Vector3(
         -cut.dz * sign * kick,
         collapse ? -0.4 - (piece.fallSpeed ?? 0) * (0.22 + 0.28 * Math.sin(id)) : 6 + Math.sin(id) * 5,

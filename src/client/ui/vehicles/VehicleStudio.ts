@@ -5,7 +5,8 @@ import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../e
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
-import { getAssetFileBlob, uploadAsset } from "../../platform/api";
+import { apiFetch, getAssetFileBlob, uploadAsset } from "../../platform/api";
+import { getStoredAuth } from "../../platform/auth";
 import { TestDrive } from "../../vehicles/TestDrive";
 import { analyzeModel, inBasket, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
 import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
@@ -54,6 +55,7 @@ export class VehicleStudio {
 	/** Notes about the model that were read and put away. */
 	private readNotes = new Set<string>();
 	library: PlatformPrefabDto[] = [];
+	publicLibrary: PlatformPrefabDto[] = [];
 	private saved = new Map<string, Promise<PlatformPrefabDto["data"] | null>>();
 	/** Placed vehicle being edited, if it was opened from the map. */
 	targetId: string | null = null;
@@ -665,9 +667,9 @@ export class VehicleStudio {
 	// ---- rig from another vehicle ----
 	/** Brings what is asked from a template or from the library. The look is never touched. */
 	async transferFrom() {
-		const refs = [...VEHICLE_TEMPLATES.map((t) => ({ id: `t:${t.id}`, name: t.name })), ...this.library.map((p) => ({ id: `p:${p.id}`, name: `${p.name} (tuyo)` }))], read = async (id: string): Promise<VehicleDocument | null> => {
+		const refs = [...VEHICLE_TEMPLATES.map((t) => ({ id: `t:${t.id}`, name: t.name })), ...this.library.map((p) => ({ id: `p:${p.id}`, name: `${p.name} (tuyo)` })), ...this.publicLibrary.map((p) => ({ id: `p:${p.id}`, name: p.name }))], read = async (id: string): Promise<VehicleDocument | null> => {
 			if (id.startsWith("t:")) return freshVehicle(id.slice(2));
-			const p = this.library.find((x) => `p:${x.id}` === id); return p ? this.documentOf(p) : null;
+			const p = [...this.library, ...this.publicLibrary].find((x) => `p:${x.id}` === id); return p ? this.documentOf(p) : null;
 		};
 		const answer = await this.ui!.transfer(refs, async (id) => { const ref = await read(id).catch(() => null); return ref && rigTransferOptions(this.draft.document, ref); });
 		if (!answer || !this.active) return;
@@ -677,7 +679,7 @@ export class VehicleStudio {
 	}
 	private async documentOf(p: PlatformPrefabDto): Promise<VehicleDocument> {
 		const full = p.data ? p : await PrefabService.getPrefab(p.id, p.version), object = (full.data ?? full.currentVersion?.data)?.objects.find((o) => o.type === "motorbike");
-		if (!object) throw new Error("Ese prefab no tiene un vehículo."); return documentFrom(object, p.id);
+		if (!object) throw new Error("Ese prefab no tiene un vehículo."); return documentFrom(object, this.library.some((own) => own.id === p.id) ? p.id : undefined);
 	}
 
 	// ---- seeing it before opening it ----
@@ -733,9 +735,17 @@ export class VehicleStudio {
 	private setBusy(text: string) { this.busy = text; this.uiDirty = true; }
 
 	// ---- save and share ----
-	async refreshLibrary() { try { this.library = (await PrefabService.listPrefabs("mine", VEHICLE_CATEGORY) ); } catch { this.library = []; } this.uiDirty = true; }
+	async refreshLibrary() {
+		const user = getStoredAuth()?.user.id, owner = (p: PlatformPrefabDto) => p.ownerId ?? p.owner?.id;
+		const [mine, published] = await Promise.allSettled([PrefabService.listPrefabs("mine", VEHICLE_CATEGORY), apiFetch<{ prefabs: PlatformPrefabDto[] }>(`/prefabs?scope=public&category=${encodeURIComponent(VEHICLE_CATEGORY)}`)]);
+		this.library = mine.status === "fulfilled" ? mine.value.filter((p) => !owner(p) || owner(p) === "local_user" || owner(p) === user) : [];
+		const ownIds = new Set(this.library.map((p) => p.id));
+		// The server returns at most 100 published entries.
+		this.publicLibrary = published.status === "fulfilled" ? published.value.prefabs.filter((p) => p.isPublished && !!owner(p) && owner(p) !== user && !ownIds.has(p.id)) : [];
+		this.uiDirty = true;
+	}
 	async openPrefab(prefab: PlatformPrefabDto) {
-		if (prefab.id === this.draft.document.prefabId && this.draft.dirty) { this.showHome(false); return; }
+		if (this.library.some((p) => p.id === prefab.id) && prefab.id === this.draft.document.prefabId && this.draft.dirty) { this.showHome(false); return; }
 		if (!await this.letGo()) return;
 		this.setBusy("Abriendo…");
 		try { const document = await this.documentOf(prefab); this.home = false; this.targetId = null; this.load(document); }

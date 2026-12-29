@@ -82,7 +82,7 @@ export class VehicleDraft {
 	convert(controller: VehicleDefinition["controller"], plan: RigPlan): Pick<VehicleDocument, "definition" | "logic"> {
 		const d = structuredClone(this.definition), logic = structuredClone(this.logic), land = VEHICLE_FAMILIES[controller].medium === "land";
 		const profiles = familyProfiles(controller), drive = profiles.find((p) => p.id === d.profile) ?? profiles[0], [x, y, z] = d.size;
-		d.controller = controller; d.profile = drive.id; Object.assign(logic, drive.drive); d.feel.sound = controller === "wheeled" ? "buggy" : controller === "tracked" ? "heavy" : controller;
+		d.controller = controller; d.profile = drive.id; Object.assign(logic, drive.drive); d.feel.sound = controller === "wheeled" ? "buggy" : controller === "tracked" ? "heavy" : controller === "hover" ? "magic" : controller;
 		if (controller !== "motorbike") {
 			if (this.definition.controller === "motorbike") d.handling = { ...DEFAULT_HANDLING, mass: round(Math.min(3000, Math.max(120, x * y * z * 65)), 0), centerOfMass: [0, round(-y * 0.25), 0] };
 			Object.assign(d.handling, drive.handling);

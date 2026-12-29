@@ -10,10 +10,11 @@ import { ActorNet, type ActorRole } from "./ActorNet";
 import { ActorReactions } from "./ActorReactions";
 import { ActorRunner, type ActorWorld } from "./ActorRunner";
 import { ACTOR_OBJECT_TYPE, MAIN_ROUTINE_ID, normalizeActor, normalizePlaces, type ActorAction, type ActorChoiceResult, type ActorDefinition, type ActorReaction, type ActorReactionEffect, type ActorShot } from "../../../server/shared/actorContract";
-import { moverSignals, type ActorNetState } from "../../../server/shared/actorNet";
+import { moverSignals, vehicleSignals, type ActorNetState } from "../../../server/shared/actorNet";
 import { trackEngine } from "../platform/telemetry";
 import { findEmote } from "../character/emotes/emoteConfig";
 import type { EmoteClip } from "../character/emotes/emote.types";
+import { restoreVehicleMotion } from "../vehicles/vehicleEvents";
 
 interface Entry {
 	object: THREE.Object3D;
@@ -97,6 +98,7 @@ export class ActorSystem {
 	private fromServer = false;
 	/** Doors, lift buttons: what moves pieces of the map when used. */
 	private movers = new Set<string>();
+	private vehicleSignals = new Set<string>();
 	private shared: string | null = null;
 	readonly net: ActorNet;
 
@@ -119,8 +121,9 @@ export class ActorSystem {
 	}
 	private *moverPieces() {
 		for (const [uuid, { position, userData }] of this.objects) {
-			const sequences = (userData.logicProperties?.sequences ?? []).filter((item: any) => item.relative);
-			if (sequences.length || this.movers.has(uuid)) yield { type: userData.mapObjectType, uuid, pos: { x: position.x, y: position.y, z: position.z }, originalScale: userData.originalScale, logicProperties: { sequences } };
+			const sequences = userData.logicProperties?.sequences ?? [];
+			const vehicle = userData.logicProperties?.vehicle;
+			if (sequences.length || vehicle || this.movers.has(uuid)) yield { type: userData.mapObjectType, uuid, pos: { x: position.x, y: position.y, z: position.z }, originalScale: userData.originalScale, logicProperties: { sequences, vehicle } };
 		}
 	}
 	/** The player is about to use something: the others see it too if it moves pieces of the map. */
@@ -128,6 +131,11 @@ export class ActorSystem {
 		if (!this.simulating || !this.net.online || !this.movers.has(uuid)) return;
 		this.net.send({ op: "press", signal: uuid });
 		this.shared = uuid;
+	}
+	shareVehicleSignal(signal: string): void {
+		if (!this.simulating || !this.net.online || !this.vehicleSignals.has(signal) || this.game.roomDay?.listens(signal)) return;
+		this.net.send({ op: "press", signal });
+		this.shared = signal;
 	}
 	/** Only one client decides; the rest show it. */
 	private get deciding() { return this.net.role === "solo" || this.net.role === "host"; }
@@ -549,7 +557,10 @@ export class ActorSystem {
 			for (const entry of this.actors.values()) this.goHome(entry);
 		}
 		// Editing is not a shared match: "Probar" and a run from the editor stay on this screen.
-		if (simulating && this.game.gameMode !== "editor" && (this.actors.size || this.movers.size)) this.net.update(dt);
+		if (simulating && this.game.gameMode !== "editor" && (this.actors.size || this.movers.size || this.vehicleSignals.size)) {
+			if (this.game.networkManager) this.game.networkManager.onActorLateSignal = (signal: string, elapsed: number) => restoreVehicleMotion(this.game, signal, elapsed);
+			this.net.update(dt);
+		}
 		for (const [uuid, entry] of this.actors) {
 			if (simulating && !this.deciding) this.showRemote(entry, dt); else this.updateActor(uuid, entry, dt);
 		}
@@ -602,6 +613,7 @@ export class ActorSystem {
 		this.objects.clear();
 		for (const object of scene.children) if (typeof object.userData.uuid === "string") this.objects.set(object.userData.uuid, object);
 		this.movers = new Set([...this.objects.values()].flatMap((object) => moverSignals(object.userData)));
+		this.vehicleSignals = new Set([...this.objects.values()].flatMap((object) => vehicleSignals(object.userData)));
 		this.doors = this.actors.size ? [...this.objects.values()].filter((object) => doorOf(object)?.characters) : [];
 		for (const [uuid, entry] of this.actors) if (this.objects.get(uuid) !== entry.object) this.remove(uuid, entry);
 		for (const key of this.reservations.keys()) if (!this.objects.has(key.split(":")[0]!)) this.reservations.delete(key);

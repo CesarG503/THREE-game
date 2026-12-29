@@ -15,10 +15,13 @@ const VOICES = {
 	helicopter: { low: 34, high: 62, wave: "sawtooth", rough: 0.9, cut: 420, beat: 13, air: 0.24 },
 	boat: { low: 44, high: 132, wave: "sawtooth", rough: 0.7, cut: 430, air: 0.2 },
 	plane: { low: 52, high: 128, wave: "sawtooth", rough: 0.6, cut: 640, beat: 27, air: 0.14 },
+	magic: { low: 196, high: 392, wave: "sine", rough: 0.04, cut: 1500, beat: 5, air: 0.1 },
+	/** `still`: silent until it moves. The beat is its steps. */
+	creature: { low: 34, high: 52, wave: "triangle", rough: 0.7, cut: 260, beat: 9, still: true },
 } as const;
 
 /** The two notes of each family. */
-const HORNS: Partial<Record<keyof typeof VOICES, readonly [number, number]>> = { motorbike: [494, 622], buggy: [349, 440], electric: [523, 659], car: [370, 466], boat: [147, 185], heavy: [220, 277] };
+const HORNS: Partial<Record<keyof typeof VOICES, readonly [number, number]>> = { motorbike: [494, 622], buggy: [349, 440], electric: [523, 659], car: [370, 466], boat: [147, 185], heavy: [220, 277], magic: [784, 988], creature: [196, 233] };
 export const hasHorn = (feel: VehicleFeel) => feel.horn !== "none" && Object.hasOwn(HORNS, feel.sound);
 const CRANK = 0.45;
 
@@ -69,7 +72,7 @@ class Voice {
 		const boost = s.turbo ?? 0, hz = (v.low + (v.high - v.low) * this.revs) * pitch * (1 + 0.12 * boost), load = Math.abs(s.throttle), to = (param: AudioParam, value: number, lag = 0.05) => param.setTargetAtTime(value, now, lag);
 		to(this.main.frequency, hz); to(this.under.frequency, hz / 2);
 		to(this.filter.frequency, v.cut * (0.8 + this.revs * 1.8 + load * 0.9));
-		to(this.engine.gain, lit ? 0.09 + 0.07 * this.revs + 0.05 * load : 0, lit ? 0.08 : 0.14);
+		to(this.engine.gain, lit ? (0.09 + 0.07 * this.revs + 0.05 * load) * ("still" in v ? s.airborne ? 0 : Math.min(1, share * 6) : 1) : 0, lit ? 0.08 : 0.14);
 		to(this.crank.gain, on && this.cranked ? 0.09 : 0, 0.02);
 		if (this.horn) to(this.horn.gain, s.horn ? 0.12 : 0, 0.012);
 		// Behind the glass the high end is lost.

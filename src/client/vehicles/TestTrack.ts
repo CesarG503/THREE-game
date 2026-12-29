@@ -26,7 +26,7 @@ export const TRACK_SPOTS: readonly TrackSpot[] = [
 	{ id: "canal", name: "Canal de rocas", position: [330, WATER_TOP, 0], yaw: 0, medium: "water" },
 ];
 /** Where each family can start. Every one of them shares the same world. */
-export function spotsFor(controller: VehicleController): readonly TrackSpot[] { const { medium } = VEHICLE_FAMILIES[controller]; return TRACK_SPOTS.filter((s) => (s.medium ?? "land") === medium && (!s.only || s.only === controller)); }
+export function spotsFor(controller: VehicleController): readonly TrackSpot[] { const { medium } = VEHICLE_FAMILIES[controller]; return TRACK_SPOTS.filter((s) => (controller === "hover" || (s.medium ?? "land") === medium) && (!s.only || s.only === controller)); }
 
 /** A place to try vehicles in. Everything solid is a box, drawn in one call; the surfaces are declared, not guessed. */
 export class TestTrack {

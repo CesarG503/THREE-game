@@ -25,13 +25,16 @@ export interface CraftState {
   stalled: boolean;
   /** Down on its skids and left there: a bounce does not start the flight again. */
   landed: boolean;
+  airborne: boolean; height: number; takeoff: boolean;
+  targetHeight?: number; lastLift?: number; jumpHeld?: boolean; jumping?: boolean;
 }
-export const newCraftState = (): CraftState => ({ power: 0, wet: 0, driving: false, stalled: false, landed: true });
+export const newCraftState = (): CraftState => ({ power: 0, wet: 0, driving: false, stalled: false, landed: true, airborne: false, height: 0, takeoff: false });
 /** The body being moved. Vectors are changed in place. */
 export interface CraftBody {
   velocity: THREE.Vector3; angular: THREE.Vector3; rotation: THREE.Quaternion; position: THREE.Vector3; com: THREE.Vector3;
   up: THREE.Vector3; forward: THREE.Vector3; mass: number; grounded: boolean;
   chassis: THREE.Vector3; half: THREE.Vector3; scale: THREE.Vector3;
+  ground(point: THREE.Vector3, reach: number): { distance: number; normal: THREE.Vector3 } | null;
   /** Impulse at an arm from the centre of mass. */
   push(impulse: THREE.Vector3, arm: THREE.Vector3): void;
 }
@@ -50,7 +53,14 @@ export function applyCraft(craft: VehicleCraft, b: CraftBody, s: CraftState, inp
   right.crossVectors(b.forward, b.up);
   if (craft.kind === 'rotor') rotor(craft, b, s, input, h, limits, level, dt);
   else if (craft.kind === 'hull') hull(craft, b, s, input, h, limits, level, water, dt);
-  else wing(craft, b, s, input, h, limits, level, dt);
+  else if (craft.kind === 'wing') wing(craft, b, s, input, h, limits, level, dt);
+  else if (craft.kind === 'hover') hover(craft, b, s, input, h, limits, level, water, dt);
+  else legs(craft, b, s, input, h, limits, level, dt);
+  if (craft.kind !== 'hover' && craft.kind !== 'legs') {
+    s.airborne = !b.grounded && s.wet < 0.15;
+    const ground = b.ground(b.position, 400);
+    s.height = ground ? Math.max(0, ground.distance + b.chassis.y - b.half.y) : 400;
+  }
 }
 
 type Of<K extends VehicleCraft['kind']> = Extract<VehicleCraft, { kind: K }>;
@@ -147,7 +157,9 @@ function wing(c: Of<'wing'>, b: CraftBody, s: CraftState, i: CraftInput, h: Vehi
   const reach = clamp(q, 0, 1), assist = h.stability;
   if (reach < 0.02) return;
   const bank = Math.asin(clamp(right.dot(level), -1, 1)), upright = b.up.dot(level) > 0;
-  let pitch = -i.throttle * c.pitch * RAD, roll = i.steering * c.roll * RAD;
+  if (!i.engine || i.throttle <= 0) s.takeoff = false;
+  else if (b.grounded && h.stability >= 0.7) s.takeoff = true;
+  let pitch = s.takeoff ? (ahead > c.stall * 1.25 ? 0.22 : 0) : b.grounded && i.throttle > 0 ? 0 : -i.throttle * c.pitch * RAD, roll = i.steering * c.roll * RAD;
   // With the stick free it flies level; without speed for that it glides down instead of hanging until it falls.
   const spare = clamp((ahead / c.stall - 1.15) / 0.4, 0, 1);
   if (!i.throttle && !b.grounded) pitch = clamp((-(1 - spare) * 5 - b.velocity.dot(level)) * 0.07, -0.6, 0.6) * assist * (upright ? 1 : -1);
@@ -171,4 +183,96 @@ function wing(c: Of<'wing'>, b: CraftBody, s: CraftState, i: CraftInput, h: Vehi
     b.angular.addScaledVector(b.up, -across / Math.max(speed, 1) * Math.min(q, 5) * 2 * dt);
     if (s.stalled) b.angular.addScaledVector(right, -(1.4 + 1.6 * (1 - reach)) * Math.max(0, b.forward.dot(level) + 0.45) * dt);
   }
+}
+
+// The nearest of the five rays is the highest surface under the body.
+function surface(b: CraftBody, level: THREE.Vector3, reach: number, water?: WaterQuery, lookAhead = false) {
+  let best: { distance: number; normal: THREE.Vector3 } | null = null;
+  const motion = b.velocity.clone().projectOnPlane(level), speed = motion.length(), direction = Math.sign(motion.dot(b.forward));
+  if (speed > 0) motion.multiplyScalar(Math.min(speed * 0.4, 3) / speed);
+  for (const [x, z] of [[0, 0], [-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) {
+    const p = new THREE.Vector3(b.chassis.x + x * b.half.x, b.chassis.y - b.half.y, b.chassis.z + z * b.half.z).applyQuaternion(b.rotation).add(b.position).addScaledVector(level, 0.1);
+    if (lookAhead && z * direction < 0) p.add(motion);
+    const hit = b.ground(p, reach + 0.1);
+    if (hit && (!best || hit.distance - 0.1 < best.distance)) best = { distance: hit.distance - 0.1, normal: hit.normal };
+    const y = water?.(p.x, p.y, p.z) ?? water?.(p.x, p.y - Math.min(3, reach), p.z);
+    if (y != null && level.y > 0.9) { const d = (p.y - y) / level.y - 0.1; if (d >= -reach && d <= reach && (!best || d < best.distance)) best = { distance: d, normal: level.clone() }; }
+  }
+  return best;
+}
+function moveCraft(b: CraftBody, s: CraftState, i: CraftInput, h: VehicleHandling, l: CraftLimits, level: THREE.Vector3, turn: number, response: number, dt: number) {
+  flat.copy(b.forward).projectOnPlane(level).normalize(); side.crossVectors(flat, level).normalize();
+  const ahead = b.velocity.dot(flat), across = b.velocity.dot(side), target = i.engine ? i.throttle * (i.throttle < 0 ? l.reverseSpeed : l.maxSpeed) : 0;
+  const rate = i.throttle ? (ahead * i.throttle < 0 ? l.braking : l.acceleration) : l.braking * h.stability;
+  b.velocity.addScaledVector(flat, clamp(target - ahead, -rate * dt, rate * dt));
+  b.velocity.addScaledVector(side, -across * (1 - Math.exp(-response * dt)));
+  steer(b.angular, level, i.engine ? i.steering * turn * RAD / (1 + Math.abs(ahead) / l.maxSpeed) : 0, response, dt);
+  s.power += ((i.engine ? clamp(Math.abs(ahead) / l.maxSpeed + Math.abs(i.throttle) * 0.2, 0, 1) : 0) - s.power) * Math.min(1, response * dt);
+}
+function orient(b: CraftBody, level: THREE.Vector3, desired: THREE.Vector3, response: number, dt: number) {
+  axis.crossVectors(b.up, desired); b.angular.addScaledVector(axis, response * response * dt);
+  spin.copy(b.angular).addScaledVector(level, -b.angular.dot(level)); b.angular.addScaledVector(spin, -Math.min(1, 2 * response * dt));
+}
+function hover(c: Of<'hover'>, b: CraftBody, s: CraftState, i: CraftInput, h: VehicleHandling, l: CraftLimits, level: THREE.Vector3, water: WaterQuery, dt: number) {
+  const hit = surface(b, level, Math.max(c.height + 4, 6), water, true), distance = hit?.distance ?? Infinity;
+  const distant = hit ? null : b.ground(b.position, 400);
+  s.height = Number.isFinite(distance) ? Math.max(0, distance) : distant ? Math.max(0, distant.distance + b.chassis.y - b.half.y) : 400; s.airborne = distance > c.height + 0.2; s.landed = !s.airborne;
+  if (!i.engine) {
+    s.targetHeight = undefined; s.lastLift = 0;
+    const falling = b.velocity.dot(level);
+    if (falling < -3) b.velocity.addScaledVector(level, (-3 - falling) * (1 - Math.exp(-15 * dt)));
+    moveCraft(b, s, i, h, l, level, c.turn, c.response, dt); orient(b, level, level, c.response, dt); return;
+  }
+  const elevation = b.position.dot(level), floor = hit ? elevation - distance : -Infinity;
+  if (c.climb > 0) {
+    if (s.targetHeight === undefined) s.targetHeight = hit ? Math.max(elevation, floor + c.height) : elevation;
+    if (!i.lift && s.lastLift) s.targetHeight = elevation;
+    s.targetHeight += i.lift * c.climb * dt;
+    if (hit) {
+      const minimum = floor + c.height;
+      s.targetHeight = i.lift <= 0 && s.targetHeight < minimum + 0.15 ? minimum : Math.max(s.targetHeight, minimum);
+    }
+  } else s.targetHeight = hit ? floor + c.height : undefined;
+  s.lastLift = i.lift;
+  if (s.targetHeight !== undefined) {
+    // Gravity has already been integrated; damping must see the speed before it.
+    const omega = 5, error = s.targetHeight - elevation, rising = b.velocity.dot(level) + l.gravity * dt;
+    b.velocity.addScaledVector(level, clamp(l.gravity + omega * omega * error - 2 * omega * rising, 0, l.gravity * 3) * dt);
+  }
+  moveCraft(b, s, i, h, l, level, c.turn, c.response, dt);
+  s.power = Math.max(0.2, s.power);
+  const tilt = c.tilt * RAD; want.copy(level).addScaledVector(flat, i.throttle * tilt).addScaledVector(side, -i.steering * tilt).normalize(); orient(b, level, want, c.response, dt);
+}
+function legs(c: Of<'legs'>, b: CraftBody, s: CraftState, i: CraftInput, h: VehicleHandling, l: CraftLimits, level: THREE.Vector3, dt: number) {
+  const hit = surface(b, level, c.step + 0.3), distance = hit?.distance ?? Infinity, rising = b.velocity.dot(level) + l.gravity * dt;
+  if (s.jumping && distance < 0.12 && rising <= 0) s.jumping = false;
+  // Look far enough ahead to lift smoothly before the body meets a step.
+  const motion = b.velocity.clone().projectOnPlane(level), speed = motion.length();
+  let step = 0, blocked = false;
+  if (!s.jumping && i.engine && speed > 0.1 && distance < c.step + 0.2) {
+    motion.divideScalar(speed);
+    for (const lead of [0.2, clamp(speed * 0.45, 0.2, 3)]) {
+      const front = new THREE.Vector3(b.chassis.x, b.chassis.y - b.half.y, b.chassis.z).applyQuaternion(b.rotation).add(b.position)
+        .addScaledVector(motion, b.half.z + lead).addScaledVector(level, c.step + 0.12);
+      const ahead = b.ground(front, c.step + 0.12 + Math.max(0, distance) + 0.3);
+      if (!ahead) continue;
+      const rise = c.step + 0.12 - ahead.distance, height = rise + Math.max(0, distance);
+      const slope = ahead.normal.dot(level);
+      if (slope >= Math.cos(35 * RAD) && slope < 0.995 && rise > 0) { step = Math.max(step, Math.min(c.step, rise)); continue; }
+      if (ahead.distance < 0.01 || height > c.step + 0.002) { if (lead === 0.2) blocked = true; continue; }
+      if (rise > 0 && slope > Math.cos(35 * RAD)) step = Math.max(step, rise);
+    }
+  }
+  const supported = !!hit && !s.jumping && (distance < 0.18 || step > 0 && distance < c.step + 0.2);
+  s.height = Number.isFinite(distance) ? Math.max(0, distance) : 400; s.airborne = !supported; s.landed = supported; b.grounded = supported;
+  if (supported && i.engine && i.lift > 0 && !s.jumpHeld && c.jump > 0) { b.velocity.addScaledVector(level, c.jump - b.velocity.dot(level)); s.airborne = true; b.grounded = false; s.jumping = true; }
+  s.jumpHeld = i.lift > 0;
+  if (supported && !s.airborne) b.velocity.addScaledVector(level, clamp(l.gravity + (step - distance) * 100 - rising * 20, 0, l.gravity * 3) * dt);
+  if (supported) {
+    moveCraft(b, s, i, h, l, level, c.turn, c.response, dt);
+    if (blocked) b.velocity.addScaledVector(motion, -Math.max(0, b.velocity.dot(motion)));
+    if (hit && hit.normal.dot(level) < Math.cos(35 * RAD)) b.velocity.addScaledVector(level.clone().projectOnPlane(hit.normal), -l.gravity * dt);
+  } else s.power *= Math.exp(-dt);
+  const normal = hit && hit.normal.dot(level) >= Math.cos(35 * RAD) ? hit.normal : level;
+  orient(b, level, normal, Math.max(5, c.response), dt);
 }

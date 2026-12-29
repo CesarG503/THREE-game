@@ -1,5 +1,6 @@
 import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
-import { RiderPose } from "../vehicles/RiderPose";
+import { RiderPose, type RiderContext } from "../vehicles/RiderPose";
+import type { SeatPose } from "../../../server/shared/vehicleContract";
 import type { VehicleSeat } from "../vehicles/VehicleSeats";
 import { MAX_PASSENGER_YAW } from "../vehicles/MotorbikeSettings";
 import * as THREE from "three";
@@ -469,7 +470,7 @@ export class RemotePlayer {
     }
 
     /** Anchor both avatars to the same rendered bike after network interpolation. */
-    syncVehicleSeat(position: THREE.Vector3, yaw: number, seat: VehicleSeat, lean: number, dt = 0.016, vehicleRotation?: THREE.Quaternion, pose: 'ride' | 'sit' = 'ride') {
+    syncVehicleSeat(position: THREE.Vector3, yaw: number, seat: VehicleSeat, lean: number, dt = 0.016, vehicleRotation?: THREE.Quaternion, pose: SeatPose = 'ride', context?: RiderContext) {
         const ride = this.state.motorbike;
         if (!ride) return;
         if (this.ridingSeat !== seat) {
@@ -519,7 +520,7 @@ export class RemotePlayer {
             this.riderPose.updatePassengerAnimations(this, dt, this.state.headPitch || 0, aimDiff);
             this.currentWeaponInstance?.updateAnim?.(dt, 0);
         }
-        this.riderPose.apply(this, dt, ride.speed, ride.steering, ride.riderLean, seat !== 'driver', yaw, aimDiff, isAttacking, pose);
+        this.riderPose.apply(this, dt, ride.speed, ride.steering, ride.riderLean, seat !== 'driver', yaw, aimDiff, isAttacking, pose, context);
         if (this.label) this.label.position.copy(position).addScaledVector(this.getGravityUpVector(), 2.2);
     }
 

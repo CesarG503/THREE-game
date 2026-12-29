@@ -70,15 +70,15 @@ test("the shaders of the first ride: one at a time, a driver that never answers 
 const parked = (id, change = () => {}) => { const o = new THREE.Group(), { definition } = freshVehicle(id); change(definition); o.userData = { originalScale: new THREE.Vector3(...definition.size), logicProperties: { vehicle: definition } }; return o; };
 test("the door opens only for who gets on or off, and closes by itself", () => {
 	const car = parked("auto"), scene = new THREE.Scene(), door = car.userData.logicProperties.vehicle.doors[0]; scene.add(car); let seats = ["", "", "", ""], open = 0;
-	car.setLamps = () => {}; car.openDoor = (id, amount) => { assert.equal(id, door.id); open = amount; return true; };
+	car.setLamps = () => {}; let other = 0; car.openDoor = (id, amount) => { if (id === door.id) open = amount; else { assert.equal(id, "puerta-del-der"); other = amount; } return true; };
 	const body = new VehicleBody(scene, () => seats), run = (s) => { for (let i = 0; i < s * 60; i++) body.update([car], 1 / 60, null, null); };
 	run(0.5); assert.equal(open, 0);
-	seats = ["", "ana", "", ""]; run(0.3); assert.equal(open, 0, "the passenger is not the driver's door");
+	seats = ["", "ana", "", ""]; run(0.3); assert.equal(open, 0, "the passenger is not the driver's door"); assert.ok(other > 0.5, "but has one");
 	seats = ["leo", "ana", "", ""]; run(0.4); assert.equal(open, 1); run(1.5); assert.equal(open, 0);
 	seats = ["", "ana", "", ""]; run(0.4); assert.equal(open, 1);
 });
 test("one real light, made with the first use and dimmed afterwards", () => {
-	const scene = new THREE.Scene(), a = parked("buggy"), b = parked("auto"); scene.add(a, b); const body = new VehicleBody(scene, () => []), lights = () => scene.children.filter((o) => o.isLight);
+	const scene = new THREE.Scene(), a = parked("buggy"), b = parked("auto", d => { delete d.lights; }); scene.add(a, b); const body = new VehicleBody(scene, () => []), lights = () => scene.children.filter((o) => o.isLight);
 	body.update([a, b], 0.016, a, { on: false, braking: true, turbo: false }); assert.equal(lights().length, 0);
 	assert.equal(body.toggle(a), true); body.update([a, b], 0.016, a, { on: body.wanted, braking: false, turbo: false }); assert.equal(lights().length, 1); assert.ok(lights()[0].intensity > 0);
 	body.update([a, b], 0.016, b, { on: true, braking: false, turbo: false }); assert.equal(lights().length, 1);

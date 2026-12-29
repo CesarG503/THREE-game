@@ -3,7 +3,7 @@ import {
   type ActorChoiceResult, type ActorDefinition,
 } from "../shared/actorContract.js"
 import { ActorTalk } from "../shared/actorTalk.js"
-import { moverSignals, type ActorCloseReason, type ActorNetState, type ActorServerOp } from "../shared/actorNet.js"
+import { moverSignals, vehicleSignals, type ActorCloseReason, type ActorNetState, type ActorServerOp } from "../shared/actorNet.js"
 
 export interface ActorRoomIO {
   send(playerId: string, op: ActorServerOp): void
@@ -46,6 +46,8 @@ export class ActorRoom {
   private signalTimes: number[] = []
   /** Pieces that move others when used, and how far from their centre they can be used. */
   private movers = new Map<string, { x: number; z: number; reach: number }>()
+  private vehicleSignals = new Set<string>()
+  private vehicleSignalTimes = new Map<string, number>()
   /** What each signal leaves somewhere other than its place, and what it brings back. */
   private leaves = new Map<string, { piece: string; away: boolean }[]>()
   /** The last order of every piece that is not in its place, for whoever joins later. */
@@ -62,9 +64,11 @@ export class ActorRoom {
   load(objects: unknown): void {
     this.actors.clear()
     this.movers.clear()
+    this.vehicleSignals.clear()
     this.leaves.clear()
     if (!Array.isArray(objects)) return
     this.loadMovers(objects)
+    for (const object of objects) for (const signal of vehicleSignals(object)) this.vehicleSignals.add(signal)
     for (const object of objects) {
       if (this.actors.size >= ACTOR_LIMITS.actorsPerMap) break
       const id = object?.uuid
@@ -104,6 +108,7 @@ export class ActorRoom {
     this.io.send(playerId, this.hostMessage())
     // Lifts that are at another floor go there on this screen too.
     for (const signal of new Set(this.away.values())) this.io.send(playerId, { op: "signal", signal })
+    for (const [signal, at] of this.vehicleSignalTimes) if (this.vehicleSignals.has(signal)) this.io.send(playerId, { op: "signal", signal, elapsed: Math.max(0, (this.now() - at) / 1000) })
   }
   leave(playerId: string): void {
     if (!this.players.delete(playerId)) return
@@ -232,22 +237,23 @@ export class ActorRoom {
   /** A door or a lift button used by a player, who already sees it move. Everything else a button does stays on each screen. */
   press(playerId: string, signal: unknown): void {
     const mover = typeof signal === "string" ? this.movers.get(signal) : undefined
-    if (!mover || typeof signal !== "string" || !this.players.has(playerId) || !this.io.playing(playerId)) return
+    if (typeof signal !== "string" || (!mover && !this.vehicleSignals.has(signal)) || !this.players.has(playerId) || !this.io.playing(playerId)) return
     // Height does not count: the buttons inside a lift travel with it.
     const at = this.io.position(playerId), now = this.now()
-    if (!at || Math.hypot(at.x - mover.x, at.z - mover.z) > mover.reach) return
+    if (!this.vehicleSignals.has(signal) && (!at || !mover || Math.hypot(at.x - mover.x, at.z - mover.z) > mover.reach)) return
     const recent = (this.pressTimes.get(playerId) ?? []).filter((time) => now - time < 1000)
     if (recent.length >= PRESSES_PER_SECOND) return
     this.pressTimes.set(playerId, [...recent, now])
-    this.emit(signal, playerId)
+    if (this.emit(signal, playerId) && this.vehicleSignals.has(signal)) { this.vehicleSignalTimes.delete(signal); this.vehicleSignalTimes.set(signal, now) }
   }
   private emit(signal: string, except: string | null = null) {
     const at = this.now()
     this.signalTimes = this.signalTimes.filter((time) => at - time < 1000)
-    if (!signal || this.signalTimes.length >= SIGNALS_PER_SECOND) return
+    if (!signal || this.signalTimes.length >= SIGNALS_PER_SECOND) return false
     this.signalTimes.push(at)
     for (const { piece, away } of this.leaves.get(signal) ?? []) if (away) this.away.set(piece, signal); else this.away.delete(piece)
     this.broadcast({ op: "signal", signal }, except)
+    return true
   }
   say(playerId: string, actorId: unknown, text: unknown, seconds: unknown): void {
     const actor = playerId === this.hostId && typeof actorId === "string" ? this.actors.get(actorId) : undefined

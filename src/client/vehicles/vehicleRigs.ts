@@ -94,7 +94,7 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = "", sepa
   if (/head.?light|faro/i.test(n.name)) lamps[n.ref] = "head"; else if (/(?:brake|freno|stop).*(?:light|lamp|luz)|(?:light|lamp|luz).*(?:brake|freno|stop)/i.test(n.name)) lamps[n.ref] = "brake"; else if (/tail.?light|piloto/i.test(n.name)) lamps[n.ref] = "tail";
   if (/door|puerta/i.test(n.name) && !doors.some((door) => n.ref.startsWith(door.node!.split(":")[0] + "/")) && doors.length < 4) { const seat = seats.filter((s) => Math.sign(s.position[0]) === Math.sign(c[0])).sort((a, b) => Math.abs(a.position[2] - c[2]) - Math.abs(b.position[2] - c[2]))[0]; doors.push({ id: `puerta-${doors.length + 1}`, hinge: [c[0], c[1], n.box.min[2]], axis: "y", angle: c[0] < 0 ? -65 : 65, node: n.ref, ...(seat ? { seat: seat.id } : {}) }); }
  }
- const scores: Record<VehicleController, number> = { wheeled: 0.1, motorbike: 0, helicopter: 0, boat: 0, plane: 0, tracked: 0 };
+ const scores: Record<VehicleController, number> = { wheeled: 0.1, motorbike: 0, helicopter: 0, boat: 0, plane: 0, tracked: 0, hover: 0, creature: 0 };
  if (bike) scores.motorbike += 5; else if (wheels.length >= 3 || pairs) scores.wheeled += 5;
  // A roof, a cloth or a grille is as thin as a blade: without the name it only hints.
  const spins = (axis: "y" | "z", sure: number) => Math.max(0, ...rotors.filter((r) => r.axis === axis).map((r) => rotorName.test(tree.find((n) => n.ref === r.node)?.name ?? "") ? sure : 0.5));
@@ -103,7 +103,7 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = "", sepa
  const blade = rotors.find((r) => r.axis === "z"), wings = size[0] > size[2] * 0.8;
  if (blade && !wheels.length && !wings && blade.position[2] > 0 && blade.position[1] < 0) scores.boat += spins("z", 3); else scores.plane += spins("z", wings || wheels.length ? 3 : 1);
  for (const [key, pattern] of [["boat", /boat|hull|casco|lancha/], ["plane", /wing|\bala\b|plane|avi[oó]n/], ["helicopter", /heli/], ["motorbike", /moto|bike/], ["wheeled", /\bcar\b|\bauto\b|buggy|truck|cami[oó]n|\bvan\b|jeep|\bsuv\b|sedan|coche|taxi|\bbus\b|pickup|tractor|tricycle|trike|quad|\batv\b/], ["tracked", /\btanks?\b|\btanque|oruga|crawler|caterpillar|bulldozer|topadora|excavator|excavadora|\btracks?\b|\bpanzer/]] as const) if (pattern.test(names)) scores[key] += 5;
- const reasons: Record<VehicleController, string> = { wheeled: pairs ? "Trae las ruedas de a pares, en ejes." : wheels.length >= 3 ? "Tiene ruedas separadas." : "Es una opción para revisar.", motorbike: "Parece tener ruedas en línea.", helicopter: "Parece tener rotor superior.", plane: "Parece tener alas o hélice.", boat: "Parece un casco.", tracked: "Por su nombre parece ir sobre orugas." };
+ const reasons: Record<VehicleController, string> = { wheeled: pairs ? "Trae las ruedas de a pares, en ejes." : wheels.length >= 3 ? "Tiene ruedas separadas." : "Es una opción para revisar.", motorbike: "Parece tener ruedas en línea.", helicopter: "Parece tener rotor superior.", plane: "Parece tener alas o hélice.", boat: "Parece un casco.", tracked: "Por su nombre parece ir sobre orugas.", hover: "Parece flotar.", creature: "Parece una montura." };
  // The rollers inside a track look like wheels: when the name says tracks and nothing says car, the name wins.
  if (scores.tracked >= 5 && scores.wheeled <= 5.1) scores.tracked += 0.2;
  const families = VEHICLE_CONTROLLERS.map((controller) => ({ controller, score: scores[controller], reason: reasons[controller] })).sort((a, b) => b.score - a.score);

@@ -194,6 +194,7 @@ export class VehicleStage {
 		if (onSprings(d.controller) || d.controller === "plane") v.poseWheels(d.wheels.map((w, i) => { const wave = Math.sin(t * 3.1 + i * 1.7); return { length: wave * (wave > 0 ? bump : droop) * 0.7, steer: w.steer ? turn * d.handling.steerAngle * Math.PI / 180 : 0, spin: spin * 0.33 / w.radius } as any; }), -turn);
 		else if (!craft) v.animateMotorbike(dt * 3, -turn, 0); else v.poseWheels(null, -turn);
 		if (d.rotors?.length) v.spinRotors?.(Math.min(1, t / 2.5), dt);
+		v.animate?.(dt, { speed: 3, maxSpeed: 10, grounded: true, ridden: true });
 		v.setLamps({ on: t % 6 > 1, high: t % 6 > 4, braking: t % 3 > 2.2, turbo: t % 6 > 4, reverse: t % 8 > 6, turn: t % 8 < 2 ? -1 : t % 8 < 4 ? 1 : 0, cabin: t % 6 > 3, engine: true, time: t }); for (const door of d.doors ?? []) v.openDoor(door.id, 0.5 - 0.5 * Math.cos(t * 1.1));
 		this.tryLinks(d, Object.fromEntries((d.links ?? []).map((l) => [l.source, 0.5 + 0.5 * Math.sin(t * 1.3)])));
 	}

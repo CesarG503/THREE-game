@@ -1,4 +1,5 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import { applyAnimatedObjectScale, getWaypointPosition, interpolateWaypointRotation, interpolateWaypointScale, normalizeMovementWaypoint } from '../utils/MovementWaypointUtils';
 import { VEHICLE_EVENTS, type VehicleDefinition, type VehicleEvent, type VehicleSignal } from '../../../server/shared/vehicleContract';
 import { vehicleDefinition } from './vehicleDefinition';
 import { engineOn } from './vehicleOperation';
@@ -41,6 +42,44 @@ export class VehicleEvents {
 		const signal = vehicleDefinition(vehicle)?.events?.[event];
 		if (signal && !this.muted) this.emit(signal);
 	}
+}
+
+/** Restore only movement, without replaying the signal's other effects. */
+export function restoreVehicleMotion(game: any, signal: string, elapsed: number) {
+	if (!Number.isFinite(elapsed) || elapsed < 0) return;
+	game.sceneManager?.scene?.traverse((object: any) => {
+		if (game.roomDay?.manages(object.userData.uuid)) return;
+		for (const seq of object.userData.logicProperties?.sequences ?? []) {
+			const ids = Array.isArray(seq.triggerSignals) ? seq.triggerSignals.map((s: any) => typeof s === 'string' ? s : s?.id ?? s?.name) : [seq.triggerSignal];
+			if (seq.relative || seq.triggerType !== 'signal' || !ids.includes(signal) || !Array.isArray(seq.waypoints) || !seq.waypoints.length) continue;
+			const points = seq.waypoints; points.forEach((p: any) => normalizeMovementWaypoint(p, object));
+			seq.active = true;
+			const state = seq.currentState = { wpIndex: 0, moveAlpha: 0, waiting: false, waitTimer: 0, segmentStart: object.position.clone(), waitingCompleted: false };
+			if (seq.loop) continue;
+			let left = elapsed, index = 0, alpha = 0;
+			for (; index < points.length - 1; index++) {
+				const a = points[index], b = points[index + 1], delay = Math.max(0, Number(a.delay) || 0);
+				if (a.type === 'wait_signal') break;
+				if (left < delay) { state.waiting = true; state.waitTimer = left; break; }
+				left -= delay;
+				const from = getWaypointPosition(a, object), to = getWaypointPosition(b, object);
+				const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+				const duration = b.teleport || distance < .05 ? 0 : distance / (seq.speed || 2);
+				if (duration > left) { alpha = left / duration; state.waitingCompleted = true; break; }
+				left -= duration;
+			}
+			const from = points[index], to = points[Math.min(index + 1, points.length - 1)];
+			const p = getWaypointPosition(from, object), q = getWaypointPosition(to, object);
+			const position = { x: THREE.MathUtils.lerp(p.x, q.x, alpha), y: THREE.MathUtils.lerp(p.y, q.y, alpha), z: THREE.MathUtils.lerp(p.z, q.z, alpha) };
+			const rotation = interpolateWaypointRotation(from, to, alpha, object);
+			object.position.set(position.x, position.y, position.z); object.rotation.set(rotation.x, rotation.y, rotation.z);
+			applyAnimatedObjectScale(object, interpolateWaypointScale(from, to, alpha, object));
+			game.setObjectBodyType?.(object, 'kinematic');
+			object.userData.rigidBody?.setNextKinematicTranslation(position);
+			object.userData.rigidBody?.setNextKinematicRotation(object.quaternion);
+			state.wpIndex = index; state.moveAlpha = alpha; state.segmentStart = new THREE.Vector3(p.x, p.y, p.z);
+		}
+	});
 }
 
 export const EVENT_NAMES: Record<VehicleEvent, string> = {

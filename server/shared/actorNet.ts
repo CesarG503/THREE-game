@@ -1,5 +1,6 @@
 import type { ActorChoiceResult } from "./actorContract.js"
 import type { TalkView } from "./actorTalk.js"
+import { VEHICLE_EVENTS } from "./vehicleContract.js"
 
 /** Where an actor is and what it is doing, as the host simulates it. */
 export interface ActorNetState {
@@ -44,7 +45,7 @@ export type ActorServerOp =
   | { op: "talk"; actorId: string; conversationId: string; playerId: string }
   | { op: "view"; actorId: string; view: TalkView; step: number }
   | { op: "end"; actorId: string; playerId: string; reason: ActorCloseReason; effect: ActorChoiceResult | null }
-  | { op: "signal"; signal: string }
+  | { op: "signal"; signal: string; elapsed?: number }
   | { op: "say"; actorId: string; text: string; seconds: number }
   | { op: "interact"; actorId: string }
   | { op: "heard"; signal: string }
@@ -57,4 +58,13 @@ export function moverSignals(object: any): string[] {
     for (const signal of sequence.triggerSignals) { const id = typeof signal === "string" ? signal : signal?.id; if (typeof id === "string" && id && id.length <= 100) found.push(id) }
   }
   return found
+}
+
+/** Only named vehicle events may be shared by a player. */
+export function vehicleSignals(object: any): string[] {
+  const events = object?.logicProperties?.vehicle?.events
+  return VEHICLE_EVENTS.flatMap((event) => {
+    const value = events?.[event]
+    return typeof value === "string" && value.trim() && value.length <= 60 ? [value.trim()] : []
+  })
 }

@@ -12,7 +12,8 @@ export const partMaterials: Record<PartFinish, THREE.Material> = {
   metal: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.65, roughness: 0.4, flatShading: true }),
   rubber: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
   matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }),
-  glass: new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.45, roughness: 0.2, flatShading: true }),
+  // What sits behind a window is drawn whichever comes first.
+  glass: new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, depthWrite: false, opacity: 0.45, roughness: 0.2, flatShading: true }),
   light: new THREE.MeshBasicMaterial({ vertexColors: true }),
 };
 /** Roughness, metalness and own light of each vertex. */
@@ -89,11 +90,17 @@ function reverse(geometry: THREE.BufferGeometry) {
   geometry.computeVertexNormals();
 }
 
-function basicGeometry(part: VehiclePart): THREE.BufferGeometry {
+/** The wave runs along z, so only what lies along it is cut, about every 12 cm. A turned piece needs both ways. */
+const waveCuts = (part: VehiclePart, wave: boolean): [number, number] => {
+  const cuts = (length: number) => Math.min(24, Math.max(1, Math.round(length / 0.12))), turned = Math.abs(Math.sin(THREE.MathUtils.degToRad(part.rotation[1]))) > 0.02;
+  return wave ? [turned ? cuts(part.size[0]) : 1, cuts(part.size[2])] : [1, 1];
+};
+function basicGeometry(part: VehiclePart, wave = false): THREE.BufferGeometry {
+  const [cx, cz] = waveCuts(part, wave);
   const [x, y, z] = part.size;
   switch (part.shape) {
-    case "box": return part.bevel ? new RoundedBoxGeometry(x, y, z, 1, Math.min(part.bevel, x / 2, y / 2, z / 2)) : new THREE.BoxGeometry(x, y, z);
-    case "panel": return new THREE.BoxGeometry(x, y, z);
+    case "box": return part.bevel ? new RoundedBoxGeometry(x, y, z, 1, Math.min(part.bevel, x / 2, y / 2, z / 2)) : new THREE.BoxGeometry(x, y, z, cx, 1, cz);
+    case "panel": return new THREE.BoxGeometry(x, y, z, cx, 1, cz);
     case "cylinder": { const g = new THREE.CylinderGeometry(0.5, 0.5, x, 14); g.rotateZ(-Math.PI / 2); g.scale(1, y, z); return g; }
     case "sphere": return new THREE.SphereGeometry(0.5, 10, 6).scale(x, y, z);
     case "tube": {
@@ -125,8 +132,8 @@ function basicGeometry(part: VehiclePart): THREE.BufferGeometry {
   }
 }
 
-export function partGeometry(part: VehiclePart): THREE.BufferGeometry {
-  const geometry = flat(basicGeometry(part));
+export function partGeometry(part: VehiclePart, wave = false): THREE.BufferGeometry {
+  const geometry = flat(basicGeometry(part, wave));
   const rotation = new THREE.Euler(...part.rotation.map(v => THREE.MathUtils.degToRad(v)) as [number, number, number], "XYZ");
   geometry.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(rotation));
   geometry.translate(...part.position);
@@ -143,13 +150,13 @@ function colorGeometry(geometry: THREE.BufferGeometry, color: THREE.ColorReprese
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 }
 
-export function buildParts(parts: VehiclePart[]): PartsMesh[] {
+export function buildParts(parts: VehiclePart[], waves?: ReadonlySet<string>): PartsMesh[] {
   const groups = new Map<string, VehiclePart[]>();
   for (const part of parts) { const key = groupOf(part); groups.set(key, [...groups.get(key) ?? [], part]); }
   return [...groups].map(([key, group]) => {
     let start = 0;
     const ranges: PartRange[] = [], geometries = group.map(part => {
-      const g = partGeometry(part); colorGeometry(g, part.color);
+      const g = partGeometry(part, !!waves && (waves.has("*") || waves.has(part.follows ?? "body"))); colorGeometry(g, part.color);
       const count = g.getAttribute("position").count / 3, look = new Float32Array(count * 9);
       for (let i = 0; i < look.length; i++) look[i] = FINISH[part.finish][i % 3];
       if (part.finish !== "glass" && !part.signal) g.setAttribute("finish", new THREE.BufferAttribute(look, 3));

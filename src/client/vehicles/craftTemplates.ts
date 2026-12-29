@@ -1,5 +1,6 @@
 import type { VehicleTemplate } from "./vehicleTemplates";
-import { part, bar, guard } from "./partKit";
+import { CAR_TEMPLATE } from "./carTemplate";
+import { part, bar, gauge, needle } from "./partKit";
 import { DEFAULT_HANDLING, familyProfiles, normalizeVehicle, type Vec3, type VehiclePart, type VehicleController } from "../../../server/shared/vehicleContract";
 
 const ink = "#27343b", cream = "#f4e6c8", glass = "#8fd5df", red = "#f15b4c", light = "#fff2c6", metal = "#b7c9c9";
@@ -14,56 +15,20 @@ const seatParts = (x: number, y: number, z: number, suffix: string): VehiclePart
 const wheel = (id: string, position: Vec3, radius: number, width: number, steer: boolean, drive = false, handbrake = false) => ({ id, position, radius, width, steer, drive, handbrake, style: "road", color: metal });
 const cams = (distance:number, height:number, eye:Vec3, extra:Vec3, name:string) => [
  {id:"seguimiento",name:"Seguimiento",kind:"chase",position:[0,height,distance],pitch:-10,yaw:0,fov:70},
- {id:"cabina",name:"Cabina",kind:"mount",position:eye,pitch:-4,yaw:0,fov:80,seat:"driver"},
+ {id:"cabina",name:"Cabina",kind:"mount",position:eye,pitch:-12,yaw:0,fov:80,seat:"driver"},
  {id:"detalle",name,kind:"mount",position:extra,pitch:-5,yaw:0,fov:78}
 ];
 const logic = (c:VehicleController) => ({...profile(c).drive,jumpForce:0,maxConsumableUse:240,consumableUse:240});
 const handling = (c:VehicleController, mass:number) => ({...DEFAULT_HANDLING,...profile(c).handling,mass,...(c === "wheeled" ? {centerOfMass:[0,-0.42,0]} : {})});
 const feel = (sound:string,dust=false) => ({camera:0.5,impacts:0.5,dust,sound,soundPitch:1});
 
-const auto: VehiclePart[] = [
- p("piso","Piso","box",[0,-0.52,0],[1.5,0.12,3.55],ink,"matte",{bevel:0.04}),
- p("capo","Capó","box",[0,-0.19,-1.36],[1.68,0.44,1.02],"#e58148","paint",{bevel:0.1}),
- p("baul","Portón inferior","profile",[0,-0.22,1.48],[1.64,0.5,0.68],"#e58148","paint",{points:[[-0.5,-0.5],[0.5,-0.5],[0.5,0.5],[-0.35,0.5],[-0.5,0.25]]}),
- p("puerta","Puerta trasera","box",[0.81,-0.22,0.81],[0.08,0.48,1.06],"#e58148","paint",{mirror:true,bevel:0.025}),p("puerta-der","Puerta del acompañante","box",[0.81,-0.22,-0.43],[0.08,0.48,1.42],"#e58148","paint",{bevel:0.025}),
- p("puerta-izq","Puerta del conductor","box",[-0.81,-0.22,-0.43],[0.08,0.48,1.42],"#e58148","paint",{bevel:0.025,follows:"puerta-conductor"}),
- p("techo","Techo","box",[0,0.69,0.12],[1.45,0.12,1.85],cream,"paint",{bevel:0.06}),
- bar("parante-0","Parante delantero",[0.75,-0.02,-1.18],[0.68,0.66,-0.72],0.055,cream,"metal",{mirror:true}),
- bar("parante-1","Parante central",[0.75,-0.02,0.27],[0.68,0.66,0.3],0.055,cream,"metal",{mirror:true}),
- bar("parante-2","Parante trasero",[0.75,-0.02,1.62],[0.68,0.66,0.92],0.055,cream,"metal",{mirror:true}),
- p("parabrisas","Parabrisas","box",[0,0.32,-0.95],[1.31,0.82,0.025],glass,"glass",{rotation:[34,0,0]}),
- p("luneta","Luneta","box",[0,0.32,1.27],[1.3,0.96,0.025],glass,"glass",{rotation:[-46,0,0]}),
- p("vidrio-del","Vidrio delantero","box",[0.735,0.32,-0.31],[0.018,0.53,0.76],glass,"glass"),p("vidrio-izq","Vidrio del conductor","box",[-0.735,0.32,-0.31],[0.018,0.53,0.76],glass,"glass",{follows:"puerta-conductor"}),
- p("vidrio-tra","Vidrio trasero","box",[0.735,0.32,0.72],[0.018,0.53,0.65],glass,"glass",{mirror:true}),
- p("tablero","Tablero","box",[0,-0.04,-0.79],[1.35,0.14,0.25],ink,"matte",{bevel:0.03}),
- p("volante","Volante","tube",[-0.36,0.03,-0.58],[0.035,0.3,0.3],ink,"rubber",{rotation:[20,90,0],follows:"steering"}),
- ...seatParts(0.36,-0.38,-0.15,"del"), ...seatParts(0.36,-0.38,0.72,"tra"),
- p("parrilla","Parrilla","box",[0,-0.25,-1.885],[0.75,0.16,0.025],ink,"matte"),
- p("faro","Faro","box",[0.59,-0.12,-1.89],[0.33,0.16,0.025],light,"light",{mirror:true,bevel:0.02,signal:"head"}),
- p("piloto","Luz trasera","box",[0.63,-0.08,1.9],[0.25,0.19,0.025],red,"light",{mirror:true,signal:"tail"}),
- p("placa","Placa","box",[0,-0.33,1.91],[0.42,0.1,0.02],cream),
- p("paragolpes-del","Paragolpes delantero","box",[0,-0.43,-1.92],[1.68,0.14,0.14],ink,"rubber",{bevel:0.02}),
- p("paragolpes-tra","Paragolpes trasero","box",[0,-0.43,1.92],[1.68,0.14,0.14],ink,"rubber",{bevel:0.02}),
- p("manija-del","Manija delantera","box",[0.86,-0.02,-0.16],[0.025,0.035,0.18],ink,"matte"),p("manija-izq","Manija del conductor","box",[-0.86,-0.02,-0.16],[0.025,0.035,0.18],ink,"matte",{follows:"puerta-conductor"}),
- p("manija-tra","Manija trasera","box",[0.86,-0.02,0.8],[0.025,0.035,0.18],ink,"matte",{mirror:true}),
- p("espejo","Espejo","box",[0.84,0.17,-0.75],[0.1,0.12,0.16],ink,"matte",{mirror:true,bevel:0.025}),
- ...[-1.22,1.2].map((z,i)=>p(`guardabarros-${i}`,"Borde de rueda","profile",[0.855,-0.42,z],[0.035,0.76,0.76],cream,"paint",{mirror:true,points:guard(20,160,0.045)})),
- ...[-0.15,0.72].map((z,i)=>p(`junta-${i}`,"Junta de puerta","box",[0.857,-0.24,z+0.45],[0.012,0.4,0.018],ink,"matte",{mirror:true})),
- p("franja","Franja del capó","box",[0,-0.0,-1.37],[0.12,0.015,0.75],cream),
-];
-
-auto.push(
- p("estribo-oscuro","Banda inferior","box",[0.86,-0.46,0.0],[0.04,0.13,2.25],ink,"matte",{mirror:true,bevel:0.02}),
- ...[-1,1].map((side,i)=>p(`retorno-paragolpes-${i}`,"Esquina de paragolpes","box",[0.78,-0.43,side*1.82],[0.17,0.14,0.3],ink,"rubber",{mirror:true,bevel:0.04})),
- p("marco-faro","Marco de faro","box",[0.59,-0.12,-1.879],[0.39,0.22,0.025],ink,"matte",{mirror:true}),
- p("marco-piloto","Marco de piloto","box",[0.63,-0.08,1.885],[0.31,0.25,0.025],ink,"matte",{mirror:true}),
- p("marco-placa","Marco de placa","box",[0,-0.33,1.895],[0.49,0.16,0.02],ink,"matte"),
- p("reloj", "Instrumento", "cylinder", [-0.36,0.02,-0.64], [0.02,0.1,0.1], "#26333c","matte",{rotation:[0,90,0]}),
- p("aguja", "Aguja", "box", [-0.352,0.03,-0.627], [0.009,0.06,0.005], light,"light",{rotation:[0,0,-28]}),
- p("limpiaparabrisas", "Limpiaparabrisas", "box", [0,0.03,-0.75], [0.8,0.02,0.025], ink,"matte"),
- p("emblema-frontal", "Detalle frontal", "box", [0,-0.11,-1.906], [0.1,0.04,0.012], cream)
-);
-
+/** What each panel shows, all of it real. */
+const DIALS: Record<"HELI"|"BOAT"|"PLANE", [string,string,"speed"|"altitude"|"fuel"|"power",Vec3,number?][]> = {
+ HELI:[["velocidad","Velocidad","speed",[-0.52,0.02,-1.115]],["altura","Altura","altitude",[-0.36,0.02,-1.115],200],["nafta","Combustible","fuel",[-0.2,0.02,-1.115]]],
+ BOAT:[["velocidad","Velocidad","speed",[-0.52,0.3,-0.878]],["potencia","Potencia","power",[-0.36,0.3,-0.878]],["nafta","Combustible","fuel",[-0.2,0.3,-0.878]]],
+ PLANE:[["velocidad","Velocidad","speed",[-0.16,0.075,-0.818]],["altura","Altura","altitude",[0,0.075,-0.818],200],["nafta","Combustible","fuel",[0.16,0.075,-0.818]]]
+};
+const needles = (of: keyof typeof DIALS) => DIALS[of].map(([id,name,source,at,max])=>needle(id,name,source,at,max));
 const heli: VehiclePart[] = [
  p("piso","Piso de cabina","box",[0,-0.65,-0.65],[1.55,0.18,2.7],"#278e91","paint",{bevel:0.06}),
  p("nariz","Nariz redondeada","profile",[0,-0.36,-1.5],[1.48,0.64,1.35],"#278e91","paint",{points:[[0.5,-0.45],[-0.18,-0.5],[-0.35,-0.42],[-0.46,-0.27],[-0.5,-0.06],[-0.48,0.15],[-0.4,0.34],[-0.27,0.46],[-0.08,0.5],[0.5,0.5]],bevel:0.025}),
@@ -100,8 +65,7 @@ heli.push(
  bar("franja-cabina","Franja lateral naranja",[0.79,-0.38,-1.5],[0.79,-0.38,0.7],0.10,red,"paint",{mirror:true}),
  bar("franja-transicion","Franja de transición",[0.47,0.06,0.84],[0.22,0.06,1.58],0.09,red,"paint",{mirror:true}),
  bar("franja-cola","Franja de cola",[0.22,0.06,1.58],[0.22,0.06,3.08],0.08,cream,"paint",{mirror:true}),
- p("reloj", "Instrumento", "cylinder", [-0.36,0.02,-1.115], [0.02,0.13,0.13], "#26333c","matte",{rotation:[0,90,0]}),
- p("aguja", "Aguja", "box", [-0.352,0.03,-1.1], [0.009,0.074,0.005], light,"light",{rotation:[0,0,-28]}),
+ ...DIALS.HELI.flatMap(([id,name,,at])=>gauge(id,name,at,0.13)),
  p("franja-nariz", "Franja de nariz", "box", [0,-0.19,-1.94], [0.22,0.08,0.02], cream),
  p("escalon", "Estribo", "box", [0.82,-0.78,0.0], [0.2,0.06,0.8], metal,"metal",{mirror:true})
 );
@@ -117,6 +81,7 @@ const boat: VehiclePart[] = [
  p("piso","Piso de bañera","box",[0,-0.22,0.35],[1.58,0.1,3.35],cream,"matte"),
  p("proa","Cubierta de proa","profile",[0,0.16,-1.7],[0.08,1.62,1.65],cream,"paint",{rotation:[0,0,90],points:[[-0.5,0],[0.5,-0.5],[0.5,0.5]]}),
  p("tablero","Consola","box",[-0.36,0,-0.91],[0.67,0.42,0.3],ink,"matte",{bevel:0.03}),
+ p("cuadro","Cuadro de instrumentos","box",[-0.36,0.3,-0.92],[0.54,0.17,0.08],ink,"matte",{bevel:0.02}),
  p("volante","Timón","tube",[-0.36,0.25,-0.73],[0.035,0.3,0.3],ink,"rubber",{rotation:[25,90,0],follows:"steering"}),
  p("parabrisas","Parabrisas","box",[0,0.38,-1.13],[1.52,0.52,0.025],glass,"glass",{rotation:[-15,0,0]}),
  bar("marco","Marco del parabrisas",[0.75,0.12,-1.2],[0.75,0.63,-1.06],0.035,metal,"metal",{mirror:true}),
@@ -137,8 +102,7 @@ const boat: VehiclePart[] = [
  bar("pasamanos","Pasamanos",[0.76,0.24,0.2],[0.76,0.24,1.35],0.035,metal,"metal",{mirror:true}),
 
  ...[0,1,2,3].map(i=>p(`linea-piso-${i}`,"Junta del piso","box",[0,-0.161,-0.55+i*0.65],[1.5,0.012,0.015],"#b89f76","matte")),
- p("indicador", "Indicador", "cylinder", [-0.36,0.23,-0.74], [0.02,0.12,0.12], "#26333c","matte",{rotation:[0,90,0]}),
- p("aguja", "Aguja", "box", [-0.352,0.24,-0.727], [0.009,0.072,0.005], light,"light",{rotation:[0,0,-28]}),
+ ...DIALS.BOAT.flatMap(([id,name,,at])=>gauge(id,name,at,0.13)),
 ];
 boat.push(
  p("franja-proa","Franja crema de proa","profile",[0.5,-0.4,-1.745],[0.025,0.16,1.6],cream,"paint",{mirror:true,rotation:[0,31,0],points:[[0.156,-0.5],[0.5,-0.5],[0.5,0.5],[-0.5,0.5]]}),
@@ -162,8 +126,9 @@ const plane: VehiclePart[] = [
  p("parabrisas","Parabrisas","box",[0,0.32,-1.08],[0.88,0.8,0.025],glass,"glass",{rotation:[-8,0,0]}),
  p("ventana","Ventana lateral","box",[0.49,0.33,-0.2],[0.02,0.78,1.6],glass,"glass",{mirror:true}),
  p("tablero","Tablero","box",[0,-0.08,-0.89],[0.87,0.15,0.22],ink,"matte",{bevel:0.025}),
- ...seatParts(0.24,-0.38,-0.08,"cabina"),
- p("mando","Volante de mando","tube",[-0.24,0.02,-0.7],[0.035,0.22,0.22],ink,"rubber",{rotation:[0,90,0],follows:"steering"}),
+ ...[-0.28,0.42].flatMap((z,i)=>seatParts(0,-0.36,z,`cabina-${i}`).map(x=>({...x,mirror:false}))),
+ p("cuadro","Cuadro de instrumentos","box",[0,0.075,-0.86],[0.54,0.17,0.08],ink,"matte",{bevel:0.02}),
+ p("mando","Volante de mando","tube",[0,0.02,-0.7],[0.035,0.22,0.22],ink,"rubber",{rotation:[0,90,0],follows:"steering"}),
  p("ala","Ala alta","box",[2.14,0.9,-0.3],[3.42,0.16,1.5],cream,"paint",{mirror:true,bevel:0.05}),
  p("punta-ala","Punta de ala","sphere",[3.86,0.9,-0.3],[0.38,0.19,1.48],"#b95740","paint",{mirror:true}),
  bar("montante","Montante de ala",[0.46,-0.42,0.5],[2.6,0.82,-0.2],0.055,metal,"metal",{mirror:true}),
@@ -187,8 +152,7 @@ plane.push(
  p("carenado-nariz","Carenado de rueda delantera","sphere",[0,-0.78,-1.7],[0.23,0.32,0.55],cream,"paint"),
  p("franja-costado","Franja lateral","box",[0.535,-0.35,-0.22],[0.02,0.10,2.0],ink,"matte",{mirror:true}),
  bar("franja-fuselaje","Franja del fuselaje",[0.46,-0.35,0.75],[0.23,-0.18,2.78],0.08,ink,"matte",{mirror:true}),
- p("reloj", "Instrumento", "cylinder", [-0.24,0,-0.77], [0.02,0.09,0.09], "#26333c","matte",{rotation:[0,90,0]}),
- p("aguja", "Aguja", "box", [-0.232,0.01,-0.757], [0.009,0.054,0.005], light,"light",{rotation:[0,0,-28]}),
+ ...DIALS.PLANE.flatMap(([id,name,,at])=>gauge(id,name,at,0.13)),
  p("franja-ala", "Franja de ala", "box", [2.5,0.99,-0.3], [0.12,0.015,1.3], "#d9a343","paint",{mirror:true}),
  p("estribo", "Estribo", "box", [0.62,-0.56,0.15], [0.28,0.05,0.32], metal,"metal",{mirror:true}),
  p("escape", "Escape", "cylinder", [0.49,-0.35,-1.7], [0.18,0.08,0.08], ink,"metal",{mirror:true}),
@@ -197,8 +161,8 @@ plane.push(
 );
 
 export const CRAFT_TEMPLATES: readonly VehicleTemplate[] = [
- {id:"auto",name:"Compacto",hint:"Un hatchback de ciudad para llevar a cuatro",drawing:'<circle cx="23" cy="35" r="7"/><circle cx="73" cy="35" r="7"/><path d="M9 34V23l13-3 10-11h28l12 11 14 4v10M33 10l-5 11h39M48 10v11"/>',logic:logic("wheeled"),definition:normalizeVehicle({name:"Compacto",controller:"wheeled",profile:"arcade",size:[1.8,1.5,3.9],look:{kind:"parts",parts:auto},doors:[{id:"puerta-conductor",name:"Puerta del conductor",hinge:[-0.81,0,-1.14],axis:"y",angle:-62,seat:"driver"}],chassis:{center:[0,0.085,0],size:[1.6,1.33,3.6]},handling:handling("wheeled",1050),wheels:[wheel("del-izq",[-0.76,-0.42,-1.22],0.33,0.24,true,true),wheel("del-der",[0.76,-0.42,-1.22],0.33,0.24,true,true),wheel("tra-izq",[-0.76,-0.42,1.2],0.33,0.24,false,false,true),wheel("tra-der",[0.76,-0.42,1.2],0.33,0.24,false,false,true)],seats:seats([[-0.36,-0.38,-0.15],[0.36,-0.38,-0.15],[-0.36,-0.38,0.72],[0.36,-0.38,0.72]]),cameras:cams(6.2,1.4,[-0.36,0.41,-0.15],[0,0.18,-1.5],"Capó"),feel:feel("car",true)})},
- {id:"helicoptero",name:"Helicóptero liviano",hint:"Volá de paseo con un acompañante",drawing:'<path d="M9 29h41l8-8h12l5 8-5 8H36l-8-4H9zM50 29 84 25M83 18v15M22 40h50M30 36l-3 4M64 36l3 4M50 20v-8M17 12h68"/>',logic:logic("helicopter"),definition:normalizeVehicle({name:"Helicóptero liviano",controller:"helicopter",profile:"arcade",size:[2,2.6,7],look:{kind:"parts",parts:heli},chassis:{center:[0,0,-0.6],size:[1.6,1.5,3]},handling:handling("helicopter",700),craft:{kind:"rotor",...profile("helicopter").craft},rotors:[{id:"principal",axis:"y",position:[0,1.25,-0.4],radius:3.6,speed:6},{id:"cola",axis:"x",position:[0.22,0.3,2.9],radius:0.55,speed:9}],wheels:[],seats:seats([[-0.36,-0.47,-0.48],[0.36,-0.47,-0.48]]),cameras:cams(10,2.6,[-0.36,0.32,-0.48],[0,-0.2,2.8],"Cola"),feel:feel("helicopter")})},
- {id:"lancha",name:"Lancha",hint:"Salí a pasear por el agua con tres acompañantes",drawing:'<path d="M7 27h82l-8 12H25L7 27zM25 27l7-11h24l8 11M36 16v11M75 28v-9h9v15"/>',logic:logic("boat"),definition:normalizeVehicle({name:"Lancha",controller:"boat",profile:"arcade",size:[2.1,1.4,5.4],look:{kind:"parts",parts:boat},chassis:{center:[0,-0.25,0],size:[1.9,0.8,5]},handling:handling("boat",700),craft:{kind:"hull",...profile("boat").craft,draft:0.35,propeller:[0,-0.7,2.6]},wheels:[],seats:seats([[-0.4,-0.05,-0.33],[0.4,-0.05,-0.33],[-0.4,-0.05,0.94],[0.4,-0.05,0.94]]),cameras:cams(7.5,1.8,[-0.4,0.74,-0.33],[0,0.35,-2.2],"Proa"),feel:feel("boat",true)})},
- {id:"avioneta",name:"Avioneta",hint:"Ala alta y dos plazas para recorrer el cielo",drawing:'<path d="M7 27h69l12 5-12 4H20L7 27zM38 26 27 11h24l11 15M50 36l-7 8h15l9-8M75 27l5-9h7l-2 12"/>',logic:logic("plane"),definition:normalizeVehicle({name:"Avioneta",controller:"plane",profile:"arcade",size:[8,2.2,6],look:{kind:"parts",parts:plane},chassis:{center:[0,0,0],size:[1,1.1,5]},contacts:[{center:[-2.325,0.9,-0.3],size:[3.45,0.17,1.5]},{center:[2.325,0.9,-0.3],size:[3.45,0.17,1.5]},{center:[0,0.29,2.48],size:[2.65,0.1,0.72]}],handling:handling("plane",700),craft:{kind:"wing",...profile("plane").craft},rotors:[{id:"helice",axis:"z",position:[0,0,-2.8],radius:0.9,speed:10}],wheels:[wheel("nariz",[0,-0.85,-1.7],0.25,0.16,true),wheel("izquierda",[-1,-0.85,0.6],0.25,0.16,false),wheel("derecha",[1,-0.85,0.6],0.25,0.16,false)],seats:seats([[-0.24,-0.38,-0.08],[0.24,-0.38,-0.08]]),cameras:cams(11,2.4,[-0.24,0.41,-0.08],[3.2,1,-0.3],"Ala"),feel:feel("plane",true)})}
+ CAR_TEMPLATE,
+ {id:"helicoptero",name:"Helicóptero liviano",hint:"Volá de paseo con un acompañante",drawing:'<path d="M9 29h41l8-8h12l5 8-5 8H36l-8-4H9zM50 29 84 25M83 18v15M22 40h50M30 36l-3 4M64 36l3 4M50 20v-8M17 12h68"/>',logic:logic("helicopter"),definition:normalizeVehicle({name:"Helicóptero liviano",controller:"helicopter",profile:"arcade",size:[2,2.6,7],look:{kind:"parts",parts:heli},chassis:{center:[0,0,-0.6],size:[1.6,1.5,3]},handling:handling("helicopter",700),craft:{kind:"rotor",...profile("helicopter").craft},rotors:[{id:"principal",axis:"y",position:[0,1.25,-0.4],radius:3.6,speed:6},{id:"cola",axis:"x",position:[0.22,0.3,2.9],radius:0.55,speed:9}],wheels:[],seats:seats([[-0.36,-0.47,-0.48],[0.36,-0.47,-0.48]]).map(s=>({...s,body:{scale:0.8}})),links:needles("HELI"),cameras:cams(10,2.6,[-0.36,0.32,-0.48],[0,-0.2,2.8],"Cola"),feel:feel("helicopter")})},
+ {id:"lancha",name:"Lancha",hint:"Salí a pasear por el agua con tres acompañantes",drawing:'<path d="M7 27h82l-8 12H25L7 27zM25 27l7-11h24l8 11M36 16v11M75 28v-9h9v15"/>',logic:logic("boat"),definition:normalizeVehicle({name:"Lancha",controller:"boat",profile:"arcade",size:[2.1,1.4,5.4],look:{kind:"parts",parts:boat},chassis:{center:[0,-0.25,0],size:[1.9,0.8,5]},handling:handling("boat",700),craft:{kind:"hull",...profile("boat").craft,draft:0.35,propeller:[0,-0.7,2.6]},wheels:[],seats:seats([[-0.4,0.12,-0.33],[0.4,0.12,-0.33],[-0.4,0.12,0.94],[0.4,0.12,0.94]]).map((s,i)=>({...s,body:{scale:0.85,...(i?{}:{handL:[-0.5,0.27,-0.7],handR:[-0.22,0.27,-0.7],grip:[-0.36,0.25,-0.73]}),footL:[s.position[0]-0.1,-0.07,s.position[2]-0.38],footR:[s.position[0]+0.1,-0.07,s.position[2]-0.38]}})),links:needles("BOAT"),cameras:cams(7.5,1.8,[-0.4,0.86,-0.36],[0,0.35,-2.2],"Proa"),feel:feel("boat",true)})},
+ {id:"avioneta",name:"Avioneta",hint:"Ala alta y dos plazas para recorrer el cielo",drawing:'<path d="M7 27h69l12 5-12 4H20L7 27zM38 26 27 11h24l11 15M50 36l-7 8h15l9-8M75 27l5-9h7l-2 12"/>',logic:logic("plane"),definition:normalizeVehicle({name:"Avioneta",controller:"plane",profile:"arcade",size:[8,2.2,6],look:{kind:"parts",parts:plane},chassis:{center:[0,0,0],size:[1,1.1,5]},contacts:[{center:[-2.325,0.9,-0.3],size:[3.45,0.17,1.5]},{center:[2.325,0.9,-0.3],size:[3.45,0.17,1.5]},{center:[0,0.29,2.48],size:[2.65,0.1,0.72]}],handling:handling("plane",700),craft:{kind:"wing",...profile("plane").craft},rotors:[{id:"helice",axis:"z",position:[0,0,-2.8],radius:0.9,speed:10}],wheels:[wheel("nariz",[0,-0.85,-1.7],0.25,0.16,true),wheel("izquierda",[-1,-0.85,0.6],0.25,0.16,false),wheel("derecha",[1,-0.85,0.6],0.25,0.16,false)],seats:seats([[0,-0.36,-0.28],[0,-0.36,0.42]]).map((s,i)=>({...s,body:{scale:0.88,...(i?{}:{handL:[-0.1,0.03,-0.69],handR:[0.1,0.03,-0.69],grip:[0,0.02,-0.7]}),footL:[-0.12,-0.345,i?0.18:-0.8],footR:[0.12,-0.345,i?0.18:-0.8]}})),links:needles("PLANE"),cameras:cams(11,2.4,[0,0.5,-0.26],[3.2,1,-0.3],"Ala"),feel:feel("plane",true)})}
 ];

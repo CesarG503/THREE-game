@@ -1,0 +1,138 @@
+﻿import * as THREE from "three";
+import type { MotionState, VehicleMotion, VehicleChain } from "../../../server/shared/vehicleContract";
+import { resolveStyleParams, styleEase } from "../character/emotes/EmoteStyles";
+
+export interface MotionInput { speed: number; maxSpeed: number; grounded: boolean; airborne?: boolean; rising?: boolean; ridden: boolean; throttle?: number; jumped?: boolean; previous?: MotionState }
+export function motionState(s: MotionInput): MotionState {
+	if (!s.ridden) return "parked";
+	if (s.airborne || !s.grounded) return s.jumped || s.previous === "jump" ? "jump" : s.rising || Math.abs(s.throttle ?? 0) > 0.1 ? "fly" : "glide";
+	if (s.previous === "jump" || s.previous === "fly" || s.previous === "glide") return "land";
+	const ratio = Math.abs(s.speed) / Math.max(0.01, s.maxSpeed);
+	if (ratio >= (s.previous === "run" ? 0.40 : 0.45)) return "run";
+	return Math.abs(s.speed) > (s.previous === "walk" ? 0.08 : 0.15) ? "walk" : "idle";
+}
+const alternatives: Partial<Record<MotionState, MotionState[]>> = { parked: ["idle", "always"], idle: ["always"], walk: ["idle", "always"], run: ["walk", "idle", "always"], jump: ["fly", "always"], fly: ["always"], glide: ["fly", "always"], land: ["idle", "always"] };
+export function selectMotion(motions: readonly VehicleMotion[], state: MotionState): VehicleMotion | undefined {
+	for (const candidate of [state, ...(alternatives[state] ?? [])]) { const found = motions.find(m => m.when === candidate); if (found) return found; }
+}
+
+type TrailPoint = { position: THREE.Vector3; rotation: THREE.Quaternion };
+class WaveSurface {
+	private original: THREE.BufferGeometry; private originalMaterial: THREE.Material | THREE.Material[]; private base?: Float32Array; private uniforms?: { time: { value: number }; height: { value: number }; length: { value: number } }; private materials: THREE.Material[] = [];
+	constructor(private mesh: THREE.Mesh) {
+		this.original = mesh.geometry; this.originalMaterial = mesh.material;
+		const position = mesh.geometry.getAttribute("position");
+		if (position.count <= 4000) { mesh.geometry = mesh.geometry.clone(); this.base = new Float32Array(position.count * 3); for (let i = 0; i < position.count; i++) { this.base[i * 3] = position.getX(i); this.base[i * 3 + 1] = position.getY(i); this.base[i * 3 + 2] = position.getZ(i); } }
+		else {
+			this.uniforms = { time: { value: 0 }, height: { value: 0 }, length: { value: 1 } }; this.wrap();
+		}
+	}
+	private wrap() {
+		this.materials.forEach(m => m.dispose()); this.materials = []; this.originalMaterial = this.mesh.material; const uniforms = this.uniforms!;
+		const make = (source: THREE.Material) => { const copy = source.clone(), compile = source.onBeforeCompile, key = source.customProgramCacheKey(); copy.onBeforeCompile = (shader, renderer) => { compile.call(copy, shader, renderer); shader.uniforms.vehicleWaveTime = uniforms.time; shader.uniforms.vehicleWaveHeight = uniforms.height; shader.uniforms.vehicleWaveLength = uniforms.length; shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nuniform float vehicleWaveTime; uniform float vehicleWaveHeight; uniform float vehicleWaveLength;").replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y += sin(position.z * vehicleWaveLength - vehicleWaveTime) * vehicleWaveHeight;"); }; copy.customProgramCacheKey = () => `${key}:vehicle-wave`; this.materials.push(copy); return copy; };
+		this.mesh.material = Array.isArray(this.mesh.material) ? this.mesh.material.map(make) : make(this.mesh.material);
+	}
+	update(time: number, height: number, length: number) {
+		const k = Math.PI * 2 / Math.max(0.1, length);
+		if (this.uniforms) { const current = Array.isArray(this.mesh.material) ? this.mesh.material : [this.mesh.material]; if (current.some(m => !this.materials.includes(m))) this.wrap(); this.uniforms.time.value = time; this.uniforms.height.value = height; this.uniforms.length.value = k; return; }
+		const p = this.mesh.geometry.getAttribute("position") as THREE.BufferAttribute, base = this.base!;
+		for (let i = 0; i < p.count; i++) p.setY(i, base[i * 3 + 1] + Math.sin(base[i * 3 + 2] * k - time) * height);
+		p.needsUpdate = true; this.mesh.geometry.computeVertexNormals();
+	}
+	dispose() { if (this.base) { this.mesh.geometry.dispose(); this.mesh.geometry = this.original; } else { const current = Array.isArray(this.mesh.material) ? this.mesh.material : [this.mesh.material]; if (current.every(m => this.materials.includes(m))) this.mesh.material = this.originalMaterial; this.materials.forEach(m => m.dispose()); } }
+}
+export class VehicleChainPath {
+	private points: TrailPoint[] = []; private distance = 0;
+	constructor(private chain: VehicleChain, private root: THREE.Object3D, private segments: Map<string, THREE.Object3D>, private ground?: (point: THREE.Vector3) => number | null, private scaleRoot = root) {}
+	private seed(position: THREE.Vector3, rotation: THREE.Quaternion, scale: number) {
+		this.points = []; const reach = Math.max(0, ...this.chain.segments.map(s => s.at)) * scale;
+		for (let d = 0; d <= reach + 0.1; d += 0.1) { const p = position.clone().add(new THREE.Vector3(0, 0, d).applyQuaternion(rotation)), y = this.ground?.(p); if (y != null) p.y = y; this.points.push({ position: p, rotation: rotation.clone() }); }
+	}
+	update(dt: number, speed = 0) {
+		this.root.updateWorldMatrix(true, false);
+		const position = this.root.getWorldPosition(new THREE.Vector3()), rotation = this.root.getWorldQuaternion(new THREE.Quaternion()), scale = Math.abs(this.scaleRoot.getWorldScale(new THREE.Vector3()).z) || 1;
+		const delta = this.points.length ? position.distanceTo(this.points[0].position) : Infinity;
+		if (!this.points.length || delta > Math.max(5 * scale, Math.abs(speed) * dt * 4 + 1)) this.seed(position, rotation, scale);
+		else if (delta > 0.001) {
+			const movement = position.clone().sub(this.points[0].position), backwards = movement.dot(new THREE.Vector3(0, 0, 1).applyQuaternion(rotation)) > 0;
+			if (backwards) { let left = delta; while (this.points.length > 1 && left >= this.points[0].position.distanceTo(this.points[1].position)) { left -= this.points[0].position.distanceTo(this.points[1].position); this.points.shift(); } if (left > 0 && this.points.length > 1) this.points[0].position.lerp(this.points[1].position, left / this.points[0].position.distanceTo(this.points[1].position)); this.points[0] = { position: position.clone(), rotation: rotation.clone() }; }
+			else if (this.points.length > 1 && position.distanceTo(this.points[1].position) < 0.1 * scale) this.points[0] = { position: position.clone(), rotation: rotation.clone() };
+			else { const steps = Math.max(1, Math.ceil(delta / (0.1 * scale))), old = this.points[0]; for (let i = 1; i <= steps; i++) this.points.unshift({ position: old.position.clone().lerp(position, i / steps), rotation: old.rotation.clone().slerp(rotation, i / steps) }); }
+			this.distance += delta;
+		}
+		const reach = Math.max(0, ...this.chain.segments.map(s => s.at)) * scale; let total = 0;
+		for (let i = 1; i < this.points.length; i++) { total += this.points[i].position.distanceTo(this.points[i - 1].position); if (total > reach + 0.2 * scale) { this.points.length = i + 1; break; } }
+		while (total < reach + 0.1 * scale) {
+			const last = this.points[this.points.length - 1], previous = this.points[this.points.length - 2], step = 0.1 * scale, span = previous?.position.distanceTo(last.position) ?? 0;
+			const turn = span > 0.001 ? previous.rotation.clone().invert().multiply(last.rotation) : new THREE.Quaternion(), next = last.rotation.clone().multiply(new THREE.Quaternion().slerp(turn, span > 0.001 ? step / span : 0));
+			const p = last.position.clone().add(new THREE.Vector3(0, 0, step).applyQuaternion(last.rotation.clone().slerp(next, 0.5))), y = this.ground?.(p); if (y != null) p.y = y; this.points.push({ position: p, rotation: next }); total += step;
+		}
+		for (const segment of this.chain.segments) {
+			const node = this.segments.get(segment.id); if (!node?.parent) continue;
+			let remaining = Math.max(0, segment.at) * scale, i = 0;
+			while (i + 1 < this.points.length) { const span = this.points[i].position.distanceTo(this.points[i + 1].position); if (remaining <= span) break; remaining -= span; i++; }
+			const a = this.points[i], b = this.points[Math.min(i + 1, this.points.length - 1)], span = a.position.distanceTo(b.position), t = span ? Math.min(1, remaining / span) : 0;
+			const target = a.position.clone().lerp(b.position, t), orientation = a.rotation.clone().slerp(b.rotation, t);
+			target.add(new THREE.Vector3(Math.sin(this.distance * this.chain.wave / scale - segment.at) * this.chain.sway * scale, 0, 0).applyQuaternion(orientation));
+			node.parent.updateWorldMatrix(true, false); node.position.copy(node.parent.worldToLocal(target)); node.quaternion.copy(node.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(orientation));
+		}
+	}
+}
+export class VehicleMotions {
+	private elapsed = 0; private active?: VehicleMotion; private previous?: MotionState;
+	private mixer?: THREE.AnimationMixer; private action?: THREE.AnimationAction; private clips: THREE.AnimationClip[] = []; private errors: string[] = [];
+	private surfaces = new Map<THREE.Mesh, WaveSurface>();
+	private rests = new Map<string, { node: THREE.Object3D; position: THREE.Vector3; quaternion: THREE.Quaternion }>();
+	constructor(private motions: readonly VehicleMotion[], private joints: Map<string, THREE.Object3D>, private model?: THREE.Object3D, clips: readonly THREE.AnimationClip[] = [], private waveRoot?: THREE.Object3D, owned: ReadonlySet<THREE.Object3D> = new Set()) {
+		if (model) {
+			this.mixer = new THREE.AnimationMixer(model);
+			this.clips = clips.map(clip => { const copy = clip.clone(); copy.tracks = copy.tracks.filter(track => { const parsed = THREE.PropertyBinding.parseTrackName(track.name), target = THREE.PropertyBinding.findNode(model, parsed.nodeName) as THREE.SkinnedMesh | null, node = parsed.objectName === "bones" ? target?.skeleton?.getBoneByName(String(parsed.objectIndex)) : target; return !node || !owned.has(node); }); for (const track of copy.tracks) {
+				const parsed = THREE.PropertyBinding.parseTrackName(track.name), target = THREE.PropertyBinding.findNode(model, parsed.nodeName) as THREE.SkinnedMesh | null, node = parsed.objectName === "bones" ? target?.skeleton?.getBoneByName(String(parsed.objectIndex)) : target;
+				if (parsed.propertyName !== "position" || !node || !(node === model || node.parent === model || (node as THREE.Bone).isBone && !(node.parent as THREE.Bone | null)?.isBone) || track.getValueSize() !== 3) continue;
+				for (let i = 0; i < track.values.length; i += 3) { track.values[i] = track.values[0]; track.values[i + 2] = track.values[2]; }
+			} return copy; });
+		}
+		for (const m of motions) if (m.play.kind === "clip" && !this.findClip(m.play.clip, m.play.index)) this.errors.push(`${m.id}: clip ausente`);
+		for (const [id, node] of joints) this.rests.set(id, { node, position: node.position.clone(), quaternion: node.quaternion.clone() });
+	}
+	private findClip(name: string, index = 0) { return this.clips.filter(c => c.name === name)[index]; }
+	problems() { return [...this.errors]; }
+	dispose() { if (this.mixer && this.model) { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.model); } this.action = undefined; for (const rest of this.rests.values()) { rest.node.position.copy(rest.position); rest.node.quaternion.copy(rest.quaternion); } for (const surface of this.surfaces.values()) surface.dispose(); this.surfaces.clear(); }
+	animate(dt: number, input: MotionInput) {
+		const state = motionState({ ...input, previous: this.previous }); this.previous = state;
+		const motion = selectMotion(this.motions, state);
+		if (motion !== this.active) {
+			const old = this.action; this.action = undefined; this.active = motion; this.elapsed = 0;
+			if (motion?.play.kind === "clip" && this.mixer) { const clip = this.findClip(motion.play.clip, motion.play.index); if (clip) { this.action = this.mixer.clipAction(clip); this.action.reset().setLoop(motion.once ? THREE.LoopOnce : THREE.LoopRepeat, motion.once ? 1 : Infinity); this.action.clampWhenFinished = !!motion.once; this.action.setEffectiveTimeScale(motion.speed); this.action.setEffectiveWeight(1); this.action.fadeIn(0.25).play(); } }
+			if (old && old !== this.action) old.fadeOut(0.25);
+		}
+		if (this.action && motion?.pace) this.action.setEffectiveTimeScale(motion.speed * Math.max(0.1, Math.abs(input.speed) / Math.max(0.01, input.maxSpeed)));
+		this.mixer?.update(Math.max(0, dt));
+		for (const rest of this.rests.values()) { rest.node.position.copy(rest.position); rest.node.quaternion.copy(rest.quaternion); }
+		const wave = motion?.play.kind === "wave" ? motion.play : undefined;
+		if (wave) {
+			this.elapsed += Math.max(0, dt) * motion!.speed * (motion!.pace ? Math.max(0.1, Math.abs(input.speed) / Math.max(0.01, input.maxSpeed)) : 1);
+			const target = wave.joint ? this.joints.get(wave.joint) : this.waveRoot;
+			const selected = new Set<THREE.Mesh>(); target?.traverse((node: any) => { if (!node.isMesh || !node.geometry?.getAttribute("position")) return; for (let p: THREE.Object3D | null = node; p && p !== target; p = p.parent) if (!p.visible || ["door", "rotor", "link", "steering"].includes(p.userData.rig?.[0])) return; selected.add(node); });
+			for (const mesh of selected) if (!this.surfaces.has(mesh)) this.surfaces.set(mesh, new WaveSurface(mesh));
+			for (const [mesh, surface] of this.surfaces) surface.update(this.elapsed, selected.has(mesh) ? wave.height : 0, wave.length);
+		} else if (this.surfaces.size) { for (const surface of this.surfaces.values()) surface.dispose(); this.surfaces.clear(); }
+		if (!motion || motion.play.kind !== "poses") return;
+		const play = motion.play, duration = Math.max(0.001, play.duration), keys = [...play.keys].sort((a, b) => a.t - b.t);
+		if (!keys.length) return;
+		this.elapsed += Math.max(0, dt) * motion.speed * (motion.pace ? Math.max(0.1, Math.abs(input.speed) / Math.max(0.01, input.maxSpeed)) : 1);
+		let time = motion.once ? Math.min(this.elapsed, duration) : this.elapsed % duration;
+		if (play.style === "stopmotion") time = Math.floor(time * resolveStyleParams().fps) / resolveStyleParams().fps;
+		let a = keys[0], b = keys[0], end = a.t;
+		if (time < a.t && !motion.once) { a = keys[keys.length - 1]; b = keys[0]; time += duration; end = b.t + duration; }
+		else { for (let i = 0; i < keys.length; i++) { if (keys[i].t <= time) a = keys[i]; else { b = keys[i]; break; } b = a; } if (a === b && !motion.once && a === keys[keys.length - 1]) { b = keys[0]; end = b.t + duration; } else end = b.t; }
+		const u = end > a.t ? styleEase(play.style, (time - a.t) / (end - a.t)) : 0;
+		for (const [id, rest] of this.rests) {
+			const pa = a.joints[id], pb = b.joints[id];
+			const p = [0, 1, 2].map(i => THREE.MathUtils.lerp(pa?.p?.[i] ?? 0, pb?.p?.[i] ?? 0, u));
+			const r = [0, 1, 2].map(i => THREE.MathUtils.degToRad(THREE.MathUtils.lerp(pa?.r?.[i] ?? 0, pb?.r?.[i] ?? 0, u)));
+			rest.node.position.copy(rest.position).add(new THREE.Vector3(...p as [number, number, number]));
+			rest.node.quaternion.copy(rest.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...r as [number, number, number])));
+		}
+	}
+}

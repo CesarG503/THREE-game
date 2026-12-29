@@ -17,7 +17,7 @@ import { VehicleFall } from './VehicleFall';
 import { massFactor, VEHICLE_LIMITS, VEHICLE_SEATS } from '../../../server/shared/vehicleContract';
 import { decidedSeats, isVehicleSeat, resolveVehicleSeats, type VehicleSeat } from './VehicleSeats';
 import { WaterSurfaces } from './WaterSurfaces';
-import { freeSeat, seatFrom, isOccupied, isRigid, vehicleBlocker, vehicleFamily, seatField, seatPose, seatTurn, seatPosition, vehicleDefinition, vehicleNoun, vehicleSeats } from './vehicleDefinition';
+import { freeSeat, seatFrom, isOccupied, isRigid, vehicleBlocker, vehicleFamily, seatField, seatPose, seatTurn, seatPosition, seatFrame, vehicleDefinition, vehicleNoun, vehicleSeats } from './vehicleDefinition';
 import { WheeledPhysics, type Neighbour, type VehicleHit } from './WheeledPhysics';
 import { VehicleBoost } from './VehicleBoost';
 import { VehicleBody, lampsFromState, validLampState } from './VehicleBody';
@@ -105,7 +105,7 @@ export class VehicleSystem {
   private pad: PadState | null = null;
   private turboLatch = false;
   private turboWas = false;
-  private vehicleEvents = new VehicleEvents(signal => this.game.emitSignal?.(signal), vehicle => {
+  private vehicleEvents = new VehicleEvents(signal => { this.game.actorSystem?.shareVehicleSignal(signal); this.game.emitSignal?.(signal); }, vehicle => {
     const driving = vehicle === this.mounted && this.isDriver;
     return { lights: driving && this.body.wanted, turbo: driving && !!this.boost.of(vehicle) && this.boost.state(vehicle).active, doors: this.body.heldDoors(vehicle).length };
   });
@@ -521,6 +521,7 @@ export class VehicleSystem {
     for (let i = 0; i < steps; i++) controlsMovement = this.updateStep(elapsed / steps, recovering) || controlsMovement;
     this.body?.update(this.bikes, elapsed, this.mounted, this.isDriver ? this.ownLamps() : null, this.game.cameraController?.camera ?? this.game.sceneManager?.camera);
     this.updateLinks();
+    this.updateVisualMotions(elapsed);
     this.reportEvents();
     this.feedback?.update(elapsed, this.game.cameraController?.camera, this.bikes.filter(bike => !(bike === this.mounted && this.isDriver) && (bike.userData.vehicleDriver || operationOf(bike)?.engine === 'manual' && engineOn(bike))));
     return controlsMovement;
@@ -651,10 +652,10 @@ export class VehicleSystem {
     this.updateBikeGravity(bike, dt);
     const raw = this.game.inputManager.keys, comfort = vehicleComfort(), pad = this.pad;
     const typed = raw.crouch && (this.signalHeld.has(comfort.lightsKey) || this.signalHeld.has('Comma')) ? { ...raw, crouch: false } : raw;
-    const wheeled = isRigid(bike), craft = vehicleDefinition(bike)?.craft, flies = !!craft && craft.kind !== 'hull';
+    const wheeled = isRigid(bike), craft = vehicleDefinition(bike)?.craft, flies = !!craft && (craft.kind === 'rotor' || craft.kind === 'wing');
     // A held down is up in the air and the handbrake on the ground.
     const keys = pad ? { ...typed, forward: typed.forward || pad.throttle > 0, backward: typed.backward || pad.throttle < 0, left: typed.left || pad.steer < 0, right: typed.right || pad.steer > 0,
-      jump: typed.jump || (flies ? pad.a : pad.b), crouch: typed.crouch || (flies ? pad.b : pad.a), turbo: typed.turbo || pad.x } : typed;
+      jump: typed.jump || (flies || craft?.kind === 'hover' ? pad.a : pad.b), crouch: typed.crouch || (flies || craft?.kind === 'hover' ? pad.b : pad.a), turbo: typed.turbo || pad.x } : typed;
     const throttle = this.paused ? 0 : Number(typed.forward) - Number(typed.backward) || pad?.throttle || 0;
     const running = engineAllows(bike), held = parked(bike);
     const brake = this.paused || keys.crouch || held;
@@ -774,7 +775,8 @@ export class VehicleSystem {
     this.feedback.drive(dt, { speed: this.speed, verticalSpeed: this.verticalSpeed, maxSpeed: maxForwardSpeed, throttle: powered ? driveThrottle : 0, grounded: this.grounded, wheels: wheeled ? this.wheeled.wheels(bike) : null, skidding: this.isSkidding && !craft, turbo: surge ? this.boost.state(bike).push : 0, craft: craft ? this.wheeled.craft(bike) : null });
     const fuel = bike.userData.logicProperties.consumableUse;
     const jetpackFuel = jetpackActive ? ` · Jetpack ${Math.ceil(jetpack.consumableUse)} / ${jetpack.maxConsumableUse}` : '';
-    this.show(`Conductor · ${Math.round(currentSpeedKmh)} km/h · Combustible ${Math.ceil(fuel)} / ${props.maxConsumableUse}${jetpackFuel}${fuel <= 0 ? ' · SIN COMBUSTIBLE' : ''}\nW/S acelerar · A/D girar · Shift frenar/drift · Espacio saltar/jetpack · En el aire: W/S inclinar, A/D girar, ${props.landingAssistEnabled ? (props.landingAssistMode === 'inverted-detach' ? 'Shift para aterrizar tras soltarte de cabeza' : 'mantener Shift para aterrizar') : 'Shift+A/D rodar'} · R cambiar asiento · F bajar`, fuel, props.maxConsumableUse);
+    const craftHelp = craft?.kind === 'hover' ? 'W/S avanzar · A/D girar · Espacio subir · Shift bajar' : craft?.kind === 'legs' ? 'W/S avanzar · A/D girar · Espacio saltar' : null;
+    this.show(`Conductor · ${Math.round(currentSpeedKmh)} km/h · Combustible ${Math.ceil(fuel)} / ${props.maxConsumableUse}${jetpackFuel}${fuel <= 0 ? ' · SIN COMBUSTIBLE' : ''}\n${craftHelp ?? `W/S acelerar · A/D girar · Shift frenar/drift · Espacio saltar/jetpack · En el aire: W/S inclinar, A/D girar, ${props.landingAssistEnabled ? (props.landingAssistMode === 'inverted-detach' ? 'Shift para aterrizar tras soltarte de cabeza' : 'mantener Shift para aterrizar') : 'Shift+A/D rodar'}`} · R cambiar asiento · F bajar`, fuel, props.maxConsumableUse);
     return true;
   }
 
@@ -1095,6 +1097,24 @@ export class VehicleSystem {
     return { on: this.body.wanted, braking: this.braking, turbo: !!this.boost.of(bike) && this.boost.state(bike).active,
       high: this.body.high, reverse: this.speed < -0.1, turn: this.body.turn, cabin: this.body.wanted || this.body.isDoorOpen(bike), engine: engineOn(bike, true) };
   }
+  private updateVisualMotions(dt: number) {
+    if (!this.bikes.some(bike => (bike as VehicleVisual).animate)) return;
+    const camera = this.game.cameraController?.camera ?? this.game.sceneManager?.camera;
+    if (!camera) return;
+    camera.updateMatrixWorld();
+    const eye = camera.getWorldPosition(new THREE.Vector3()), frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), position = new THREE.Vector3(), sphere = new THREE.Sphere();
+    for (const bike of this.bikes) {
+      const visual = bike as VehicleVisual; if (!visual.animate) continue;
+      const definition = vehicleDefinition(bike), distance = bike.getWorldPosition(position).distanceTo(eye); sphere.center.copy(position); sphere.radius = Math.max(...(definition?.size ?? [1, 1, 1]));
+      if (distance > 90 || !bike.userData.visualChain && !frustum.intersectsSphere(sphere)) continue;
+      const own = bike === this.mounted && this.isDriver, data = bike.userData.vehicleMotion, remote = bike.userData.vehicleLinkRemote, speed = own ? this.speed : remote?.speed ?? data?.speed ?? 0, vertical = own ? this.verticalSpeed : data?.verticalSpeed ?? 0;
+      const ridden = isOccupied(bike) || own;
+      if (!ridden && bike.userData.visualRestOnly && !bike.userData.visualChain) { if ((bike.userData.visualMotionSleep ?? 0.25) >= 0.25) continue; bike.userData.visualMotionSleep += dt; } else bike.userData.visualMotionSleep = 0;
+      const pending = (bike.userData.visualMotionTime ?? 0) + dt; if (distance > 40 && pending < 1 / 15) { bike.userData.visualMotionTime = pending; continue; } bike.userData.visualMotionTime = 0;
+      const grounded = own ? this.grounded : data?.grounded ?? Math.abs(vertical) < 0.1;
+      visual.animate(pending, { speed, maxSpeed: bike.userData.logicProperties?.maxSpeed ?? 22, grounded, rising: vertical > 0.1, jumped: !grounded && vertical > 0.1 && !definition?.craft, ridden, throttle: (own ? bike.userData.vehicleLinkControls : remote?.linkControls)?.throttle ?? 0 });
+    }
+  }
   /** Instruments sleep outside the camera's neighbourhood or without an occupant. */
   private updateLinks() {
     const camera = this.game.cameraController?.camera ?? this.game.sceneManager?.camera;
@@ -1235,11 +1255,13 @@ export class VehicleSystem {
     this.game.cameraController?.setGravityQuaternion?.(vehicleGravity(bike).frame);
     this.game.cameraController?.setVehicleSurfaceRotation?.(bike.quaternion, bike.userData.vehicleSurfaceSupported === true);
     const hipHeight = character.currentType === 'skin' ? 0.625 : 0.7;
-    const position = seatPosition(bike, this.seat!, props, hipHeight).applyQuaternion(bike.quaternion).add(bike.position);
+    const definition = vehicleDefinition(bike), place = definition?.seats.find(entry => entry.id === this.seat), frame = seatFrame(bike, this.seat!);
+    const position = seatPosition(bike, this.seat!, props, hipHeight, undefined, frame).applyQuaternion(bike.quaternion).add(bike.position);
     character.rigidBody.setTranslation(position, true);
     character.rigidBody.setNextKinematicTranslation(position);
     this.lastRiderPosition.copy(position);
-    const turn = seatTurn(bike, this.seat!), bikeHeading = getMotorbikeHeading(bike) + turn;
+    const turn = seatTurn(bike, this.seat!), anchorRotation = frame ? new THREE.Quaternion().setFromRotationMatrix(frame) : null;
+    const anchorYaw = anchorRotation ? new THREE.Euler().setFromQuaternion(anchorRotation, 'YXZ').y : 0, bikeHeading = getMotorbikeHeading(bike) + turn + anchorYaw;
     let aimDiff = 0;
     if (this.isPassenger) {
       const cameraCtrl = this.game.cameraController;
@@ -1283,7 +1305,7 @@ export class VehicleSystem {
     character.isRunning = false;
     character.updateModelVisuals();
     const upright = vehicleGravity(bike).frame.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), bikeHeading - turn));
-    const tilt = bike.quaternion.clone().multiply(upright.invert());
+    const tilt = bike.quaternion.clone().multiply(anchorRotation ?? new THREE.Quaternion()).multiply(upright.invert());
     const effectiveLean = this.isPassenger ? (-this.lean * 0.4) : this.lean;
     for (const model of [character.glbModel?.model, character.polygonModel?.model, character.polygonModelSkin?.model]) {
       if (model) model.quaternion.premultiply(tilt);
@@ -1292,7 +1314,7 @@ export class VehicleSystem {
     const isAttacking = Boolean(this.isPassenger && !this.paused && this.game.inputManager?.keys?.attack);
     // Riding owns the whole body pose; drop any dance at once.
     character.polygonModelSkin?.emotePlayer?.cancel();
-    this.pose.apply(character, dt, this.speed, this.steering, props.riderLean, this.isPassenger, bikeHeading, aimDiff, isAttacking, seatPose(bike, this.seat!));
+    this.pose.apply(character, dt, this.speed, this.steering, props.riderLean, this.isPassenger, bikeHeading, aimDiff, isAttacking, seatPose(bike, this.seat!), definition && place ? { vehicle: bike, definition, seat: place, frame } : undefined);
     if (animate) {
       character.particleSystem?.update?.(dt);
     }
@@ -1578,10 +1600,13 @@ export class VehicleSystem {
         if (!seat) continue;
         const props = normalizeMotorbikeSettings(bike.userData.logicProperties);
         const hip = player.currentType === 'skin' ? 0.625 : 0.7;
-        const position = seatPosition(bike, seat, props, hip).applyQuaternion(bike.quaternion).add(bike.position);
+        const definition = vehicleDefinition(bike), place = definition?.seats.find(entry => entry.id === seat), frame = seatFrame(bike, seat);
+        const position = seatPosition(bike, seat, props, hip, undefined, frame).applyQuaternion(bike.quaternion).add(bike.position);
         syncVehicleGravity(player, bike);
-        const turn = seatTurn(bike, seat), facing = turn ? bike.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn)) : bike.quaternion;
-        player.syncVehicleSeat?.(position, getMotorbikeHeading(bike) + turn, seat, bike.userData.vehicleMotion?.lean ?? this.lean, dt, facing, seatPose(bike, seat));
+        const turn = seatTurn(bike, seat), anchorRotation = frame ? new THREE.Quaternion().setFromRotationMatrix(frame) : null;
+        const anchorYaw = anchorRotation ? new THREE.Euler().setFromQuaternion(anchorRotation, 'YXZ').y : 0;
+        const facing = bike.quaternion.clone().multiply(anchorRotation ?? new THREE.Quaternion()).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn));
+        player.syncVehicleSeat?.(position, getMotorbikeHeading(bike) + turn + anchorYaw, seat, bike.userData.vehicleMotion?.lean ?? this.lean, dt, facing, seatPose(bike, seat), definition && place ? { vehicle: bike, definition, seat: place, frame } : undefined);
       }
       // What somebody else did to it is theirs to tell.
       if ([previousDriver, bike.userData.vehicleDriver].some(id => id && id !== this.playerId)) this.vehicleEvents?.sync(bike);
@@ -1607,7 +1632,7 @@ export class VehicleSystem {
   }
 
   /** Share of the consumption of its creator that the engine is really asking for. */
-  private craftLoad(bike: MotorbikeVisual, kind: 'rotor' | 'hull' | 'wing') {
+  private craftLoad(bike: MotorbikeVisual, kind: 'rotor' | 'hull' | 'wing' | 'hover' | 'legs') {
     const state = this.wheeled.craft(bike);
     return !state ? 0 : kind === 'rotor' ? (state.landed ? 0.1 : 0.7) * state.power : state.power;
   }

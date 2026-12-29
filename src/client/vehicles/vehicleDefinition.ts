@@ -38,6 +38,7 @@ export function vehicleBlocker(vehicle: THREE.Object3D): string | null {
 /** Height, from the origin of the vehicle, of what it rests on: its wheels, its skids or the waterline of its hull. */
 export function vehicleFloor({ controller, wheels, size, chassis, craft }: VehicleDefinition): number {
   if (craft?.kind === 'hull') return chassis.center[1] - chassis.size[1] / 2 + craft.draft;
+  if (craft?.kind === 'hover' || craft?.kind === 'legs') return chassis.center[1] - chassis.size[1] / 2;
   return controller !== 'motorbike' && wheels.length > 2 ? Math.min(...wheels.map(w => w.position[1] - w.radius)) : -size[1] / 2;
 }
 
@@ -67,10 +68,26 @@ export function seatFrom(vehicle: THREE.Object3D, from: THREE.Vector3): VehicleS
   return vehicleSeats(vehicle).filter(seat => !vehicle.userData[seatField(seat)]).sort((a, b) => away(a) - away(b))[0] ?? null;
 }
 
+/** Motion of the seat's anchor relative to its rest frame. */
+export function seatFrame(vehicle: THREE.Object3D, seat: VehicleSeatId, out?: THREE.Matrix4): THREE.Matrix4 | null {
+  const anchor = vehicleDefinition(vehicle)?.seats.find(entry => entry.id === seat)?.anchor;
+  if (!anchor) return null;
+  const visual = vehicle as THREE.Object3D & { anchorMatrix?: (id: string, out: THREE.Matrix4) => unknown };
+  if (!visual.anchorMatrix) return null;
+  const frame = out ?? new THREE.Matrix4();
+  frame.identity();
+  return visual.anchorMatrix?.(anchor, frame) === false ? null : frame;
+}
+
 /** Where a character's origin goes, in the vehicle's space, for hips at `hip` metres. */
-export function seatPosition(vehicle: THREE.Object3D, seat: VehicleSeatId, props: any, hip: number, out = new THREE.Vector3()): THREE.Vector3 {
+export function seatPosition(vehicle: THREE.Object3D, seat: VehicleSeatId, props: any, hip: number, out = new THREE.Vector3(), frame?: THREE.Matrix4 | null): THREE.Vector3 {
   const definition = vehicleDefinition(vehicle), place = definition?.seats.find(entry => entry.id === seat), size = vehicle.userData.originalScale;
-  if (place && definition) return out.set(place.position[0] * size.x / definition.size[0], place.position[1] * size.y / definition.size[1] - hip, place.position[2] * size.z / definition.size[2]);
+  if (place && definition) {
+    out.set(place.position[0] * size.x / definition.size[0], place.position[1] * size.y / definition.size[1], place.position[2] * size.z / definition.size[2]);
+    hip *= place.body?.scale ?? 1;
+    if (frame) return out.applyMatrix4(frame).add(new THREE.Vector3(0, -hip, 0).transformDirection(frame).multiplyScalar(hip));
+    return out.setY(out.y - hip);
+  }
   const back = seat !== 'driver';
   return out.set(0, (back ? props.passengerSeatHeight : props.seatHeight) - size.y / 2 - hip, back ? props.passengerSeatOffsetZ : props.seatOffsetZ);
 }

@@ -138,7 +138,7 @@ export class WheeledPhysics {
     const ease = massFactor(definition);
     const spring = (w?: typeof definition.wheels[number], skids = false) => ({ bump: skids ? 0.07 : (w?.suspension?.bump ?? h.bump) * scale.y, droop: skids ? 0.05 : (w?.suspension?.droop ?? h.droop) * scale.y, omega: 2 * Math.PI * (skids ? 3.4 : (w?.suspension?.springHz ?? h.springHz)) * Math.sqrt(ease), compression: w?.suspension?.compression ?? h.compression, rebound: w?.suspension?.rebound ?? h.rebound });
     let wheels = definition.wheels.map(w => ({ ...spring(w), at: point(w.position), radius: w.radius * scale.y, mass: 0, steer: w.steer, drive: w.drive && !craft, handbrake: w.handbrake, pair: -1 }));
-    const skids = craft?.kind === 'hull' || wheels.length < 3;
+    const skids = craft?.kind === 'hull' || craft?.kind === 'hover' || craft?.kind === 'legs' || wheels.length < 3;
     if (skids) {
       // Skids reach the bottom of the vehicle; a hull rests just under its own box.
       const radius = Math.min(0.12, half.y * 0.5), y = (craft?.kind === 'rotor' ? Math.min(-size.y / 2, chassis.y - half.y - 0.04) : chassis.y - half.y - 0.04) + radius;
@@ -190,7 +190,7 @@ export class WheeledPhysics {
     };
     const own = state;
     // The same vectors the steps move, under the names the craft forces use.
-    own.hull = { velocity: own.velocity, angular: own.angular, rotation: own.rotation, position: own.position, com, up: bodyUp, forward: bodyForward, mass: rig.mass, grounded: false, chassis: rig.chassis, half: rig.half, scale: rig.scale, push: (impulse, at) => this.push(own, impulse, at) };
+    own.hull = { velocity: own.velocity, angular: own.angular, rotation: own.rotation, position: own.position, com, up: bodyUp, forward: bodyForward, mass: rig.mass, grounded: false, chassis: rig.chassis, half: rig.half, scale: rig.scale, ground: () => null, push: (impulse, at) => this.push(own, impulse, at) };
     this.initial.delete(vehicle);
     this.states.set(vehicle, state);
     return state;
@@ -382,6 +382,7 @@ export class WheeledPhysics {
     let touching = 0, down = v1.set(0, 0, 0).clone();
     rig.wheels.forEach((wheel, i) => {
       const { omega, bump, droop } = wheel, out = state.wheels[i], lift = wheel.radius * 0.6, reach = lift + bump + droop + wheel.radius;
+      if ((craft?.kind === 'hover' || craft?.kind === 'legs') && controls.engine === true) { out.contact = false; out.load = 0; out.ground = null; return; }
       out.steer = wheel.steer ? (wheel.at.z <= rig.com.z ? state.steer : -state.steer * 0.35) : 0;
       let best = -Infinity, ground: RAPIER.Collider | null = null;
       if (!turning) for (const side of tracks?.inner[i] ? CENTRE : ROUND) {
@@ -424,7 +425,12 @@ export class WheeledPhysics {
     if (touching) down.normalize();
     if (craft && !turning) {
       state.hull.grounded = state.grounded;
+      state.hull.ground = (point, reach) => {
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray(point, up.clone().negate()), reach, true, SOLID, undefined, skip, body, filter);
+        return hit ? { distance: hit.timeOfImpact, normal: new THREE.Vector3().copy(hit.normal as THREE.Vector3) } : null;
+      };
       applyCraft(craft, state.hull, state.craft, { engine: controls.engine === true, throttle: clamp(controls.throttle ?? 0, -1, 1), steering: clamp(controls.steering ?? 0, -1, 1), lift: clamp(controls.lift ?? 0, -1, 1), brake }, h, { maxSpeed: maxSpeed + (surge?.speed ?? 0), reverseSpeed, acceleration: power + (surge?.power ?? 0), braking, gravity: GRAVITY }, up, this.water, dt);
+      if (craft.kind === 'legs') state.grounded = state.hull.grounded;
       if (state.craft.wet > 0.15) state.grounded = true;
     }
 
@@ -516,8 +522,7 @@ export class WheeledPhysics {
     let resting = false;
     // Characters and other kinematic things pass under a wing as before: it is for walls and ground.
     const around = rig.contacts.length ? (c: RAPIER.Collider) => !c.parent()?.isKinematic() && (!solid || solid(c)) : solid;
-    // Upside down or getting up only the chassis counts, as `righten` does: a wide wing meets the floor at one corner at a time and would rock for ever.
-    const parts = bodyUp.dot(up) < 0 || (state.downTime > 0.8 && props.autoStabilize !== false) ? 0 : rig.contacts.length;
+    const parts = state.downTime > 0.8 && props.autoStabilize !== false ? 0 : rig.contacts.length;
     for (let round = 0; round < 3; round++) {
       let touched = false;
       for (let part = -1; part < parts; part++) {
@@ -535,13 +540,14 @@ export class WheeledPhysics {
         const wall = other as any;
         if (wall.isTronWall) vehicle.userData.recentTronCollision = { collider: other, ownerBike: wall.ownerBike, segMid: wall.segMid, hitPos: new THREE.Vector3().copy(contact.point1 as THREE.Vector3), normal: n.clone(), time: performance.now() / 1000 };
         if (into > 0) {
-          if (!dynamic) crash = Math.max(crash, into);
-          const j = into * 1.12 / (this.give(state, n, arm) + (dynamic ? 1 / Math.max(dynamic.mass(), 0.1) : 0));
+          const soft = part >= 0 && bodyUp.dot(up) < 0.6;
+          if (!dynamic && !soft) crash = Math.max(crash, into);
+          const j = into * (soft ? 1 : 1.12) / (this.give(state, n, arm) + (dynamic ? 1 / Math.max(dynamic.mass(), 0.1) : 0));
           across.copy(relative).addScaledVector(n, into);
           const scrape = across.length(), friction = scrape > 1e-4 ? Math.min(j * 0.3, scrape / this.give(state, across.divideScalar(scrape), arm)) : 0;
           v1.copy(n).multiplyScalar(j).addScaledVector(across, -friction);
           this.push(state, v1, arm);
-          this.note(Math.min(into, j / rig.mass), other, contact.point1 as THREE.Vector3, n);
+          if (!soft) this.note(Math.min(into, j / rig.mass), other, contact.point1 as THREE.Vector3, n);
           if (dynamic) dynamic.applyImpulseAtPoint(v1.negate(), contact.point1, true);
         }
         const out = Math.min(0.25, -contact.distance + 0.001) * (dynamic ? 0.3 : 1);

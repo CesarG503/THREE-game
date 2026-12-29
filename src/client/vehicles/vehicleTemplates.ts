@@ -1,5 +1,6 @@
 import { CRAFT_TEMPLATES } from "./craftTemplates";
 import { HEAVY_TEMPLATES } from "./heavyTemplates";
+import { WONDER_TEMPLATES } from "./wonderTemplates";
 import { bar, guard, part } from "./partKit";
 import { DEFAULT_HANDLING, normalizeVehicle, VEHICLE_PROFILES, type VehicleDefinition, type VehiclePart, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 
@@ -115,7 +116,7 @@ export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = [
 			chassis: { center: [0, 0.15, 0], size: [1.15, 1.46, 2.6] },
 			handling: { ...DEFAULT_HANDLING, ...profile("offroad").handling, mass: 720, centerOfMass: [0, -0.5, 0.06] },
 			wheels: [wheel("del-izq", [-0.8, -0.57, -1.02], 0.38, 0.28, true, "offroad", STEEL), wheel("del-der", [0.8, -0.57, -1.02], 0.38, 0.28, true, "offroad", STEEL), wheel("tra-izq", [-0.8, -0.49, 1], 0.46, 0.34, false, "offroad", STEEL), wheel("tra-der", [0.8, -0.49, 1], 0.46, 0.34, false, "offroad", STEEL)].map((w) => ({ ...w, arm: true })),
-			seats: [{ id: "driver", position: [-0.26, -0.36, 0.2], pose: "sit" }, { id: "passenger", position: [0.26, -0.36, 0.2], pose: "sit" }],
+			seats: [{ id: "driver", position: [-0.26, -0.36, 0.2], pose: "sit", body: { scale: 0.85, handL: [-0.4, 0.0, -0.11], handR: [-0.12, 0.0, -0.11], footL: [-0.35, -0.44, -0.32], footR: [-0.17, -0.44, -0.32], grip: [-0.26, -0.03, -0.12] } }, { id: "passenger", position: [0.26, -0.36, 0.2], pose: "sit", body: { scale: 0.85, footL: [0.17, -0.44, -0.32], footR: [0.35, -0.44, -0.32] } }],
 			cameras: [
 				{ id: "seguimiento", name: "Seguimiento", kind: "chase", position: [0, 1.1, 5.6], pitch: -9, yaw: 0, fov: 68 },
 				{ id: "capo", name: "Capó", kind: "mount", position: [0, 0.12, -0.62], pitch: -3, yaw: 0, fov: 78 },
@@ -127,6 +128,7 @@ export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = [
 	},
 	...CRAFT_TEMPLATES,
 	...HEAVY_TEMPLATES,
+	...WONDER_TEMPLATES,
 ];
 /** A copy that can be edited without touching the template. */
 export function freshVehicle(id: string): VehicleTemplate { return structuredClone(VEHICLE_TEMPLATES.find((t) => t.id === id) ?? VEHICLE_TEMPLATES[0]); }

@@ -1,19 +1,34 @@
 import * as THREE from 'three';
 import { LimbBender } from '../character/models/bending/LimbBender';
+import { foldLimb, solveLimb } from '../character/emotes/EmotePose';
+import type { SeatPose, VehicleDefinition, VehicleSeatPlace } from '../../../server/shared/vehicleContract';
+import { riderPoints, riderWheel, type RiderPoints } from './riderFit';
+
+export type RiderContext = { vehicle: THREE.Object3D; definition: VehicleDefinition; seat: VehicleSeatPlace; frame?: THREE.Matrix4 | null };
 
 /** Procedural riding pose layered on the existing avatars; snapshots restore every edited joint. */
 export class RiderPose {
-  private rest = new Map<THREE.Object3D, { position: THREE.Vector3; quaternion: THREE.Quaternion; visible: boolean }>();
+  private rest = new Map<THREE.Object3D, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3; visible: boolean }>();
   private bent = new Set<THREE.Mesh>();
   private glbBindPose = new Map<THREE.Object3D, THREE.Quaternion>();
   private time = 0;
   private punchTime = 0;
+  private fittedSeat?: VehicleSeatPlace;
+  private fittedDefinition?: VehicleDefinition;
+  private points?: RiderPoints;
+  private fittedGlb?: THREE.Object3D | null;
+  private wheelCenter?: readonly number[];
+  private scaled = false;
+  private target = new THREE.Vector3();
+  private grip = new THREE.Vector3();
+  private readonly wheelAxis = new THREE.Vector3(0, 0.45, 1).normalize();
 
   private remember(node: THREE.Object3D | null | undefined) {
     if (node && !this.rest.has(node)) {
       this.rest.set(node, {
         position: node.position.clone(),
         quaternion: node.quaternion.clone(),
+        scale: node.scale.clone(),
         visible: node.visible
       });
     }
@@ -33,11 +48,12 @@ export class RiderPose {
     node.quaternion.copy(this.glbBindPose.get(node)!).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z)));
   }
 
-  private bend(group: THREE.Group | null | undefined, angle: number) {
+  private bend(group: THREE.Group | null | undefined, angle: number, signed = false) {
     group?.children.slice(0, 2).forEach(child => {
       // Only deform the limb and its outer skin layer, never an equipped item's mesh.
       if (child instanceof THREE.Mesh) {
-        LimbBender.bend(child, 'joint', angle);
+        if (signed) foldLimb(child, angle);
+        else LimbBender.bend(child, 'joint', angle);
         this.bent.add(child);
       }
     });
@@ -65,11 +81,22 @@ export class RiderPose {
     bikeYaw = avatar.currentRotation || 0,
     aimDiff = 0,
     isAttacking = false,
-    pose: 'ride' | 'sit' = 'ride'
+    pose: SeatPose = 'ride',
+    context?: RiderContext
   ) {
+    const scale = context?.seat.body?.scale;
+    if (scale !== undefined || this.scaled) {
+      for (const model of [avatar.glbModel?.model, avatar.polygonModel?.model, avatar.polygonModelSkin?.model]) {
+        if (!model) continue;
+        if (scale !== undefined) { this.remember(model); model.scale.copy(this.rest.get(model)!.scale).multiplyScalar(scale); }
+        else if (this.rest.has(model)) model.scale.copy(this.rest.get(model)!.scale);
+      }
+      this.scaled = scale !== undefined;
+    }
     if (passenger) {
       this.applyPassenger(avatar, dt, bikeYaw, aimDiff, isAttacking);
-      if (pose === 'sit') this.sitLegs(avatar);
+      if (pose === 'sit' || pose === 'recline') this.sitLegs(avatar);
+      this.applyFit(avatar, pose, steer, context);
       return;
     }
     this.time += dt;
@@ -78,7 +105,7 @@ export class RiderPose {
     if (skin?.model) {
       this.setRotation(skin.pivotGroup, 0);
       if (skin.pivotGroup) skin.pivotGroup.position.set(0, 0.9, 0);
-      this.setRotation(skin.upperBodyGroup, THREE.MathUtils.degToRad(leanDegrees));
+      this.setRotation(skin.upperBodyGroup, pose === 'sit' ? 0 : THREE.MathUtils.degToRad(leanDegrees));
       if (skin.upperBodyGroup) {
         const hip = new THREE.Vector3(0, 0.625, 0);
         skin.upperBodyGroup.position.copy(hip).sub(hip.clone().applyQuaternion(skin.upperBodyGroup.quaternion));
@@ -91,8 +118,9 @@ export class RiderPose {
       this.setRotation(skin.rightLegGroup, -1.15, 0.12, 0.22);
       if (skin.leftLegGroup) skin.leftLegGroup.position.x = -0.31;
       if (skin.rightLegGroup) skin.rightLegGroup.position.x = 0.31;
-      this.bend(skin.leftArmGroup, -0.5);
-      this.bend(skin.rightArmGroup, -0.5);
+      // Chair elbows need a signed fold; preserve the historical ride deformation.
+      this.bend(skin.leftArmGroup, -0.5, pose === 'sit');
+      this.bend(skin.rightArmGroup, -0.5, pose === 'sit');
       this.bend(skin.leftLegGroup, 1.35);
       this.bend(skin.rightLegGroup, 1.35);
 
@@ -122,7 +150,97 @@ export class RiderPose {
       else if (name.endsWith('leftarm')) this.rotateBone(node, -0.9, 0, -0.65);
       else if (name.endsWith('rightarm')) this.rotateBone(node, -0.9, 0, 0.65);
     });
-    if (pose === 'sit') this.sitLegs(avatar);
+    if (pose === 'sit' || pose === 'recline') this.sitLegs(avatar);
+    this.applyFit(avatar, pose, steer, context);
+  }
+
+  private applyFit(avatar: any, pose: SeatPose, steer: number, context?: RiderContext) {
+    if (!context) return;
+    const { seat, definition, vehicle } = context, body = seat.body, skin = avatar.polygonModelSkin;
+    if (pose !== 'sit' && !body && pose === 'ride') return;
+    const glb = definition.look.kind === 'glb' ? (vehicle as THREE.Object3D & { model?: THREE.Object3D | null }).model : undefined;
+    if (this.fittedSeat !== seat || this.fittedDefinition !== definition || this.fittedGlb !== glb) {
+      this.fittedSeat = seat; this.fittedDefinition = definition;
+      this.fittedGlb = glb; this.points = riderPoints(definition, seat, glb ?? undefined);
+      this.wheelCenter = riderWheel(definition, glb ?? undefined)?.center;
+    }
+    const points = this.points!;
+    const polygon = avatar.polygonModel, polyBody = polygon?.polyRightArm?.parent;
+    if (body?.lean !== undefined || pose === 'recline') {
+      this.setRotation(polyBody, THREE.MathUtils.degToRad(body?.lean ?? -25));
+      if (polyBody) {
+        const rest = this.rest.get(polyBody)!;
+        polyBody.position.copy(rest.position).sub(this.target.set(0, 0.7, 0)).applyQuaternion(polyBody.quaternion).add(this.target.set(0, 0.7, 0));
+      }
+    }
+    if (body?.head !== undefined) this.setRotation(polyBody?.children[0], THREE.MathUtils.degToRad(body.head));
+    if (pose === 'stand' || pose === 'hang') {
+      this.setRotation(polygon?.polyLeftLeg, 0); this.setRotation(polygon?.polyRightLeg, 0);
+      this.setRotation(polygon?.polyLeftArm, pose === 'hang' ? Math.PI : 0); this.setRotation(polygon?.polyRightArm, pose === 'hang' ? Math.PI : 0);
+    } else if (pose === 'crouch') {
+      this.setRotation(polygon?.polyLeftLeg, -1); this.setRotation(polygon?.polyRightLeg, -1);
+    }
+    if ((pose !== 'ride' && pose !== 'sit') || body?.lean !== undefined || body?.head !== undefined) avatar.glbModel?.model?.traverse((node: any) => {
+      if (!node.isBone) return;
+      const name = node.name.toLowerCase();
+      if (name.endsWith('spine') && (body?.lean !== undefined || pose === 'recline')) this.rotateBone(node, THREE.MathUtils.degToRad(body?.lean ?? -25));
+      if (name.endsWith('head') && body?.head !== undefined) this.rotateBone(node, THREE.MathUtils.degToRad(body.head));
+      if ((pose === 'stand' || pose === 'hang') && (name.endsWith('leftupleg') || name.endsWith('rightupleg') || name.endsWith('leftleg') || name.endsWith('rightleg'))) this.rotateBone(node, 0);
+      if ((pose === 'stand' || pose === 'hang') && (name.endsWith('leftarm') || name.endsWith('rightarm'))) this.rotateBone(node, pose === 'hang' ? Math.PI : 0);
+      if (pose === 'crouch' && (name.endsWith('leftupleg') || name.endsWith('rightupleg'))) this.rotateBone(node, -1);
+      if (pose === 'crouch' && (name.endsWith('leftleg') || name.endsWith('rightleg'))) this.rotateBone(node, 1.8);
+    });
+    if (skin?.model) {
+      if (body?.lean !== undefined || pose !== 'ride') {
+        this.setRotation(skin.upperBodyGroup, THREE.MathUtils.degToRad(body?.lean ?? (pose === 'recline' ? -25 : 0)));
+        if (skin.upperBodyGroup) skin.upperBodyGroup.position.set(0, 0.625, 0).sub(this.target.set(0, 0.625, 0).applyQuaternion(skin.upperBodyGroup.quaternion));
+      }
+      if (body?.head !== undefined) this.setRotation(skin.headGroup, THREE.MathUtils.degToRad(body.head));
+      if (pose === 'stand' || pose === 'hang') {
+        this.setRotation(skin.leftLegGroup, 0); this.setRotation(skin.rightLegGroup, 0);
+        if (skin.leftLegGroup) skin.leftLegGroup.position.x = -0.1125;
+        if (skin.rightLegGroup) skin.rightLegGroup.position.x = 0.1125;
+        this.bend(skin.leftLegGroup, 0); this.bend(skin.rightLegGroup, 0);
+        this.setRotation(skin.leftArmGroup, pose === 'hang' ? Math.PI : 0); this.setRotation(skin.rightArmGroup, pose === 'hang' ? Math.PI : 0);
+        this.bend(skin.leftArmGroup, 0); this.bend(skin.rightArmGroup, 0);
+      }
+      if (pose === 'crouch') { this.setRotation(skin.leftLegGroup, -1); this.setRotation(skin.rightLegGroup, -1); if (skin.leftLegGroup) skin.leftLegGroup.position.x = -0.1125; if (skin.rightLegGroup) skin.rightLegGroup.position.x = 0.1125; this.bend(skin.leftLegGroup, 1.8); this.bend(skin.rightLegGroup, 1.8); }
+      skin.model.updateWorldMatrix(true, true);
+      vehicle.updateWorldMatrix(true, false);
+      const solve = (group: THREE.Group | null, point: readonly number[], arm: boolean, turn: boolean) => {
+        if (!group?.parent) return;
+        this.target.fromArray(point);
+        const center = body?.grip ?? (seat.id === 'driver' ? this.wheelCenter : undefined);
+        if (turn && center) {
+          this.grip.fromArray(center);
+          this.target.sub(this.grip).applyAxisAngle(this.wheelAxis, steer * 2.6).add(this.grip);
+        }
+        if (context.frame) this.target.applyMatrix4(context.frame);
+        vehicle.localToWorld(this.target); group.parent.worldToLocal(this.target);
+        const solution = solveLimb(group, arm, this.target);
+        this.remember(group); group.quaternion.setFromEuler(solution.rotation);
+        this.bend(group, arm ? -solution.amount : solution.amount, true);
+      };
+      // Skin names refer to its +Z-facing side, opposite the vehicle's front.
+      if (pose === 'sit' || body?.handL) solve(skin.rightArmGroup, points.handL, true, true);
+      if (pose === 'sit' || body?.handR) solve(skin.leftArmGroup, points.handR, true, true);
+      if (pose === 'sit' || pose === 'recline' || body?.footL) solve(skin.rightLegGroup, points.footL, false, false);
+      if (pose === 'sit' || pose === 'recline' || body?.footR) solve(skin.leftLegGroup, points.footR, false, false);
+    }
+    if (polygon?.model && (pose === 'sit' || body?.handL || body?.handR)) {
+      polygon.model.updateWorldMatrix(true, true); vehicle.updateWorldMatrix(true, false);
+      const aim = (group: THREE.Group | null, point: readonly number[]) => {
+        if (!group?.parent) return;
+        this.target.fromArray(point);
+        const center = body?.grip ?? (seat.id === 'driver' ? this.wheelCenter : undefined);
+        if (center) { this.grip.fromArray(center); this.target.sub(this.grip).applyAxisAngle(this.wheelAxis, steer * 2.6).add(this.grip); }
+        if (context.frame) this.target.applyMatrix4(context.frame);
+        vehicle.localToWorld(this.target); group.parent.worldToLocal(this.target); this.target.sub(group.position).normalize();
+        this.remember(group); group.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), this.target);
+      };
+      if (pose === 'sit' || body?.handL) aim(polygon.polyRightArm, points.handL);
+      if (pose === 'sit' || body?.handR) aim(polygon.polyLeftArm, points.handR);
+    }
   }
 
   /** Chair legs: thighs forward and together instead of straddling a saddle. */
@@ -234,6 +352,7 @@ export class RiderPose {
     for (const [node, rest] of this.rest) {
       node.position.copy(rest.position);
       node.quaternion.copy(rest.quaternion);
+      node.scale.copy(rest.scale);
       if (node === avatar?.polygonModelSkin?.heldItemMesh) {
         node.visible = Boolean(avatar?.equippedItem || avatar?.currentWeaponInstance);
       } else {
@@ -248,6 +367,7 @@ export class RiderPose {
     this.bent.clear();
     this.time = 0;
     this.punchTime = 0;
+    this.fittedSeat = undefined; this.fittedDefinition = undefined; this.fittedGlb = undefined; this.points = undefined; this.wheelCenter = undefined; this.scaled = false;
 
     if (avatar?.polygonModelSkin?.heldItemMesh) {
       avatar.polygonModelSkin.heldItemMesh.visible = Boolean(avatar?.equippedItem || avatar?.currentWeaponInstance);

@@ -16,7 +16,7 @@ import { fold, kmh, length, num, percent, type Child } from "./vehicleUi";
 
 const FINISHES: { value: PartFinish; label: string }[] = [{ value: "paint", label: "Pintura" }, { value: "metal", label: "Metal" }, { value: "matte", label: "Mate" }, { value: "rubber", label: "Goma" }, { value: "glass", label: "Vidrio" }, { value: "light", label: "Luz" }];
 const PALETTE = ["#f2f4f5", "#2b3138", "#e6552f", "#f6b73c", "#43d9d0", "#2d6fdb", "#7ac74f", "#8c5bd6", "#d94f70", "#b08d62"];
-const SOUNDS: Record<VehicleSound, string> = { motorbike: "Moto", buggy: "Buggy", car: "Auto", electric: "Eléctrico", helicopter: "Helicóptero", boat: "Lancha", plane: "Avioneta", heavy: "Motor pesado", none: "Sin sonido" };
+const SOUNDS: Record<VehicleSound, string> = { motorbike: "Moto", buggy: "Buggy", car: "Auto", electric: "Eléctrico", helicopter: "Helicóptero", boat: "Lancha", plane: "Avioneta", heavy: "Motor pesado", magic: "Magia", creature: "Criatura", none: "Sin sonido" };
 type Tuned = Exclude<keyof VehicleHandling, "centerOfMass" | "weight">;
 const ADVANCED: { key: Tuned; name: string; step: number; unit: string; group: string }[] = [
 	{ key: "springHz", name: "Rebotes por segundo", step: 0.05, unit: " /s", group: "Suspensión" }, { key: "bump", name: "Recorrido hacia arriba", step: 0.01, unit: " m", group: "Suspensión" }, { key: "droop", name: "Recorrido hacia abajo", step: 0.01, unit: " m", group: "Suspensión" },
@@ -150,6 +150,8 @@ export class VehiclePanels {
 			boat: ["Ajustá la caja naranja al casco.", "La línea azul es el agua: elegí cuánto se hunde.", "Dejá la hélice atrás y por debajo del agua."],
 			plane: ["Poné la hélice en la nariz, sin que toque el suelo.", "Tres ruedas: una adelante o atrás y dos a los lados.", "La bola amarilla va apenas delante de las ruedas del medio."],
 			tracked: ["Poné los rodillos donde la oruga toca el suelo, al menos dos por lado.", "Ajustá la caja naranja a la carrocería, sin tocar el suelo.", "Bajá la bola amarilla si cabecea al frenar."],
+			hover: ["Ajustá la caja naranja al cuerpo: flota por encima del suelo.", "Elegí a qué altura flota y si puede subir.", "Subí a alguien y revisá su postura en Asientos."],
+			creature: ["Apoyá la caja naranja en el suelo, de la panza a los pies.", "Sentá al jinete sobre el lomo.", "Elegí qué animación usa quieto, andando y corriendo."],
 		};
 		return [this.checks(), this.pending(), button("Traer de otro vehículo", () => void s.transferFrom(), { icon: "copy", class: "wide", key: "transfer", title: "Manejo, ruedas, asientos, cámaras o ajustes de juego de una plantilla o de uno tuyo" }), controller === "wheeled" && this.section("Tracción", segmented("Tracción", layout, [{ id: "front", label: "Delantera" }, { id: "rear", label: "Trasera" }, { id: "all", label: "Integral" }], (value) => s.draft.edit((x) => { for (const w of x.definition.wheels) w.drive = value === "all" || w.steer === (value === "front"); }))),
 			this.section("Cómo se arma", el("ol", { class: "vv-steps" }, ...steps[controller].map((step) => el("li", {}, step)))), d.wheels.some(isSupport) && this.hint("Los apoyos no se ven: están para que no se caiga. Podés moverlos.")];

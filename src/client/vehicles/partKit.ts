@@ -25,3 +25,11 @@ export const panel = (id: string, name: string, x: number, width: number, outlin
 	const zs = outline.map((q) => q[0]), ys = outline.map((q) => q[1]), z = Math.min(...zs), y = Math.min(...ys), dz = Math.max(...zs) - z, dy = Math.max(...ys) - y;
 	return part(id, name, "profile", [x, y + dy / 2, z + dz / 2], [width, dy, dz], color, finish, { points: outline.map(([a, b]) => [(a - z) / dz - 0.5, (b - y) / dy - 0.5]), ...extra });
 };
+/** Dials in a row inside a housing with a hood, facing the driver. `at` is the middle of the row; the wider `size`, the bigger they are. */
+export const cluster = (id: string, [x, y, z]: Vec3, dials: readonly [id: string, name: string][], size: number, color: string): VehiclePart[] => {
+	const step = size * 1.14, wide = step * dials.length + size * 0.3;
+	return [part(`cuadro-${id}`, "Cuadro de instrumentos", "box", [x, y, z - 0.045], [wide, size * 1.36, 0.08], color, "matte", { bevel: 0.025 }), part(`visera-${id}`, "Visera del cuadro", "box", [x, y + size * 0.72, z + 0.005], [wide + 0.02, 0.022, 0.15], color, "matte", { bevel: 0.01, rotation: [6, 0, 0] }),
+		...dials.flatMap(([dial, name], i) => gauge(dial, name, [x + (i - (dials.length - 1) / 2) * step, y, z], size))];
+};
+/** A thin line of light along an edge of the cabin. It shines with the light inside. */
+export const strip = (id: string, name: string, at: Vec3, size: Vec3, color: string, extra: Extra = {}): VehiclePart => part(id, name, "box", at, size, color, "light", { signal: "cabin", ...extra });

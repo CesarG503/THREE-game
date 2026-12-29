@@ -149,6 +149,8 @@ export class TestDrive {
 	/** Whole again, where it is. */
 	repair() { if (this.vehicle) this.system.repair(this.vehicle as any); }
 	switchSeat() { this.system.switchSeat(); }
+	/** What anybody does first in the dark. */
+	lightUp() { if (!this.system.body.wanted) this.system.body.toggle(this.vehicle); }
 
 	update(dt: number) {
 		this.game.animationFrameId = ++this.step;

@@ -1,4 +1,4 @@
-import { craftRange, familyProfiles, handlingRange, onSprings, PART_SHAPES, TRACK_RANGE, VEHICLE_FAMILIES, VEHICLE_SIGNALS, VEHICLE_SEATS, type PartFinish, type PartShape, type Vec3, type VehicleCamera, type VehicleController, type VehicleHandling, type VehicleLight, type VehicleLink, type VehicleSignal, type VehicleSeatId, type VehicleSound, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { craftRange, familyProfiles, handlingRange, onSprings, PART_SHAPES, TRACK_RANGE, VEHICLE_FAMILIES, VEHICLE_LIMITS, VEHICLE_SIGNALS, VEHICLE_SEATS, type PartFinish, type PartShape, type Vec3, type VehicleCamera, type VehicleController, type VehicleHandling, type VehicleLight, type VehicleLink, type VehicleSignal, type VehicleSeatId, type VehicleSound, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import { IMPACT_PROFILES, IMPACT_RANGE, normalizeImpact, normalizeTurbo, TURBO_MODES, TURBO_RANGE, type ImpactProfile, type TurboMode, type VehicleImpact, type VehicleTurbo } from "../../../../server/shared/vehicleGameplay";
 import { keyName, OPERATION_KEYS, setVehicleComfort, VEHICLE_KEYS, vehicleComfort } from "../../vehicles/vehicleComfort";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
@@ -14,6 +14,8 @@ import { ExpressionPanels } from "./expressionPanels";
 import { USE_NAMES } from "../../vehicles/vehicleComfort";
 import { VEHICLE_USES, type VehicleUse } from "../../../../server/shared/vehicleContract";
 import { SHAPES, wheelName } from "./vehicleOutline";
+import { boundsOf } from "../../vehicles/vehicleRepeat";
+import { CABIN_MOODS } from "../../vehicles/vehicleLighting";
 import type { VehicleStudio } from "./VehicleStudio";
 import { fold, kmh, length, num, percent, type Child } from "./vehicleUi";
 
@@ -32,6 +34,8 @@ const ADVANCED: { key: Tuned; name: string; step: number; unit: string; group: s
 export class VehiclePanels {
 	/** Choosing step by step, even while the steps match a preset. */
 	private custom = false;
+	private round = { count: 6, axis: "z" as "x" | "y" | "z", around: false };
+	private long = { count: 10, gap: 0, tail: 0.4 };
 	readonly expression: ExpressionPanels;
 	constructor(private studio: VehicleStudio, private held: () => boolean) { this.expression = new ExpressionPanels(studio, this); }
 
@@ -63,6 +67,7 @@ export class VehiclePanels {
 				this.toggle("Repetir del otro lado", parts.every((p) => p.mirror), (on) => edit((p) => { if (on) p.mirror = true; else delete p.mirror; })),
 				),
 				...this.functions(ids),
+				fold("part-repeat", "Repetir", "repeat", this.repeating(ids)),
 				el("div", { class: "vv-row" }, button("Duplicar", () => s.duplicate(), { icon: "copy", title: "Ctrl+D" }), button("Borrar", () => s.remove(), { icon: "trash", class: "danger", title: "Supr" })),
 				single && fold("part-exact", "Forma y medidas exactas", null, field("Tipo", select({ label: "Tipo", key: "shape", value: part.shape, choices: PART_SHAPES.map((x) => ({ value: x, label: SHAPES[x][0] })), onPick: (v) => edit((p) => { p.shape = v as PartShape; }) })), this.vector("Tamaño", part.size, (v) => edit((p) => { p.size = v; })), this.vector("Posición", part.position, (v) => edit((p) => { p.position = v; })), this.vector("Rotación", part.rotation, (v) => edit((p) => { p.rotation = v; }), 5, 1),
 					(part.shape === "box" || part.shape === "profile") && this.range("Bordes redondeados", part.bevel ?? 0, [0, 0.15], 0.005, (v) => `${num(v * 100, 1)} cm`, (v) => edit((p) => { p.bevel = v; }, "bevel")), field("Nombre", textField({ label: "Nombre de la pieza", key: "part-name", value: part.name ?? "", max: 40, placeholder: SHAPES[part.shape][0], onCommit: (v) => edit((p) => { p.name = v; }) })))];
@@ -74,6 +79,16 @@ export class VehiclePanels {
 			materials.length > 0 && look.kind === "glb" && this.section("Colores", ...materials.slice(0, 12).map((m: any, i) => el("div", { class: "vv-mat" }, el("span", {}, m.name && !/^material[_ ]?\d*$/i.test(m.name) ? m.name : `Color ${i + 1}`), (() => { const input = el("input", { key: `mat-${i}`, attrs: { type: "color", "aria-label": m.name || `Color ${i + 1}` } }); input.value = look.tints[i] ?? (m.color ? `#${m.color.getHexString()}` : "#ffffff"); input.addEventListener("input", () => s.draft.edit((x) => { (x.definition.look as any).tints[i] = input.value; }, `mat-${i}`)); return input; })(), look.tints[i] && button("Quitar color", () => s.draft.edit((x) => { delete (x.definition.look as any).tints[i]; }), { icon: "x", iconOnly: true, class: "ghost small" })))),
 			look.kind === "parts" && this.hint("Hacé clic en una pieza del vehículo para cambiarla. Con Shift elegís varias."),
 			this.section("Cómo se mueve", el("div", { class: "vv-families", attrs: { role: "group", "aria-label": "Cómo se mueve" } }, ...(Object.keys(VEHICLE_FAMILIES) as VehicleController[]).map((id) => el("button", { key: `family-${id}`, class: d.controller === id ? "on" : "", attrs: { "aria-pressed": String(d.controller === id) }, on: { click: () => void s.changeFamily(id) } }, VEHICLE_FAMILIES[id].name))), this.hint("Antes de cambiarlo te muestro qué pasa con las ruedas. Cómo se ve no se toca."))];
+	}
+	/** From one piece, many: around a middle, or one behind another as a body. */
+	private repeating(ids: string[]): HTMLElement {
+		const s = this.studio, r = this.round, l = this.long, box = boundsOf(s.draft.parts.filter((p) => ids.includes(p.id))), deep = Math.max(0.05, box.max.z - box.min.z), gap = l.gap || deep * 0.85, again = () => s.redraw();
+		return el("div", { class: "vv-stack" }, el("b", {}, "En ronda"), this.hint("Dientes, pétalos, rayos o patas alrededor de un centro."),
+			this.range("Cuántas", r.count, [2, 24], 1, String, (v) => { r.count = v; }), field("Giran alrededor de", segmented("Eje", r.axis, [{ id: "x", label: "Costado" }, { id: "y", label: "Arriba" }, { id: "z", label: "Frente" }], (axis) => { r.axis = axis; again(); })),
+			ids.length > 1 && this.toggle("La última que elegí es el centro", r.around, (on) => { r.around = on; again(); }), button("Repetir en ronda", () => s.repeatAround(ids, r.count, r.axis, r.around), { icon: "rotate", class: "wide", key: "repeat-round" }),
+			el("b", {}, "Cuerpo largo"), this.hint("Este anillo se repite hacia atrás y cada tramo pasa por donde pasó el anterior: gusanos, serpientes, trenes."),
+			this.range("Tramos", l.count, [2, VEHICLE_LIMITS.segments], 1, String, (v) => { l.count = v; }), this.range("Separación", gap, [deep * 0.3, deep * 2], 0.01, length, (v) => { l.gap = v; }), this.range("Grosor de la cola", l.tail, [0.05, 1.5], 0.05, percent, (v) => { l.tail = v; }),
+			button("Hacer el cuerpo", () => s.longBody(ids, { count: l.count, gap, tail: l.tail }), { icon: "repeat", class: "wide", key: "long-body" }));
 	}
 	/** A piece of an imported file. */
 	private piece(ids: string[]): Child[] {
@@ -114,8 +129,8 @@ export class VehiclePanels {
 			alone && button("Quitar vínculo", () => s.remove(), { icon: "trash", class: "danger wide" })];
 	}
 	private light(light: VehicleLight): Child[] {
-		const s = this.studio, d = s.definition, twin = lightAcross(d, light), set = (change: (l: VehicleLight, other: boolean) => void, key = "") => s.draft.edit((x) => { for (const l of x.definition.lights ?? []) if (l.id === light.id || s.symmetry && l.id === twin?.id) change(l, l.id !== light.id); }, key);
-		return [this.section(SIGNAL_NAMES[light.signal], twin && this.toggle("Cambiar también la de enfrente", s.symmetry, (on) => s.setSymmetry(on)), this.color("Color", light.color, (c) => set((l) => { l.color = c; }, "light-color")), this.range("Fuerza", light.intensity, [5, 200], 5, (v) => v < 40 ? "Suave" : v < 100 ? "Normal" : "Fuerte", (v) => set((l) => { l.intensity = v; }, "light-force")), this.range("Alcance", light.range, [2, 80], 1, (v) => `${v} m`, (v) => set((l) => { l.range = v; }, "light-range")), this.range("Abertura", light.angle, [5, 80], 1, (v) => `${v}°`, (v) => set((l) => { l.angle = v; }, "light-angle")), this.toggle("Encender para verla", s.lampPreview, (on) => s.previewLamp(light.signal, on))),
+		const inside = light.signal === "cabin", s = this.studio, d = s.definition, twin = lightAcross(d, light), set = (change: (l: VehicleLight, other: boolean) => void, key = "") => s.draft.edit((x) => { for (const l of x.definition.lights ?? []) if (l.id === light.id || s.symmetry && l.id === twin?.id) change(l, l.id !== light.id); }, key);
+		return [this.section(SIGNAL_NAMES[light.signal], twin && this.toggle("Cambiar también la de enfrente", s.symmetry, (on) => s.setSymmetry(on)), inside && field("Ambiente", el("div", { class: "vv-moods", attrs: { role: "group", "aria-label": "Ambiente" } }, ...CABIN_MOODS.map((m) => { const b = el("button", { title: m.name, key: `mood-${m.id}`, class: light.color === m.color ? "on" : "", attrs: { "aria-label": m.name, "aria-pressed": String(light.color === m.color) }, on: { click: () => s.lightCabin(m.id) } }); b.style.setProperty("--mood", m.color); return b; }))), this.color("Color", light.color, (c) => set((l) => { l.color = c; }, "light-color")), this.range("Fuerza", light.intensity, inside ? [0.5, 15] : [5, 200], inside ? 0.5 : 5, (v) => inside ? v < 2 ? "Suave" : v < 6 ? "Normal" : "Fuerte" : v < 40 ? "Suave" : v < 100 ? "Normal" : "Fuerte", (v) => set((l) => { l.intensity = v; }, "light-force")), this.range("Alcance", light.range, [2, 80], 1, (v) => `${v} m`, (v) => set((l) => { l.range = v; }, "light-range")), this.range("Abertura", light.angle, [5, 80], 1, (v) => `${v}°`, (v) => set((l) => { l.angle = v; }, "light-angle")), this.toggle("Encender para verla", s.lampPreview, (on) => s.previewLamp(light.signal, on))),
 			fold("light-more", "Más", null, field("Se enciende con", select({ label: "Se enciende con", key: "light-signal", value: light.signal, choices: VEHICLE_SIGNALS.map((x) => ({ value: x, label: SIGNAL_NAMES[x] })), onPick: (v) => { set((l) => { l.signal = v as VehicleSignal; }); if (s.lampPreview) s.previewLamp(v as VehicleSignal, true); } })), this.vector("Posición", light.position, (v) => set((l, other) => { l.position = other ? [-v[0], v[1], v[2]] : v; })), this.range("Hacia el costado", light.yaw, [-180, 180], 1, (v) => `${v}°`, (v) => set((l, other) => { l.yaw = other ? -v : v; }, "light-yaw")), this.range("Hacia arriba o abajo", light.pitch, [-90, 90], 1, (v) => `${v}°`, (v) => set((l) => { l.pitch = v; }, "light-pitch"))),
 			button("Quitar luz", () => s.remove(), { icon: "trash", class: "danger wide" })];
 	}

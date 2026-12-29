@@ -2,6 +2,7 @@ import { CRAFT_TEMPLATES } from "./craftTemplates";
 import { HEAVY_TEMPLATES } from "./heavyTemplates";
 import { WONDER_TEMPLATES } from "./wonderTemplates";
 import { bar, guard, part } from "./partKit";
+import { withLife } from "./riderLife";
 import { DEFAULT_HANDLING, normalizeVehicle, VEHICLE_PROFILES, type VehicleDefinition, type VehiclePart, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 
 /** What a vehicle starts from. Everything here is made of the same parts anybody can edit in the Studio. */
@@ -95,7 +96,9 @@ dune.push(
 const wheel = (id: string, position: Vec3, radius: number, width: number, front: boolean, style: VehicleWheel["style"], color: string): VehicleWheel => ({ id, position, radius, width, steer: front, drive: !front, handbrake: !front, style, color });
 const profile = (id: string) => VEHICLE_PROFILES.find((p) => p.id === id)!;
 
-export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = [
+/** The two references stay exactly as they always were: nobody on them moves on their own unless asked. */
+const STILL = new Set(["historica", "buggy"]);
+export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = ([
 	{
 		id: "historica", drawing: '<circle cx="22" cy="34" r="10"/><circle cx="74" cy="34" r="10"/><path d="m22 34 14-14h22l16 14M58 20l4-10h8M34 20l-10-4"/>', name: "Motocicleta VIPER", hint: "La moto de siempre, ahora con el Studio abierto", logic: { ...profile("arcade").drive.motorbike },
 		definition: normalizeVehicle({ name: "Motocicleta VIPER", controller: "motorbike", profile: "arcade", size: [0.85, 1.25, 2.4], look: { kind: "motorbike" }, feel: { ...feel, sound: "motorbike" } }),
@@ -129,7 +132,7 @@ export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = [
 	...CRAFT_TEMPLATES,
 	...HEAVY_TEMPLATES,
 	...WONDER_TEMPLATES,
-];
+] as VehicleTemplate[]).map((t) => STILL.has(t.id) ? t : { ...t, definition: withLife(t.definition) });
 /** A copy that can be edited without touching the template. */
 export function freshVehicle(id: string): VehicleTemplate { return structuredClone(VEHICLE_TEMPLATES.find((t) => t.id === id) ?? VEHICLE_TEMPLATES[0]); }
 export const templateIcon = ({ drawing }: VehicleTemplate) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 48" fill="none" stroke="#ff9f3f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${drawing}</svg>`)}`;

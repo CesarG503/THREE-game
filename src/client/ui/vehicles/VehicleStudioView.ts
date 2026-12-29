@@ -236,7 +236,7 @@ export class VehicleStudioView {
 		const s = this.studio, spots = spotsFor(s.shown.definition.controller);
 		return [button(s.trial ? "Volver" : "Volver al Studio", () => s.stopDrive(), { icon: "arrow-left", key: "back", title: "Esc" }), el("b", { class: "vv-title-drive" }, s.shown.definition.name), el("span", { class: "vv-space" }),
 			select({ label: "Zona de la pista", key: "spot", value: s.testDrive?.spotId ?? "", choices: spots.map((x) => ({ value: x.id, label: x.name })), onPick: (id) => s.startDrive(id) }),
-			button("Reiniciar", () => s.startDrive(), { icon: "repeat", key: "restart", title: "R" }), button("Cámara", () => { s.testDrive?.nextCamera(); }, { icon: "camera", key: "next-camera", title: "C" }),
+			button("Reiniciar", () => s.startDrive(), { icon: "repeat", key: "restart", title: "R" }), button("Cámara", () => { s.testDrive?.nextCamera(); }, { icon: "camera", key: "next-camera", title: "C" }), button(s.night ? "Noche" : "Día", () => s.setNight(!s.night), { icon: s.night ? "moon" : "sun", key: "night", class: s.night ? "on" : "", title: "Pasar de día a noche (T)", attrs: { "aria-pressed": String(s.night) } }),
 			!!s.shown.logic.durabilityEnabled && button("Reparar", () => s.testDrive?.repair(), { icon: "check", key: "repair" }), !s.trial && button("Ajustes", () => s.setTuning(!s.tuning), { icon: "sliders", key: "tuning", class: s.tuning ? "on" : "", title: "H", attrs: { "aria-pressed": String(s.tuning) } }), button("Teclas", () => { this.helpOpen = !this.helpOpen; clearTimeout(this.helpTimer); this.help.classList.toggle("on", this.helpOpen); }, { icon: "help", iconOnly: true, key: "keys", class: "ghost" })];
 	}
 	private quickPanel(): Child[] {

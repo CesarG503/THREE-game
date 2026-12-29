@@ -1,9 +1,10 @@
 import { MOTION_STYLES, VEHICLE_FAMILIES, VEHICLE_LIMITS, type MotionState, type SeatPose, type VehicleMotion, type VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
+import { livesOn, reactionsFor } from "../../vehicles/riderLife";
 import { styleEase } from "../../character/emotes/EmoteStyles";
 import { button, el, field, select, textField } from "../actors/actorUi";
 import { SEAT_NAMES } from "./vehicleChecks";
-import { addPose, changePose, clipping, clippingText, dropPose, jointAcross, jointName, newPoses, newWave, plainPosture, POSE_NAMES, reflectJoint, setJoint, STATE_NAMES, statesOf, stretch, STYLE_NAMES, tuneBody } from "./vehicleExpression";
+import { addPose, changePose, clipping, clippingText, dropPose, jointAcross, jointName, LIFE_NAMES, lifeLevel, newPoses, newWave, plainPosture, POSE_NAMES, reactionName, reflectJoint, setJoint, setLifeLevel, STATE_NAMES, statesOf, stretch, STYLE_NAMES, switchLife, tuneBody, tuneLife, type LifeLevel } from "./vehicleExpression";
 import type { VehiclePanels } from "./vehiclePanels";
 import type { VehicleStudio } from "./VehicleStudio";
 import { fold, length, num, percent, type Child } from "./vehicleUi";
@@ -13,6 +14,11 @@ const svg = (body: string, size = 34) => `<svg viewBox="0 0 32 32" width="${size
 const FIGURES: Record<SeatPose, string> = {
 	sit: '<circle cx="13" cy="6" r="3"/><path d="M12 11v9h8l2 8M12.5 13l7 3"/>', ride: '<circle cx="15" cy="6" r="3"/><path d="M13 11l-1 9 6 3-2 5M13.5 13l8 2"/>', stand: '<circle cx="16" cy="5" r="3"/><path d="M16 10v9M16 19l-3 9M16 19l3 9M16 12l-4 6M16 12l4 6"/>',
 	crouch: '<circle cx="18" cy="9" r="3"/><path d="M16 13l-5 7 8 1-3 7M15.500 15l7 4"/>', recline: '<circle cx="7" cy="10" r="3"/><path d="M9 14l6 8 7-3 6 6M11 16l8 0"/>', hang: '<path d="M8 3h16M14 3v6M18 3v6"/><circle cx="16" cy="9" r="3"/><path d="M16 14v7M16 21l-2 8M16 21l2 8"/>',
+};
+/** The same person, more or less moved by the ride. */
+const LIVELY: Record<LifeLevel, string> = {
+	still: '<circle cx="16" cy="7" r="3"/><path d="M16 12v9M16 21l-3 7M16 21l3 7"/>', calm: '<circle cx="18.500" cy="7" r="3"/><path d="M17.500 12l-1.500 9M16 21l-3 7M16 21l3 7"/>',
+	natural: '<circle cx="21" cy="8" r="3"/><path d="M19.500 12.500l-3.500 8.500M16 21l-3 7M16 21l3 7M9 9q-2 3-1 7"/>', big: '<circle cx="24" cy="10.500" r="3"/><path d="M21.500 14.500l-5.500 6.500M16 21l-3 7M16 21l3 7M12 7q-3 4-2 9M7 5q-4 6-2 13"/>',
 };
 const curve = (style: (typeof MOTION_STYLES)[number]) => { let d = ""; for (let i = 0; i <= 28; i++) { const u = i / 28, v = styleEase(style, style === "stopmotion" ? Math.floor(u * 5) / 5 : u); d += `${i ? "L" : "M"}${(3 + u * 26).toFixed(1)} ${(25 - v * 17).toFixed(1)}`; } return svg(`<path d="${d}"/>`, 30); };
 const drawing = (html: string, label: string, on: boolean, key: string, click: () => void) => { const b = el("button", { key, class: on ? "on" : "", attrs: { "aria-pressed": String(on) }, on: { click } }); b.innerHTML = `${html}<span>${label}</span>`; return b; };
@@ -32,6 +38,7 @@ export class ExpressionPanels {
 				el("div", { class: "vv-row" }, button(s.inside ? "Volver afuera" : "Ver desde acá", () => s.lookInside(!s.inside, seat.id), { icon: "eye", key: "seat-view", title: "Lo que ve quien va en este asiento" }), button(s.opened ? "Volver a cerrar" : "Ver por dentro", () => s.openTop(!s.opened), { icon: "layers", key: "open-top", class: s.opened ? "on" : "", title: "Quita de la vista el techo para trabajar adentro. No cambia el vehículo." }))),
 			fold("posture", "Ajustar la postura", null, kit.range("Tamaño del personaje", k, [0.5, 1.3], 0.01, percent, (v) => tune("scale", v)), kit.range("Torso", body.lean ?? 0, [-60, 80], 1, (v) => v ? `${Math.abs(v)}° ${v > 0 ? "adelante" : "atrás"}` : "Como siempre", (v) => tune("lean", v)), kit.range("Cabeza", body.head ?? 0, [-50, 50], 1, (v) => v ? `${Math.abs(v)}° ${v > 0 ? "abajo" : "arriba"}` : "Al frente", (v) => tune("head", v)),
 				seat.body && button("Volver a la postura de siempre", () => s.draft.edit((x) => plainPosture(x.definition, seat.id)), { icon: "rotate", class: "wide", key: "plain" })),
+			...this.life(seat),
 			fold("seat-place", "Lugar en el vehículo", null, kit.range("Altura", seat.position[1], [-d.size[1] / 2, d.size[1] / 2 + 1], 0.01, (v) => `${length(v - vehicleFloor(d))} del ${VEHICLE_FAMILIES[d.controller].medium === "water" ? "agua" : "suelo"}`, (v) => edit((x) => { x.position[1] = v; }, "seat-height")),
 				seat.id !== "driver" && kit.range("Hacia dónde mira", seat.yaw ?? 0, [-180, 180], 5, (v) => v ? `${v}°` : "Al frente", (v) => edit((x) => { if (v) x.yaw = v; else delete x.yaw; }, "seat-yaw")),
 				d.seats.length > 1 && field("Lugar", select({ label: "Lugar", key: "seat-role", value: seat.id, choices: d.seats.map((x) => ({ value: x.id, label: x.id === "driver" ? "Conduce" : SEAT_NAMES[x.id] })), onPick: (v) => { if (v !== seat.id) s.changeRole(seat.id, v as VehicleSeatPlace["id"]); } })),
@@ -39,6 +46,15 @@ export class ExpressionPanels {
 			fold("seat-doors", "Subir y bajar", null, kit.toggle("Elegir por dónde se sube", !!seat.entry, (on) => edit((x) => { if (on) x.entry = [side * (d.size[0] / 2 + 0.5), -d.size[1] / 2, seat.position[2]]; else delete x.entry; }), "Quien llega por ahí ocupa este lugar. Movés el punto en el vehículo."),
 				kit.toggle("Elegir dónde queda parado", !!seat.exit, (on) => edit((x) => { if (on) x.exit = [side * (d.size[0] / 2 + 0.7), -d.size[1] / 2, seat.position[2]]; else delete x.exit; }), "Si no, el juego busca un lugar libre al lado."), seat.exit && kit.vector("Lugar para bajar", seat.exit, (v) => edit((x) => { x.exit = v; }))),
 			seat.id !== "driver" && button("Quitar asiento", () => s.remove(), { icon: "trash", class: "danger wide" })];
+	}
+
+	/** What the body does on its own while the vehicle moves. */
+	private life(seat: VehicleSeatPlace): Child[] {
+		const s = this.studio, d = s.definition, { kit } = this, on = !!livesOn(seat), level = lifeLevel(d, seat), playing = s.liveSeat === seat.id, four = el("div", { class: "vv-shapes vv-three", attrs: { role: "group", "aria-label": "Cuánto reacciona" } }, ...(["still", "calm", "natural", "big"] as const).map((x) => drawing(svg(LIVELY[x], 30), LIFE_NAMES[x], level === x, `life-${x}`, () => s.draft.edit((e) => setLifeLevel(e.definition, seat.id, x)))));
+		four.style.gridTemplateColumns = "repeat(4, 1fr)";
+		return [kit.section("Reacciones del cuerpo", kit.toggle("Reacciona al viaje", on, (x) => s.draft.edit((e) => switchLife(e.definition, seat.id, x)), "Se inclina, se sostiene y mira solo. Manos y pies no se sueltan."), four,
+				on && button(playing ? "Detener" : "Ver reacciones", () => s.showLife(playing ? null : seat.id), { icon: playing ? "pause" : "play", class: `wide ${playing ? "on" : ""}`, key: "life-play", title: "Una vuelta corta, sin salir de acá" }), playing && el("p", { class: "vv-hint", attrs: { role: "status" } }, s.livePhase)),
+			on && fold("life-each", "Ajustar cada una", null, ...reactionsFor(d.controller, seat.pose, seat.id === "driver").map((r) => kit.range(reactionName(r, d), seat.life?.[r] ?? 0, [0, 1.5], 0.05, percent, (v) => s.draft.edit((e) => tuneLife(e.definition, seat.id, r, v), `life-${r}`))))];
 	}
 
 	joint(id: string): Child[] {

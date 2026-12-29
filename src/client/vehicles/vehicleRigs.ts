@@ -102,7 +102,7 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = "", sepa
  // A propeller pushes a boat from behind and below; pulling from the front, or with wings, it is a plane. Anything else only hints.
  const blade = rotors.find((r) => r.axis === "z"), wings = size[0] > size[2] * 0.8;
  if (blade && !wheels.length && !wings && blade.position[2] > 0 && blade.position[1] < 0) scores.boat += spins("z", 3); else scores.plane += spins("z", wings || wheels.length ? 3 : 1);
- for (const [key, pattern] of [["boat", /boat|hull|casco|lancha/], ["plane", /wing|\bala\b|plane|avi[oó]n/], ["helicopter", /heli/], ["motorbike", /moto|bike/], ["wheeled", /\bcar\b|\bauto\b|buggy|truck|cami[oó]n|\bvan\b|jeep|\bsuv\b|sedan|coche|taxi|\bbus\b|pickup|tractor|tricycle|trike|quad|\batv\b/], ["tracked", /\btanks?\b|\btanque|oruga|crawler|caterpillar|bulldozer|topadora|excavator|excavadora|\btracks?\b|\bpanzer/]] as const) if (pattern.test(names)) scores[key] += 5;
+ for (const [key, pattern] of [["boat", /boat|hull|casco|lancha|\bship\b|barco|velero|submarin|\byacht\b|\byate\b|canoe|canoa|kayak/], ["plane", /wing|\bala\b|plane|avi[oó]n/], ["helicopter", /heli/], ["motorbike", /moto|bike|bicycle|bicicleta|\bbici\b|scooter/], ["wheeled", /\bcar\b|\bauto\b|buggy|truck|cami[oó]n|\bvan\b|jeep|\bsuv\b|sedan|coche|taxi|\bbus\b|ambulanc|caravan|casa rodante|pickup|tractor|tricycle|trike|quad|\batv\b/], ["tracked", /\btanks?\b|\btanque|oruga|crawler|caterpillar|bulldozer|topadora|excavator|excavadora|\btracks?\b|\bpanzer/]] as const) if (pattern.test(names)) scores[key] += 5;
  // Animals and flying things: only without wheels to roll on, as a horse is also the name of a car.
  if (wheels.length < 3) { if (CREATURE.test(names)) scores.creature += 6; else if (BONES.test(names)) scores.creature += 3.5; if (HOVER.test(names)) scores.hover += 6; if (!wheels.length && size[1] < Math.min(size[0], size[2]) * 0.2) scores.hover += 1; }
  const reasons: Record<VehicleController, string> = { wheeled: pairs ? "Trae las ruedas de a pares, en ejes." : wheels.length >= 3 ? "Tiene ruedas separadas." : "Es una opción para revisar.", motorbike: "Parece tener ruedas en línea.", helicopter: "Parece tener rotor superior.", plane: "Parece tener alas o hélice.", boat: "Parece un casco.", tracked: "Por su nombre parece ir sobre orugas.", hover: "Parece flotar.", creature: "Parece una montura." };
@@ -113,15 +113,25 @@ export function analyzeModel(tree: ModelTreeNode[], size: Vec3, title = "", sepa
  const length = families[0].score >= 3 ? usualLength(names, families[0].controller) : undefined;
  return { families, wheels, rotors, chassis, seats, lamps, doors, ...(length ? { length } : {}), ...(steering ? { steering } : {}) };
 }
-const CREATURE = /\b(horse|caballo|pony|unicorn|unicornio|donkey|burro|camel|camello|cow|vaca|bull|toro|deer|ciervo|stag|elephant|elefante|rhino|rinoceronte|dragon|drag[oó]n|wolf|lobo|fox|zorro|dog|perro|cat|gato|bear|oso|lion|le[oó]n|tiger|tigre|dinosaur|dinosaurio|raptor|trex|ostrich|avestruz|chicken|gallina|bird|p[aá]jaro|spider|ara[nñ]a|snake|serpiente|worm|gusano|lizard|lagarto|turtle|tortuga|crab|cangrejo|frog|rana|fish|pez|shark|tibur[oó]n|animal|creature|criatura|monster|monstruo|robot|mech)\b/;
+const CREATURE = /\b(horse|caballo|pony|unicorn|unicornio|donkey|burro|camel|camello|cow|vaca|bull|toro|deer|ciervo|stag|elephant|elefante|rhino|rinoceronte|dragon|drag[oó]n|wolf|lobo|fox|zorro|dog|perro|cat|gato|bear|oso|lion|le[oó]n|tiger|tigre|dinosaur|dinosaurio|raptor|trex|ostrich|avestruz|chicken|gallina|bird|p[aá]jaro|crow|cuervo|raven|eagle|[aá]guila|owl|b[uú]ho|duck|pato|goose|ganso|penguin|ping[uü]ino|sheep|oveja|goat|cabra|pig|cerdo|boar|jabal[ií]|bison|bisonte|mammoth|mamut|gorilla|gorila|monkey|mono|rabbit|conejo|whale|ballena|dolphin|delf[ií]n|octopus|pulpo|scorpion|escorpi[oó]n|ant|hormiga|bee|abeja|tyrannosaur\w*|tiranosaurio|spider|ara[nñ]a|snake|serpiente|worm|gusano|lizard|lagarto|turtle|tortuga|crab|cangrejo|frog|rana|fish|pez|shark|tibur[oó]n|animal|creature|criatura|monster|monstruo|robot|mech)\b/;
 const BONES = /\b(spine|neck|hips|thigh|shin|upper ?leg|lower ?leg|front ?leg|back ?leg)\b/;
-const HOVER = /\b(carpet|alfombra|rug|hover ?\w*|broom|broomstick|escoba|ufo|ovni|saucer|platillo|surf ?board|tabla|cloud|nube|levitat\w*|flotante|floating)\b/;
+const HOVER = /\b(carpet|alfombra|rug|hover ?\w*|broom|broomstick|escoba|ufo|ovni|saucer|platillo|surf ?board|skate ?board|patineta|tabla|clouds?|nubes?|balloon|globo|zeppelin|zepel[ií]n|blimp|dirigible|levitat\w*|flotante|floating)\b/;
 /** Metres from end to end of what the names say, the most particular first. */
-const BEASTS: readonly [RegExp, number][] = [[/dragon|drag[oó]n|dinosaur|trex/, 5], [/elephant|elefante|rhino|rinoceronte|whale|ballena/, 4.5], [/snake|serpiente|worm|gusano/, 5]];
-const LENGTHS: readonly [RegExp, number][] = [[/\bbus\b|autob[uú]s|colectivo/, 10], [/pick ?up|camioneta/, 5], [/tricycle|triciclo|trike|\bquad\b|\batv\b/, 2.4], [/\btank(?!er)|tanque/, 6.5], [/bulldozer|topadora|excavator|excavadora|tractor/, 5], [/truck|cami[oó]n/, 7]];
+const BEASTS: readonly [RegExp, number][] = [[/dragon|drag[oó]n|dinosaur|trex|t.?rex|t[yi]ran+osaur/, 5], [/elephant|elefante|rhino|rinoceronte|whale|ballena/, 4.5], [/snake|serpiente|worm|gusano/, 5]];
+/** Across the balloon, so that its basket holds a person. */
+const FLOATERS: readonly [RegExp, number][] = [[/balloon|globo|zeppelin|zepel[ií]n|blimp|dirigible/, 9]];
+const LENGTHS: readonly [RegExp, number][] = [[/\bbus\b|autob[uú]s|colectivo/, 10], [/bicycle|bicicleta|\bbici\b/, 1.8], [/ambulanc|caravan|casa rodante/, 5.8], [/pick ?up|camioneta/, 5], [/tricycle|triciclo|trike|\bquad\b|\batv\b/, 2.4], [/\btank(?!er)|tanque/, 6.5], [/bulldozer|topadora|excavator|excavadora|tractor/, 5], [/truck|cami[oó]n/, 7]];
 const FAMILY_LENGTH: Partial<Record<VehicleController, number>> = { motorbike: 2.2, wheeled: 4.2, tracked: 5, helicopter: 9, plane: 8, boat: 5.5, creature: 2.4, hover: 2.4 };
-export const usualLength = (names: string, controller: VehicleController) => (controller === "creature" ? BEASTS : land(controller) ? LENGTHS : []).find(([match]) => match.test(names))?.[1] ?? FAMILY_LENGTH[controller];
+export const usualLength = (names: string, controller: VehicleController) => (controller === "creature" ? BEASTS : controller === "hover" ? FLOATERS : land(controller) ? LENGTHS : []).find(([match]) => match.test(names))?.[1] ?? FAMILY_LENGTH[controller];
 export type RigPart = "driving" | "wheels" | "seats" | "cameras" | "gameplay";
+/** What floats and is taller than it is long carries people below. */
+export const inBasket = (controller: VehicleController, size: Vec3) => controller === "hover" && size[1] > Math.max(size[0], size[2]) * 1.1 && size[1] > 4;
+/** The part of a boat that floats, when it carries something tall. */
+export function hullOf(controller: VehicleController, chassis: { center: Vec3; size: Vec3 }, size: Vec3): { center: Vec3; size: Vec3 } | null {
+ if (controller !== "boat" || chassis.size[1] <= size[0] * 0.95) return null;
+ const height = size[0] * 0.65, low = chassis.center[1] - chassis.size[1] / 2;
+ return { center: [chassis.center[0], low + height / 2, chassis.center[2]], size: [chassis.size[0], height, chassis.size[2]] };
+}
 export interface RigSource { definition: VehicleDefinition; logic: Record<string, any> }
 const land = (c: VehicleController) => c === "motorbike" || c === "wheeled" || c === "tracked";
 export function rigTransferOptions(target: RigSource, reference: RigSource): Record<RigPart, { ok: boolean; note: string }> {
@@ -217,9 +227,13 @@ export function rigFrom(analysis: ModelAnalysis, model: { name: string; size: Ve
  else if (spins) { made = [...(r.rotors ?? []).filter((x) => x.axis === main).slice(0, 1).map(({ node: _n, ...x }) => ({ ...x, position: controller === "plane" ? [0, 0, -size[2] / 2] as Vec3 : [0, size[1] / 2, 0] as Vec3, radius: clamp(x.radius * (controller === "plane" ? ratio[1] : ratio[2]), 0.05, 15) })), ...made]; report.missing.push({ text: controller === "plane" ? "No encontré la hélice: puse una que empuja, pero la del modelo no gira." : "No encontré el rotor: puse uno que levanta, pero el del modelo no gira.", ...(made[0] ? { go: { kind: "rotor" as const, id: made[0].id } } : {}) }); }
  const free = controller === "creature" || controller === "hover", pose = controller === "motorbike" ? "ride" as const : "sit" as const, real = sure(analysis.seats), lies = (i: number) => clamp(i, -size[1] / 2, size[1] / 2);
  const seats: VehicleSeatPlace[] = real || !r.seats.length ? analysis.seats.map((s) => ({ ...bare(s), pose })) : r.seats.map((s) => ({ id: s.id, pose: free ? s.pose : pose, position: scale(s.position).map((v, i) => (i === 1 ? lies(v) : v)) as Vec3, ...(s.yaw ? { yaw: s.yaw } : {}) }));
+ // Under a balloon one stands in the basket, not on the cloth.
+ if (inBasket(controller, size) && !real) seats.splice(0, seats.length, { id: "driver", pose: "stand", position: [0, Number((-size[1] / 2 + 0.78).toFixed(4)), 0] });
  if (real) report.found.push(count(seats.length, "asiento", "asientos")); else report.check.push({ text: count(seats.length, "asiento, ubicado a ojo", "asientos, ubicados a ojo"), go: { kind: "seat", id: "driver" } });
  const same = analysis.families[0]?.controller === controller, chassis = { center: analysis.chassis.center, size: analysis.chassis.size };
- if (analysis.chassis.certainty === "sure") report.found.push("Caja que choca"); else report.check.push({ text: "Caja que choca, tomada del tamaño entero", go: { kind: "chassis", id: "chassis" } });
+ // A sail or a tower is not hull: with a box that tall the boat would float on its side.
+ const mast = hullOf(controller, chassis, size); if (mast) { chassis.center = mast.center; chassis.size = mast.size; report.check.push({ text: "El casco es la parte de abajo: lo que sobresale es vela, mástil o torre.", go: { kind: "chassis", id: "chassis" } }); }
+ else if (analysis.chassis.certainty === "sure") report.found.push("Caja que choca"); else report.check.push({ text: "Caja que choca, tomada del tamaño entero", go: { kind: "chassis", id: "chassis" } });
  const lamps = Object.keys(analysis.lamps).length, ids = new Set(seats.map((s) => s.id)), doors = analysis.doors.map(({ seat, ...d }) => ({ ...d, ...(seat && ids.has(seat) ? { seat } : {}) }));
  if (lamps) report.found.push(count(lamps, "luz", "luces")); if (doors.length) report.found.push(count(doors.length, "puerta", "puertas"));
  const without = [!lamps && "luces", controller !== "motorbike" && !doors.length && "puertas"].filter(Boolean); if (without.length) report.optional.push(`No reconocí ${without.join(" ni ")}. Si están, marcá la pieza en Diseño.`);
@@ -227,6 +241,7 @@ export function rigFrom(analysis: ModelAnalysis, model: { name: string; size: Ve
  const look = model.look.kind === "glb" ? { ...model.look, ...(lamps ? { signals: analysis.lamps } : {}), ...(analysis.steering ? { steering: analysis.steering } : {}) } : model.look;
  const target: RigSource = { logic: structuredClone(reference.logic), definition: normalizeVehicle({ name: model.name, controller, profile: r.profile, size, look, wheels, seats, doors, rotors: made, chassis, craft: r.craft, feel: r.feel, handling: { ...r.handling, mass: usualMass(size) } }) };
  const parts: RigPart[] = analysis.wheels.length && land(controller) && land(r.controller) && wheels.some((w) => w.node) ? ["driving", "wheels", "cameras", "gameplay"] : ["driving", "cameras", "gameplay"], out = transferRig(target, reference, parts);
+ if (mast) { const { center, size: hull } = mast; out.definition.handling.centerOfMass = [0, Number((center[1] - hull[1] * 0.45).toFixed(4)), out.definition.handling.centerOfMass[2]]; out.definition.handling.stability = 1; if (out.definition.craft?.kind === "hull") out.definition.craft.trim = Math.min(out.definition.craft.trim, 0.15); out.definition.handling.mass = usualMass([size[0], hull[1], size[2]]); }
  return { definition: out.definition, logic: out.logic, report };
 }
 /** Another body on the same rig: it is brought to the same length and everything that drives stays. Wheels are taken from it only where there was one. */

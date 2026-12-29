@@ -200,12 +200,19 @@ export interface SeatBody {
 	/** The hands go around with the steering, about this point. */
 	grip?: Vec3;
 }
+/** What the body does on its own with what the vehicle does: leans in curves, gives way when it speeds up or brakes, absorbs bumps, goes with the steps of a creature, keeps its balance, looks where it turns, breathes, and works with the controls. */
+export const SEAT_REACTIONS = ["lean", "push", "bumps", "gait", "balance", "look", "breath", "work"] as const;
+export type SeatReaction = (typeof SEAT_REACTIONS)[number];
+/** How much of each: 1 is normal, up to 1.5. One that is missing does nothing. Only seen: it never moves the vehicle. */
+export type SeatLife = Partial<Record<SeatReaction, number>> & { /** All of it stopped, without losing the amounts. */ off?: true };
 export interface VehicleSeatPlace {
 	id: VehicleSeatId;
 	/** Where the hips rest. */
 	position: Vec3;
 	pose: SeatPose;
 	body?: SeatBody;
+	/** Apart from `body`, which is where things are: changing the posture or going back to the plain one keeps it. Without it, still as always. */
+	life?: SeatLife;
 	/** It moves with this piece: the id of a door, a rotor, a link, a joint or a segment, or "node:" and a node reference. Without it, with the body. */
 	anchor?: string;
 	/** Degrees it is turned, for passengers. Default: looks ahead. */
@@ -481,7 +488,7 @@ function normalizeLook(raw: any, moving: ReadonlySet<string>): VehicleLook {
 		const id = ids("pieza");
 		return { kind: "parts", parts: list(raw.parts, VEHICLE_LIMITS.parts).map((p): VehiclePart => {
 			const points = Array.isArray(p.points) ? p.points.slice(0, VEHICLE_LIMITS.points).filter(Array.isArray).map((q: any): [number, number] => [num(q[0], 0, -1, 1), num(q[1], 0, -1, 1)]) : [];
-			return { id: id(p.id), ...(p.name ? { name: text(p.name, 40) } : {}), shape: one(p.shape, PART_SHAPES, "box"), position: vec(p.position, [0, 0, 0], -20, 20), rotation: vec(p.rotation, [0, 0, 0], -360, 360),
+			return { id: id(p.id), ...(p.name ? { name: text(p.name, 40) } : {}), shape: one(p.shape, PART_SHAPES, "box"), position: vec(p.position, [0, 0, 0], -60, 60), rotation: vec(p.rotation, [0, 0, 0], -360, 360),
 				size: vec(p.size, [0.3, 0.3, 0.3], 0.01, 20), color: color(p.color, "#43d9d0"), finish: one(p.finish, PART_FINISHES, "paint"), ...(p.mirror === true ? { mirror: true } : {}),
 				...(p.follows === "steering" || moving.has(p.follows) ? { follows: p.follows as string } : {}), ...(points.length > 2 ? { points } : {}), ...(p.bevel ? { bevel: num(p.bevel, 0, 0, 1) } : {}), ...(p.group ? { group: text(p.group, 40) } : {}), ...(VEHICLE_SIGNALS.includes(p.signal) ? { signal: p.signal as VehicleSignal } : {}) };
 		}) };
@@ -495,7 +502,7 @@ function normalizeLook(raw: any, moving: ReadonlySet<string>): VehicleLook {
 		for (const [key, value] of Object.entries(raw.names ?? {}).slice(0, VEHICLE_LIMITS.names)) if (key.length <= 160 && text(value, 60).trim()) names[key] = text(value, 60).trim();
 		const signals: Record<string, VehicleSignal> = {};
 		for (const [key, value] of Object.entries(raw.signals ?? {}).slice(0, VEHICLE_LIMITS.names)) if (key.length <= 160 && VEHICLE_SIGNALS.includes(value as VehicleSignal)) signals[key] = value as VehicleSignal;
-		return { kind: "glb", ...(assetId ? { assetId } : { path }), rotation: vec(raw.rotation, [0, 0, 0], -360, 360), scale: num(raw.scale, 1, 0.0001, 1000), offset: vec(raw.offset, [0, 0, 0], -50, 50),
+		return { kind: "glb", ...(assetId ? { assetId } : { path }), rotation: vec(raw.rotation, [0, 0, 0], -360, 360), scale: num(raw.scale, 1, 0.000001, 1000), offset: vec(raw.offset, [0, 0, 0], -50, 50),
 			hidden: (Array.isArray(raw.hidden) ? raw.hidden : []).slice(0, VEHICLE_LIMITS.hiddenNodes).filter((n: unknown) => typeof n === "string").map((n: string) => n.slice(0, 160)), tints, ...(Object.keys(names).length ? { names } : {}), ...(Object.keys(signals).length ? { signals } : {}), ...(typeof raw.steering === "string" && raw.steering ? { steering: raw.steering.slice(0, 160) } : {}) };
 	}
 	return { kind: "motorbike" };
@@ -510,6 +517,12 @@ function seatBody(raw: any): { body?: SeatBody } {
 	if (real(raw.head)) body.head = num(raw.head, 0, -70, 70);
 	for (const key of ["handL", "handR", "footL", "footR", "grip"] as const) if (Array.isArray(raw[key]) && raw[key].length === 3 && raw[key].every(real)) body[key] = vec(raw[key], [0, 0, 0], -20, 20);
 	return Object.keys(body).length ? { body } : {};
+}
+function seatLife(raw: any): { life?: SeatLife } {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	const life: SeatLife = {};
+	for (const key of SEAT_REACTIONS) if (typeof raw[key] === "number" && Number.isFinite(raw[key])) life[key] = num(raw[key], 0, 0, 1.5);
+	return Object.keys(life).length ? { life: { ...life, ...(raw.off === true ? { off: true as const } : {}) } } : {};
 }
 function motionPlay(raw: any, joints: readonly VehicleJoint[]): VehicleMotion["play"] | null {
 	if (raw?.kind === "clip") { const clip = text(raw.clip, 120); return clip ? { kind: "clip", clip, ...(Number.isInteger(raw.index) && raw.index >= 0 && raw.index < 1000 ? { index: raw.index } : {}) } : null; }
@@ -543,7 +556,7 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 	const seats = list(raw?.seats, VEHICLE_LIMITS.seats).flatMap((s): VehicleSeatPlace[] => {
 		if (!VEHICLE_SEATS.includes(s.id) || seen.has(s.id)) return [];
 		seen.add(s.id);
-		return [{ id: s.id, position: vec(s.position, [0, 0, 0], -20, 20), pose: one(s.pose, SEAT_POSES, wheeled ? "sit" : "ride"), ...seatBody(s.body), ...(anchorOf(s.anchor) ? { anchor: anchorOf(s.anchor) } : {}), ...(s.yaw && s.id !== "driver" ? { yaw: num(s.yaw, 0, -180, 180) } : {}), ...(Array.isArray(s.exit) ? { exit: vec(s.exit, [0, 0, 0], -20, 20) } : {}), ...(Array.isArray(s.entry) ? { entry: vec(s.entry, [0, 0, 0], -20, 20) } : {}) }];
+		return [{ id: s.id, position: vec(s.position, [0, 0, 0], -20, 20), pose: one(s.pose, SEAT_POSES, wheeled ? "sit" : "ride"), ...seatBody(s.body), ...seatLife(s.life), ...(anchorOf(s.anchor) ? { anchor: anchorOf(s.anchor) } : {}), ...(s.yaw && s.id !== "driver" ? { yaw: num(s.yaw, 0, -180, 180) } : {}), ...(Array.isArray(s.exit) ? { exit: vec(s.exit, [0, 0, 0], -20, 20) } : {}), ...(Array.isArray(s.entry) ? { entry: vec(s.entry, [0, 0, 0], -20, 20) } : {}) }];
 	});
 	if ((wheeled || seats.length) && !seen.has("driver")) seats.unshift({ id: "driver", position: [0, -half[1] * 0.2, 0.1], pose: wheeled ? "sit" : "ride" });
 	const rotorId = ids("rotor"), rotors = list(raw?.rotors, VEHICLE_LIMITS.rotors).map((r): VehicleRotor => ({ id: rotorId(r.id), axis: one(r.axis, ["x", "y", "z"] as const, "y"), position: vec(r.position, [0, half[1], 0], -20, 20), radius: num(r.radius, 1, 0.05, 15), speed: num(r.speed, 5, 0, 12), ...(r.reverse === true ? { reverse: true as const } : {}), ...(r.node ? { node: text(r.node, 160) } : {}) }));

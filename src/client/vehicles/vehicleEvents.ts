@@ -55,10 +55,15 @@ export function restoreVehicleMotion(game: any, signal: string, elapsed: number)
 			const points = seq.waypoints; points.forEach((p: any) => normalizeMovementWaypoint(p, object));
 			seq.active = true;
 			const state = seq.currentState = { wpIndex: 0, moveAlpha: 0, waiting: false, waitTimer: 0, segmentStart: object.position.clone(), waitingCompleted: false };
-			if (seq.loop) continue;
 			let left = elapsed, index = 0, alpha = 0;
-			for (; index < points.length - 1; index++) {
-				const a = points[index], b = points[index + 1], delay = Math.max(0, Number(a.delay) || 0);
+			const after = (i: number) => points[(i + 1) % points.length], legs = seq.loop ? points.length : points.length - 1;
+			// A loop is taken up in the lap it is in, unless it stops somewhere to wait for a signal.
+			if (seq.loop && !points.some((p: any) => p.type === 'wait_signal')) {
+				const lap = points.reduce((sum: number, a: any, i: number) => { const p = getWaypointPosition(a, object), q = getWaypointPosition(after(i), object), d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z); return sum + Math.max(0, Number(a.delay) || 0) + (after(i).teleport || d < .05 ? 0 : d / (seq.speed || 2)); }, 0);
+				if (lap > 0.05) left %= lap; else continue;
+			}
+			for (; index < legs; index++) {
+				const a = points[index], b = after(index), delay = Math.max(0, Number(a.delay) || 0);
 				if (a.type === 'wait_signal') break;
 				if (left < delay) { state.waiting = true; state.waitTimer = left; break; }
 				left -= delay;
@@ -68,7 +73,8 @@ export function restoreVehicleMotion(game: any, signal: string, elapsed: number)
 				if (duration > left) { alpha = left / duration; state.waitingCompleted = true; break; }
 				left -= duration;
 			}
-			const from = points[index], to = points[Math.min(index + 1, points.length - 1)];
+			if (index >= points.length) index = 0;
+			const from = points[index], to = seq.loop ? after(index) : points[Math.min(index + 1, points.length - 1)];
 			const p = getWaypointPosition(from, object), q = getWaypointPosition(to, object);
 			const position = { x: THREE.MathUtils.lerp(p.x, q.x, alpha), y: THREE.MathUtils.lerp(p.y, q.y, alpha), z: THREE.MathUtils.lerp(p.z, q.z, alpha) };
 			const rotation = interpolateWaypointRotation(from, to, alpha, object);

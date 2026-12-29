@@ -10,6 +10,8 @@ export interface ActorRoomIO {
   /** To everyone that is playing with actors. */
   playing(playerId: string): boolean
   position(playerId: string): { x: number; y: number; z: number } | null
+  /** Whether the player may speak for a vehicle. Without it, anybody may. */
+  mayTell?(playerId: string, uuid: string): boolean
 }
 
 interface KnownActor {
@@ -46,7 +48,8 @@ export class ActorRoom {
   private signalTimes: number[] = []
   /** Pieces that move others when used, and how far from their centre they can be used. */
   private movers = new Map<string, { x: number; z: number; reach: number }>()
-  private vehicleSignals = new Set<string>()
+  /** Each signal a vehicle may send, with the vehicles that name it. */
+  private vehicleSignals = new Map<string, Set<string>>()
   private vehicleSignalTimes = new Map<string, number>()
   /** What each signal leaves somewhere other than its place, and what it brings back. */
   private leaves = new Map<string, { piece: string; away: boolean }[]>()
@@ -68,7 +71,7 @@ export class ActorRoom {
     this.leaves.clear()
     if (!Array.isArray(objects)) return
     this.loadMovers(objects)
-    for (const object of objects) for (const signal of vehicleSignals(object)) this.vehicleSignals.add(signal)
+    for (const object of objects) for (const signal of vehicleSignals(object)) { const owners = this.vehicleSignals.get(signal) ?? new Set<string>(); owners.add(String(object?.uuid ?? "")); this.vehicleSignals.set(signal, owners) }
     for (const object of objects) {
       if (this.actors.size >= ACTOR_LIMITS.actorsPerMap) break
       const id = object?.uuid
@@ -240,11 +243,12 @@ export class ActorRoom {
     if (typeof signal !== "string" || (!mover && !this.vehicleSignals.has(signal)) || !this.players.has(playerId) || !this.io.playing(playerId)) return
     // Height does not count: the buttons inside a lift travel with it.
     const at = this.io.position(playerId), now = this.now()
-    if (!this.vehicleSignals.has(signal) && (!at || !mover || Math.hypot(at.x - mover.x, at.z - mover.z) > mover.reach)) return
+    const vehicle = [...this.vehicleSignals.get(signal) ?? []].some((uuid) => this.io.mayTell?.(playerId, uuid) ?? true)
+    if (!vehicle && (!at || !mover || Math.hypot(at.x - mover.x, at.z - mover.z) > mover.reach)) return
     const recent = (this.pressTimes.get(playerId) ?? []).filter((time) => now - time < 1000)
     if (recent.length >= PRESSES_PER_SECOND) return
     this.pressTimes.set(playerId, [...recent, now])
-    if (this.emit(signal, playerId) && this.vehicleSignals.has(signal)) { this.vehicleSignalTimes.delete(signal); this.vehicleSignalTimes.set(signal, now) }
+    if (this.emit(signal, playerId) && vehicle) { this.vehicleSignalTimes.delete(signal); this.vehicleSignalTimes.set(signal, now) }
   }
   private emit(signal: string, except: string | null = null) {
     const at = this.now()

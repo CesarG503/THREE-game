@@ -97,6 +97,7 @@ export function readGlbRig(source: THREE.Object3D): { document: VehicleDocument;
 	if (typeof raw !== "string" || raw.length > 400000) return null;
 	try {
 		const { definition, logic, mark } = JSON.parse(raw); if (!definition || !isSupportedVehicle(definition) || !logic || typeof logic !== "object" || Array.isArray(logic)) return null;
+		if (definition.look?.kind === "glb") { delete definition.look.assetId; definition.look.path = ""; }
 		return { document: documentFrom({ logicProperties: { ...logic, vehicle: definition } }), untouched: typeof mark === "string" && mark === modelMark(source) };
 	} catch { return null; }
 }

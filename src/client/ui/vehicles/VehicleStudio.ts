@@ -1,17 +1,18 @@
 import { guessFacing, type Facing } from "../../vehicles/modelFront";
 import * as THREE from "three";
-import { onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleMotion, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
+import { onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleMotion, type VehiclePart, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
 import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../editor/scene/SceneViewCamera";
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
 import { getAssetFileBlob, uploadAsset } from "../../platform/api";
 import { TestDrive } from "../../vehicles/TestDrive";
-import { analyzeModel, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
+import { analyzeModel, inBasket, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
 import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
 import { findNode, placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
 import { baseRefs, inspectImport, prepareWheelImport, readImportModel, separatedWheelRefs, settleSeats, type ImportVariant } from "../../vehicles/modelPieces";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
+import { withLife, type RideSignals } from "../../vehicles/riderLife";
 import { freshVehicle, VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
 import { PrefabThumbnails } from "../../editor/prefabs/PrefabThumbnails";
 import { across, fitModel, isSupport, roundVec, withSupports, VehicleDraft, type RigPlan, type VehicleDocument, type VehicleSelection } from "./vehicleDraft";
@@ -20,9 +21,11 @@ import { REST, VehicleStage, type GizmoMode, type GizmoMove, type RigAid } from 
 import { modelNotes, vehicleIssues, type VehicleIssue } from "./vehicleChecks";
 import { familyName } from "./vehicleHome";
 import { USE_NAMES } from "../../vehicles/vehicleComfort";
-import { addMotion, articulate, clippingText, dropChain, dropJoint, fitSeat, followInLine, jointTurn, motionsFromClips, moveSeat, setJoint, STATE_NAMES, statesOf } from "./vehicleExpression";
+import { addMotion, articulate, clippingText, dropChain, dropJoint, fitSeat, followInLine, jointTurn, motionsFromClips, moveSeat, rideShow, setJoint, STATE_NAMES, statesOf } from "./vehicleExpression";
 import { clearRole, lightAcross, partPiece, setRole, type Piece, type PieceRole } from "./pieceRoles";
 import { VehicleStudioView } from "./VehicleStudioView";
+import { longBody, longBodyMost, repeatAround, type LongBody } from "../../vehicles/vehicleRepeat";
+import { isCabin, lightCabin, type CabinMood } from "../../vehicles/vehicleLighting";
 
 export type StudioArea = "design" | "rig" | "drive" | "seats" | "cameras";
 const AREA_AIDS: Record<StudioArea, RigAid[]> = { design: [], rig: ["chassis", "wheels", "com", "rotors", "water", "doors", "lights"], drive: [], seats: ["seats"], cameras: ["cameras"] };
@@ -58,6 +61,8 @@ export class VehicleStudio {
 	through: string | null = null;
 	/** Quick settings over the test track. */
 	tuning = false;
+	/** The test track after dark: it stays as it was left while the Studio is open. */
+	night = false;
 	/** Left list of parts, folded to give its place to the scene. */
 	listOpen = true;
 	/** A card being looked at in 3D, without opening it. */
@@ -251,6 +256,7 @@ export class VehicleStudio {
 	get xray() { return this.stage?.xray ?? true; }
 	setXray(on: boolean) { if (this.stage) this.stage.xray = on; this.guidesDirty = this.uiDirty = true; }
 	setList(open: boolean) { this.listOpen = open; this.uiDirty = true; }
+	redraw() { this.uiDirty = true; }
 	setTuning(open: boolean) { this.tuning = open; this.uiDirty = true; }
 	/** Shows on the vehicle what the pointer is over in the list. */
 	hint(kind: "part" | "node" | null, id = "") { this.stage?.hint(this.definition, kind, id); this.wake(); }
@@ -312,6 +318,19 @@ export class VehicleStudio {
 		let id: string | null = null; this.draft.edit((x) => { clearRole(x.definition, ids); id = articulate(x.definition, pieces); });
 		if (!id) { this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.joints} piezas articuladas.`); return; }
 		this.setArea("rig"); this.select("joint", id);
+	}
+	/** Copies in a round: teeth, petals, spokes, legs. With `around`, the piece chosen last is the middle and is not copied. */
+	repeatAround(ids: string[], count: number, axis: "x" | "y" | "z", around: boolean) {
+		const all = this.draft.parts, hub = around && ids.length > 1 ? all.find((p) => p.id === ids.at(-1)) : undefined, chosen = ids.map((id) => all.find((p) => p.id === id)).filter((p): p is VehiclePart => !!p && p !== hub);
+		if (!chosen.length) return; if (all.length + chosen.length * (count - 1) > VEHICLE_LIMITS.parts) { this.ui?.toast(`No entran tantas: un vehículo admite hasta ${VEHICLE_LIMITS.parts} piezas.`); return; }
+		this.draft.edit((x) => { if (x.definition.look.kind === "parts") x.definition.look.parts.push(...repeatAround(chosen, count, axis, hub?.position ?? [0, 0, 0], new Set(all.map((p) => p.id)))); });
+	}
+	/** The chosen ring becomes a body of many that follow the head. */
+	longBody(ids: string[], shape: LongBody) {
+		const all = this.draft.parts, ring = all.filter((p) => ids.includes(p.id)), most = longBodyMost(ring, all.length, shape.gap); if (!ring.length) return;
+		if (shape.count > most) { this.ui?.toast(`Así entran hasta ${most} tramos. Elegí menos piezas o acercalos.`); return; }
+		this.draft.edit((x) => { const d = x.definition; if (d.look.kind !== "parts") return; clearRole(d, ids); dropChain(d); const made = longBody(d.look.parts.filter((p) => ids.includes(p.id)), shape, new Set(d.look.parts.filter((p) => !ids.includes(p.id)).map((p) => p.id))); d.look.parts = [...d.look.parts.filter((p) => !ids.includes(p.id)), ...made.parts]; d.chain = { segments: made.segments, sway: 0.12, wave: 1 }; });
+		this.setArea("rig"); this.select("chain", "chain");
 	}
 	followInLine(ids: string[]) {
 		const pieces = this.piecesOf(ids); let done = false; this.draft.edit((x) => { clearRole(x.definition, ids); done = followInLine(x.definition, pieces); });
@@ -410,7 +429,7 @@ export class VehicleStudio {
 		if (s.kind === "camera") { const c = d.cameras.find((x) => x.id === s.ids[0]); return c?.kind === "mount" ? { position: c.position, quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(c.pitch * Math.PI / 180, c.yaw * Math.PI / 180, 0, "YXZ")) } : null; }
 		return null;
 	}
-	private placeGizmo() { const off = !!this.through || this.home || this.demo || this.inside; const { tool } = this; this.stage!.grip(off ? null : this.definition, this.selection, tool?.kinds ?? []); this.stage!.attach(off || !tool?.gizmo ? null : this.selectionPlace(), this.mode, this.selection?.kind === "part" && this.selection.ids.length === 1 ? "local" : "world", this.snap); }
+	private placeGizmo() { const off = !!this.through || this.home || this.demo || this.inside || !!this.liveSeat; const { tool } = this; this.stage!.grip(off ? null : this.definition, this.selection, tool?.kinds ?? []); this.stage!.attach(off || !tool?.gizmo ? null : this.selectionPlace(), this.mode, this.selection?.kind === "part" && this.selection.ids.length === 1 ? "local" : "world", this.snap); }
 	private dragged(move: GizmoMove) {
 		const s = this.selection; if (!s) return;
 		const before = this.before ??= this.definition, key = `drag:${s.kind}`;
@@ -524,6 +543,11 @@ export class VehicleStudio {
 	tryLink(source: string, at: number | null) { if (at === null) this.stage?.visual?.setLinks(REST); else this.stage?.tryLinks(this.definition, { [source]: at }); this.wake(); }
 	previewLamp(signal: VehicleSignal, on: boolean) { this.lampPreview = on; this.tryLamp(signal, on); this.uiDirty = true; }
 	tryLamp(signal: VehicleSignal, on: boolean) { this.stage?.visual?.setLamps({ on: on && (signal === "head" || signal === "tail" || signal === "nav"), high: on && signal === "high", braking: on && signal === "brake", reverse: on && signal === "reverse", turn: on && signal === "left" ? -1 : on && signal === "right" ? 1 : 0, cabin: on && signal === "cabin", turbo: on && signal === "turbo", engine: on && signal === "beacon", time: 0 }); this.wake(); }
+	/** One click to see it inside at night: the light goes over whoever drives, and what already shines there takes the same colour. */
+	lightCabin(mood?: CabinMood) {
+		let done = false; this.draft.edit((d) => { done = lightCabin(d.definition, mood); }); if (!done) { this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.lights} focos.`); return; }
+		const light = this.definition.lights!.find(isCabin)!; this.setArea("rig"); this.select("light", light.id); this.previewLamp("cabin", true);
+	}
 	/** Light without a lamp: it starts at the nose. */
 	addLight() {
 		const { size, lights = [] } = this.definition; if (lights.length >= VEHICLE_LIMITS.lights) { this.ui?.toast(`Un vehículo admite hasta ${VEHICLE_LIMITS.lights} focos.`); return; }
@@ -533,7 +557,7 @@ export class VehicleStudio {
 	/** The name is only for whoever builds: the file and every link to the piece stay the same. */
 	renameNode(ref: string, name: string) { this.draft.edit((d) => { const look = d.definition.look as GlbLook, names = { ...look.names }; if (name.trim()) names[ref] = name.trim(); else delete names[ref]; if (Object.keys(names).length) look.names = names; else delete look.names; }); }
 	/** Seats trade places instead of leaving somebody without one. */
-	changeRole(from: VehicleSeatId, to: VehicleSeatId) { this.draft.edit((d) => { const a = d.definition.seats.find((s) => s.id === from), b = d.definition.seats.find((s) => s.id === to); if (a) a.id = to; if (b) b.id = from; }); this.select("seat", to); }
+	changeRole(from: VehicleSeatId, to: VehicleSeatId) { this.draft.edit((d) => { const a = d.definition.seats.find((s) => s.id === from), b = d.definition.seats.find((s) => s.id === to); if (a) a.id = to; if (b) b.id = from; for (const own of [...d.definition.cameras, ...(d.definition.doors ?? [])]) { if (own.seat === from) own.seat = to; else if (own.seat === to) { if (b) own.seat = from; else delete own.seat; } } }); this.select("seat", to); }
 	/** Asks how to go from one way of moving to another, saying first what each one would change. */
 	async changeFamily(controller: VehicleController) {
 		const { draft, definition: now } = this; if (controller === now.controller) return;
@@ -610,8 +634,8 @@ export class VehicleStudio {
 			if (!original && prepared.separated) made.report.found.unshift(`Separé ${prepared.wheels.length} ${prepared.wheels.length === 1 ? "rueda que venía pegada" : "ruedas que venían pegadas"}.`);
 			if (prepared.warning) made.report.check.unshift({ text: prepared.warning });
 			// Seats guessed from the reference can end up beside a narrow body, or under it.
-			if (id !== BODY && m.analysis.seats.some((s) => s.certainty !== "sure") && made.definition.look.kind === "glb") {
-				const clearance: { headOutside?: boolean } = {}, moved = settleSeats(placeModel(variant(original).source, l), made.definition.seats, new Set([...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...l.kind === "glb" ? l.hidden : []]), clearance, ["creature", "hover"].includes(made.definition.controller));
+			if (id !== BODY && m.analysis.seats.some((s) => s.certainty !== "sure") && made.definition.look.kind === "glb" && !inBasket(made.definition.controller, m.size)) {
+				const hull = made.definition.chassis, tall = made.definition.controller === "boat" && hull.size[1] < m.size[1] * 0.75, clearance: { headOutside?: boolean } = {}, moved = settleSeats(placeModel(variant(original).source, l), made.definition.seats, new Set([...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...l.kind === "glb" ? l.hidden : []]), clearance, tall || ["creature", "hover"].includes(made.definition.controller), tall ? hull.center[1] + hull.size[1] / 2 : undefined);
 				reportSeatClearance(made.report, clearance.headOutside);
 				if (moved) made.report.check.push({ text: `Acerqué a la carrocería ${moved === 1 ? "un asiento que quedaba" : `${moved} asientos que quedaban`} afuera: revisalo.`, go: { kind: "seat", id: "driver" } });
 			}
@@ -632,7 +656,7 @@ export class VehicleStudio {
 		if (!this.active) return;
 		const made: RigSource & { report: RigReport; notes?: string[] } = rig(answer, { path: undefined, ...place });
 		if (answer.reference === BODY) { this.draft.edit((d) => { d.definition = made.definition; }); this.ui?.toast(made.notes!.join(" ")); }
-		else { this.home = false; this.targetId = null; this.load({ definition: made.definition, logic: made.logic }, true, true); }
+		else { this.home = false; this.targetId = null; this.load({ definition: withLife(made.definition), logic: made.logic }, true, true); }
 		this.pending = [...made.report.clash, ...made.report.check, ...made.report.missing];
 		this.setArea("rig");
 		if (answer.drive) this.startDrive(); else if (fit.note && answer.reference !== BODY && !answer.resize) this.ui?.toast(fit.note);
@@ -683,6 +707,18 @@ export class VehicleStudio {
 	get shown(): VehicleDocument { return this.trial ?? this.peek?.document ?? this.draft.document; }
 	/** Everything that moves, moving. It shows the rig; nothing here is physics. */
 	setDemo(on: boolean) { if (this.demo === on) return; this.demo = on; this.demoAt = 0; this.showMotion(); if (!on) this.stage?.rest(this.shown.definition); this.guidesDirty = this.uiDirty = true; this.wake(); }
+	/** The seat whose body is being shown reacting, and what the ride is doing at this moment. */
+	liveSeat: VehicleSeatId | null = null; livePhase = "";
+	private liveAt = 0; private liveRide: RideSignals = { speed: 0, steer: 0, vertical: 0, turn: 0, tilt: 0, nose: 0 };
+	showLife(seat: VehicleSeatId | null) {
+		if (this.liveSeat === seat) return; if (seat) { this.setDemo(false); this.lookThrough(null); if (this.inside) this.lookInside(false); }
+		this.stage?.stopLive(this.shown.definition); this.liveSeat = seat; this.liveAt = 0; this.livePhase = ""; this.showMotion(); this.guidesDirty = this.uiDirty = true; this.wake();
+	}
+	private playLife(dt: number) {
+		const seat = this.definition.seats.find((x) => x.id === this.liveSeat), here = this.selection?.kind === "seat" && this.selection.ids[0] === this.liveSeat && this.area === "seats" && !this.drive && !this.home && !this.peek && !this.demo && !this.inside && !this.through;
+		const phase = seat && here ? rideShow(this.liveAt += dt, this.liveRide) : null; if (!seat || !phase) { this.showLife(null); return; }
+		if (phase !== this.livePhase) { this.livePhase = phase; this.uiDirty = true; } this.stage!.live(this.definition, seat, this.liveRide, dt); this.wake(1);
+	}
 	setBody(body: "solid" | "ghost" | "hidden") { if (!this.stage) return; this.stage.body = body; this.stage.veil(this.isolated); this.uiDirty = true; this.wake(); }
 	get body() { return this.stage?.body ?? "solid"; }
 	get stage3dHasLamps() { const { look } = this.shown.definition; return look.kind === "parts" ? look.parts.some((p) => p.signal) : look.kind === "glb" && !!look.signals; }
@@ -761,12 +797,20 @@ export class VehicleStudio {
 		this.setDemo(false); if (!own) { this.trial = document; this.tuning = false; }
 		if (this.drive) { this.drive.start(document, spot); this.uiDirty = true; return; }
 		this.lookThrough(null); this.pose = this.view3d!.pose; this.view3d!.close(); this.stage!.attach(null, "translate", "world", false);
-		const scene = this.driveScene = new THREE.Scene(); scene.background = new THREE.Color("#a9cfe8"); scene.fog = new THREE.Fog("#a9cfe8", ...(VEHICLE_FAMILIES[document.definition.controller].medium === "land" ? [90, 260] : [220, 900]) as [number, number]);
+		const scene = this.driveScene = new THREE.Scene(); scene.fog = new THREE.Fog("#a9cfe8", ...(VEHICLE_FAMILIES[document.definition.controller].medium === "land" ? [90, 260] : [220, 900]) as [number, number]);
 		const sun = new THREE.DirectionalLight("#fff1d6", 2.5); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 70 }); sun.shadow.normalBias = 0.04; sun.name = "sol";
-		scene.add(new THREE.HemisphereLight("#e6f3ff", "#6d7a55", 1.7), sun, sun.target);
+		const sky = new THREE.HemisphereLight("#e6f3ff", "#6d7a55", 1.7); sky.name = "cielo"; scene.add(sky, sun, sun.target); this.setNight(this.night);
 		this.lens!.up.set(0, 1, 0); this.lens!.near = 0.08; this.lens!.far = 1000;
 		this.drive = new TestDrive(scene, this.lens!, this.game.sceneManager.renderer, this.game.character);
-		this.drive.start(document, spot); this.uiDirty = true;
+		this.drive.start(document, spot); if (this.night) this.drive.lightUp(); this.uiDirty = true;
+	}
+	/** Day or moonlight on the test track. After dark whoever drives finds the lights on. */
+	setNight(night: boolean) {
+		this.night = night; const scene = this.driveScene; if (!scene) return;
+		const sun = scene.getObjectByName("sol") as THREE.DirectionalLight, sky = scene.getObjectByName("cielo") as THREE.HemisphereLight, air = night ? "#070b18" : "#a9cfe8";
+		scene.background = new THREE.Color(air); scene.fog!.color.set(air);
+		sun.color.set(night ? "#93aee0" : "#fff1d6"); sun.intensity = night ? 0.22 : 2.5; sky.color.set(night ? "#5468a0" : "#e6f3ff"); sky.groundColor.set(night ? "#10131c" : "#6d7a55"); sky.intensity = night ? 0.3 : 1.7;
+		if (night) this.drive?.lightUp(); this.uiDirty = true; this.wake();
 	}
 	stopDrive() {
 		if (!this.drive) return;
@@ -797,6 +841,7 @@ export class VehicleStudio {
 		} else if (this.home && !this.peek) return true;
 		else if (this.through) this.lookFromRig();
 		else { this.view3d!.update(dt); const { yaw, pitch } = this.view3d!.orientation; this.ui!.showOrientation(yaw, pitch, this.view3d!.view); }
+		if (this.liveSeat) this.playLife(dt);
 		if (this.demo && !this.drive) { this.stage.act(this.shown.definition, this.demoAt += dt, dt); this.wake(1); }
 		else if (this.motionMoves) { this.stage.visual?.animate?.(dt, { speed: 0, maxSpeed: 10, grounded: true, ridden: true }); this.wake(1); }
 		this.stage.grips.update(); this.ui!.labels(this.drive || this.home ? [] : this.stage.grips.places());
@@ -827,7 +872,7 @@ export class VehicleStudio {
 		if (command && code === "KeyS") { if (!event.repeat) void this.save(); return true; }
 		if (this.driving) {
 			if (code === "Escape") { this.stopDrive(); return true; }
-			if (!event.repeat) { if (code === "KeyR") { this.drive!.start(this.shown); this.uiDirty = true; return true; } if (code === "KeyH" && !this.trial) { this.setTuning(!this.tuning); return true; } if (code === "KeyC" || code === "Tab") { this.drive!.nextCamera(); return true; } if (code === "KeyG") { this.drive!.switchSeat(); return true; } }
+			if (!event.repeat) { if (code === "KeyR") { this.drive!.start(this.shown); this.uiDirty = true; return true; } if (code === "KeyH" && !this.trial) { this.setTuning(!this.tuning); return true; } if (code === "KeyC" || code === "Tab") { this.drive!.nextCamera(); return true; } if (code === "KeyG") { this.drive!.switchSeat(); return true; } if (code === "KeyT") { this.setNight(!this.night); return true; } }
 			if (!command) this.drive!.key(code, true);
 			return !command;
 		}

@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { findNode, freeModel, type ModelTreeNode } from "./VehicleModel";
+import { checkVehicleModel, findNode, freeModel, type ModelTreeNode } from "./VehicleModel";
 import { VEHICLE_LIMITS } from "../../../server/shared/vehicleContract";
 
 type Point = [number, number, number];
@@ -16,6 +16,7 @@ export function separatedWheelRefs(tree: readonly ModelTreeNode[], wheels: reado
 
 /** Keep the file's clips when the scene needs to be written again. */
 export async function readImportModel(bytes: ArrayBuffer): Promise<ImportedModel> {
+ checkVehicleModel(bytes);
  const manager = new THREE.LoadingManager();
  manager.setURLModifier((url) => { if (/^(blob:|data:)/.test(url)) return url; throw new Error("El modelo pide un archivo de fuera."); });
  const { scene, animations } = await new GLTFLoader(manager).parseAsync(bytes, ""); return { scene, animations };
@@ -170,8 +171,8 @@ export function cabinOf(placed: THREE.Object3D, skip: ReadonlySet<string>): THRE
  }
  return cabin.isEmpty() || cabin.max.z - cabin.min.z > (whole.max.z - whole.min.z) * 0.85 ? null : cabin;
 }
-/** `onTop`: a back, a deck or a cloth, where one goes over what is seen and never inside. */
-export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }, onTop = false): number {
+/** `onTop`: a back, a deck or a cloth, where one goes over what is seen and never inside. `ceiling`: what is over it is a mast or a sail, not a place. */
+export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }, onTop = false, ceiling = Infinity): number {
  const body = bodyMeshes(placed, skip), cabin = onTop ? null : cabinOf(placed, skip), before = seats.map((seat) => [...seat.position]);
  const driver = seats.find((seat) => seat.id === "driver") ?? seats[0];
  if (cabin && driver && (driver.position[2] < cabin.min.z || driver.position[2] > cabin.max.z)) {
@@ -187,7 +188,8 @@ export function settleSeats(placed: THREE.Object3D, seats: { id?: string; positi
    for (let face = 0; face + 2 < count; face += 3) {
     for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(attr, indexAt(mesh.geometry, face + k)).applyMatrix4(mesh.matrixWorld);
     if (Math.min(v[0].x, v[1].x, v[2].x) > x + REACH || Math.max(v[0].x, v[1].x, v[2].x) < x - REACH || Math.min(v[0].z, v[1].z, v[2].z) > z + REACH || Math.max(v[0].z, v[1].z, v[2].z) < z - REACH) continue;
-    for (const q of v) { low = Math.min(low, q.y); high = Math.max(high, q.y); }
+    if (Math.min(v[0].y, v[1].y, v[2].y) > ceiling) continue;
+    for (const q of v) { low = Math.min(low, q.y); high = Math.max(high, Math.min(q.y, ceiling)); }
    }
   }
   return high === -Infinity ? null : { low, high };
@@ -261,11 +263,12 @@ export function separateWheels(source: THREE.Object3D): { wheels: SeparatedWheel
  for (const [part, i] of assignments) { const bucket = buckets[i], list = bucket.get(part.mesh); if (list) list.push(...part.faces); else bucket.set(part.mesh, [...part.faces]); }
  const wheels: SeparatedWheel[] = []; let serial = 0;
  for (let i = 0; i < selected.length; i++) {
-  const tire = selected[i], bucket = buckets[i], parent = commonAncestor([...bucket.keys()]), local = new THREE.Vector3(...tire.center).applyMatrix4(measured.clone().multiply(parent.matrixWorld).invert()), group = new THREE.Group(); do { group.name = `Wheel_separated_${++serial}`; } while (names.has(group.name)); names.add(group.name); group.userData.viperSeparatedWheel = true; group.position.copy(local);
+  const tire = selected[i], bucket = buckets[i]; if (!bucket.size) continue; // Another wheel in the same place took its pieces.
+  const parent = commonAncestor([...bucket.keys()]), local = new THREE.Vector3(...tire.center).applyMatrix4(measured.clone().multiply(parent.matrixWorld).invert()), group = new THREE.Group(); do { group.name = `Wheel_separated_${++serial}`; } while (names.has(group.name)); names.add(group.name); group.userData.viperSeparatedWheel = true; group.position.copy(local);
   const sourceRotation = source.getWorldQuaternion(new THREE.Quaternion()), parentRotation = parent.getWorldQuaternion(new THREE.Quaternion()), axisRotation = new THREE.Quaternion().setFromRotationMatrix(orientation).invert(); group.quaternion.copy(parentRotation.invert().multiply(sourceRotation).multiply(axisRotation)); parent.add(group); group.updateWorldMatrix(true, false);
   for (const [mesh, faces] of bucket) { const piece = mesh.clone(false); piece.geometry = subset(mesh.geometry, faces.sort((a, b) => a - b)); piece.name = `${group.name}_part`; piece.matrixAutoUpdate = false; piece.matrix.copy(group.matrixWorld).invert().multiply(mesh.matrixWorld); piece.matrix.decompose(piece.position, piece.quaternion, piece.scale); group.add(piece); }
   const center = new THREE.Vector3(...tire.center).applyMatrix4(orientation.clone().invert()).toArray() as Point; wheels.push({ name: group.name, center, radius: tire.radius, width: tire.width });
  }
  for (const item of data) { const removed = new Set(item.islands.filter((p) => assignments.has(p)).flatMap((p) => p.faces)); if (!removed.size) continue; const keep: number[] = []; for (let face = 0; face + 2 < item.count; face += 3) if (!removed.has(face)) keep.push(face); item.mesh.geometry = subset(item.mesh.geometry, keep); }
- source.updateWorldMatrix(true, true); return { wheels, changed: true };
+ source.updateWorldMatrix(true, true); return { wheels, changed: wheels.length > 0 };
 }

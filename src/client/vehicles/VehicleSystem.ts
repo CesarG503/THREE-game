@@ -1155,7 +1155,9 @@ export class VehicleSystem {
       if (!ridden && bike.userData.visualRestOnly && !bike.userData.visualChain) { if ((bike.userData.visualMotionSleep ?? 0.25) >= 0.25) continue; bike.userData.visualMotionSleep += dt; } else bike.userData.visualMotionSleep = 0;
       const pending = (bike.userData.visualMotionTime ?? 0) + dt; if (distance > 40 && pending < 1 / 15) { bike.userData.visualMotionTime = pending; continue; } bike.userData.visualMotionTime = 0;
       const grounded = own ? this.grounded : data?.grounded ?? Math.abs(vertical) < 0.1;
-      visual.animate(pending, { speed, maxSpeed: bike.userData.logicProperties?.maxSpeed ?? 22, grounded, rising: vertical > 0.1, jumped: !grounded && vertical > 0.1 && !definition?.craft, ridden, throttle: (own ? bike.userData.vehicleLinkControls : remote?.linkControls)?.throttle ?? 0 });
+      // Whoever rides it goes with these very steps.
+      bike.userData.visualClock = (bike.userData.visualClock ?? 0) + pending;
+      visual.animate(pending, bike.userData.visualInput = { speed, maxSpeed: bike.userData.logicProperties?.maxSpeed ?? 22, grounded, rising: vertical > 0.1, jumped: !grounded && vertical > 0.1 && !definition?.craft, ridden, throttle: (own ? bike.userData.vehicleLinkControls : remote?.linkControls)?.throttle ?? 0 });
     }
   }
   /** Instruments sleep outside the camera's neighbourhood or without an occupant. */

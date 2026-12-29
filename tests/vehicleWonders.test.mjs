@@ -25,9 +25,9 @@ test('the carpet climbs, holds its height and comes down', async () => {
 test('the board does not climb', async () => { const s = await simulator('hover', { template: 'tabla' }); s.run(1); const y = s.object.position.y; s.run(3, { lift: 1 }); assert.ok(s.object.position.y < y + 0.5); });
 test('the rings of the worm follow the head at their distance and the seat goes with its ring', () => {
   const { definition } = templates.VEHICLE_TEMPLATES.find(t => t.id === 'gusano'), [x, y, z] = definition.size, visual = model.createVehicleModel({ x, y, z }, definition), scene = new THREE.Scene(); scene.add(visual);
-  for (let n = 0; n < 600; n++) { visual.rotation.y += n > 200 ? 0.012 : 0; visual.position.add(new THREE.Vector3(0, 0, -0.1).applyQuaternion(visual.quaternion)); visual.animate(1 / 60, { speed: 6, driven: true, airborne: false }); }
+  for (let n = 0; n < 1200; n++) { visual.rotation.y += n > 700 ? 0.004 : 0; visual.position.add(new THREE.Vector3(0, 0, -0.1).applyQuaternion(visual.quaternion)); visual.animate(1 / 60, { speed: 6, driven: true, airborne: false }); }
   visual.updateMatrixWorld(true);
   const frame = new THREE.Matrix4(), at = definition.chain.segments.map(s => { assert.ok(visual.anchorMatrix(s.id, frame)); return new THREE.Vector3(0, 0, s.at).applyMatrix4(frame).applyMatrix4(visual.matrixWorld); }); let previous = visual.getWorldPosition(new THREE.Vector3());
-  at.forEach((p, i) => { const gap = p.distanceTo(previous), wanted = i ? 0.92 : 1; assert.ok(Math.abs(gap - wanted) < 0.25, `ring ${i + 1}: ${gap}`); previous = p; });
+  at.forEach((p, i) => { const gap = p.distanceTo(previous), wanted = definition.chain.segments[i].at - (definition.chain.segments[i - 1]?.at ?? 0); assert.ok(Math.abs(gap - wanted) < wanted * 0.25, `ring ${i + 1}: ${gap}`); previous = p; });
   const back = new THREE.Vector3(0, 0, 1).applyQuaternion(visual.quaternion), last = at.at(-1).clone().sub(visual.position).normalize(); assert.ok(back.dot(last) < 0.95, 'the tail is still coming through the curve');
 });

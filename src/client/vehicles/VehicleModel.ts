@@ -66,7 +66,22 @@ export function freeModel(source: THREE.Object3D) {
 	source.traverse((node: any) => { if (!node.isMesh) return; node.geometry.dispose(); for (const m of Array.isArray(node.material) ? node.material : [node.material]) { for (const value of Object.values(m) as any[]) if (value?.isTexture) value.dispose(); m.dispose(); } });
 }
 /** The file must carry everything inside: an address to somewhere else is never followed. */
+export function checkVehicleModel(data: ArrayBuffer) {
+	const bad = () => new Error("El modelo está dañado o pide un archivo de fuera.");
+	if (data.byteLength > 25 * 1024 * 1024 || data.byteLength < 12) throw bad();
+	const view = new DataView(data); let json: any;
+	try {
+		if (view.getUint32(0, true) === 0x46546c67) {
+			if (view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== data.byteLength || data.byteLength < 20) throw bad();
+			const length = view.getUint32(12, true); if (view.getUint32(16, true) !== 0x4e4f534a || length > data.byteLength - 20) throw bad();
+			json = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, length)));
+		} else json = JSON.parse(new TextDecoder().decode(data));
+	} catch { throw bad(); }
+	if (!json || typeof json !== "object" || Array.isArray(json)) throw bad();
+	for (const list of [json.buffers, json.images]) if (Array.isArray(list)) for (const item of list) if (item?.uri !== undefined && (typeof item.uri !== "string" || !item.uri.startsWith("data:"))) throw bad();
+}
 export async function readVehicleFile(data: ArrayBuffer): Promise<THREE.Group> {
+	checkVehicleModel(data);
 	const manager = new THREE.LoadingManager();
 	manager.setURLModifier((url) => { if (/^(blob:|data:)/.test(url)) return url; throw new Error("El modelo pide un archivo de fuera."); });
 	const gltf = await new GLTFLoader(manager).parseAsync(data, "");

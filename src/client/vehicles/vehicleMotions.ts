@@ -42,7 +42,7 @@ class WaveSurface {
 	dispose() { if (this.base) { this.mesh.geometry.dispose(); this.mesh.geometry = this.original; } else { const current = Array.isArray(this.mesh.material) ? this.mesh.material : [this.mesh.material]; if (current.every(m => this.materials.includes(m))) this.mesh.material = this.originalMaterial; this.materials.forEach(m => m.dispose()); } }
 }
 export class VehicleChainPath {
-	private points: TrailPoint[] = []; private distance = 0;
+	private points: TrailPoint[] = []; private along: number[] = []; private distance = 0;
 	constructor(private chain: VehicleChain, private root: THREE.Object3D, private segments: Map<string, THREE.Object3D>, private ground?: (point: THREE.Vector3) => number | null, private scaleRoot = root) {}
 	private seed(position: THREE.Vector3, rotation: THREE.Quaternion, scale: number) {
 		this.points = []; const reach = Math.max(0, ...this.chain.segments.map(s => s.at)) * scale;
@@ -67,10 +67,14 @@ export class VehicleChainPath {
 			const turn = span > 0.001 ? previous.rotation.clone().invert().multiply(last.rotation) : new THREE.Quaternion(), next = last.rotation.clone().multiply(new THREE.Quaternion().slerp(turn, span > 0.001 ? step / span : 0));
 			const p = last.position.clone().add(new THREE.Vector3(0, 0, step).applyQuaternion(last.rotation.clone().slerp(next, 0.5))), y = this.ground?.(p); if (y != null) p.y = y; this.points.push({ position: p, rotation: next }); total += step;
 		}
+		// How far along the trail each point is: found once, and not again for every segment of a long body.
+		const along = this.along; along.length = this.points.length; along[0] = 0;
+		for (let i = 1; i < along.length; i++) along[i] = along[i - 1] + this.points[i].position.distanceTo(this.points[i - 1].position);
 		for (const segment of this.chain.segments) {
 			const node = this.segments.get(segment.id); if (!node?.parent) continue;
-			let remaining = Math.max(0, segment.at) * scale, i = 0;
-			while (i + 1 < this.points.length) { const span = this.points[i].position.distanceTo(this.points[i + 1].position); if (remaining <= span) break; remaining -= span; i++; }
+			const at = Math.max(0, segment.at) * scale; let i = 0, end = along.length - 1;
+			while (i < end) { const middle = (i + end) >> 1; if (along[middle + 1] >= at) end = middle; else i = middle + 1; }
+			const remaining = at - along[i];
 			const a = this.points[i], b = this.points[Math.min(i + 1, this.points.length - 1)], span = a.position.distanceTo(b.position), t = span ? Math.min(1, remaining / span) : 0;
 			const target = a.position.clone().lerp(b.position, t), orientation = a.rotation.clone().slerp(b.rotation, t);
 			target.add(new THREE.Vector3(Math.sin(this.distance * this.chain.wave / scale - segment.at) * this.chain.sway * scale, 0, 0).applyQuaternion(orientation));

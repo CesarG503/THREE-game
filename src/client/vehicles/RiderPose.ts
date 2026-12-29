@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { LimbBender } from '../character/models/bending/LimbBender';
-import { foldLimb, solveLimb } from '../character/emotes/EmotePose';
+import { foldLimb, HIP, LIMB, limbTip, solveLimb } from '../character/emotes/EmotePose';
 import type { SeatPose, VehicleDefinition, VehicleSeatPlace } from '../../../server/shared/vehicleContract';
 import { riderPoints, riderWheel, type RiderPoints } from './riderFit';
+import { handHeld, holdLimb, lifeLimb, lifeSetup, livesOn, openHand, RideSense, RiderLife, type LifeLimb, type LifeSetup } from './riderLife';
 
 export type RiderContext = { vehicle: THREE.Object3D; definition: VehicleDefinition; seat: VehicleSeatPlace; frame?: THREE.Matrix4 | null };
+
+const UP = new THREE.Vector3(0, 1, 0), POLY_HIP = new THREE.Vector3(0, 0.7, 0);
+type Layer = { baseQ: THREE.Quaternion; baseP: THREE.Vector3; wroteQ: THREE.Quaternion; wroteP: THREE.Vector3 };
 
 /** Procedural riding pose layered on the existing avatars; snapshots restore every edited joint. */
 export class RiderPose {
@@ -22,6 +26,20 @@ export class RiderPose {
   private target = new THREE.Vector3();
   private grip = new THREE.Vector3();
   private readonly wheelAxis = new THREE.Vector3(0, 0.45, 1).normalize();
+  private setup: LifeSetup | null = null;
+  private living = new RiderLife();
+  private sense = new RideSense();
+  private limbs = { handL: lifeLimb(true), handR: lifeLimb(true), footL: lifeLimb(false), footR: lifeLimb(false) };
+  private holds = [this.limbs.handL, this.limbs.handR, this.limbs.footL, this.limbs.footR];
+  private airL = false;
+  private airR = false;
+  private layers = new Map<THREE.Object3D, Layer>();
+  private bones: { model?: THREE.Object3D; spine?: THREE.Object3D; head?: THREE.Object3D } = {};
+  private inverse = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
+  private tip = new THREE.Vector3();
+  private swing = new THREE.Euler();
 
   private remember(node: THREE.Object3D | null | undefined) {
     if (node && !this.rest.has(node)) {
@@ -84,6 +102,7 @@ export class RiderPose {
     pose: SeatPose = 'ride',
     context?: RiderContext
   ) {
+    if (this.layers.size) this.unlayer();
     const scale = context?.seat.body?.scale;
     if (scale !== undefined || this.scaled) {
       for (const model of [avatar.glbModel?.model, avatar.polygonModel?.model, avatar.polygonModelSkin?.model]) {
@@ -96,7 +115,7 @@ export class RiderPose {
     if (passenger) {
       this.applyPassenger(avatar, dt, bikeYaw, aimDiff, isAttacking);
       if (pose === 'sit' || pose === 'recline') this.sitLegs(avatar);
-      this.applyFit(avatar, pose, steer, context);
+      this.applyFit(avatar, pose, steer, context, dt, speed, true);
       return;
     }
     this.time += dt;
@@ -151,18 +170,132 @@ export class RiderPose {
       else if (name.endsWith('rightarm')) this.rotateBone(node, -0.9, 0, 0.65);
     });
     if (pose === 'sit' || pose === 'recline') this.sitLegs(avatar);
-    this.applyFit(avatar, pose, steer, context);
+    this.applyFit(avatar, pose, steer, context, dt, speed, false);
   }
 
-  private applyFit(avatar: any, pose: SeatPose, steer: number, context?: RiderContext) {
+  /** A point of the vehicle where it is now, in the world. */
+  private locate(point: readonly number[], turn: boolean, steer: number, context: RiderContext) {
+    this.target.fromArray(point);
+    const center = context.seat.body?.grip ?? (context.seat.id === 'driver' ? this.wheelCenter : undefined);
+    if (turn && center) {
+      this.grip.fromArray(center);
+      this.target.sub(this.grip).applyAxisAngle(this.wheelAxis, steer * 2.6).add(this.grip);
+    }
+    if (context.frame) this.target.applyMatrix4(context.frame);
+    return context.vehicle.localToWorld(this.target);
+  }
+
+  /** Turns a joint over whatever pose it has. Nobody writes some of them every frame: the base is kept to start from it again. */
+  private layer(node: THREE.Object3D | null | undefined, turn: THREE.Quaternion, about?: THREE.Vector3, own = false) {
+    if (!node) return;
+    let l = this.layers.get(node);
+    if (!l) this.layers.set(node, l = { baseQ: new THREE.Quaternion(), baseP: new THREE.Vector3(), wroteQ: new THREE.Quaternion(), wroteP: new THREE.Vector3() });
+    l.baseQ.copy(node.quaternion); l.baseP.copy(node.position);
+    if (own) node.quaternion.multiply(turn); else node.quaternion.premultiply(turn);
+    if (about) node.position.copy(l.baseP).sub(about).applyQuaternion(turn).add(about);
+    l.wroteQ.copy(node.quaternion); l.wroteP.copy(node.position);
+  }
+
+  /** The joints as they were before the last turn, unless somebody posed them since. */
+  private unlayer() {
+    for (const [node, l] of this.layers) {
+      if (node.quaternion.equals(l.wroteQ)) node.quaternion.copy(l.baseQ);
+      if (node.position.equals(l.wroteP)) node.position.copy(l.baseP);
+    }
+  }
+
+  /** Back to the pose without reactions. */
+  private still() {
+    this.unlayer(); this.layers.clear(); this.living.reset(); this.sense.reset(); this.setup = null;
+  }
+
+  /** The head keeps its own share of the turn: what it does is told in the space of the body, before its neck. */
+  private turnHead(trunk: THREE.Object3D | null | undefined, head: THREE.Object3D | null | undefined) {
+    if (!trunk || !head) return;
+    const base = this.layers.get(trunk)?.baseQ ?? trunk.quaternion;
+    this.layer(head, this.q.copy(trunk.quaternion).invert().multiply(this.living.head).multiply(base));
+  }
+
+  /** What each hand and foot holds, seen from the hips, before anything moves. */
+  private hold(skin: any, pose: SeatPose, steer: number, context: RiderContext, passenger: boolean) {
+    const { body } = context.seat, points = this.points!, legs = pose === 'sit' || pose === 'recline', upper: THREE.Object3D | null = skin.upperBodyGroup;
+    skin.model.updateWorldMatrix(true, false); context.vehicle.updateWorldMatrix(true, false);
+    this.inverse.copy(skin.model.matrixWorld).invert();
+    const take = (limb: LifeLimb, group: THREE.Object3D | null, point: readonly number[], given: boolean, air: boolean) => {
+      limb.on = false;
+      if (!group?.parent) return;
+      const { arm } = limb, solved = given || (arm ? pose === 'sit' : legs);
+      limb.root.copy(group.position);
+      if (arm && upper) limb.root.applyQuaternion(upper.quaternion).add(upper.position);
+      limb.root.sub(HIP);
+      if (solved) { limb.target.copy(this.locate(point, arm, steer, context)).applyMatrix4(this.inverse).sub(HIP); limb.on = !air; }
+      else {
+        limbTip(arm, arm ? 0 : this.foldOf(pose, passenger), limb.target).applyQuaternion(group.quaternion);
+        if (arm && upper) limb.target.applyQuaternion(upper.quaternion);
+        limb.target.add(limb.root);
+        limb.on = arm ? pose === 'hang' || (pose === 'ride' && !passenger) : pose !== 'hang';
+      }
+      holdLimb(limb);
+    };
+    take(this.limbs.handL, skin.rightArmGroup, points.handL, !!body?.handL, this.airL);
+    take(this.limbs.handR, skin.leftArmGroup, points.handR, !!body?.handR, this.airR);
+    take(this.limbs.footL, skin.rightLegGroup, points.footL, !!body?.footL, false);
+    take(this.limbs.footR, skin.leftLegGroup, points.footR, !!body?.footR, false);
+  }
+  private foldOf(pose: SeatPose, passenger: boolean) { return pose === 'ride' ? passenger ? 1.4 : 1.35 : pose === 'crouch' ? 1.8 : 0; }
+
+  /** Keeps a limb without a place of its own where the posture left it, folding what is needed and nothing else. */
+  private pin(skin: any, group: THREE.Group | null, limb: LifeLimb) {
+    if (!group?.parent || !limb.on) return;
+    group.parent.worldToLocal(skin.model.localToWorld(this.target.copy(limb.target).add(HIP))).sub(group.position);
+    const { a, b } = limb.arm ? LIMB.arm : LIMB.leg, d = THREE.MathUtils.clamp(this.target.length(), Math.abs(a - b) + 0.01, a + b);
+    const fold = Math.min(2.5, Math.acos(THREE.MathUtils.clamp((d * d - a * a - b * b) / (2 * a * b), -1, 1)));
+    limbTip(limb.arm, fold, this.tip).normalize().applyQuaternion(group.quaternion);
+    this.remember(group); group.quaternion.premultiply(this.q.setFromUnitVectors(this.tip, this.target.normalize()));
+    this.bend(group, limb.arm ? -fold : fold, true);
+  }
+
+  /** Hips, trunk and head do what the ride makes them do. Hands and feet are solved after it. */
+  private react(avatar: any, pose: SeatPose, passenger: boolean) {
+    const skin = avatar.polygonModelSkin, { living } = this;
+    if (skin?.model && skin.pivotGroup && skin.upperBodyGroup) {
+      this.layer(skin.upperBodyGroup, living.turn, HIP);
+      this.turnHead(skin.upperBodyGroup, skin.headGroup);
+      skin.pivotGroup.position.add(living.off);
+      if (pose === 'hang') {
+        this.q.setFromEuler(this.swing.set(living.swingPitch, 0, living.swingRoll));
+        if (!this.limbs.footL.on) skin.rightLegGroup?.quaternion.premultiply(this.q);
+        if (!this.limbs.footR.on) skin.leftLegGroup?.quaternion.premultiply(this.q);
+      } else if (living.arms && !passenger) {
+        const body = this.fittedSeat?.body; this.tip.set(0, 0, 1);
+        if (!body?.handL) skin.rightArmGroup?.quaternion.premultiply(this.q.setFromAxisAngle(this.tip, 0.45 * living.arms));
+        if (!body?.handR) skin.leftArmGroup?.quaternion.premultiply(this.q.setFromAxisAngle(this.tip, -0.45 * living.arms));
+      }
+    }
+    const trunk = avatar.polygonModel?.polyRightArm?.parent;
+    if (trunk) { this.layer(trunk, living.turn, POLY_HIP); this.turnHead(trunk, trunk.children[0]); }
+    const model = avatar.glbModel?.model;
+    if (model !== this.bones.model) {
+      this.bones = { model: model ?? undefined };
+      model?.traverse((node: any) => { if (!node.isBone) return; const name = node.name.toLowerCase(); if (name.endsWith('spine')) this.bones.spine ??= node; else if (name.endsWith('head')) this.bones.head ??= node; });
+    }
+    this.layer(this.bones.spine, living.turn, undefined, true);
+    this.layer(this.bones.head, this.q2.copy(living.turn).invert().multiply(living.head), undefined, true);
+  }
+
+  private applyFit(avatar: any, pose: SeatPose, steer: number, context: RiderContext | undefined, dt: number, speed: number, passenger: boolean) {
+    const alive = !!context && !!livesOn(context.seat);
+    if (!alive && (this.setup || this.layers.size)) this.still();
     if (!context) return;
     const { seat, definition, vehicle } = context, body = seat.body, skin = avatar.polygonModelSkin;
-    if (pose !== 'sit' && !body && pose === 'ride') return;
+    if (pose !== 'sit' && !body && pose === 'ride' && !alive) return;
     const glb = definition.look.kind === 'glb' ? (vehicle as THREE.Object3D & { model?: THREE.Object3D | null }).model : undefined;
     if (this.fittedSeat !== seat || this.fittedDefinition !== definition || this.fittedGlb !== glb) {
       this.fittedSeat = seat; this.fittedDefinition = definition;
       this.fittedGlb = glb; this.points = riderPoints(definition, seat, glb ?? undefined);
       this.wheelCenter = riderWheel(definition, glb ?? undefined)?.center;
+      this.setup = lifeSetup(definition, seat, glb ?? undefined);
+      if (this.setup) { this.airL = !!body?.handL && !handHeld(definition, seat, body.handL); this.airR = !!body?.handR && !handHeld(definition, seat, body.handR); }
     }
     const points = this.points!;
     const polygon = avatar.polygonModel, polyBody = polygon?.polyRightArm?.parent;
@@ -190,6 +323,7 @@ export class RiderPose {
       if (pose === 'crouch' && (name.endsWith('leftupleg') || name.endsWith('rightupleg'))) this.rotateBone(node, -1);
       if (pose === 'crouch' && (name.endsWith('leftleg') || name.endsWith('rightleg'))) this.rotateBone(node, 1.8);
     });
+    if (this.setup) this.living.update(this.setup, this.sense.read(vehicle, seat, context.frame, speed, steer, avatar.getGravityUpVector?.() ?? UP, dt), dt);
     if (skin?.model) {
       if (body?.lean !== undefined || pose !== 'ride') {
         this.setRotation(skin.upperBodyGroup, THREE.MathUtils.degToRad(body?.lean ?? (pose === 'recline' ? -25 : 0)));
@@ -205,37 +339,35 @@ export class RiderPose {
         this.bend(skin.leftArmGroup, 0); this.bend(skin.rightArmGroup, 0);
       }
       if (pose === 'crouch') { this.setRotation(skin.leftLegGroup, -1); this.setRotation(skin.rightLegGroup, -1); if (skin.leftLegGroup) skin.leftLegGroup.position.x = -0.1125; if (skin.rightLegGroup) skin.rightLegGroup.position.x = 0.1125; this.bend(skin.leftLegGroup, 1.8); this.bend(skin.rightLegGroup, 1.8); }
+      if (this.setup) { this.hold(skin, pose, steer, context, passenger); this.living.place(this.holds); this.react(avatar, pose, passenger); }
       skin.model.updateWorldMatrix(true, true);
       vehicle.updateWorldMatrix(true, false);
-      const solve = (group: THREE.Group | null, point: readonly number[], arm: boolean, turn: boolean) => {
+      const solve = (group: THREE.Group | null, point: readonly number[], arm: boolean, turn: boolean, air?: LifeLimb) => {
         if (!group?.parent) return;
-        this.target.fromArray(point);
-        const center = body?.grip ?? (seat.id === 'driver' ? this.wheelCenter : undefined);
-        if (turn && center) {
-          this.grip.fromArray(center);
-          this.target.sub(this.grip).applyAxisAngle(this.wheelAxis, steer * 2.6).add(this.grip);
-        }
-        if (context.frame) this.target.applyMatrix4(context.frame);
-        vehicle.localToWorld(this.target); group.parent.worldToLocal(this.target);
+        // A hand that holds nothing goes with the body instead of staying nailed in the air.
+        if (air) skin.model.localToWorld(openHand(this.target.copy(air.target), this.living, Math.sign(air.root.x)).add(HIP)); else this.locate(point, turn, steer, context);
+        group.parent.worldToLocal(this.target);
         const solution = solveLimb(group, arm, this.target);
         this.remember(group); group.quaternion.setFromEuler(solution.rotation);
         this.bend(group, arm ? -solution.amount : solution.amount, true);
       };
       // Skin names refer to its +Z-facing side, opposite the vehicle's front.
-      if (pose === 'sit' || body?.handL) solve(skin.rightArmGroup, points.handL, true, true);
-      if (pose === 'sit' || body?.handR) solve(skin.leftArmGroup, points.handR, true, true);
+      if (pose === 'sit' || body?.handL) solve(skin.rightArmGroup, points.handL, true, true, this.setup && this.airL ? this.limbs.handL : undefined);
+      if (pose === 'sit' || body?.handR) solve(skin.leftArmGroup, points.handR, true, true, this.setup && this.airR ? this.limbs.handR : undefined);
       if (pose === 'sit' || pose === 'recline' || body?.footL) solve(skin.rightLegGroup, points.footL, false, false);
       if (pose === 'sit' || pose === 'recline' || body?.footR) solve(skin.leftLegGroup, points.footR, false, false);
-    }
+      if (this.setup) {
+        if (pose !== 'sit' && !body?.handL) this.pin(skin, skin.rightArmGroup, this.limbs.handL);
+        if (pose !== 'sit' && !body?.handR) this.pin(skin, skin.leftArmGroup, this.limbs.handR);
+        if (pose !== 'sit' && pose !== 'recline' && !body?.footL) this.pin(skin, skin.rightLegGroup, this.limbs.footL);
+        if (pose !== 'sit' && pose !== 'recline' && !body?.footR) this.pin(skin, skin.leftLegGroup, this.limbs.footR);
+      }
+    } else if (this.setup) { this.living.place([]); this.react(avatar, pose, passenger); }
     if (polygon?.model && (pose === 'sit' || body?.handL || body?.handR)) {
       polygon.model.updateWorldMatrix(true, true); vehicle.updateWorldMatrix(true, false);
       const aim = (group: THREE.Group | null, point: readonly number[]) => {
         if (!group?.parent) return;
-        this.target.fromArray(point);
-        const center = body?.grip ?? (seat.id === 'driver' ? this.wheelCenter : undefined);
-        if (center) { this.grip.fromArray(center); this.target.sub(this.grip).applyAxisAngle(this.wheelAxis, steer * 2.6).add(this.grip); }
-        if (context.frame) this.target.applyMatrix4(context.frame);
-        vehicle.localToWorld(this.target); group.parent.worldToLocal(this.target); this.target.sub(group.position).normalize();
+        group.parent.worldToLocal(this.locate(point, true, steer, context)); this.target.sub(group.position).normalize();
         this.remember(group); group.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), this.target);
       };
       if (pose === 'sit' || body?.handL) aim(polygon.polyRightArm, points.handL);
@@ -349,6 +481,7 @@ export class RiderPose {
   }
 
   reset(avatar?: any) {
+    this.still();
     for (const [node, rest] of this.rest) {
       node.position.copy(rest.position);
       node.quaternion.copy(rest.quaternion);

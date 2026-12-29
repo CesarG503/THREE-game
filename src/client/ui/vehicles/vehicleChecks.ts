@@ -33,7 +33,9 @@ export function vehicleIssues(d: VehicleDefinition, tree: readonly ModelTreeNode
 		if (craft.propeller[1] > floor) warn("La hélice queda fuera del agua: bajala para que empuje.", "propeller", "propeller");
 		if (craft.draft > chassis.size[1] * 0.85) warn("Flota casi hundida: bajá el calado o subí los bordes del casco.", "chassis", "chassis");
 	}
-	for (const seat of seats) if (seat.position.some((v, i) => Math.abs(v) > d.size[i] / 2 + (i === 1 ? 0.6 : 0.35))) warn(`${SEAT_NAMES[seat.id]}: el asiento está fuera del vehículo.`, "seat", seat.id);
+	const rings = new Set(d.chain?.segments.map((s) => s.id));
+	// A place on a ring of a long body goes with the ring, not with the head.
+	for (const seat of seats) if (!rings.has(seat.anchor ?? "") && seat.position.some((v, i) => Math.abs(v) > d.size[i] / 2 + (i === 1 ? 0.6 : 0.35))) warn(`${SEAT_NAMES[seat.id]}: el asiento está fuera del vehículo.`, "seat", seat.id);
 	if (medium !== "land" && seats.some((s) => s.pose === "ride")) warn("Alguien va montado: en una cabina conviene ir sentado.", "seat", seats.find((s) => s.pose === "ride")!.id);
 	if (tree.length) {
 		for (const w of wheels) if (w.node && !tree.some((n) => n.ref === w.node)) warn("Una rueda apunta a una pieza que ya no está en el modelo.", "wheel", w.id);

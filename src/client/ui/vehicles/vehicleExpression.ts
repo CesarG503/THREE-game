@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { VEHICLE_LIMITS, type MotionPose, type MotionState, type MotionStyle, type SeatPose, type Vec3, type VehicleController, type VehicleDefinition, type VehicleMotion, type VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
+import { VEHICLE_LIMITS, type MotionPose, type MotionState, type MotionStyle, type SeatLife, type SeatPose, type SeatReaction, type Vec3, type VehicleController, type VehicleDefinition, type VehicleMotion, type VehicleSeatPlace } from "../../../../server/shared/vehicleContract";
 import { riderFit, riderPoints, type RiderFitIssue } from "../../vehicles/riderFit";
+import { lifeFor, livesOn, reactionsFor, type RideSignals } from "../../vehicles/riderLife";
 import { roundVec } from "./vehicleDraft";
 import type { Piece } from "./pieceRoles";
 
@@ -25,6 +26,8 @@ export function changePose(d: VehicleDefinition, id: string, pose: SeatPose): vo
 	const seat = seatOf(d, id); if (!seat || seat.pose === pose) return;
 	seat.position = roundVec([seat.position[0], THREE.MathUtils.clamp(seat.position[1] - hipHeight(d, seat, seat.pose) + hipHeight(d, seat, pose), -20, 20), seat.position[2]]);
 	seat.pose = pose; const scale = seat.body?.scale; delete seat.body; if (scale) seat.body = { scale };
+	// What only the new posture does starts as usual; the rest stays as it was chosen.
+	if (seat.life) seat.life = { ...lifeFor(d.controller, pose, seat.id === "driver"), ...seat.life };
 }
 /** Puts a hand or a foot somewhere; the other side does the same if asked. */
 export function placeLimb(d: VehicleDefinition, id: string, limb: Limb, at: Vec3, both: boolean): void {
@@ -42,10 +45,35 @@ export function moveSeat(d: VehicleDefinition, seat: VehicleSeatPlace, from: Veh
 	for (const limb of LIMBS) { const at = from.body?.[limb]; if (at && seat.body) seat.body[limb] = roundVec(at.map((n, i) => THREE.MathUtils.clamp(n + by[i], -20, 20)) as Vec3); }
 }
 
+// ---- what the body does on its own ----
+export type LifeLevel = "still" | "calm" | "natural" | "big";
+export const LIFE_NAMES: Record<LifeLevel, string> = { still: "Quieto", calm: "Tranquilo", natural: "Natural", big: "Exagerado" };
+const LIFE_LEVELS = { calm: 0.5, natural: 1, big: 1.5 } as const;
+export const reactionName = (r: SeatReaction, d: VehicleDefinition): string => ({ lean: ["motorbike", "creature", "hover"].includes(d.controller) ? "Se inclina en las curvas" : "Se va en las curvas", push: "Acelerar y frenar", bumps: "Baches y saltos", gait: "Acompaña el paso", balance: "Equilibrio", look: "Mira hacia donde dobla", breath: "Respira y se acomoda", work: "Mueve los hombros al doblar" })[r];
+const levelLife = (d: VehicleDefinition, seat: VehicleSeatPlace, level: keyof typeof LIFE_LEVELS): SeatLife => Object.fromEntries(Object.entries(lifeFor(d.controller, seat.pose, seat.id === "driver")).map(([r, n]) => [r, Number(Math.min(1.5, (n as number) * LIFE_LEVELS[level]).toFixed(2))]));
+/** The level it matches, or null when each one was chosen by hand. */
+export function lifeLevel(d: VehicleDefinition, seat: VehicleSeatPlace): LifeLevel | null {
+	const life = livesOn(seat); if (!life) return "still"; const used = reactionsFor(d.controller, seat.pose, seat.id === "driver");
+	return (Object.keys(LIFE_LEVELS) as (keyof typeof LIFE_LEVELS)[]).find((level) => { const like = levelLife(d, seat, level); return used.every((r) => Math.abs((life[r] ?? 0) - like[r]!) < 0.006); }) ?? null;
+}
+export function setLifeLevel(d: VehicleDefinition, id: string, level: LifeLevel): void { const seat = seatOf(d, id); if (!seat) return; if (level === "still") switchLife(d, id, false); else seat.life = levelLife(d, seat, level); }
+/** Off keeps the amounts for when it is turned on again. */
+export function switchLife(d: VehicleDefinition, id: string, on: boolean): void { const seat = seatOf(d, id); if (!seat) return; if (!on) { if (seat.life) seat.life.off = true; } else if (seat.life) delete seat.life.off; else seat.life = levelLife(d, seat, "natural"); }
+export function tuneLife(d: VehicleDefinition, id: string, reaction: SeatReaction, value: number): void { const seat = seatOf(d, id); if (seat) (seat.life ??= {})[reaction] = value; }
+/** A short ride, told and not driven: it starts, turns to both sides, takes a jump and brakes. Returns what is happening, or null at the end. */
+export function rideShow(t: number, out: RideSignals): string | null {
+	const ramp = (from: number, to: number) => THREE.MathUtils.clamp((t - from) / (to - from), 0, 1), bell = (from: number, to: number) => THREE.MathUtils.smoothstep(t, from, from + 0.35) * (1 - THREE.MathUtils.smoothstep(t, to - 0.35, to)), hop = t - 6.5;
+	out.speed = 10 * (ramp(0.6, 2.6) - ramp(8, 9.1)); out.steer = bell(2.8, 4.5) - bell(4.4, 6.1); out.turn = out.steer * 0.85; out.vertical = hop > 0 && hop < 0.58 ? 2.8 - 9.8 * hop : 0; out.tilt = out.nose = 0;
+	out.motion = { speed: out.speed, maxSpeed: 10, grounded: !out.vertical, rising: out.vertical > 0.1, jumped: out.vertical > 0.1, ridden: true };
+	return t > 10.6 ? null : t < 2.7 ? "Arranca" : t < 6.2 ? "Dobla" : t < 7.8 ? "Salta y cae" : t < 9.2 ? "Frena" : "Se queda quieto";
+}
+
 /** Under this, a sleeve brushes a panel; over it, somebody goes through it. */
 const SKIN = 0.03;
 const bad = (issues: RiderFitIssue[]) => issues.reduce((sum, i) => sum + Math.max(0, i.depth - SKIN), 0);
-export const clipping = (d: VehicleDefinition, seat: VehicleSeatPlace, glb?: THREE.Object3D): RiderFitIssue[] => riderFit(d, seat, glb).filter((i) => i.depth > SKIN);
+export const clipping = (d: VehicleDefinition, seat: VehicleSeatPlace, glb?: THREE.Object3D): RiderFitIssue[] => riderFit(d, seat, glb).filter((i) => i.depth > (i.surface === "floor" && ON_TOP.has(seat.pose) ? PRESSED : SKIN));
+/** Astride or on foot the legs press against what carries them: that is how it is held, not a mistake. */
+const ON_TOP: ReadonlySet<string> = new Set(["ride", "stand", "crouch"]), PRESSED = 0.2;
 const SURFACES: Record<RiderFitIssue["surface"], string> = { roof: "el techo", door: "un costado", floor: "el piso", dashboard: "el tablero" };
 /** What goes through what, in one line. */
 export function clippingText(issues: readonly RiderFitIssue[]): string | null {

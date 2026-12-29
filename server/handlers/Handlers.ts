@@ -248,6 +248,12 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     const data = msg.data as any
 
     if ((msg.actionType==="motorbikeSeat" || msg.actionType==="motorbike") && room.claimSeat && !room.claimSeat(roomId,playerId,data)) return
+    if (msg.actionType==="motorbikePark" && (typeof data?.uuid!=="string" || !data.uuid || data.uuid.length>128)) return
+    if (msg.actionType==="motorbikePark" && !(room.mayMoveVehicle?.(roomId,playerId,data.uuid) ?? true)) {
+      // A passenger getting off does not say where the vehicle is, but the seat is free at once.
+      if (room.seatOf?.(roomId,playerId)===data.uuid) room.claimSeat(roomId,playerId,null)
+      return
+    }
     // How much a vehicle has left is told by whoever drives it, or by anyone while nobody does. Never a number that cannot be.
     if(msg.actionType==="motorbikeDurability" && (typeof data?.uuid!=="string" || !Number.isFinite(data.durability) || data.durability<0 || data.durability>1e6 || !(room.mayMoveVehicle?.(roomId,playerId,data.uuid) ?? true))) return
     if(msg.actionType==="motorbikeDurability" && !ws.editor)room.vehiclesOf?.(roomId).hurt(data)

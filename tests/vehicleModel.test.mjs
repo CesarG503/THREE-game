@@ -57,8 +57,10 @@ test('the native vehicles are light to draw', t => {
     const [x, y, z] = definition.size, visual = model.createVehicleModel({ x, y, z }, definition); let calls = 0, triangles = 0;
     visual.traverse(n => { if (!n.isMesh) return; calls++; triangles += (n.geometry.index?.count ?? n.geometry.getAttribute('position').count) / 3 * (n.isInstancedMesh ? n.count : 1); });
     t.diagnostic(`${id}: ${definition.look.parts.length} parts, ${calls} draws, ${Math.round(triangles)} triangles`);
-    // The reference cabin has four doors, dials, pedals and switches that move on their own.
-    assert.ok(calls <= (id === 'auto' ? 42 : 16) && triangles < (id === 'auto' ? 13000 : 9000), `${id} ${calls} ${triangles}`);
+    // The reference cabin has four doors, dials, pedals and switches that move on their own, and a lit strip that travels with each front door.
+    // The heavy ones have a furnished cabin too, and the worm is fifty metres of rings that bend one by one.
+    const [draws, most] = { auto: [44, 13000], oruga: [18, 11000], camion: [21, 11500], gusano: [31, 14000] }[id] ?? [16, 9000];
+    assert.ok(calls <= draws && triangles < most, `${id} ${calls} ${triangles}`);
   }
 });
 test('wheels of a file: names win over other round pieces, and shape is enough without names', () => {

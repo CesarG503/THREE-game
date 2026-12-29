@@ -178,6 +178,7 @@ export class RoomManager {
         send: (playerId, op) => { this.sendToPlayer(roomId, playerId, { type: "actor", ...op }) },
         playing: (playerId) => !!this.getPlayer(roomId, playerId) && !this.combat.isDead(roomId, playerId),
         position: (playerId) => this.getPlayer(roomId, playerId)?.position ?? null,
+        mayTell: (playerId, uuid) => this.vehicleSeats.get(roomId)?.mayTell(playerId, uuid) ?? true,
       })
       this.actorRooms.set(roomId, actors)
     }

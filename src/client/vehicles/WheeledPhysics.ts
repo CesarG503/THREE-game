@@ -153,7 +153,8 @@ export class WheeledPhysics {
     for (const w of wheels) total += w.mass = Math.max(mass * 0.04, spread.x + spread.y * w.at.x + spread.z * w.at.z);
     for (const w of wheels) w.mass *= mass / total;
     wheels.forEach((w, i) => { w.pair = wheels.findIndex((o, j) => j !== i && Math.abs(o.at.z - w.at.z) < 0.25 && o.at.x * w.at.x < 0); });
-    const [ix, iy, iz] = [half.x * 2, Math.max(half.y * 2, size.y * 0.6), half.z * 2];
+    // A sail is tall but weighs nothing: counted as body, the hull could not bring it upright.
+    const [ix, iy, iz] = [half.x * 2, Math.max(half.y * 2, craft?.kind === 'hull' ? Math.min(size.y * 0.6, half.x * 2) : size.y * 0.6), half.z * 2];
     const front = Math.min(...wheels.map(w => w.at.z)), back = Math.max(...wheels.map(w => w.at.z));
     const low = chassis.clone().sub(half), high = chassis.clone().add(half);
     if (!skids) definition.wheels.forEach((w, i) => { const { at, radius } = wheels[i], side = w.width * scale.x / 2; low.x = Math.min(low.x, at.x - side); high.x = Math.max(high.x, at.x + side); low.z = Math.min(low.z, at.z - radius); high.z = Math.max(high.z, at.z + radius); });
@@ -530,7 +531,8 @@ export class WheeledPhysics {
       origin.copy(part < 0 ? rig.chassis : rig.contacts[part].at).applyQuaternion(state.rotation).add(state.position);
       world.intersectionsWithShape(origin, state.rotation, box, other => {
         const contact = other.contactShape(box, origin, state.rotation, 0);
-        if (!contact || contact.distance > 0) return true;
+        // Two faces that only graze have no reliable direction to push: it could send a heavy vehicle sideways on flat ground.
+        if (!contact || contact.distance > -1e-4) return true;
         const n = set(new THREE.Vector3(), contact.normal1), prop = other.parent(), dynamic = prop?.isDynamic() ? prop : null;
         touched = true;
         if (n.dot(up) > 0.5) resting = true;

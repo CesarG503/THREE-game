@@ -1,5 +1,6 @@
 import type { VehicleTemplate } from "./vehicleTemplates";
-import { bar, gauge, needle, panel, part as p, type Extra } from "./partKit";
+import { bar, gauge, needle, panel, part as p, strip, type Extra } from "./partKit";
+import { cabinLight } from "./vehicleLighting";
 import { DEFAULT_HANDLING, familyProfiles, normalizeVehicle, type Vec3, type VehiclePart } from "../../../server/shared/vehicleContract";
 
 const PAINT = "#e58148", CREAM = "#f4e6c8", INK = "#27343b", SOFT = "#3d4d55", GLASS = "#8fd5df", STEEL = "#b7c9c9", LAMP = "#fff2c6", RED = "#f15b4c", AMBER = "#ffb13d", WHITE = "#eef6ff", DIAL = "#1d272d";
@@ -17,6 +18,7 @@ const doors = SIDES.flatMap(([s, k, side, signal]): VehiclePart[] => {
 		p(`puerta-panel-del-${k}`, `Puerta delantera ${side}`, "box", [s * 1.0, -0.3, -0.27], [0.08, 0.76, 1.29], PAINT, "paint", { ...d, bevel: 0.03 }),
 		p(`tapizado-del-${k}`, "Panel interior", "box", [s * 0.952, -0.3, -0.27], [0.02, 0.62, 1.2], SOFT, "matte", { ...d, bevel: 0.01 }),
 		p(`apoyabrazos-del-${k}`, "Apoyabrazos", "box", [s * 0.925, -0.22, -0.12], [0.05, 0.07, 0.5], CREAM, "matte", { ...d, bevel: 0.02 }),
+		strip(`tira-puerta-${k}`, "Tira de luz de la puerta", [s * 0.938, -0.02, -0.27], [0.01, 0.012, 1.14], LAMP, d),
 		p(`manija-int-del-${k}`, "Manija interior", "box", [s * 0.935, -0.08, -0.5], [0.02, 0.03, 0.12], STEEL, "metal", d),
 		p(`manija-del-${k}`, "Manija", "box", [s * 1.05, -0.06, 0.24], [0.03, 0.035, 0.18], INK, "matte", d),
 		panel(`vidrio-del-${k}`, "Vidrio delantero", s * 0.95, 0.014, [[-0.86, 0.09], [-0.47, 0.84], [0.36, 0.84], [0.36, 0.09]], GLASS, "glass", { ...d, rotation: lean }),
@@ -81,6 +83,7 @@ const cabin: VehiclePart[] = [
 	bar("palanca-vara", "Palanca de cambios", [0, -0.42, -0.5], [0, -0.23, -0.47], 0.025, STEEL, "metal", { follows: "palanca" }), p("palanca-pomo", "Pomo", "sphere", [0, -0.21, -0.468], [0.065, 0.065, 0.065], INK, "matte", { follows: "palanca" }),
 	bar("freno-mano-vara", "Freno de mano", [0, -0.42, 0.04], [0, -0.37, -0.12], 0.035, INK, "matte", { follows: "freno-mano" }), p("freno-mano-boton", "Botón del freno de mano", "box", [0, -0.367, -0.13], [0.02, 0.02, 0.02], RED, "matte", { follows: "freno-mano" }),
 	panel("tablero", "Tablero", 0, 1.86, [[-0.96, -0.14], [-0.96, 0.07], [-0.72, 0.09], [-0.62, 0.03], [-0.62, -0.12]], INK, "matte", { bevel: 0.02 }), p("tablero-franja", "Franja del tablero", "box", [0.28, -0.03, -0.612], [0.92, 0.05, 0.012], CREAM, "matte"),
+	strip("tira-tablero", "Tira de luz del tablero", [0.28, 0.004, -0.612], [1.2, 0.01, 0.012], LAMP), strip("tira-pies", "Luz de los pies", [0, -0.15, -0.66], [1.6, 0.01, 0.014], LAMP),
 	p("cuadro", "Cuadro de instrumentos", "box", [DX, 0.14, -0.64], [0.54, 0.24, 0.07], INK, "matte", { bevel: 0.02 }), p("visera", "Visera del cuadro", "box", [DX, 0.265, -0.635], [0.56, 0.025, 0.14], INK, "matte", { bevel: 0.01 }),
 	...gauge("velocidad", "Velocidad", [DX - 0.155, 0.165, -0.6], 0.15), ...gauge("vueltas", "Vueltas del motor", [DX + 0.155, 0.165, -0.6], 0.15), ...gauge("nafta", "Combustible", [DX - 0.035, 0.19, -0.6], 0.07), ...gauge("estado", "Estado del auto", [DX + 0.04, 0.19, -0.6], 0.07),
 	...([["testigo-luces", "Testigo de luces", -0.045, "#7cf29a"], ["testigo-freno", "Testigo del freno de mano", 0, RED], ["testigo-motor", "Testigo de encendido", 0.045, AMBER]] as const).map(([id, name, x, color]) => p(id, name, "box", [DX + x, 0.125, -0.6], [0.022, 0.018, 0.012], color, "light", { follows: id })),
@@ -116,7 +119,7 @@ export const CAR_TEMPLATE: VehicleTemplate = {
 			...[-0.48, 0.48].map((x, i) => ({ id: `passenger${i + 2}`, position: [x, -0.36, 0.92], pose: "sit", body: { footL: [x - 0.11, -0.555, 0.44], footR: [x + 0.11, -0.555, 0.44] } })),
 		],
 		doors: SIDES.flatMap(([s, k, side], i) => [{ id: `puerta-del-${k}`, name: `Puerta delantera ${side}`, hinge: [s, 0, -0.92], axis: "y", angle: s * 62, seat: i ? "passenger" : "driver" }, { id: `puerta-tra-${k}`, name: `Puerta trasera ${side}`, hinge: [s, 0, 0.42], axis: "y", angle: s * 62, seat: i ? "passenger3" : "passenger2" }]),
-		lights: [beam("baja-izq", "head", -0.89, -2.4, {}), beam("baja-der", "head", 0.89, -2.4, {}), beam("alta-izq", "high", -0.62, -2.4, { pitch: -1.5, intensity: 80, range: 80, angle: 22, color: "#eef4ff" }), beam("alta-der", "high", 0.62, -2.4, { pitch: -1.5, intensity: 80, range: 80, angle: 22, color: "#eef4ff" }), beam("marcha-atras", "reverse", 0, 2.42, { yaw: 180, pitch: -12, intensity: 14, range: 12, angle: 45, color: "#eef6ff" }), beam("interior", "cabin", 0, 0.1, { position: [0, 0.82, 0.1], pitch: -90, intensity: 3, range: 3, angle: 75 })],
+		lights: [beam("baja-izq", "head", -0.89, -2.4, {}), beam("baja-der", "head", 0.89, -2.4, {}), beam("alta-izq", "high", -0.62, -2.4, { pitch: -1.5, intensity: 80, range: 80, angle: 22, color: "#eef4ff" }), beam("alta-der", "high", 0.62, -2.4, { pitch: -1.5, intensity: 80, range: 80, angle: 22, color: "#eef4ff" }), beam("marcha-atras", "reverse", 0, 2.42, { yaw: 180, pitch: -12, intensity: 14, range: 12, angle: 45, color: "#eef6ff" }), { ...cabinLight({ seats: [] }), position: [0, 0.8, 0.12] as Vec3 }],
 		links: [
 			needle("velocidad", "Velocímetro", "speed", [DX - 0.155, 0.165, -0.6]), needle("vueltas", "Cuentavueltas", "revs", [DX + 0.155, 0.165, -0.6]), needle("nafta", "Combustible", "fuel", [DX - 0.035, 0.19, -0.6]), needle("estado", "Estado del auto", "durability", [DX + 0.04, 0.19, -0.6]),
 			{ id: "pedal-acelerador", name: "Acelerador", source: "throttle", motion: "turn", axis: "x", pivot: [-0.36, -0.36, -0.84], from: 0, to: 14 }, { id: "pedal-freno", name: "Freno", source: "brake", motion: "turn", axis: "x", pivot: [-0.5, -0.36, -0.84], from: 0, to: 14 },

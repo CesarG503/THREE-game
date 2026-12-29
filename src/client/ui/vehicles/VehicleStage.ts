@@ -4,7 +4,8 @@ import { onSprings, type MotionPose, type Vec3, type VehicleDefinition, type Veh
 import { createVehicleModel, findNode, readModelTree, type ModelTreeNode, type VehicleVisual } from "../../vehicles/VehicleModel";
 import { partAt } from "../../vehicles/vehicleParts";
 import type { VehicleSelection } from "./vehicleDraft";
-import { riderPoints, type RiderPoints } from "../../vehicles/riderFit";
+import { riderPoints, riderWheel, type RiderPoints } from "../../vehicles/riderFit";
+import { lifeSetup, livePoints, RiderLife, type LifeSetup, type RideSignals } from "../../vehicles/riderLife";
 import { clipping } from "./vehicleExpression";
 import { VehicleHandles, handlesFor, type HandleKind, type HandleSpec, type RigTool } from "./VehicleHandles";
 
@@ -124,7 +125,7 @@ export class VehicleStage {
 		if (aids.has("seats")) for (const seat of definition.seats) {
 			const any = selection?.kind === "seat", on = picked("seat", seat.id); const rider = this.rider(definition, seat, any ? on : true, any && on); this.aids.add(handle(rider, "seat", seat.id));
 			// Inside a body one cannot see through, the one being placed still shows.
-			if (on) for (const part of [...rider.children] as THREE.Mesh[]) { const ghost = new THREE.Mesh(part.geometry, this.through); ghost.position.copy(part.position); ghost.quaternion.copy(part.quaternion); ghost.scale.copy(part.scale); ghost.renderOrder = 5; ghost.raycast = () => {}; rider.add(ghost); }
+			if (on) this.haunt(rider);
 			if (on && seat.exit) { const [x, y, z] = seat.exit; this.aids.add(lines([x - 0.2, y, z, x + 0.2, y, z, x, y, z - 0.2, x, y, z + 0.2, x, y, z, x, y + 0.5, z, ...seat.position, x, y, z], this.lines.seats)); }
 		}
 		if (aids.has("rotors")) for (const rotor of definition.rotors ?? []) {
@@ -178,9 +179,21 @@ export class VehicleStage {
 		if (!g) this.geometries.set(name, g = name === "wheel" ? new THREE.CylinderGeometry(0.5, 0.5, 1, 14).rotateZ(Math.PI / 2) : name === "ball" ? new THREE.IcosahedronGeometry(0.5, 1) : name === "disc" ? new THREE.CircleGeometry(1, 40) : name === "head" ? new THREE.BoxGeometry(1, 1, 1, 2, 2, 2) : new THREE.BoxGeometry(1, 1, 1));
 		return g;
 	}
+	private haunt(rider: THREE.Object3D) { for (const part of [...rider.children] as THREE.Mesh[]) { const ghost = new THREE.Mesh(part.geometry, this.through); ghost.position.copy(part.position); ghost.quaternion.copy(part.quaternion); ghost.scale.copy(part.scale); ghost.renderOrder = 5; ghost.raycast = () => {}; rider.add(ghost); } }
+	/** The one being shown reacting, and what does not change while it does. */
+	private actor: { body: RiderLife; seat?: VehicleSeatPlace; look?: VehicleDefinition["look"]; glb?: THREE.Object3D | null; rest?: RiderPoints; wheel?: Vec3; setup?: LifeSetup | null } | null = null;
+	/** The figure of a seat does what a body would with this ride. The vehicle only turns its wheels and moves its legs: it stays on the table. */
+	live(d: VehicleDefinition, seat: VehicleSeatPlace, ride: RideSignals, dt: number) {
+		const v = this.visual, a = this.actor ??= { body: new RiderLife() }, glb = v?.model ?? null; if (!v) return;
+		if (a.seat !== seat || a.look !== d.look || a.glb !== glb) Object.assign(a, { seat, look: d.look, glb, rest: riderPoints(d, seat, glb ?? undefined), wheel: riderWheel(d, glb ?? undefined)?.center, setup: lifeSetup(d, seat, glb ?? undefined) });
+		v.animateMotorbike(ride.speed * dt, ride.steer, 0); if (ride.motion) v.animate?.(dt, ride.motion);
+		const figure = this.handles.find((h) => h.selection.kind === "seat" && h.selection.ids[0] === seat.id)?.object; if (!figure || !a.setup) return;
+		a.body.update(a.setup, ride, dt); figure.clear(); figure.add(...this.rider(d, seat, true, false, livePoints(d, seat, a.rest!, a.body, ride.steer, a.wheel)).children); this.haunt(figure);
+	}
+	stopLive(d: VehicleDefinition) { if (!this.actor) return; this.actor = null; this.rest(d); this.visual?.holdPose?.({}); this.visual?.holdPose?.(null); }
 	/** Someone seated, with the proportions of a VIPER character. Whoever is not being placed is only hinted. */
-	private rider(definition: VehicleDefinition, seat: VehicleSeatPlace, on: boolean, chosen: boolean) {
-		const glb = this.visual?.model ?? undefined, p = riderPoints(definition, seat, glb), k = seat.body?.scale ?? 1, body = new THREE.Group(), skin = on ? this.people[seat.id === "driver" ? "driver" : "passenger"] : this.people.dim;
+	private rider(definition: VehicleDefinition, seat: VehicleSeatPlace, on: boolean, chosen: boolean, now?: RiderPoints) {
+		const glb = this.visual?.model ?? undefined, p = now ?? riderPoints(definition, seat, glb), k = seat.body?.scale ?? 1, body = new THREE.Group(), skin = on ? this.people[seat.id === "driver" ? "driver" : "passenger"] : this.people.dim;
 		const hurt = new Set(chosen ? clipping(definition, seat, glb).map((i) => i.body) : []), of = (name: keyof RiderPoints) => hurt.has(name) ? this.hurt : skin;
 		const bone = (from: Vec3, to: Vec3, w: number, m: THREE.Material) => { const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), mesh = new THREE.Mesh(this.unit("box"), m); mesh.position.copy(a).add(b).multiplyScalar(0.5); mesh.scale.set(w * k, a.distanceTo(b) + w * k * 0.5, w * k); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize()); mesh.castShadow = on; body.add(mesh); };
 		const mid = (a: Vec3, b: Vec3) => new THREE.Vector3(...a).add(new THREE.Vector3(...b)).multiplyScalar(0.5), hip = mid(p.hipL, p.hipR), chest = mid(p.shoulderL, p.shoulderR), turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(p.head.rotation.map(THREE.MathUtils.degToRad) as Vec3)));

@@ -43,3 +43,19 @@ test('client shares only online events not already handled by room logic', () =>
   game.roomDay.listens = () => true; actors.shareVehicleSignal('go');
   assert.deepEqual(sent, [{ op: 'press', signal: 'go' }]);
 });
+
+test('a looping piece is taken up in the lap it is in', () => {
+  const make = (extra = {}) => { const scene = new THREE.Scene(), object = new THREE.Object3D(); scene.add(object); object.userData.originalScale = { x: 1, y: 1, z: 1 };
+    const sequence = { triggerType: 'signal', triggerSignal: 'go', speed: 1, loop: true, waypoints: [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0, ...extra }] }; object.userData.logicProperties = { sequences: [sequence] }; return { scene, object, sequence }; };
+  for (const [elapsed, x, index] of [[4, 4, 0], [13, 7, 1], [24, 4, 0], [2013, 7, 1]]) {
+    const { scene, object, sequence } = make(); restoreVehicleMotion({ sceneManager: { scene } }, 'go', elapsed);
+    assert.ok(Math.abs(object.position.x - x) < 1e-6, `${elapsed} s: ${object.position.x}`); assert.equal(sequence.currentState.wpIndex, index);
+  }
+  const waits = make({ type: 'wait_signal' }); restoreVehicleMotion({ sceneManager: { scene: waits.scene } }, 'go', 300); assert.equal(waits.object.position.x, 10);
+});
+test('the button of a vehicle signal still asks to be near for whoever has nothing to do with the vehicle', () => {
+  const button = { uuid: 'lift', position: { x: 0, y: 0, z: 0 }, logicProperties: { sequences: [{ relative: true, triggerSignals: ['go'], waypoints: [] }] } };
+  const sent = [], speaks = new Set(['rider']), room = new ActorRoom({ send: (id, op) => sent.push([id, op]), playing: () => true, position: () => ({ x: 500, y: 0, z: 0 }), mayTell: (id) => speaks.has(id) }, () => 1000);
+  room.load([car, button]); for (const id of ['rider', 'far', 'other']) room.join(id); sent.length = 0;
+  room.press('far', 'go'); assert.equal(sent.length, 0); room.press('rider', 'go'); assert.equal(sent.length, 2);
+});

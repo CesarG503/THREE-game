@@ -43,11 +43,11 @@ export function distributeVehicleLights<T>(candidates: readonly LightCandidate<T
       if (candidate.head && candidate.lamps.on) selected.push({ vehicle: candidate.vehicle, light: null, level: 1 });
       continue;
     }
-    const lit = candidate.lights.filter(light => light.intensity > 0 && lampLevel(light.signal, candidate.lamps) > 0), used = new Set<number>();
+    const lit = candidate.lights.filter(light => light.intensity > 0 && lampLevel(light.signal, candidate.lamps) > 0), used = new Set<number>(), tight = lit.length > capacity;
     for (let i = 0; i < lit.length && selected.length < capacity; i++) {
       if (used.has(i)) continue;
       let light = lit[i]; const level = lampLevel(light.signal, candidate.lamps) / 2;
-      if (!candidate.driven) {
+      if (!candidate.driven || tight) {
         const j = lit.findIndex((other, index) => index > i && !used.has(index) && paired(light, other));
         if (j >= 0) {
           const other = lit[j]; used.add(j);

@@ -9,6 +9,7 @@ import { buildParts, lampLevel, lampMaterials, partGroups, shareVehicleGeometry,
 import { beltThickness, TrackBelt } from "./trackBelt";
 import { VehicleChainPath, VehicleMotions, type MotionInput } from "./vehicleMotions";
 import { aplicar, disposeLinks, prepareGlow, type LinkBinding, type VehicleLinkState } from "./vehicleLinks";
+import { joinVehicleMeshes } from "./vehicleMeshBatch";
 
 export interface WheelPose { length: number; spin: number; steer: number }
 export interface VehicleVisual extends MotorbikeVisual {
@@ -133,7 +134,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	let doors: THREE.Group[] = [], lamps: { mesh: THREE.Mesh; signal: VehicleSignal; levels: readonly (THREE.Material | THREE.Material[])[] }[] = [], lit: VehicleLamps = { on: false, braking: false, turbo: false };
 	let rotors: { pivot: THREE.Group; disc: THREE.Mesh }[] = [];
 	let joints = new Map<string, THREE.Object3D>(), segments = new Map<string, THREE.Object3D>(), motions: VehicleMotions | null = null, chain: VehicleChainPath | null = null;
-	let ownGeometries: THREE.BufferGeometry[] = [];
+	let ownGeometries: THREE.BufferGeometry[] = [], releaseBatch = () => {};
+	let batchSource: THREE.Object3D | null = null;
+	const batch = () => { if (scene && batchSource && root.model) releaseBatch = joinVehicleMeshes(batchSource, root.model, definition, loadedClips, nodeAnchors); };
 	let glbRig: { node: THREE.Object3D; parent: THREE.Object3D; index: number; pivot?: THREE.Object3D; rig: unknown }[] = [], loadedClips: readonly THREE.AnimationClip[] = [];
 	let anchors = new Map<string, { node: THREE.Object3D; rest: THREE.Matrix4 }>(), nodeAnchors = new Map<string, THREE.Object3D>();
 	let links: LinkBinding[] = [], linkState: VehicleLinkState = { values: {} }, linkPivots: { pivot: THREE.Group; original: THREE.Object3D; visible: boolean }[] = [], copies = new WeakMap<THREE.Object3D, THREE.Object3D>();
@@ -304,6 +307,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	};
 	const buildBody = () => {
 		const current = ++generation, look = definition.look;
+		releaseBatch(); releaseBatch = () => {}; batchSource = null;
 		disposeLinks(links); links = []; linkPivots = [];
 		motions?.dispose(); glbRig = []; loadedClips = []; ownGeometries.forEach(g => g.dispose()); ownGeometries = []; body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null; joints = new Map(); segments = new Map(); anchors.clear(); nodeAnchors.clear(); motions = null; chain = null; root.animate = undefined; buildRotors();
 		root.userData.visualChain = !!definition.chain?.segments.length;
@@ -353,14 +357,18 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			void loadVehicleFile(look).then((source) => {
 				if (signal.aborted || generation !== current) return;
 				const now = definition.look as GlbLook, model = placeModel(source, now);
-				dress(model, now); shadows(model); model.traverse((node: any) => { if (node.isMesh && !Array.isArray(node.material)) node.userData.sharedMaterial = true; });
+				dress(model, now); shadows(model); model.traverse((node: any) => {
+					if (node.isMesh && !Array.isArray(node.material)) node.userData.sharedMaterial = true;
+					// Its bounds are those of the pose it was first measured in: a mount would vanish under its rider.
+					if (node.isSkinnedMesh || node.morphTargetInfluences) node.frustumCulled = false;
+				});
 				const indexNodes = (node: THREE.Object3D, path: number[]) => { nodeAnchors.set(nodeRef(path, node.name), node); node.children.forEach((child, i) => indexNodes(child, [...path, i])); }; indexNodes(model, []);
 				body.add(model); root.model = model; marker.removeFromParent();
 				buildWheels();
 				loadedClips = source.animations; buildGlbMotions(model, loadedClips);
-				captureAnchors();
+				captureAnchors(); batchSource = source; batch();
 				root.onLoad?.();
-				signal.addEventListener("abort", () => { if (generation !== current) return; motions?.dispose(); motions = null; chain = null; root.animate = undefined; anchors.clear(); model.removeFromParent(); root.model = null; wheels.clear(); root.add(marker); }, { once: true });
+				signal.addEventListener("abort", () => { if (generation !== current) return; releaseBatch(); releaseBatch = () => {}; batchSource = null; motions?.dispose(); motions = null; chain = null; root.animate = undefined; anchors.clear(); model.removeFromParent(); root.model = null; wheels.clear(); root.add(marker); }, { once: true });
 			}).catch(() => {
 				if (signal.aborted || generation !== current) return;
 				marker.material.color.setHex(0xef4444);
@@ -385,6 +393,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	root.setDefinition = (next) => {
 		if (!next) return;
 		const before = definition;
+		releaseBatch(); releaseBatch = () => {};
 		definition = next;
 		const body = before.controller !== next.controller || JSON.stringify([before.look, before.rotors, before.doors, before.links, before.joints, waves(before), before.chain]) !== JSON.stringify([next.look, next.rotors, next.doors, next.links, next.joints, waves(next), next.chain]);
 		if (body) buildBody(); else if (JSON.stringify(before.motions) !== JSON.stringify(next.motions)) { buildMotions(); wireAnimate(); }
@@ -396,7 +405,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			captureAnchors();
 		}
 		bike?.resizeMotorbike(bikeSize());
-		root.resizeMotorbike(dimensions);
+		root.resizeMotorbike(dimensions); batch();
 	};
 	root.poseWheels = (states, turn) => {
 		if (steering) {
@@ -434,7 +443,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	root.holdPose = (pose) => motions?.hold(pose);
 	root.anchorMatrix = (id, out) => { const entry = anchors.get(id); if (!entry) return false; root.updateWorldMatrix(true, true); out.copy(root.matrixWorld).invert().multiply(entry.node.matrixWorld).multiply(entry.rest); return true; };
 	root.setLinks = (state) => { linkState = { values: { ...state.values }, ...(state.ranges ? { ranges: Object.fromEntries(Object.entries(state.ranges).map(([key, range]) => [key, range && [...range]])) } : {}) }; aplicar(links, linkState); };
-	root.addEventListener("removed", () => { disposeLinks(links); motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });
+	root.addEventListener("removed", () => { generation++; releaseBatch(); releaseBatch = () => {}; batchSource = null; disposeLinks(links); motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });
 	root.openDoor = (id, amount) => {
 		const i = definition.doors?.findIndex((d) => d.id === id) ?? -1; if (i < 0 || !doors[i]) return false;
 		const { axis, angle } = definition.doors![i]; doors[i].rotation[axis] = angle * Math.PI / 180 * amount; return true;

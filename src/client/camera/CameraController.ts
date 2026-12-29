@@ -917,6 +917,13 @@ export class CameraController {
     this.lastCacheTime = -Infinity;
   }
 
+  /** The skin of an animated vehicle has to be posed vertex by vertex for every ray: tens of milliseconds each frame next to a few mounts. */
+  private isAnimatedMount(object: THREE.Object3D): boolean {
+    if (!(object as THREE.SkinnedMesh).isSkinnedMesh && !(object as THREE.Mesh).morphTargetInfluences) return false;
+    for (let parent = object.parent; parent; parent = parent.parent) if (parent.userData.type === 'motorbike') return true;
+    return false;
+  }
+
   isCollisionExcluded(object: THREE.Object3D): boolean {
     if (this.collisionIgnoreRoot) {
       let isIgnored = object === this.collisionIgnoreRoot;
@@ -1318,7 +1325,7 @@ export class CameraController {
     if (!this.collidableCache || now - this.lastCacheTime > 500) {
       this.collidableCache = [];
       scene.traverse((child) => {
-        if (child instanceof THREE.Mesh && !this.isCollisionExcluded(child)) this.collidableCache.push(child);
+        if (child instanceof THREE.Mesh && !this.isAnimatedMount(child) && !this.isCollisionExcluded(child)) this.collidableCache.push(child);
       });
       this.lastCacheTime = now;
     }

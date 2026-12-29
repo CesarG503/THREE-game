@@ -45,6 +45,12 @@ export function getMotorbikeHeading(bike: THREE.Object3D): number {
 
 /** Metres its body reaches beyond that of a motorcycle or a buggy: one gets on a plane next to its cabin, not to its centre. */
 const reachOf = (bike: THREE.Object3D) => { const chassis = vehicleDefinition(bike)?.chassis.size; return chassis ? Math.max(0, Math.max(chassis[0], chassis[2]) / 2 - 1.5) : 0; };
+/** Metres to the side of a big body, plus what separates a rider from a small one: next to a dragon's leg one is next to the dragon, however high its middle is. */
+const besideOf = (bike: THREE.Object3D, from: THREE.Vector3) => {
+  const chassis = reachOf(bike) > 0 ? vehicleDefinition(bike)?.chassis : null; if (!chassis) return Infinity;
+  const at = from.clone().sub(bike.position).applyQuaternion(bike.quaternion.clone().invert()), out = (v: number, i: number) => Math.max(0, Math.abs(v - chassis.center[i]) - chassis.size[i] / 2);
+  return Math.hypot(out(at.x, 0), out(at.y, 1), out(at.z, 2)) + 1.2;
+};
 
 export class VehicleSystem {
   mounted: MotorbikeVisual | null = null;
@@ -192,7 +198,7 @@ export class VehicleSystem {
       let away = position.distanceTo(bike.position);
       // Characters walk along the bottom of a lake: from there one still gets back on the boat overhead.
       if (away < 16 && below > 0 && vehicleDefinition(bike)?.controller === 'boat' && this.water.heightAt(position.x, y, position.z) !== null) away = Math.hypot(position.x - x, position.z - z);
-      const candidate = Math.max(0, away - reachOf(bike)) ** 2;
+      const candidate = Math.max(0, Math.min(away - reachOf(bike), besideOf(bike, position))) ** 2;
       if (candidate >= distance || !bike.visible || bike.userData.invisible || !bike.userData.rigidBody?.isValid()) continue;
       if (this.recoverySensors.has(bike) || !freeSeat(bike)) continue;
       // Interacting through a wall should not mount a vehicle.

@@ -13,6 +13,7 @@ export function vehicleIssues(d: VehicleDefinition, tree: readonly ModelTreeNode
 	const { controller, wheels, chassis, handling, seats, rotors, craft } = d, out: VehicleIssue[] = vehicleBlockers(d).map((text) => ({ level: "error", text }));
 	const warn = (text: string, kind?: VehicleSelection["kind"], id = "") => out.push({ level: "warning", text, ...(kind ? { go: { kind, id } } : {}) });
 	const bottom = chassis.center[1] - chassis.size[1] / 2, floor = vehicleFloor(d), { medium } = VEHICLE_FAMILIES[controller];
+	if (d.look.kind === "glb" && controller !== "creature" && controller !== "helicopter" && d.size[1] > 1.5 * Math.max(d.size[0], d.size[2])) warn("El modelo parece estar parado de punta. En Orientación, tocá Parar para acostarlo.");
 	if (controller === "wheeled" && wheels.length > 2) {
 		if (bottom - floor < handling.bump * 0.5) warn(`El chasis queda a ${cm(bottom - floor)} del suelo: rozará antes de que trabaje la suspensión.`, "chassis", "chassis");
 		if (!wheels.some((w) => w.steer)) warn("Ninguna rueda gira con la dirección.", "wheel", wheels[0].id);

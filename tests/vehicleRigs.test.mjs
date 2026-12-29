@@ -23,6 +23,14 @@ function car(count = 4) {
 }
 const analyse = (root, size = [2, 2, 4]) => analyzeModel(model.readModelTree(root), size);
 const report = (t, name, a) => t.diagnostic(`${name}: ${a.families[0].controller}, ${a.wheels.length} ruedas, ${a.rotors.length} rotores, ${a.seats.length} asientos`);
+test('a narrow low hover deck gets a standing rider, but a wide deck keeps its pose', async () => {
+ const { rigFrom } = await server.ssrLoadModule('/src/client/vehicles/vehicleRigs.ts');
+ const { freshVehicle } = await server.ssrLoadModule('/src/client/vehicles/vehicleTemplates.ts');
+ const reference = freshVehicle('alfombra'), look = { kind: 'glb', path: '', rotation: [0,0,0], scale: 1, offset: [0,0,0], hidden: [], tints: {} };
+ const make = (size) => { const tree = model.readModelTree(box('deck', size, [0,0,0])); return rigFrom(analyzeModel(tree, size), { name: 'deck', size, look }, reference).definition.seats[0].pose; };
+ assert.equal(make([0.6,0.35,2.4]), 'stand');
+ assert.equal(make([3,0.8,4.7]), reference.definition.seats[0].pose);
+});
 test('car, spare, steering, duplicate names and nested hierarchy', t => {
  const root = car(); root.add(box('steering wheel', [0.1,0.4,0.4], [-0.3,0.2,-0.6]), box('spare wheel', [0.2,0.6,0.6], [0,0.3,1.5]), box('seat', [0.5,0.2,0.5], [-0.3,0,-0.2]), box('seat', [0.5,0.2,0.5], [0.3,0,-0.2]), box('door', [0.1,0.8,1], [-0.8,0,0]), box('headlight', [0.2,0.2,0.1], [0.6,0,-1.5]));
  const nested = new THREE.Group(); nested.name = 'group'; root.add(nested); nested.add(box('decoration', [0.1,0.1,0.1], [0,0,0]));
@@ -80,4 +88,12 @@ test('a propeller is a boat behind and below, a plane in front or with wings, an
 test('only the last models stay in memory, and the oldest gives its pieces back', async () => {
  let freed = []; for (let i = 0; i < 14; i++) { const g = new THREE.Group(), m = box('body', [1,1,1], [0,0,0]); m.material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() }); m.geometry.addEventListener('dispose', () => freed.push(i)); m.material.map.addEventListener('dispose', () => freed.push(i)); g.add(m); model.rememberModel({ assetId: `mem-${i}` }, g); }
  await new Promise((r) => setTimeout(r, 5)); assert.deepEqual(freed, [0,0,1,1]);
+});
+test('upright imported vehicles show the orientation control without warning normal proportions', async () => {
+ const { vehicleIssues } = await server.ssrLoadModule('/src/client/ui/vehicles/vehicleChecks.ts');
+ const d = structuredClone(crafts.find(t => t.id === 'auto').definition);
+ d.look = { kind: 'glb', path: '', rotation: [0,0,0], scale: 1, offset: [0,0,0], hidden: [], tints: {} };
+ d.size = [2,7,4]; assert.ok(vehicleIssues(d).some(x => /parado de punta.*Orientación/.test(x.text)));
+ d.size = [2,6,4]; assert.ok(!vehicleIssues(d).some(x => /parado de punta/.test(x.text)));
+ d.size = [2,7,4]; d.controller = 'helicopter'; assert.ok(!vehicleIssues(d).some(x => /parado de punta/.test(x.text)));
 });

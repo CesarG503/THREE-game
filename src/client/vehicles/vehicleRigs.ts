@@ -24,7 +24,7 @@ const notWheel = /steer|volante|spare|repuesto|auxilio|head.?light|faro/i;
 const rotorName = /rotor|blade|pala|aspa|propeller|h[eé]lice|\bprop\b/i;
 const words = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
 const FRONT = /head.?light|faro|\bhood\b|cap[oó]\b|bonnet|wind.?(?:shield|screen)|parabrisas|\bfront|delanter|steering|volante|grill/i, BACK = /tail|trunk|\brear|\bback|traser|exhaust|escape|spoiler|bumper.?(?:back|rear)|maletero/i;
-export const UNKNOWN_FRONT = "Supuse cuál es el frente. Si la flecha azul sale por la cola, dalo vuelta.";
+export const UNKNOWN_FRONT = "Frente dudoso: si la flecha azul no sale por delante, usá Dar vuelta o Un cuarto en Orientación.";
 /** Which way the names of the pieces say it looks. Null when they do not say: there is no other way to know. */
 export function frontOf(tree: readonly ModelTreeNode[], size: Vec3): "front" | "back" | null {
  const middle = (match: RegExp) => { const at = tree.filter((n) => match.test(words(n.name))).map((n) => (n.box.min[2] + n.box.max[2]) / 2); return at.length ? at.reduce((a, b) => a + b, 0) / at.length : null; };
@@ -227,6 +227,8 @@ export function rigFrom(analysis: ModelAnalysis, model: { name: string; size: Ve
  else if (spins) { made = [...(r.rotors ?? []).filter((x) => x.axis === main).slice(0, 1).map(({ node: _n, ...x }) => ({ ...x, position: controller === "plane" ? [0, 0, -size[2] / 2] as Vec3 : [0, size[1] / 2, 0] as Vec3, radius: clamp(x.radius * (controller === "plane" ? ratio[1] : ratio[2]), 0.05, 15) })), ...made]; report.missing.push({ text: controller === "plane" ? "No encontré la hélice: puse una que empuja, pero la del modelo no gira." : "No encontré el rotor: puse uno que levanta, pero el del modelo no gira.", ...(made[0] ? { go: { kind: "rotor" as const, id: made[0].id } } : {}) }); }
  const free = controller === "creature" || controller === "hover", pose = controller === "motorbike" ? "ride" as const : "sit" as const, real = sure(analysis.seats), lies = (i: number) => clamp(i, -size[1] / 2, size[1] / 2);
  const seats: VehicleSeatPlace[] = real || !r.seats.length ? analysis.seats.map((s) => ({ ...bare(s), pose })) : r.seats.map((s) => ({ id: s.id, pose: free ? s.pose : pose, position: scale(s.position).map((v, i) => (i === 1 ? lies(v) : v)) as Vec3, ...(s.yaw ? { yaw: s.yaw } : {}) }));
+ // A narrow, low deck has room to stand rather than sit astride it.
+ if (!real && controller === "hover" && size[0] < size[2] * 0.4 && size[1] < size[2] * 0.3) for (const seat of seats) seat.pose = "stand";
  // Under a balloon one stands in the basket, not on the cloth.
  if (inBasket(controller, size) && !real) seats.splice(0, seats.length, { id: "driver", pose: "stand", position: [0, Number((-size[1] / 2 + 0.78).toFixed(4)), 0] });
  if (real) report.found.push(count(seats.length, "asiento", "asientos")); else report.check.push({ text: count(seats.length, "asiento, ubicado a ojo", "asientos, ubicados a ojo"), go: { kind: "seat", id: "driver" } });

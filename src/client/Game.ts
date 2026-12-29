@@ -1718,24 +1718,25 @@ export class Game {
 		}
 
 		const charModelType = document.getElementById("char-model-type") as HTMLSelectElement | null;
-		console.log("Setup Settings Panel: charModelType element:", charModelType);
 
-		if (charModelType) {
-			if (this.character) {
-				charModelType.value = this.character.currentType;
-				console.log("Initial Character Type:", this.character.currentType);
-			} else {
-				console.warn("Character instance not found in setupSettingsPanel");
-			}
-
-			charModelType.addEventListener("change", (e: any) => {
-				const type = e.target.value;
-				console.log("Character Model Switch Requested:", type);
-				if (this.character) {
-					this.character.setModelType(type);
-					console.log("Character Model switched to:", type);
-				} else {
-					console.error("Character instance missing during switch request");
+		if (charModelType && this.character) {
+			const status = document.getElementById("char-model-status");
+			charModelType.value = this.character.selectedModel;
+			let request = 0;
+			charModelType.addEventListener("change", async () => {
+				const version = ++request;
+				const type = charModelType.value;
+				if (status) status.textContent = type === "mario" ? "Preparando a Mario…" : "";
+				try {
+					await this.character.setModelType(type);
+					if (request === version && status && type === "mario") {
+						status.textContent = "Mario obj · MatiasH290 · CC BY 4.0 · Animación procedural";
+					}
+				} catch (error) {
+					if (request !== version) return;
+					charModelType.value = this.character.selectedModel;
+					if (status) status.textContent = "No se pudo cargar el modelo. Puedes volver a intentarlo.";
+					console.warn(error);
 				}
 			});
 		}

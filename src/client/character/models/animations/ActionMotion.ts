@@ -19,6 +19,7 @@ export interface MotionInput {
   contact?: Contact;
   sword: boolean;
   action?: SwordMotion;
+  jump?: number;
 }
 const { smoothstep: smooth, clamp, lerp } = MathUtils;
 const tau = Math.PI * 2;
@@ -93,6 +94,11 @@ export class ActionMotion {
   private sword = 0;
   private punch = 0;
   private airTime = 0;
+  private jump = 0;
+  private jumpWeight = 0;
+  private lead = 0;
+  private tuck = 0;
+  private reach = 0;
   private grounded = true;
   reset() {
     this.initialized = false;
@@ -118,6 +124,7 @@ export class ActionMotion {
     if (fresh) {
       this.initialized = true;
       this.grounded = s.grounded;
+      this.jump = this.lead = this.jumpWeight = this.tuck = this.reach = 0;
       this.airTime =
         this.phase =
         this.landing =
@@ -159,6 +166,17 @@ export class ActionMotion {
     this.wall = damp(this.wall, +(s.contact === "wall" && s.grounded));
     this.vault = damp(this.vault, +(s.contact === "vault"), 17);
     this.punch = damp(this.punch, +(!s.sword && s.attacking), 18);
+    // A landing can last only one local frame, or be missed between two
+    // snapshots. Blend the lead and shape even if the air layer stays high.
+    if (s.jump && s.jump !== this.jump) {
+      this.jump = s.jump;
+      this.airTime = 0;
+      this.landing = Math.max(this.landing, this.fall * 0.85);
+    }
+    this.jumpWeight = damp(this.jumpWeight, +(!!s.jump && !s.grounded), 22);
+    this.lead = damp(this.lead, this.jump % 2 ? 1 : -1, 20);
+    this.tuck = damp(this.tuck, +(this.jump % 3 === 2), 20);
+    this.reach = damp(this.reach, +(this.jump % 3 === 0), 20);
     if (s.grounded) {
       if (!this.grounded && this.airTime > 0.085) this.landing = clamp(this.airTime * 1.8, 0.38, 1);
       this.airTime = 0;
@@ -279,6 +297,7 @@ export class ActionMotion {
     mix(p.grip, low, -1.23, -0.71, 0);
     mix(j.armL, wall, -0.42, -0.11, 0.28);
     b.elbowL = lerp(b.elbowL, 1.22, wall);
+    if (this.jumpWeight > 0.001) this.movingJump();
     if (s.sword && s.action) this.combat(s.action, s.rotation);
     // Counter-rotate the neck after torso twists so strafing and backing
     // away leave the gaze on the reticle, even during an upper-body attack.
@@ -299,6 +318,64 @@ export class ActionMotion {
       mix(j.head, smooth(t, 0.08, 0.22) * (1 - smooth(t, 0.8, 1)), 0.44, 0, 0);
     }
     return p;
+  }
+
+  // Three silhouettes, mirrored on alternate launches. Drive the recovery
+  // from actual descent so changing gravity or jump force keeps the timing.
+  private movingJump() {
+    const p = this.frame,
+      j = p.joints,
+      b = p.bends;
+    const weight = this.jumpWeight * this.air * (1 - this.climb) * (1 - this.vault) * (1 - this.crawl);
+    const lead = this.lead,
+      tuck = this.tuck,
+      reach = this.reach;
+    const side = this.lateral,
+      ahead = this.forward;
+    const extend = this.fall,
+      drive = 1 - extend;
+    const spring = smooth(this.airTime, 0, 0.17);
+    const twist = (0.21 + 0.13 * reach - 0.1 * tuck) * lead * (1 - 0.6 * extend);
+    j.body.y += weight * (twist + 0.34 * side);
+    j.torso.y -= weight * (twist * 1.55 + 0.2 * side);
+    j.torso.x += weight * (0.19 * (ahead - 1) + 0.27 * tuck - 0.11 * reach) * drive;
+    j.torso.z -= weight * (0.25 * side + 0.08 * lead * drive);
+    p.shift += weight * 0.055 * side;
+    p.lift += weight * (0.04 * reach - 0.055 * tuck) * spring;
+
+    for (const sign of [1, -1]) {
+      const front = 0.5 + 0.5 * lead * sign;
+      const leg = sign > 0 ? j.legR : j.legL;
+      const rise = lerp(0.05 - 0.25 * reach + 0.87 * tuck, 1.22 + 0.29 * tuck + 0.22 * reach, front);
+      const knee = lerp(1.55 + 0.33 * tuck, 0.98 - 0.46 * reach + 0.7 * tuck, front);
+      const drop = -0.37 - 0.33 * (1 - front);
+      // Separate the feet in the travel direction without crossing the shins.
+      const spread = 0.12 + 0.18 * tuck + Math.max(0, -sign * side) * (0.45 + 0.27 * reach);
+      mix(
+        leg,
+        weight,
+        lerp(-rise * spring - 0.27 * (1 - spring) + 0.25 * (1 - ahead), drop, extend),
+        -0.2 * side - sign * 0.15 * tuck,
+        -sign * spread * (1 - 0.54 * extend),
+      );
+      const bend = lerp(knee, 0.42 + 0.42 * (1 - front), extend);
+      if (sign > 0) b.kneeR = lerp(b.kneeR, bend, weight);
+      else b.kneeL = lerp(b.kneeL, bend, weight);
+
+      // Counter-swing the free arm. The blade keeps its own grip and attack
+      // layer, so a mid-air cut or guard remains readable.
+      const arm = sign > 0 ? j.armR : j.armL;
+      const free = sign > 0 ? 1 - this.sword : 1;
+      const swing = lerp(-1.14 - 0.65 * reach + 0.48 * tuck, 0.62 - 0.45 * tuck, front);
+      const balance = 0.44 + 0.56 * Math.abs(side) + 0.16 * reach;
+      mix(arm, weight * free, lerp(swing, -0.27, extend), -0.13 * side, -sign * lerp(balance, 1.09, extend));
+      const elbow = lerp(1.1 - 0.44 * front + 0.31 * tuck, 0.34, extend);
+      if (sign > 0) b.elbowR = lerp(b.elbowR, elbow, weight * free);
+      else b.elbowL = lerp(b.elbowL, elbow, weight * free);
+    }
+    const blade = this.sword * weight;
+    mix(j.armR, blade, -0.43 + 0.43 * lead * drive, 0.1, -0.57 - 0.19 * reach);
+    p.grip.y -= blade * (0.26 + 0.36 * reach);
   }
 
   private combat({ cue, age }: SwordMotion, rotation: number) {

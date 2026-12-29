@@ -13,6 +13,11 @@ En el editor de roles, elige **Procedural · Combate** en **Estilo de Animación
 
 El arrastre reduce la velocidad y conserva la altura de colisión. Al saltar, el personaje recoge las piernas si detecta un obstáculo bajo. La altura que puede superar sigue dependiendo del salto del rol.
 
+## Probar con Mario
+En **Esc → Personaje → Tipo de Modelo**, elige **Mario · GLB**. El archivo `/assets/mario_obj.glb` es una malla estática. `MarioRig` la articula al cargarla usando las dimensiones y materiales de ese archivo. El personaje usa la locomoción procedural incluso sin espada. Al cambiar de personaje se recupera el estilo del rol.
+
+Mantén Espacio y desplázate en cualquier dirección. Cada impulso alterna la pierna que se recoge y combina tres tipos de salto con las dos piernas. La dirección ajusta el balanceo en el aire. La fuerza del salto sigue dependiendo del rol. La sala transmite el modelo y el índice de salto junto con la posición.
+
 ## Cómo ampliar las animaciones
 
 - Cada personaje tiene su propio `AvatarMotion`. `ActionMotion.sample` compone el paso, la postura, los contactos y la acción de espada en el mismo fotograma. Usa el desplazamiento local real para avanzar el paso y el tiempo de la habilidad para animar los ataques.

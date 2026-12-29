@@ -7,7 +7,7 @@ import type { VehicleSeat } from "../vehicles/VehicleSeats";
 import { MAX_PASSENGER_YAW } from "../vehicles/MotorbikeSettings";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLBModel } from "../character/models/glb/GLBModel";
+import { GLBModel, selectPlayerModel } from "../character/models/glb/GLBModel";
 import { PolygonModel } from "../character/models/polygon/PolygonModel";
 import { PolygonModelSkin } from "../character/models/polygon/PolygonModelSkin";
 import { GunItem } from "../items/GunItem";
@@ -149,21 +149,10 @@ export class RemotePlayer {
         this.collider.setSensor(isSensor);
     }
 
-    setModelType(type: any) {
-        if (!type) return;
-        this.currentType = type;
-
-        this.glbModel.setVisible(false);
-        this.polygonModel.setVisible(false);
-        this.polygonModelSkin.setVisible(false);
-
-        if (type === "glb") {
-            this.glbModel.setVisible(true);
-        } else if (type === "polygon") {
-            this.polygonModel.setVisible(true);
-        } else if (type === "skin") {
-            this.polygonModelSkin.setVisible(true);
-        }
+    private requestedModel = "";
+    setModelType(type: string) {
+        this.requestedModel = type;
+        selectPlayerModel(this, type)?.catch(error => console.warn("No se pudo cargar el personaje", error));
     }
 
     getPlayerColor() {
@@ -239,8 +228,9 @@ export class RemotePlayer {
             this.setGravityOrientation(state.gravityOrientation, Number.isFinite(gravityDuration) ? gravityDuration : 0.65);
         }
 
-        if (state.modelType && state.modelType !== this.currentType) {
-            this.setModelType(state.modelType);
+        const selection = state.modelType === "glb" && state.glbVariant === "mario" ? "mario" : state.modelType;
+        if (selection && selection !== this.requestedModel) {
+            this.setModelType(selection);
         }
 
         if (state.skinUrl && this.polygonModelSkin && this.polygonModelSkin.setSkinUrl) {
@@ -266,6 +256,7 @@ export class RemotePlayer {
 
         this.polygonModelSkin.motion.autoSword = state.proceduralSword !== false;
         this.polygonModelSkin.motion.contact = state.motionContact || undefined;
+        this.polygonModelSkin.motion.jump = Number.isInteger(state.motionJump) && state.motionJump >= 1 && state.motionJump <= 6 ? state.motionJump : 0;
         if (state.animationStyle !== undefined) {
             this.polygonModelSkin.setAnimationStyle(state.animationStyle);
         }
@@ -562,7 +553,7 @@ export class RemotePlayer {
             }
         };
 
-        removeMesh(this.glbModel);
+        this.glbModel.dispose();
         removeMesh(this.polygonModel);
         removeMesh(this.polygonModelSkin);
 

@@ -283,13 +283,15 @@
         <div class="settings-content" id="char-settings">
             <h3>Configuración Personaje</h3>
             <div class="setting-row">
-                <span class="setting-label">Tipo de Modelo</span>
+                <label class="setting-label" for="char-model-type">Tipo de Modelo</label>
                 <select id="char-model-type" class="settings-select">
                     <option value="glb">Modelo (GLB)</option>
+                    <option value="mario">Mario · GLB</option>
                     <option value="polygon">Poligonos</option>
                     <option value="skin">Poligono Skin</option>
                 </select>
             </div>
+            <p id="char-model-status" role="status" style="font-size:12px;opacity:.85;margin:8px 0 0;line-height:1.5"></p>
         </div>
 
         <div class="settings-section">

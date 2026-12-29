@@ -138,3 +138,36 @@ test('legacy polygon binds knees and elbows only for the new layer',async()=>{
   assert.equal(leg.children[0].scale.y,1)
   assert.equal(leg.children[0].position.y,-.35)
 })
+
+test('chained moving jumps change lead, tuck and extension in all eight directions',()=>{
+  for (const [x,z] of [[0,5],[0,-5],[5,0],[-5,0],[4,4],[4,-4],[-4,4],[-4,-4]]) {
+    const s=state(),driver=new ActionMotion()
+    const shapes=new Set()
+    walk(driver,s,x,z)
+    for (let jump=1;jump<=6;jump++) {
+      s.jump=jump;s.grounded=false;s.vertical=10
+      const frame=walk(driver,s,x,z,17)
+      const {legR,legL,torso}=frame.joints
+      assert.ok((legL.x-legR.x)*(jump%2?1:-1)>.27)
+      if (x) assert.ok(torso.z*x<0)
+      shapes.add([legR.x,legL.x,frame.bends.kneeR,frame.bends.kneeL].map(v=>v.toFixed(1)).join('/'))
+      s.vertical=-10
+      walk(driver,s,x,z,15)
+      s.grounded=true;s.jump=0
+      walk(driver,s,x,z,1)
+    }
+    assert.equal(shapes.size,6)
+  }
+})
+
+test('mid-air sword guard survives a jump change even when a landing snapshot is missed',()=>{
+  const s=state(),driver=new ActionMotion()
+  s.action={cue:{move:'guard'},age:460}
+  s.grounded=false;s.jump=1;s.vertical=8
+  const a=structuredClone(walk(driver,s,3,4))
+  s.jump=2
+  const b=walk(driver,s,3,4)
+  assert.ok(Math.abs(a.joints.legL.x-b.joints.legL.x)>.4)
+  assert.equal(a.joints.armR.x,b.joints.armR.x)
+  assert.deepEqual(a.grip,b.grip)
+})

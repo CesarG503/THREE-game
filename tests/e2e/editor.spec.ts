@@ -7255,3 +7255,123 @@ test('Procedural combat sends the equipped stance, crawl and guard to the other 
     expect(errors).toEqual([])
   }finally{close()}
 })
+
+test('Mario from Escape uses the actual sword hand, cycles jumps and returns to the original GLB', async ({page}) => {
+  const errors:string[]=[]
+  page.on('pageerror', e=>errors.push(e.message))
+  await page.evaluate(async()=>{
+    const g=(window as any).game,c=g.character,m=g.constructionMenu
+    if(m.isVisible)m.toggle()
+    c.noClip=false;c.canFly=false;c.isFlying=false;c.setStats({speed:5,jumpForce:14})
+    g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone())
+    g.inventoryManager.selectSlot(6)
+    await g.blade.effects.preload()
+  })
+  const menu=page.getByLabel('Tipo de Modelo',{exact:true})
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  await menu.selectOption('mario')
+  await expect(page.locator('#char-model-status')).toContainText('MatiasH290')
+  await page.locator('#resume-btn').click()
+  await page.waitForFunction(()=>{
+    const g=(window as any).game,c=g.character,m=c.glbModel
+    return c.selectedModel==='mario' && m.model.visible && !c.polygonModelSkin.model.visible &&
+      m.swordHand?.name==='RightHand' && g.blade.fallback.get(c)?.grip.parent===m.swordHand
+  })
+  await page.waitForFunction(()=>(window as any).game.character.grounded)
+  await page.keyboard.down('w')
+  await page.keyboard.down('Space')
+  await page.waitForFunction(()=>(window as any).game.character.polygonModelSkin.motion.jump===3)
+  await page.keyboard.up('w')
+  await page.keyboard.down('a')
+  await page.keyboard.down('s')
+  await page.waitForFunction(()=>(window as any).game.character.polygonModelSkin.motion.jump===4)
+  await page.keyboard.up('Space')
+  await page.keyboard.up('a')
+  await page.keyboard.up('s')
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  await menu.selectOption('glb')
+  await expect.poll(()=>page.evaluate(()=>{
+    const c=(window as any).game.character
+    return [c.selectedModel,c.glbModel.model?.visible, c.glbModel.model?.name==='Mario',c.polygonModelSkin.motion.needsPose]
+  })).toEqual(['glb',true,false,false])
+  await menu.selectOption('skin')
+  await expect.poll(()=>page.evaluate(()=>(window as any).game.character.polygonModelSkin.model.visible)).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test('Mario shares a moving jump and sword pose with a late peer, then switches back',async({page,context})=>{
+  const {connect,errors,close}=await dayTestSocket(page)
+  const peer=await context.newPage()
+  try {
+    await connect(page)
+    const owner=await page.evaluate(async()=>{
+      const g=(window as any).game,c=g.character,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false;c.canFly=false;c.setStats({speed:4,jumpForce:16})
+      await c.setModelType('mario')
+      g.inventoryManager.setItem(6,m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone())
+      g.inventoryManager.selectSlot(6)
+      await g.blade.effects.preload()
+      return g.networkManager.playerId
+    })
+    await page.keyboard.down('d')
+    await page.keyboard.down('Space')
+    await page.waitForFunction(()=>(window as any).game.character.polygonModelSkin.motion.jump>0)
+    await openEditor(peer)
+    await connect(peer)
+    const remote=()=>peer.evaluate(id=>{
+      const g=(window as any).game,p=g.networkManager.remotePlayers.get(id)
+      return [p?.currentType,p?.glbModel.isMario,p?.polygonModelSkin.motion.jump,
+        p?.glbModel.swordHand?.name,g.blade.fallback.get(p)?.grip?.parent?.name]
+    },owner)
+    await expect.poll(remote).toEqual(['glb',true,expect.any(Number),'RightHand','RightHand'])
+    const first=(await remote())[2]
+    await expect.poll(async()=>{const n=(await remote())[2];return n>0 && n!==first}).toBe(true)
+    await page.keyboard.up('Space')
+    await page.keyboard.up('d')
+    await page.evaluate(()=>(window as any).game.character.setModelType('skin'))
+    await expect.poll(async()=> (await remote()).slice(0,3)).toEqual(['skin',false,0])
+    expect(errors).toEqual([])
+  } finally {close()}
+})
+
+test('Mario loading respects newer choices and keeps the prior character on failure',async({page})=>{
+  let release!:()=>void
+  const waiting=new Promise<void>(resolve=>{release=resolve})
+  const pattern='**/assets/mario_obj.glb'
+  await page.route(pattern,async route=>{await waiting;await route.continue()})
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  const menu=page.getByLabel('Tipo de Modelo',{exact:true})
+  await page.evaluate(()=>{
+    const c=(window as any).game.character
+    const change=c.setModelType.bind(c)
+    c.setModelType=(model:string)=>{
+      const result=change(model)
+      if(model==='mario')c.pendingSelection=result
+      return result
+    }
+  })
+  const sent=page.waitForRequest(pattern)
+  await menu.selectOption('mario')
+  await sent
+  await menu.selectOption('polygon')
+  release()
+  await page.evaluate(()=>(window as any).game.character.pendingSelection)
+  await expect.poll(()=>page.evaluate(()=>{
+    const c=(window as any).game.character
+    return [c.selectedModel,c.polygonModel.model.visible,c.glbModel.isMario]
+  })).toEqual(['polygon',true,false])
+  await page.unroute(pattern)
+  await page.route(pattern,route=>route.abort())
+  await page.reload()
+  await page.waitForFunction(()=>!!(window as any).game?.constructionMenu)
+  await page.keyboard.press('Escape')
+  await page.locator('[data-tab="char-settings"]').click()
+  await menu.selectOption('mario')
+  await expect(page.locator('#char-model-status')).toContainText('No se pudo cargar')
+  await expect(menu).toHaveValue('skin')
+  expect(await page.evaluate(()=>(window as any).game.character.polygonModelSkin.model.visible)).toBe(true)
+})

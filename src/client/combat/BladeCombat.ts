@@ -468,6 +468,7 @@ export class BladeCombat {
         grip.position.set(0, -.35 - .29 * Math.cos(bend), .29 * Math.sin(bend));
       }
       if (actor.currentType === 'glb' && grip.parent) {
+        if (actor.glbModel.isMario) grip.position.set(.092, -.044, .008);
         // Bone axes and units vary. Reconstruct the authored sword orientation
         // from the same frame as the block hand, without inheriting wrist twist.
         const q = grip.parent.getWorldQuaternion(this.handRotation).invert();

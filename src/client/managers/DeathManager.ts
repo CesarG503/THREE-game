@@ -830,7 +830,7 @@ export class DeathManager {
 		const character = this.game?.character;
 		if (character) {
 			if (typeof character.setModelType === "function") {
-				character.setModelType(character.currentType);
+				character.setModelType(character.selectedModel ?? character.currentType);
 			}
 			if (character.glbModel) character.glbModel.setVisible(character.currentType === "glb");
 			if (character.polygonModel) character.polygonModel.setVisible(character.currentType === "polygon");

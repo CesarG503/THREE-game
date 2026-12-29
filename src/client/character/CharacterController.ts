@@ -1,7 +1,7 @@
 import { SWORD_ID, GUARD_FACTOR } from "../../../server/shared/sword";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
-import { GLBModel } from "./models/glb/GLBModel";
+import { GLBModel, selectPlayerModel } from "./models/glb/GLBModel";
 import { PolygonModel } from "./models/polygon/PolygonModel";
 import { PolygonModelSkin } from "./models/polygon/PolygonModelSkin";
 import { ParticleSystem } from "../effects/ParticleSystem";
@@ -269,7 +269,7 @@ export class CharacterController {
     const targetBodyRot = this.getAimYaw() + Math.PI;
     // An equipped weapon shares the camera's continuous yaw. Delaying the
     // torso until the neck hits its limit makes it jump during fast turns.
-    if (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural") {
+    if (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose) {
       this.currentRotation = targetBodyRot;
       this.headYaw = 0;
       this.polygonModelSkin.setHeadRotation(this.headPitch, 0);
@@ -294,21 +294,12 @@ export class CharacterController {
     this.headYaw = angleDiff;
   }
 
+  get selectedModel() {
+    return this.glbModel.isMario ? "mario" : this.currentType;
+  }
+
   setModelType(type: string) {
-    console.log("Setting Model Type:", type);
-    this.currentType = type;
-
-    this.glbModel.setVisible(false);
-    this.polygonModel.setVisible(false);
-    this.polygonModelSkin.setVisible(false);
-
-    if (type === "glb") {
-      this.glbModel.setVisible(true);
-    } else if (type === "polygon") {
-      this.polygonModel.setVisible(true);
-    } else if (type === "skin") {
-      this.polygonModelSkin.setVisible(true);
-    }
+    return selectPlayerModel(this, type);
   }
 
   initPhysics() {
@@ -550,7 +541,7 @@ export class CharacterController {
           break;
         }
       }
-      if (input.keys.jump && !this.wasJumpDown && travel.lengthSq() > 1e-8) {
+      if (input.keys.jump && !this.isFlying && travel.lengthSq() > 1e-8) {
         const dir = travel.clone().normalize();
         const foot = this.getPosition();
         const obstacle = (height: number) => this.world.castRay(
@@ -596,6 +587,7 @@ export class CharacterController {
     const isGrounded = this.onRiftRidge || (this.characterController ? this.characterController.computedGrounded() : false);
     this.onRiftRidge = false;
     this.grounded = isGrounded;
+    if (isGrounded && this.polygonModelSkin.motion) this.polygonModelSkin.motion.jump = 0;
     const up = this.getGravityUpVector();
     const gravityDir = up.clone().multiplyScalar(-1);
 
@@ -643,7 +635,7 @@ export class CharacterController {
 
     // The editor flight and noclip paths return before ground movement.
     // Set the pose before animating the hand, including on the first scope frame.
-    const armed = this.cameraController && (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural");
+    const armed = this.cameraController && (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose);
     if (armed) this.updateAimAlignment(dt, true);
 
     if (this.noClip) {
@@ -956,6 +948,7 @@ export class CharacterController {
         this.isUsingJetpack = false;
       }
     } else if (isGrounded && input.keys.jump) {
+      this.polygonModelSkin.motion?.takeOff(hasInput);
       this.verticalVelocity = this.jumpForce;
     } else if (!isGrounded && !this.isFlying) {
       if (hasJetpack && input.keys.jump && hasFuel && withinAirLimit) {
@@ -1018,7 +1011,8 @@ export class CharacterController {
           this.verticalVelocity = this.jumpForce;
           this.jumpCount++;
           console.log(`Multi-Jump: ${this.jumpCount}/${this.maxMultiJumps}`);
-          this.polygonModelSkin?.triggerAirJump?.();
+          this.polygonModelSkin.motion?.takeOff(hasInput);
+          if (!this.polygonModelSkin.motion?.frame) this.polygonModelSkin?.triggerAirJump?.();
 
           this.emit("jumpChanged", {
             current: this.maxMultiJumps - this.jumpCount,
@@ -1676,7 +1670,7 @@ export class CharacterController {
 
   destroy() {
     this.endRespawnProtection();
-    if (this.glbModel) (this.glbModel as any).destroy?.();
+    this.glbModel?.dispose?.();
     if (this.polygonModel) (this.polygonModel as any).destroy?.();
     if (this.polygonModelSkin) (this.polygonModelSkin as any).destroy?.();
     this.listeners = {};

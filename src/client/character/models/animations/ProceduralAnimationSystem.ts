@@ -21,10 +21,23 @@ export class AvatarMotion {
   contact?: Contact;
   attack?: SwordMotion;
   autoSword = true;
+  needsPose = false; // Static GLBs have no locomotion clips of their own.
   private resetSkin = false;
+  private jumpSequence = 0;
+  jump = 0;
+
+  // Advance on a physics impulse, including held Space and extra air jumps.
+  // Only one small pose index needs to cross the network.
+  takeOff(moving: boolean) {
+    this.jump = moving ? (this.jumpSequence = (this.jumpSequence % 6) + 1) : 0;
+  }
 
   enabled(skin: PolygonModelSkin) {
-    return skin.animationStyle === PROCEDURAL || (this.autoSword && skin.heldItem?.id === SWORD_ID);
+    return (
+      this.needsPose ||
+      skin.animationStyle === PROCEDURAL ||
+      (this.autoSword && skin.heldItem?.id === SWORD_ID)
+    );
   }
   update(
     skin: PolygonModelSkin,
@@ -43,9 +56,7 @@ export class AvatarMotion {
     if (
       !skin.model ||
       !this.enabled(skin) ||
-      skin.isFirstPerson ||
-      flying ||
-      (!sword && skin.isHoldingWeapon)
+      (!this.needsPose && (skin.isFirstPerson || flying || (!sword && skin.isHoldingWeapon)))
     ) {
       this.solver?.reset();
       this.frame = undefined;
@@ -66,6 +77,7 @@ export class AvatarMotion {
       sword,
       action: this.attack,
       contact: this.contact,
+      jump: this.jump,
     });
   }
   // Never give a legacy animation the previous procedural frame as its rest pose.
@@ -101,6 +113,11 @@ class ProceduralAnimationSystem implements IAnimationSystem {
       { name: "Guardia y mirada", description: "Respiración y cambios de apoyo sin desviar la mirada." },
       { name: "Paso direccional", description: "Camina, retrocede o cruza de lado con rotación de cadera." },
       { name: "Carrera", description: "Impulso, inclinación en curva y frenado." },
+      {
+        name: "Saltos encadenados",
+        description:
+          "Alterna la pierna de impulso, recoge las rodillas y equilibra el cuerpo según la dirección.",
+      },
       { name: "Voltereta", description: "Flexión, impulso, giro y recuperación al correr con la espada." },
       { name: "Cuerpo a tierra", description: "Agáchate y avanza con Mayús derecha para arrastrarte." },
       {

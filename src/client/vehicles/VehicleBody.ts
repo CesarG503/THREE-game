@@ -172,13 +172,17 @@ export class VehicleBody {
       if (!light) {
         beam.position.set(0, 0.05, -size.z / 2).applyQuaternion(vehicle.quaternion).add(vehicle.position);
         beam.target.position.set(0, -1.6, -size.z / 2 - 14).applyQuaternion(vehicle.quaternion).add(vehicle.position);
-        beam.color.set('#fff2d6'); beam.distance = 46; beam.angle = 0.55; beam.intensity = 60;
+        beam.color.set('#fff2d6'); beam.distance = 46; beam.decay = 1.1; beam.angle = 0.55; beam.intensity = 60;
       } else {
         const definition = vehicleDefinition(vehicle)!;
         const local = new THREE.Vector3(...light.position).multiply(new THREE.Vector3(size.x / definition.size[0], size.y / definition.size[1], size.z / definition.size[2]));
         const direction = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(light.pitch), THREE.MathUtils.degToRad(light.yaw), 0, 'YXZ')).applyQuaternion(vehicle.getWorldQuaternion(new THREE.Quaternion()));
         beam.position.copy(vehicle.localToWorld(local)); beam.target.position.copy(beam.position).add(direction);
         beam.color.set(light.color); beam.distance = light.range; beam.angle = THREE.MathUtils.degToRad(light.angle); beam.intensity = light.intensity * level;
+        // From where the lamp is, light only grazes the road: a bright patch by the bumper and nothing beyond. From a little higher it reaches the end of its range evenly.
+        const road = (light.signal === 'head' || light.signal === 'high') && light.pitch <= 0 && light.pitch > -30;
+        beam.decay = road ? 0.3 : 1.1;
+        if (road) { beam.position.y += 1.2; beam.target.position.y += 1.27; }
       }
       beam.target.updateMatrixWorld();
     });

@@ -233,7 +233,7 @@ test('configured spots follow vehicle transforms, signals and camera ordering', 
   car.position.set(5, 2, -3); car.rotation.y = Math.PI / 2; scene.add(car); body.update([car], 0.016, car, lit);
   const spots = scene.children.filter(node => node.isSpotLight); assert.equal(spots.length, 3); const beam = spots[0];
   assert.deepEqual([beam.intensity, beam.distance, beam.angle], [75, 25, THREE.MathUtils.degToRad(20)]);
-  assert.equal(beam.color.getHexString(), 'ff8844'); assert.ok(beam.position.distanceTo(car.localToWorld(new THREE.Vector3(0.5, 0.3, -1))) < 1e-8);
+  assert.equal(beam.color.getHexString(), 'ff8844'); assert.ok(beam.position.distanceTo(car.localToWorld(new THREE.Vector3(0.5, 0.3, -1)).add(new THREE.Vector3(0, 1.2, 0))) < 1e-8);
   assert.equal(spots[1].intensity, 0); body.update([car], 0.016, car, { ...lit, reverse: true }); assert.equal(spots[1].intensity, 25);
   body.dispose();
 });

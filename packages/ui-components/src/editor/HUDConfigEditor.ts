@@ -1,12 +1,19 @@
 import {
+  HOTBAR_MIN_SLOT_SIZE,
   HUDLayoutSystem,
   applyResponsivePosition,
   applyViewportConstraint,
+  computeHotbarGridLayout,
   deriveViewportConstraintOffsets,
+  findUnderlyingAnchorParent,
   hasViewportConstraint,
+  isLayerAbove,
+  keepElementInsideContainer,
   positionFromContainerRect,
   positionFromRect,
+  rectsTouchOrOverlap,
   resolveAnchoredPosition,
+  sortAnchorIdsBottomUp,
   DEFAULT_THEME_ID,
   ThemeResolver,
   createVpIcon,
@@ -16,6 +23,7 @@ import {
   injectBaseTokens,
   injectThemeStyles,
   type HUDInstanceConfig,
+  type HUDLayerRectEntry,
   type HUDLayoutConfig,
   type HUDViewportConstraint,
   type PropField,
@@ -88,6 +96,7 @@ export class HUDConfigEditor {
   private minimized = false;
   private resizeTimer: number | null = null;
   private draggedLayerIndex: number | null = null;
+  private activeDropTargetId: string | null = null;
 
   private readonly onViewportResize: () => void;
 
@@ -181,11 +190,13 @@ export class HUDConfigEditor {
     this.guideLayer = null;
     this.sidebar = null;
     this.propsPanel = null;
+    this.selectedId = null;
+    this.activeDropTargetId = null;
     if (notify) this.onClose?.();
   }
 
   save(): void {
-    this.syncAnchorsFromPreview();
+    this.syncAnchorsFromPreview({ reparentIds: [] });
     const output = cloneConfig(this.tempConfig);
     this.onSave?.(output);
     this.close(true);
@@ -202,6 +213,69 @@ export class HUDConfigEditor {
   private getInstance(id: string | null): HUDInstanceConfig | undefined {
     if (!id) return undefined;
     return this.tempConfig.instances.find((inst) => inst.id === id);
+  }
+
+  private getInstanceLabel(id: string): string {
+    const inst = this.getInstance(id);
+    if (!inst) return id;
+    return inst.label ?? this.resolver.resolveComponent(inst.type)?.label ?? id;
+  }
+
+  private getElementZIndex(id: string): number {
+    const el = this.previews.get(id)?.instance.element;
+    if (!el) return 0;
+    return parseInt(el.style.zIndex || getComputedStyle(el).zIndex || "0", 10) || 0;
+  }
+
+  private isAboveParent(childId: string, parentId: string): boolean {
+    if (!this.previews.has(childId) || !this.previews.has(parentId)) return false;
+    return isLayerAbove(
+      childId,
+      parentId,
+      this.getElementZIndex(childId),
+      this.getElementZIndex(parentId),
+      this.getOrderedIds(),
+    );
+  }
+
+  private getPrimaryDraggedIds(fallbackIds: string[]): string[] {
+    const selected = this.layoutSystem ? Array.from(this.layoutSystem.selection) : [];
+    const present = selected.filter((id) => this.previews.has(id));
+    if (present.length > 0) return present;
+    return fallbackIds.filter((id) => this.previews.has(id));
+  }
+
+  private getLayerRectEntries(): HUDLayerRectEntry[] {
+    const entries: HUDLayerRectEntry[] = [];
+    for (const [id, rec] of this.previews) {
+      entries.push({
+        id,
+        rect: rec.instance.element.getBoundingClientRect(),
+        zIndex: this.getElementZIndex(id),
+      });
+    }
+    return entries;
+  }
+
+  private findAnchorParentForElement(
+    childId: string,
+    entries = this.getLayerRectEntries(),
+  ): string | null {
+    const childEntry = entries.find((e) => e.id === childId);
+    if (!childEntry) return null;
+    const descendants = new Set(this.getAnchorDescendants([childId]));
+    return findUnderlyingAnchorParent(childId, childEntry.rect, entries, {
+      excludeIds: descendants,
+      layerOrder: this.getOrderedIds(),
+    });
+  }
+
+  private updateDropTargetHighlight(primaryIds: string[]): void {
+    this.activeDropTargetId = null;
+    if (primaryIds.length !== 1) return;
+    const id = primaryIds[0];
+    if (!id || hasViewportConstraint(this.tempConfig.hudConstraints?.[id])) return;
+    this.activeDropTargetId = this.findAnchorParentForElement(id);
   }
 
   private buildUI(): void {
@@ -237,16 +311,21 @@ export class HUDConfigEditor {
     layout.setDragGroupResolver((ids) => this.getAnchorDescendants(ids));
     layout.setDragMoveCallback((ids) => {
       this.syncConstraintOffsetsFromPreview(ids);
-      this.syncAnchorsFromPreview();
+      this.syncGlobalPositionsFromPreview();
+      this.updateDropTargetHighlight(this.getPrimaryDraggedIds(ids));
       this.updateGuides();
       this.emitChange();
     });
     layout.setDragEndCallback((ids) => {
+      const primaryIds = this.getPrimaryDraggedIds(ids);
+      this.activeDropTargetId = null;
+      this.keepPreviewInsideViewport();
       this.syncConstraintOffsetsFromPreview(ids);
-      this.syncAnchorsFromPreview();
+      this.syncAnchorsFromPreview({ reparentIds: primaryIds, attachFreeOverlaps: true });
       this.applyPreviewConstraints();
       this.applyPreviewAnchors();
       this.updateGuides();
+      this.renderSidebar();
       this.renderPanel();
       this.emitChange();
     });
@@ -448,6 +527,7 @@ export class HUDConfigEditor {
         props: mergedProps,
         container: previewArea,
         mode: "preview",
+        emit: (event, payload) => this.handlePreviewEvent(inst, event, payload),
       });
 
       const el = instance.element;
@@ -503,12 +583,30 @@ export class HUDConfigEditor {
       vis.onchange = () => {
         inst.visible = vis.checked;
         this.renderPreview();
+        this.renderSidebar();
         this.emitChange();
       };
 
       const label = createVpButton({ label: text, variant: "ghost", size: "xs", title: text });
       label.setAttribute("aria-pressed", String(isSelected));
       row.append(vis, label);
+
+      const anchorParentId = this.tempConfig.hudAnchors?.[id]?.parentId;
+      const hasValidAnchor =
+        Boolean(anchorParentId) &&
+        !hasViewportConstraint(this.tempConfig.hudConstraints?.[id]) &&
+        this.previews.has(id) &&
+        this.isAboveParent(id, anchorParentId!);
+      if (hasValidAnchor && anchorParentId) {
+        const parentText = this.getInstanceLabel(anchorParentId);
+        row.classList.add("is-anchored");
+        row.title = `${text} (anclado a ${parentText})`;
+        const badge = document.createElement("span");
+        badge.className = "vp-hud-layer-parent";
+        badge.textContent = `↳ ${parentText}`;
+        row.appendChild(badge);
+      }
+
       row.onclick = () => {
         this.selectedId = id;
         this.layoutSystem?.select(id, false);
@@ -535,7 +633,23 @@ export class HUDConfigEditor {
         nextOrder.splice(index, 0, moved);
         this.tempConfig.layerOrder = nextOrder;
         this.renderPreview();
+
+        const entries = this.getLayerRectEntries();
+        const movedEntry = entries.find((entry) => entry.id === moved);
+        const reparentIds = [moved];
+        if (movedEntry) {
+          for (const entry of entries) {
+            if (entry.id === moved) continue;
+            if (rectsTouchOrOverlap(entry.rect, movedEntry.rect)) {
+              reparentIds.push(entry.id);
+            }
+          }
+        }
+        this.syncAnchorsFromPreview({ reparentIds, attachFreeOverlaps: true });
+        this.applyPreviewAnchors();
         this.renderSidebar();
+        this.renderPanel();
+        this.updateGuides();
         this.emitChange();
       };
 
@@ -602,6 +716,83 @@ export class HUDConfigEditor {
       if (field.visibleWhen && !field.visibleWhen(propsObj)) continue;
       panel.appendChild(this.buildFieldControl(inst, field, propsObj));
     }
+
+    if (
+      inst.type === "hotbar" &&
+      !propsObj.freeLayout &&
+      (propsObj.containerWidth !== undefined || propsObj.containerHeight !== undefined)
+    ) {
+      const resetBtn = createVpButton({
+        label: "Ajustar tamaño automático",
+        icon: "refresh",
+        variant: "ghost",
+        size: "sm",
+        onClick: () => {
+          const nextProps = { ...(inst.props ?? {}) };
+          delete nextProps.containerWidth;
+          delete nextProps.containerHeight;
+          inst.props = nextProps;
+          this.previews.get(inst.id)?.instance.configure?.({
+            containerWidth: undefined,
+            containerHeight: undefined,
+          });
+          this.applyPreviewConstraints();
+          this.applyPreviewAnchors();
+          this.renderPanel();
+          this.updateGuides();
+          this.emitChange();
+        },
+      });
+      resetBtn.style.width = "100%";
+      panel.appendChild(resetBtn);
+    }
+  }
+
+  private handlePreviewEvent(inst: HUDInstanceConfig, event: string, payload?: unknown): void {
+    if (event === "slotPositionChange" && payload && typeof payload === "object") {
+      const data = payload as { index?: unknown; left?: unknown; top?: unknown };
+      if (
+        typeof data.index === "number" &&
+        typeof data.left === "string" &&
+        typeof data.top === "string"
+      ) {
+        const prevProps = inst.props ?? {};
+        const prevPositions =
+          prevProps.slotPositions && typeof prevProps.slotPositions === "object"
+            ? { ...(prevProps.slotPositions as Record<number, { left: string; top: string }>) }
+            : {};
+        prevPositions[data.index] = { left: data.left, top: data.top };
+        inst.props = { ...prevProps, slotPositions: prevPositions };
+        const preview = this.previews.get(inst.id);
+        preview?.instance.configure?.({ slotPositions: prevPositions });
+        this.emitChange();
+      }
+    }
+  }
+
+  private captureFreeLayoutFromPreview(inst: HUDInstanceConfig): Record<string, unknown> {
+    const previewEl = this.previews.get(inst.id)?.instance.element;
+    const patch: Record<string, unknown> = { freeLayout: true };
+    if (!previewEl) return patch;
+
+    const currentW = Math.round(previewEl.offsetWidth);
+    const currentH = Math.round(previewEl.offsetHeight);
+    if (currentW > 0) patch.containerWidth = currentW;
+    if (currentH > 0) patch.containerHeight = currentH;
+
+    const positions: Record<number, { left: string; top: string }> = {};
+    const slots = previewEl.querySelectorAll<HTMLElement>("[data-slot-index]");
+    slots.forEach((slotEl) => {
+      const idx = Number(slotEl.dataset.slotIndex);
+      if (Number.isInteger(idx) && idx >= 0) {
+        positions[idx] = {
+          left: `${Math.round(slotEl.offsetLeft)}px`,
+          top: `${Math.round(slotEl.offsetTop)}px`,
+        };
+      }
+    });
+    patch.slotPositions = positions;
+    return patch;
   }
 
   private buildFieldControl(
@@ -610,13 +801,51 @@ export class HUDConfigEditor {
     currentProps: Record<string, unknown>,
   ): HTMLElement {
     const commit = (value: unknown) => {
-      inst.props = { ...(inst.props ?? {}), [field.key]: value };
+      const preview = this.previews.get(inst.id);
+
+      // Seamless transition when toggling freeLayout on hotbar
+      if (inst.type === "hotbar" && field.key === "freeLayout") {
+        const isFree = Boolean(value);
+        const patch: Record<string, unknown> = isFree
+          ? this.captureFreeLayoutFromPreview(inst)
+          : {
+              freeLayout: false,
+              slotPositions: {},
+              containerWidth: undefined,
+              containerHeight: undefined,
+            };
+        const nextProps: Record<string, unknown> = { ...(inst.props ?? {}), ...patch };
+        if (!isFree) {
+          delete nextProps.containerWidth;
+          delete nextProps.containerHeight;
+        }
+        inst.props = nextProps;
+        if (preview?.instance.configure) {
+          preview.instance.configure(patch);
+        } else {
+          this.renderPreview();
+        }
+        this.applyPreviewConstraints();
+        this.applyPreviewAnchors();
+        this.updateGuides();
+        this.emitChange();
+        this.renderPanel();
+        return;
+      }
+
+      if (value === undefined) {
+        const nextProps: Record<string, unknown> = { ...(inst.props ?? {}) };
+        delete nextProps[field.key];
+        inst.props = nextProps;
+      } else {
+        inst.props = { ...(inst.props ?? {}), [field.key]: value };
+      }
+
       if (field.key === "width" && typeof value === "number") {
         inst.size = { ...(inst.size ?? {}), width: value };
       } else if (field.key === "height" && typeof value === "number") {
         inst.size = { ...(inst.size ?? {}), height: value };
       }
-      const preview = this.previews.get(inst.id);
       if (preview?.instance.configure) {
         preview.instance.configure({ [field.key]: value });
       } else {
@@ -659,24 +888,90 @@ export class HUDConfigEditor {
       input.value = typeof val === "string" && /^#[0-9a-f]{6}$/i.test(val) ? val : (systemThemes.current?.tokens["--vp-accent"] ?? input.value);
       input.oninput = () => commit(input.value);
       return this.field(field.label, input);
-    } else if (field.type === "number" || field.type === "range") {
+    } else if (field.type === "range") {
+      const min = field.min ?? 0;
+      const max = field.max ?? 100;
+      const step = field.step ?? 1;
+      const wrap = document.createElement("div");
+      wrap.className = "vp-hud-range-row";
+
+      const decBtn = createVpButton({
+        label: "−",
+        variant: "ghost",
+        size: "xs",
+        title: `Reducir ${field.label.toLowerCase()}`,
+        ariaLabel: `Reducir ${field.label}`,
+      });
+      const incBtn = createVpButton({
+        label: "+",
+        variant: "ghost",
+        size: "xs",
+        title: `Aumentar ${field.label.toLowerCase()}`,
+        ariaLabel: `Aumentar ${field.label}`,
+      });
+
       const input = document.createElement("input");
-      input.type = field.type;
-      input.className = field.type === "number" ? "vp-input" : "vp-range";
+      input.type = "range";
+      input.className = "vp-range";
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.value = String(val ?? min);
+
+      const readout = document.createElement("output");
+      readout.className = "vp-hud-range-value";
+
+      const syncRange = () => {
+        const span = max - min;
+        const v = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : min;
+        input.style.setProperty("--vp-range-pct", (span > 0 ? 100 * (v - min) / span : 0) + "%");
+        input.title = String(v);
+        readout.textContent = String(v);
+        decBtn.disabled = v <= min;
+        incBtn.disabled = v >= max;
+      };
+      syncRange();
+
+      const applyNumeric = (next: number) => {
+        const clamped = Math.max(min, Math.min(max, next));
+        input.value = String(clamped);
+        syncRange();
+        commit(clamped);
+      };
+
+      input.oninput = () => {
+        syncRange();
+        const num = parseFloat(input.value);
+        if (Number.isFinite(num)) commit(num);
+      };
+      decBtn.onclick = () => applyNumeric((parseFloat(input.value) || min) - step);
+      incBtn.onclick = () => applyNumeric((parseFloat(input.value) || min) + step);
+
+      wrap.append(decBtn, input, readout, incBtn);
+      const row = this.field(field.label, wrap);
+      input.id = "vp-hud-slider-" + this.propsPanel!.childElementCount;
+      const lbl = row.querySelector("label");
+      if (lbl) lbl.htmlFor = input.id;
+      return row;
+    } else if (field.type === "number") {
+      const isOptionalSize = field.key === "containerWidth" || field.key === "containerHeight";
+      const input = document.createElement("input");
+      input.type = "number";
+      input.className = "vp-input";
       if (field.min !== undefined) input.min = String(field.min);
       if (field.max !== undefined) input.max = String(field.max);
       if (field.step !== undefined) input.step = String(field.step);
-      input.value = String(val ?? 0);
-      const syncRange = () => {
-        if (input.type !== "range") return;
-        const min = field.min ?? 0;
-        const span = (field.max ?? 100) - min;
-        input.style.setProperty("--vp-range-pct", (span > 0 ? 100 * (input.valueAsNumber - min) / span : 0) + "%");
-        input.title = input.value;
-      };
-      syncRange();
+      if (isOptionalSize) {
+        input.placeholder = "Auto";
+        input.value = typeof val === "number" && Number.isFinite(val) ? String(val) : "";
+      } else {
+        input.value = String(val ?? 0);
+      }
       input.oninput = () => {
-        syncRange();
+        if (isOptionalSize && input.value.trim() === "") {
+          commit(undefined);
+          return;
+        }
         const num = parseFloat(input.value);
         if (Number.isFinite(num)) commit(num);
       };
@@ -706,9 +1001,20 @@ export class HUDConfigEditor {
     };
 
     const setConstraint = (patch: Partial<HUDViewportConstraint>) => {
-      constraints[inst.id] = { ...(constraints[inst.id] ?? current), ...patch };
+      const next: HUDViewportConstraint = { ...(constraints[inst.id] ?? current), ...patch };
+      constraints[inst.id] = next;
+      const anchors = (this.tempConfig.hudAnchors ??= {});
+      if (hasViewportConstraint(next)) {
+        delete anchors[inst.id];
+        const el = this.previews.get(inst.id)?.instance.element;
+        if (el) delete el.dataset.hudParent;
+      }
       this.applyPreviewConstraints([inst.id]);
+      if (!hasViewportConstraint(next)) {
+        this.syncAnchorsFromPreview({ reparentIds: [inst.id] });
+      }
       this.applyPreviewAnchors();
+      this.renderSidebar();
       this.updateGuides();
       this.emitChange();
     };
@@ -749,15 +1055,27 @@ export class HUDConfigEditor {
       ),
     );
 
-    // Anchor parent selector
+    // Anchor parent selector (only elements strictly below inst.id and not descendants)
     const anchors = (this.tempConfig.hudAnchors ??= {});
     const anchor = anchors[inst.id];
-    const candidates = this.getOrderedIds().filter((id) => id !== inst.id);
+    const descendants = new Set(this.getAnchorDescendants([inst.id]));
+    const candidates = this.getOrderedIds().filter(
+      (id) =>
+        id !== inst.id &&
+        !descendants.has(id) &&
+        this.previews.has(id) &&
+        this.isAboveParent(inst.id, id),
+    );
+    const activeParentId =
+      anchor?.parentId && candidates.includes(anchor.parentId) ? anchor.parentId : "";
     panel.appendChild(
       makeSelectRow(
         "Anclar a elemento",
-        anchor?.parentId ?? "",
-        [["", "Sin anclaje"], ...candidates.map((id): [string, string] => [id, id])],
+        activeParentId,
+        [
+          ["", "Sin anclaje (libre)"],
+          ...candidates.map((id): [string, string] => [id, this.getInstanceLabel(id)]),
+        ],
         (parentId) => {
           if (!parentId) {
             delete anchors[inst.id];
@@ -771,6 +1089,8 @@ export class HUDConfigEditor {
             anchors[inst.id] = { parentId, pos };
           }
           this.applyPreviewAnchors();
+          this.renderSidebar();
+          this.updateGuides();
           this.emitChange();
         },
       ),
@@ -786,8 +1106,13 @@ export class HUDConfigEditor {
         (pos) => {
           inst.pos = pos;
           delete constraints[inst.id];
+          delete anchors[inst.id];
           this.renderPreview();
+          this.syncAnchorsFromPreview({ reparentIds: [inst.id] });
+          this.applyPreviewAnchors();
+          this.renderSidebar();
           this.renderPanel();
+          this.updateGuides();
           this.emitChange();
         },
       );
@@ -797,17 +1122,54 @@ export class HUDConfigEditor {
 
   private getAnchorDescendants(parentIds: string[]): string[] {
     const anchors = this.tempConfig.hudAnchors ?? {};
+    const constraints = this.tempConfig.hudConstraints ?? {};
     const out = new Set<string>();
     const visit = (pid: string) => {
       for (const [childId, anchor] of Object.entries(anchors)) {
-        if (anchor?.parentId === pid && !out.has(childId)) {
-          out.add(childId);
-          visit(childId);
+        if (
+          anchor?.parentId !== pid ||
+          out.has(childId) ||
+          parentIds.includes(childId) ||
+          hasViewportConstraint(constraints[childId]) ||
+          !this.isAboveParent(childId, pid)
+        ) {
+          continue;
         }
+        out.add(childId);
+        visit(childId);
       }
     };
     parentIds.forEach(visit);
     return Array.from(out);
+  }
+
+  private keepPreviewInsideViewport(): void {
+    const area = this.previewArea;
+    if (!area) return;
+    const anchors = this.tempConfig.hudAnchors ?? {};
+    const orderedIds = sortAnchorIdsBottomUp(
+      Array.from(this.previews.keys()),
+      anchors,
+      (id) => this.getElementZIndex(id),
+      this.getOrderedIds(),
+    );
+    for (const id of orderedIds) {
+      const el = this.previews.get(id)?.instance.element;
+      if (!el) continue;
+      keepElementInsideContainer(el, area);
+    }
+  }
+
+  private syncGlobalPositionsFromPreview(): void {
+    const area = this.previewArea;
+    if (!area) return;
+    const areaRect = area.getBoundingClientRect();
+    for (const [id, rec] of this.previews) {
+      const inst = this.getInstance(id);
+      if (inst) {
+        inst.pos = positionFromContainerRect(rec.instance.element.getBoundingClientRect(), areaRect);
+      }
+    }
   }
 
   private syncConstraintOffsetsFromPreview(ids: string[]): void {
@@ -824,24 +1186,87 @@ export class HUDConfigEditor {
     }
   }
 
-  private syncAnchorsFromPreview(): void {
+  private syncAnchorsFromPreview(options?: {
+    reparentIds?: string[];
+    attachFreeOverlaps?: boolean;
+  }): void {
     const area = this.previewArea;
-    const anchors = this.tempConfig.hudAnchors ?? {};
+    const anchors = (this.tempConfig.hudAnchors ??= {});
+    const constraints = this.tempConfig.hudConstraints ?? {};
     if (!area) return;
+
     const areaRect = area.getBoundingClientRect();
-    for (const [id, rec] of this.previews) {
+    const renderedIds = Array.from(this.previews.keys());
+    const renderedSet = new Set(renderedIds);
+    const reparentSet = new Set(options?.reparentIds ?? []);
+    const attachFreeOverlaps = Boolean(options?.attachFreeOverlaps);
+
+    for (const id of Object.keys(anchors)) {
+      if (!renderedSet.has(id)) continue;
+      const anchor = anchors[id];
+      if (!anchor?.parentId || !renderedSet.has(anchor.parentId)) {
+        delete anchors[id];
+      }
+    }
+
+    const entries = this.getLayerRectEntries();
+    const entryById = new Map(entries.map((e) => [e.id, e]));
+    const orderedIds = sortAnchorIdsBottomUp(
+      renderedIds,
+      anchors,
+      (id) => this.getElementZIndex(id),
+      this.getOrderedIds(),
+    );
+
+    for (const id of orderedIds) {
+      const el = this.previews.get(id)?.instance.element;
+      if (!el) continue;
+      const childRect = entryById.get(id)?.rect ?? el.getBoundingClientRect();
+
       const inst = this.getInstance(id);
       if (inst) {
-        inst.pos = positionFromContainerRect(rec.instance.element.getBoundingClientRect(), areaRect);
+        inst.pos = positionFromContainerRect(childRect as DOMRect, areaRect);
       }
-      const anchor = anchors[id];
-      if (!anchor?.parentId) continue;
-      const parentEl = this.previews.get(anchor.parentId)?.instance.element;
-      if (!parentEl) continue;
-      anchor.pos = positionFromRect(
-        rec.instance.element.getBoundingClientRect(),
-        parentEl.getBoundingClientRect(),
-      );
+
+      if (hasViewportConstraint(constraints[id])) {
+        delete anchors[id];
+        delete el.dataset.hudParent;
+        continue;
+      }
+
+      const existing = anchors[id];
+      const existingValid =
+        Boolean(existing?.parentId) &&
+        renderedSet.has(existing!.parentId!) &&
+        this.isAboveParent(id, existing!.parentId!);
+
+      const shouldReparent =
+        reparentSet.has(id) ||
+        (Boolean(existing?.parentId) && !existingValid) ||
+        (!existing?.parentId && attachFreeOverlaps);
+
+      if (shouldReparent) {
+        const parentId = this.findAnchorParentForElement(id, entries);
+        if (parentId) {
+          const parentRect = entryById.get(parentId)?.rect;
+          if (parentRect) {
+            anchors[id] = {
+              parentId,
+              pos: positionFromRect(childRect as DOMRect, parentRect as DOMRect),
+            };
+          }
+        } else {
+          delete anchors[id];
+          delete el.dataset.hudParent;
+        }
+      } else if (existing?.parentId && existingValid) {
+        const parentRect = entryById.get(existing.parentId)?.rect;
+        if (parentRect) {
+          existing.pos = positionFromRect(childRect as DOMRect, parentRect as DOMRect);
+        }
+      } else {
+        delete el.dataset.hudParent;
+      }
     }
   }
 
@@ -860,15 +1285,52 @@ export class HUDConfigEditor {
   private applyPreviewAnchors(): void {
     const area = this.previewArea;
     const anchors = this.tempConfig.hudAnchors ?? {};
+    const constraints = this.tempConfig.hudConstraints ?? {};
     if (!area) return;
-    for (const [id, anchor] of Object.entries(anchors)) {
-      if (!anchor?.parentId || !anchor.pos) continue;
-      if (hasViewportConstraint(this.tempConfig.hudConstraints?.[id])) continue;
+
+    const renderedIds = Array.from(this.previews.keys());
+    for (const id of renderedIds) {
+      if (!anchors[id]?.parentId) {
+        const el = this.previews.get(id)?.instance.element;
+        if (el) delete el.dataset.hudParent;
+      }
+    }
+
+    const sortedIds = sortAnchorIdsBottomUp(
+      renderedIds.filter((id) => Boolean(anchors[id]?.parentId)),
+      anchors,
+      (id) => this.getElementZIndex(id),
+      this.getOrderedIds(),
+    );
+
+    for (const id of sortedIds) {
+      const anchor = anchors[id];
       const childEl = this.previews.get(id)?.instance.element;
+      if (!childEl) continue;
+
+      if (
+        hasViewportConstraint(constraints[id]) ||
+        !anchor?.parentId ||
+        !anchor.pos ||
+        !this.isAboveParent(id, anchor.parentId)
+      ) {
+        delete childEl.dataset.hudParent;
+        continue;
+      }
+
       const parentEl = this.previews.get(anchor.parentId)?.instance.element;
-      if (!childEl || !parentEl) continue;
+      if (!parentEl) {
+        delete childEl.dataset.hudParent;
+        continue;
+      }
+
       const resolved = resolveAnchoredPosition(area, parentEl, anchor.pos);
-      if (!resolved) continue;
+      if (!resolved) {
+        delete childEl.dataset.hudParent;
+        continue;
+      }
+
+      childEl.dataset.hudParent = anchor.parentId;
       childEl.style.left = resolved.left;
       childEl.style.top = resolved.top;
       childEl.style.bottom = "auto";
@@ -904,6 +1366,24 @@ export class HUDConfigEditor {
       if (c.vertical === "center") addLine(0, areaRect.height / 2, areaRect.width, areaRect.height / 2);
     }
 
+    if (this.activeDropTargetId) {
+      const targetEl = this.previews.get(this.activeDropTargetId)?.instance.element;
+      if (targetEl) {
+        const tRect = targetEl.getBoundingClientRect();
+        const box = document.createElement("div");
+        box.className = "vp-hud-drop-target";
+        box.style.left = `${tRect.left - areaRect.left - 3}px`;
+        box.style.top = `${tRect.top - areaRect.top - 3}px`;
+        box.style.width = `${tRect.width + 6}px`;
+        box.style.height = `${tRect.height + 6}px`;
+        const tag = document.createElement("span");
+        tag.className = "vp-hud-drop-target-label";
+        tag.textContent = `Sobre: ${this.getInstanceLabel(this.activeDropTargetId)}`;
+        box.appendChild(tag);
+        layer.appendChild(box);
+      }
+    }
+
     this.renderResizeHandles(layer, areaRect);
   }
 
@@ -920,9 +1400,16 @@ export class HUDConfigEditor {
     if (!inst || !rec) return;
 
     const schema = rec.definition.propsSchema ?? [];
-    const widthField = schema.find((f) => f.key === "width" && f.type === "number");
-    const heightField = schema.find((f) => f.key === "height" && f.type === "number");
+    const widthField = schema.find(
+      (f) => (f.key === "width" || f.key === "containerWidth") && f.type === "number",
+    );
+    const heightField = schema.find(
+      (f) => (f.key === "height" || f.key === "containerHeight") && f.type === "number",
+    );
     if (!widthField && !heightField) return;
+    const widthKey = widthField?.key ?? "width";
+    const heightKey = heightField?.key ?? "height";
+    const isContainerKey = widthKey === "containerWidth" || heightKey === "containerHeight";
 
     const el = rec.instance.element;
     const rect = el.getBoundingClientRect();
@@ -1000,11 +1487,20 @@ export class HUDConfigEditor {
         const startX = e.clientX;
         const startY = e.clientY;
         const currentProps = (inst.props ?? {}) as Record<string, unknown>;
+        const baseSlotSize = Math.max(
+          HOTBAR_MIN_SLOT_SIZE,
+          Number(currentProps.slotSize ?? rec.definition.defaultProps?.slotSize ?? 50),
+        );
+        const hadContainerHeight = currentProps.containerHeight !== undefined;
         const startW = Number(
-          currentProps.width ?? inst.size?.width ?? rec.definition.defaultProps?.width ?? rect.width,
+          currentProps[widthKey] ??
+            (!isContainerKey ? inst.size?.width ?? rec.definition.defaultProps?.[widthKey] : undefined) ??
+            rect.width,
         );
         const startH = Number(
-          currentProps.height ?? inst.size?.height ?? rec.definition.defaultProps?.height ?? rect.height,
+          currentProps[heightKey] ??
+            (!isContainerKey ? inst.size?.height ?? rec.definition.defaultProps?.[heightKey] : undefined) ??
+            rect.height,
         );
 
         const posTransform = typeof el.style.transform === "string" ? el.style.transform : "";
@@ -1014,26 +1510,104 @@ export class HUDConfigEditor {
         const scaleY = centeredY ? 2 : 1;
 
         const minW = widthField?.min ?? 24;
-        const maxW = widthField?.max ?? 1200;
+        const maxW = widthField?.max ?? 1400;
         const minH = heightField?.min ?? 6;
-        const maxH = heightField?.max ?? 600;
+        const maxH = heightField?.max ?? 800;
 
         const onMove = (moveEvent: MouseEvent) => {
           const patch: Record<string, number> = {};
           if (h.dir === "e" || h.dir === "se") {
             const nextW = Math.round(Math.max(minW, Math.min(maxW, startW + (moveEvent.clientX - startX) * scaleX)));
-            patch.width = nextW;
+            patch[widthKey] = nextW;
           }
           if (h.dir === "s" || h.dir === "se") {
             const nextH = Math.round(Math.max(minH, Math.min(maxH, startH + (moveEvent.clientY - startY) * scaleY)));
-            patch.height = nextH;
+            patch[heightKey] = nextH;
+          }
+
+          if (inst.type === "hotbar") {
+            const count = Math.max(1, Math.trunc(Number(currentProps.slots ?? rec.definition.defaultProps?.slots ?? 9)));
+            const pad = Math.max(0, Number(currentProps.padding ?? rec.definition.defaultProps?.padding ?? 10));
+            const cs = typeof getComputedStyle !== "undefined" ? getComputedStyle(el) : null;
+            const bx = cs ? (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0) : 0;
+            const by = cs ? (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) : 0;
+            const free = Boolean(currentProps.freeLayout);
+            const fixedSlotSize = Boolean(currentProps.fixedSlotSize);
+
+            if (free) {
+              const layout = computeHotbarGridLayout({
+                count,
+                requestedSlotSize: baseSlotSize,
+                padding: pad,
+                containerWidth: patch.containerWidth ?? startW,
+                containerHeight: patch.containerHeight ?? startH,
+                freeLayout: true,
+                borderX: bx,
+                borderY: by,
+              });
+              if (patch.containerWidth !== undefined && layout.width !== undefined) {
+                patch.containerWidth = layout.width;
+              }
+              if (patch.containerHeight !== undefined && layout.height !== undefined) {
+                patch.containerHeight = layout.height;
+              }
+            } else if (fixedSlotSize) {
+              // Fixed slot size: wrap/align inside the box and stop at minimum readable bounds for that slot size.
+              const useBoth = h.dir !== "e" || hadContainerHeight;
+              const layout = computeHotbarGridLayout({
+                count,
+                requestedSlotSize: baseSlotSize,
+                padding: pad,
+                containerWidth: patch.containerWidth ?? (useBoth ? startW : undefined),
+                containerHeight: useBoth ? patch.containerHeight ?? startH : undefined,
+                freeLayout: false,
+                borderX: bx,
+                borderY: by,
+                minSlotSize: baseSlotSize,
+                scaleToFit: false,
+              });
+              if (layout.width !== undefined) patch.containerWidth = layout.width;
+              if (useBoth && layout.height !== undefined) patch.containerHeight = layout.height;
+            } else if (h.dir === "e" && !hadContainerHeight) {
+              // Width-only drag with auto height: wrap smoothly without enlarging slots into a tower.
+              const layout = computeHotbarGridLayout({
+                count,
+                requestedSlotSize: baseSlotSize,
+                padding: pad,
+                containerWidth: patch.containerWidth,
+                freeLayout: false,
+                borderX: bx,
+                borderY: by,
+                scaleToFit: false,
+              });
+              if (layout.width !== undefined) patch.containerWidth = layout.width;
+              patch.slotSize = layout.slotSize;
+            } else {
+              // Default auto-fit: scale/wrap all slots inside the box and enforce readable minimums.
+              const layout = computeHotbarGridLayout({
+                count,
+                requestedSlotSize: baseSlotSize,
+                padding: pad,
+                containerWidth: patch.containerWidth ?? startW,
+                containerHeight: patch.containerHeight ?? startH,
+                freeLayout: false,
+                borderX: bx,
+                borderY: by,
+                scaleToFit: true,
+              });
+              if (layout.width !== undefined) patch.containerWidth = layout.width;
+              if (layout.height !== undefined) patch.containerHeight = layout.height;
+              patch.slotSize = layout.slotSize;
+            }
           }
 
           inst.props = { ...(inst.props ?? {}), ...patch };
-          inst.size = {
-            width: patch.width ?? inst.size?.width ?? startW,
-            height: patch.height ?? inst.size?.height ?? startH,
-          };
+          if (!isContainerKey) {
+            inst.size = {
+              width: patch.width ?? inst.size?.width ?? startW,
+              height: patch.height ?? inst.size?.height ?? startH,
+            };
+          }
           rec.instance.configure?.(patch);
           this.applyPreviewConstraints();
           this.applyPreviewAnchors();
@@ -1043,7 +1617,12 @@ export class HUDConfigEditor {
         const onUp = () => {
           document.removeEventListener("mousemove", onMove);
           document.removeEventListener("mouseup", onUp);
+          this.syncAnchorsFromPreview({ reparentIds: [id], attachFreeOverlaps: true });
+          this.applyPreviewConstraints();
+          this.applyPreviewAnchors();
+          this.renderSidebar();
           this.renderPanel();
+          this.updateGuides();
           this.emitChange();
         };
 

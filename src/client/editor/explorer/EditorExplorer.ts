@@ -146,8 +146,10 @@ export class EditorExplorer {
 		}
 	}
 	private flatRows: SceneTreeRow[] = [];
-	private rowHeight = 32;
+	private rowHeight = 42;
+	private rowHeightMeasured = false;
 	private windowFrame = 0;
+	private treeResizeObserver: ResizeObserver | null = null;
 	private treeSelection = false;
 	private lastActiveId: string | null = null;
 	private dragSource: HTMLElement | null = null;
@@ -473,6 +475,16 @@ export class EditorExplorer {
 		this.treeContainer = document.createElement("div");
 		this.treeContainer.className = "vp-exp-tree";
 		this.treeContainer.setAttribute("role", "tree");
+		this.treeContainer.addEventListener?.("scroll", () => this.scheduleWindow(), {
+			passive: true,
+			signal: this.events.signal,
+		});
+		if (typeof ResizeObserver !== "undefined") {
+			this.treeResizeObserver = new ResizeObserver(() => {
+				if (this.isVisible && !this.isCollapsed) this.scheduleWindow();
+			});
+			this.treeResizeObserver.observe(this.treeContainer);
+		}
 		this.sceneContentContainer.appendChild(this.treeContainer);
 		this.mainPanel.appendChild(this.sceneContentContainer);
 
@@ -968,11 +980,25 @@ export class EditorExplorer {
 		const index = this.flatRows.findIndex(row => row.node.id === id);
 		const height = this.treeContainer.clientHeight;
 		if (index < 0 || !height) return;
-		const top = 8 + index * this.rowHeight, bottom = top + this.rowHeight;
+		const paddingTop = this.getTreeMetrics().paddingTop;
+		const top = paddingTop + index * this.rowHeight, bottom = top + this.rowHeight;
 		if (top < this.treeContainer.scrollTop) this.treeContainer.scrollTop = top;
 		else if (bottom > this.treeContainer.scrollTop + height) this.treeContainer.scrollTop = bottom - height;
 		else return;
 		this.renderWindow();
+	}
+
+	private getTreeMetrics(): { paddingTop: number; gap: number } {
+		if (typeof getComputedStyle === "undefined" || !this.treeContainer) {
+			return { paddingTop: 10, gap: 4 };
+		}
+		const cs = getComputedStyle(this.treeContainer);
+		const paddingTop = parseFloat(cs.paddingTop);
+		const gap = parseFloat(cs.rowGap || cs.gap);
+		return {
+			paddingTop: Number.isFinite(paddingTop) ? paddingTop : 10,
+			gap: Number.isFinite(gap) ? gap : 4,
+		};
 	}
 
 	private clearSearch(): void {
@@ -1013,10 +1039,11 @@ export class EditorExplorer {
 		const focusedRow = focused?.closest?.("[data-node-id]") as HTMLElement | null;
 		const focusedId = focusedRow?.getAttribute("data-node-id");
 		const focusedAction = focusedRow && focused !== focusedRow ? Array.from(focusedRow.querySelectorAll(".explorer-row-action")).indexOf(focused!) : -1;
+		const { paddingTop, gap } = this.getTreeMetrics();
 		// Hidden panels have no height: a screenful is enough until they are shown.
 		const height = container.clientHeight || (typeof ResizeObserver !== "undefined" ? 800 : 0);
-		const start = height ? Math.max(0, Math.floor((container.scrollTop - 8) / this.rowHeight) - 10) : 0;
-		const end = height ? Math.min(this.flatRows.length, Math.ceil((container.scrollTop + height - 8) / this.rowHeight) + 10) : this.flatRows.length;
+		const start = height ? Math.max(0, Math.floor((container.scrollTop - paddingTop) / this.rowHeight) - 10) : 0;
+		const end = height ? Math.min(this.flatRows.length, Math.ceil((container.scrollTop + height - paddingTop) / this.rowHeight) + 10) : this.flatRows.length;
 		if (typeof container.insertBefore !== "function") {
 			container.replaceChildren();
 			for (const row of this.flatRows) this.renderNodeItem(row.node, container, row.depth);
@@ -1039,7 +1066,7 @@ export class EditorExplorer {
 			}) ?? null;
 			if (index > previous) {
 				const spacer = document.createElement("div");
-				spacer.style.cssText = `height: ${(index - previous) * this.rowHeight}px; flex: 0 0 auto;`;
+				spacer.style.cssText = `height: ${Math.max(0, (index - previous) * this.rowHeight - gap)}px; flex: 0 0 auto;`;
 				container.insertBefore(spacer, nextPinned);
 			}
 			if (!existing) {
@@ -1051,8 +1078,21 @@ export class EditorExplorer {
 		}
 		if (previous < this.flatRows.length) {
 			const spacer = document.createElement("div");
-			spacer.style.cssText = `height: ${(this.flatRows.length - previous) * this.rowHeight}px; flex: 0 0 auto;`;
+			spacer.style.cssText = `height: ${Math.max(0, (this.flatRows.length - previous) * this.rowHeight - gap)}px; flex: 0 0 auto;`;
 			container.appendChild(spacer);
+		}
+		// Measure actual rendered row pitch once when visible so spacers stay accurate without mid-click rerenders.
+		if (!this.rowHeightMeasured && this.isVisible) {
+			const sampleRow = container.querySelector?.("[data-node-id]") as HTMLElement | null;
+			const sampleHeight = sampleRow?.getBoundingClientRect?.().height ?? 0;
+			if (sampleHeight >= 16) {
+				this.rowHeightMeasured = true;
+				const measuredPitch = Math.round(sampleHeight + gap);
+				if (Math.abs(measuredPitch - this.rowHeight) >= 2) {
+					this.rowHeight = measuredPitch;
+					this.scheduleWindow();
+				}
+			}
 		}
 		}
 		if (focusedId && focusedRow && !focusedRow.isConnected) {
@@ -1431,28 +1471,35 @@ export class EditorExplorer {
 		};
 
 		// Botones de orden rápido
+		const siblings = this.hierarchy.getChildren(node.parentId);
+		const siblingIndex = siblings.findIndex((s) => s.id === node.id);
+
 		const btnUp = document.createElement("button");
 		btnUp.type = "button";
-		btnUp.className = "vp-exp-tree-btn";
+		btnUp.className = "vp-exp-tree-btn explorer-row-action";
 		btnUp.title = "Subir orden de hermano";
 		btnUp.setAttribute("aria-label", "Subir orden de hermano");
+		btnUp.draggable = false;
+		btnUp.disabled = siblingIndex <= 0;
 		btnUp.appendChild(createVpIcon("arrowUp", { size: 12 }));
+		btnUp.onmousedown = (e) => e.stopPropagation();
 		btnUp.onclick = (e) => {
 			e.stopPropagation();
-			this.hierarchy.reorderChild(node.id, Math.max(0, node.order - 1));
-			this.renderTree();
+			this.moveInList(node, -1);
 		};
 
 		const btnDown = document.createElement("button");
 		btnDown.type = "button";
-		btnDown.className = "vp-exp-tree-btn";
+		btnDown.className = "vp-exp-tree-btn explorer-row-action";
 		btnDown.title = "Bajar orden de hermano";
 		btnDown.setAttribute("aria-label", "Bajar orden de hermano");
+		btnDown.draggable = false;
+		btnDown.disabled = siblingIndex < 0 || siblingIndex >= siblings.length - 1;
 		btnDown.appendChild(createVpIcon("arrowDown", { size: 12 }));
+		btnDown.onmousedown = (e) => e.stopPropagation();
 		btnDown.onclick = (e) => {
 			e.stopPropagation();
-			this.hierarchy.reorderChild(node.id, node.order + 1);
-			this.renderTree();
+			this.moveInList(node, 1);
 		};
 
 		rowHandle.actions.append(btnUp, btnDown);
@@ -1490,8 +1537,20 @@ export class EditorExplorer {
 	}
 	private moveInList(node: HierarchyNode, by: number): void {
 		if (this.refuseLocked([node.id])) return;
-		const { id, order } = node, to = Math.max(0, order + by), place = (at: number) => { this.hierarchy.reorderChild(id, at); this.renderTree(); };
-		this.history.execute({ name: "Cambiar de lugar en la lista", execute: () => place(to), undo: () => place(order) });
+		const siblings = this.hierarchy.getChildren(node.parentId);
+		const fromIndex = siblings.findIndex((s) => s.id === node.id);
+		if (fromIndex < 0) return;
+		const toIndex = Math.max(0, Math.min(siblings.length - 1, fromIndex + by));
+		if (toIndex === fromIndex) return;
+		const place = (at: number) => {
+			this.hierarchy.reorderChild(node.id, at);
+			this.renderTree();
+		};
+		this.history.execute({
+			name: "Cambiar de lugar en la lista",
+			execute: () => place(toIndex),
+			undo: () => place(fromIndex),
+		});
 	}
 
 	/** The placed prefab a piece belongs to. */
@@ -2361,6 +2420,8 @@ export class EditorExplorer {
 		this.prefabEditing.dispose();
 		this.prefabPlacement.cancel();
 		if (this.game.sceneFocus && this.game.sceneFocus.onChange === this.focusChange) this.game.sceneFocus.onChange = this.previousFocusChange;
+		this.treeResizeObserver?.disconnect();
+		this.treeResizeObserver = null;
 		if (this.windowFrame && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(this.windowFrame);
 		this.cancelDrag();
 		if (this.hideTimeoutId) {

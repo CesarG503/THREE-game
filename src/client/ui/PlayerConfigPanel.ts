@@ -1342,8 +1342,8 @@ export class PlayerConfigPanel {
         }
         worldGroup.appendChild(allowedField);
 
-                // --- HUD DEL ROL ---
-        const hudGroup = makeGroup(statsCol, "HUD del Rol", "widget", "var(--vp-cyan)");
+        // --- HUD DEL ROL (ubicado debajo de Inventario inicial) ---
+        const hudGroup = makeGroup(document.createDocumentFragment(), "HUD del Rol", "widget", "var(--vp-cyan)");
 
         // --- HUD CONFIG BUTTON (unified @viper/ui-components editor) ---
         const engineHudBtn = createVpButton({
@@ -1462,6 +1462,7 @@ export class PlayerConfigPanel {
         if (this.game.inventoryManager) {
             this.contentArea.appendChild(roleInventory(this.game, this.manager, profile));
         }
+        this.contentArea.appendChild(hudGroup);
         this.contentArea.appendChild(grid);
     }
 

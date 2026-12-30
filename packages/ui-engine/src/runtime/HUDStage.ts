@@ -2,8 +2,10 @@ import {
   applyResponsivePosition,
   applyViewportConstraint,
   hasViewportConstraint,
+  isLayerAbove,
   keepElementInsideContainer,
   resolveAnchoredPosition,
+  sortAnchorIdsBottomUp,
 } from "../layout/HUDResponsiveUtils";
 import { DEFAULT_THEME_ID, ThemeResolver } from "../registry/ThemeResolver";
 import {
@@ -273,13 +275,13 @@ export class HUDStage {
   }
 
   applyLayoutPass(): void {
-    this.applyConstraints();
-    this.applyAnchors();
-    this.keepInsideViewport();
-    this.applyConstraints();
-    this.applyAnchors();
-    this.keepInsideViewport();
     this.applyLayerOrder();
+    this.applyConstraints();
+    this.applyAnchors();
+    this.keepInsideViewport();
+    this.applyConstraints();
+    this.applyAnchors();
+    this.keepInsideViewport();
   }
 
   private applyActiveThemeAppearance(): void {
@@ -306,19 +308,23 @@ export class HUDStage {
     return order;
   }
 
+  private getElementZIndex(id: string): number {
+    const el = this.getElement(id);
+    if (!el) return 0;
+    return parseInt(el.style.zIndex || getComputedStyle(el).zIndex || "0", 10) || 0;
+  }
+
   private isAboveParent(childId: string, parentId: string): boolean {
     const child = this.getElement(childId);
     const parent = this.getElement(parentId);
     if (!child || !parent) return false;
-
-    const childZ = parseInt(child.style.zIndex || getComputedStyle(child).zIndex || "0", 10) || 0;
-    const parentZ = parseInt(parent.style.zIndex || getComputedStyle(parent).zIndex || "0", 10) || 0;
-    if (childZ !== parentZ) return childZ > parentZ;
-
-    const order = this.getResolvedLayerOrder(this.getMountedIds());
-    const childIndex = order.indexOf(childId);
-    const parentIndex = order.indexOf(parentId);
-    return childIndex !== -1 && parentIndex !== -1 && childIndex < parentIndex;
+    return isLayerAbove(
+      childId,
+      parentId,
+      this.getElementZIndex(childId),
+      this.getElementZIndex(parentId),
+      this.getResolvedLayerOrder(this.getMountedIds()),
+    );
   }
 
   private applyConstraints(): void {
@@ -336,9 +342,27 @@ export class HUDStage {
 
   private applyAnchors(): void {
     const anchors = this.layoutConfig.hudAnchors;
+    const mountedIds = this.getMountedIds();
+    const order = this.getResolvedLayerOrder(mountedIds);
+
+    for (const id of mountedIds) {
+      if (!anchors?.[id]?.parentId) {
+        const el = this.getElement(id);
+        if (el) delete el.dataset.hudParent;
+      }
+    }
+
     if (!anchors) return;
 
-    for (const [id, anchor] of Object.entries(anchors)) {
+    const sortedIds = sortAnchorIdsBottomUp(
+      mountedIds.filter((id) => Boolean(anchors[id]?.parentId)),
+      anchors,
+      (id) => this.getElementZIndex(id),
+      order,
+    );
+
+    for (const id of sortedIds) {
+      const anchor = anchors[id];
       const el = this.getElement(id);
       if (!el) continue;
 
@@ -353,10 +377,16 @@ export class HUDStage {
       }
 
       const parentEl = this.getElement(anchor.parentId);
-      if (!parentEl) continue;
+      if (!parentEl) {
+        delete el.dataset.hudParent;
+        continue;
+      }
 
       const resolved = resolveAnchoredPosition(this.container, parentEl, anchor.pos);
-      if (!resolved) continue;
+      if (!resolved) {
+        delete el.dataset.hudParent;
+        continue;
+      }
 
       el.dataset.hudParent = anchor.parentId;
       el.style.left = resolved.left;
@@ -392,10 +422,10 @@ export class HUDStage {
     this.layoutFrameId = requestAnimationFrame(() => {
       this.layoutFrameId = null;
       if (this.isDestroyed) return;
+      this.applyLayerOrder();
       this.applyConstraints();
       this.applyAnchors();
       this.keepInsideViewport();
-      this.applyLayerOrder();
     });
   }
 

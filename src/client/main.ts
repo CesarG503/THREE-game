@@ -1,5 +1,4 @@
-import "@viper/ui-theme-vanilla/install";
-import "@viper/ui-theme-minimal/install";
+import "./themeBootstrap";
 import { Router } from "./routing/Router";
 import { Game } from "./Game";
 import { renderLobby } from "./ui/LobbyScreen";
@@ -15,10 +14,6 @@ import {
 	releaseHeldScreen,
 	type ScreenExperiencePlayer,
 } from "./managers/screens/ScreenExperiencePlayer";
-//Cambio de diseño de UI
-import { systemThemes } from "@viper/ui-engine/core";
-//Coloca el nombre en el string de abajo
-systemThemes.activate("vanilla");
 
 const router = new Router();
 let game: Game | null = null;

@@ -32,7 +32,7 @@ import { createCurvedGeometry, normalizeCurvature, patchCurvature, resolveCurvat
 import { TransformGizmo } from "../editor/TransformGizmo"
 import { updateImpulsePadVisuals } from "../fx/NeonImpulseVisual"
 import { applyVpConfigGroup, createVpButton, injectVpSystemStyles, syncVpRange } from "@viper/ui-components"
-import type { VpIconName } from "@viper/ui-engine/core"
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core"
 
 const INSPECTOR_SECTION_META: Record<string, { icon: VpIconName; accent: string }> = {
     "Posición": { icon: "move", accent: "var(--vp-cyan)" },
@@ -1184,7 +1184,18 @@ export class ObjectInspector {
     }
 
     renderTextures(container) {
-        const sss=document.createElement('details');sss.style.gridColumn='1 / -1';const title=document.createElement('summary');title.textContent='Material translúcido · Subsurface';sss.append(title);
+        const sss = document.createElement('details');
+        sss.className = 'vp-oi-subsurface';
+        const title = document.createElement('summary');
+        title.className = 'vp-oi-sss-summary';
+        const titleIcon = createVpIcon('sparkles', { size: 13 });
+        const titleText = document.createElement('span');
+        titleText.textContent = 'Material translúcido · Subsurface';
+        title.append(titleIcon, titleText);
+        const body = document.createElement('div');
+        body.className = 'vp-oi-sss-body';
+        sss.append(title, body);
+
         const update = (key, value) => {
             for (const obj of this.editTargets) {
                 const settings = obj.userData.textureSettings;
@@ -1192,11 +1203,58 @@ export class ObjectInspector {
                 this.game.broadcastObjectUpdate?.(obj);
             }
         };
-        const refreshers=[];
-        for(const [key,label,type,min,max,step] of [['enabled','Activar translucidez','checkbox',0,1,1],['strength','Intensidad de dispersión','number',0,3,0.05],['thickness','Espesor','number',0,1,0.05],['power','Concentración de luz','number',1,16,0.5],['absorption','Absorción de luz','number',0,12,0.1],['distortion','Distorsión de la luz','number',0,1,0.05],['color','Color transmitido','color',0,1,1]] as const){
-          const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label+' ';wrap.style.display='block';input.type=type;input.min=String(min);input.max=String(max);input.step=String(step);input.setAttribute('aria-label',label);input.onchange=()=>update(key,type==='checkbox'?input.checked:type==='color'?input.value:Number(input.value));wrap.append(input);sss.append(wrap);refreshers.push(()=>{const c=normalizeSubsurface(this.selectedObject?.userData.textureSettings?.subsurface);if(type==='checkbox')input.checked=c[key];else input.value=String(c[key]);});
+        const refreshers: Array<() => void> = [];
+        for (const [key, label, type, min, max, step] of [
+            ['enabled', 'Activar translucidez', 'checkbox', 0, 1, 1],
+            ['strength', 'Intensidad de dispersión', 'number', 0, 3, 0.05],
+            ['thickness', 'Espesor', 'number', 0, 1, 0.05],
+            ['power', 'Concentración de luz', 'number', 1, 16, 0.5],
+            ['absorption', 'Absorción de luz', 'number', 0, 12, 0.1],
+            ['distortion', 'Distorsión de la luz', 'number', 0, 1, 0.05],
+            ['color', 'Color transmitido', 'color', 0, 1, 1],
+        ] as const) {
+            const wrap = document.createElement('label');
+            const labelEl = document.createElement('span');
+            labelEl.textContent = label;
+            const input = document.createElement('input');
+            input.type = type;
+            if (type === 'number') {
+                input.min = String(min);
+                input.max = String(max);
+                input.step = String(step);
+                input.className = 'vp-input vp-oi-sss-input';
+                wrap.className = 'vp-oi-sss-row';
+                labelEl.className = 'vp-oi-sss-label';
+            } else if (type === 'checkbox') {
+                input.className = 'vp-check';
+                wrap.className = 'vp-oi-check-row vp-oi-check-row--between vp-oi-sss-toggle';
+                labelEl.className = 'vp-oi-sss-label';
+            } else {
+                input.className = 'vp-color';
+                wrap.className = 'vp-oi-sss-row';
+                labelEl.className = 'vp-oi-sss-label';
+            }
+            input.setAttribute('aria-label', label);
+            input.onchange = () =>
+                update(
+                    key,
+                    type === 'checkbox'
+                        ? input.checked
+                        : type === 'color'
+                            ? input.value
+                            : Number(input.value),
+                );
+            wrap.append(labelEl, input);
+            body.append(wrap);
+            refreshers.push(() => {
+                const c = normalizeSubsurface(this.selectedObject?.userData.textureSettings?.subsurface);
+                if (type === 'checkbox') input.checked = c[key];
+                else input.value = String(c[key]);
+            });
         }
-        this.refreshSubsurface=()=>refreshers.forEach(fn=>fn());sss.addEventListener('toggle',()=>this.refreshSubsurface());container.append(sss);
+        this.refreshSubsurface = () => refreshers.forEach(fn => fn());
+        sss.addEventListener('toggle', () => this.refreshSubsurface());
+        container.append(sss);
 
         this.animatedTexturePicker = new AnimatedTexturePicker(path => this.updateTexture(path));
         this.animatedTexturePicker.element.style.gridColumn = "1 / -1";

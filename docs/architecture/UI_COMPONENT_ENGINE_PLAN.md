@@ -22,9 +22,11 @@ La entrada histórica `@viper/ui-engine` mantiene reexportaciones durante la tra
 
 > **Estado actual (2026-12-29): Migración de UI actual completada.** Las pantallas y superficies activas del servicio, editores, menús (`Esc`, `H`), chat (`T`), Emotes, Viper Motion y la barra rápida/hotbar ya están unificadas sobre `--vp-*` Vanilla Toon. Los puntos abiertos abajo (**D.2**, **F**–**J**) corresponden a extensiones futuras (nuevas UIs por venir, segundo tema completo, proveedores intercambiables de iconos y publicación administrativa), no a deuda bloqueante de la migración actual.
 
-Primer corte del segundo ciclo. La aplicación importa `@viper/ui-theme-vanilla/install` al inicio de `src/client/main.ts`. Las rutas de TypeScript se comparten en `tsconfig.ui-paths.json`. Vite resuelve las cuatro entradas en `vite.config.ts`. Los paquetes se consumen desde el código fuente del repositorio.
+**Arranque del servicio (2026-12-30).** Vite y `src/client/themeBootstrap.ts` comparten `SERVICE_THEME`, actualmente Vanilla. El HTML inicial y el cliente usan la misma selección sin consultar ni escribir `localStorage`. Ambos temas se distribuyen y registran en el cliente. La selección se fija al compilar y la publicación desde servidor sigue pendiente en I. Consulta el [flujo de arranque, límites y pruebas manuales](UI_COMPONENT_ENGINE_PLAN_HANDOFF.md#arranque-del-tema-del-servicio).
 
-En la prueba aislada de navegador se registró un tema derivado temporal. Cambió el acento del sistema y del HUD base y el radio de un botón. El HUD personalizado conservó su propio acento. Al volver a Vanilla se mantuvieron el foco, el texto del input, la instancia de vista previa y una sola hoja global. La prueba temporal cubre la mecánica de activación. El tema Minimal completo queda en H.
+Las rutas de TypeScript se comparten en `tsconfig.ui-paths.json`. Los paquetes se consumen desde el código fuente del repositorio.
+
+En la prueba aislada de navegador se registró un tema derivado temporal. Cambió el acento del sistema y del HUD base y el radio de un botón. El HUD personalizado conservó su propio acento. Al volver a Vanilla se mantuvieron el foco, el texto del input, la instancia de vista previa y una sola hoja global. La prueba temporal cubre la mecánica de activación. Minimal ya está integrado. Su validación visual y de intercambio en vivo queda en H.
 
 - [x] **A. Contratos**. Distinguir SystemTheme y UIThemePack, versionar el esquema y conservar los IDs persistidos.
 - [x] **B. Gestor**. Registrar, heredar, validar y sustituir tokens y CSS sin reconstruir el DOM. Rechazar duplicados, ciclos y padres ausentes sin perder el tema vigente.

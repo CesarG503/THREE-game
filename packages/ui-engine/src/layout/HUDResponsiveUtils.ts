@@ -1,8 +1,22 @@
 import type {
+  HUDAnchor,
   HUDViewportConstraint,
   UIPosition,
   UIPositionObject,
 } from "../types/index";
+
+export interface HUDRectLike {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface HUDLayerRectEntry {
+  id: string;
+  rect: HUDRectLike;
+  zIndex: number;
+}
 
 export interface ViewportMetrics {
   width: number;
@@ -356,7 +370,10 @@ export function resolveAnchoredPosition(
   };
 }
 
-export function rectsTouchOrOverlap(a?: DOMRect | null, b?: DOMRect | null): boolean {
+export function rectsTouchOrOverlap(
+  a?: HUDRectLike | null,
+  b?: HUDRectLike | null,
+): boolean {
   if (!a || !b) return false;
   return (
     a.right >= b.left &&
@@ -364,6 +381,114 @@ export function rectsTouchOrOverlap(a?: DOMRect | null, b?: DOMRect | null): boo
     a.bottom >= b.top &&
     a.top <= b.bottom
   );
+}
+
+/**
+ * Returns true when `childId` is strictly above `parentId` in stacking order
+ * (higher z-index, or earlier index in `layerOrder` when z-indices tie).
+ */
+export function isLayerAbove(
+  childId: string,
+  parentId: string,
+  childZ: number,
+  parentZ: number,
+  layerOrder?: string[],
+): boolean {
+  if (childId === parentId) return false;
+  if (childZ !== parentZ) return childZ > parentZ;
+  if (!layerOrder) return false;
+  const childIndex = layerOrder.indexOf(childId);
+  const parentIndex = layerOrder.indexOf(parentId);
+  return childIndex !== -1 && parentIndex !== -1 && childIndex < parentIndex;
+}
+
+/**
+ * Finds the highest underlying layer entry that touches or overlaps `childId`.
+ * Returns `null` when nothing sits underneath `childId` (it moves freely).
+ */
+export function findUnderlyingAnchorParent(
+  childId: string,
+  childRect: HUDRectLike,
+  entries: HUDLayerRectEntry[],
+  options?: {
+    excludeIds?: ReadonlySet<string>;
+    layerOrder?: string[];
+  },
+): string | null {
+  const childEntry = entries.find((entry) => entry.id === childId);
+  if (!childEntry) return null;
+
+  const order = options?.layerOrder;
+  const excludeIds = options?.excludeIds;
+
+  let best: HUDLayerRectEntry | null = null;
+  let bestOrderIndex = Number.POSITIVE_INFINITY;
+
+  for (const candidate of entries) {
+    if (candidate.id === childId || excludeIds?.has(candidate.id)) continue;
+    if (!isLayerAbove(childId, candidate.id, childEntry.zIndex, candidate.zIndex, order)) {
+      continue;
+    }
+    if (!rectsTouchOrOverlap(childRect, candidate.rect)) continue;
+
+    const candOrderIndex = order ? order.indexOf(candidate.id) : -1;
+    const normalizedOrder = candOrderIndex === -1 ? Number.POSITIVE_INFINITY : candOrderIndex;
+    if (
+      !best ||
+      candidate.zIndex > best.zIndex ||
+      (candidate.zIndex === best.zIndex && normalizedOrder < bestOrderIndex)
+    ) {
+      best = candidate;
+      bestOrderIndex = normalizedOrder;
+    }
+  }
+
+  return best?.id ?? null;
+}
+
+/**
+ * Sorts IDs bottom-to-top (lowest z-index first; later `layerOrder` entry first
+ * on ties) and enforces parent-before-child order so multi-level anchor chains
+ * resolve in a single pass.
+ */
+export function sortAnchorIdsBottomUp(
+  ids: string[],
+  anchors: Record<string, HUDAnchor> | undefined,
+  getZIndex: (id: string) => number,
+  layerOrder?: string[],
+): string[] {
+  const sorted = [...ids].sort((a, b) => {
+    const zDiff = getZIndex(a) - getZIndex(b);
+    if (zDiff !== 0) return zDiff;
+    if (layerOrder) {
+      const idxA = layerOrder.indexOf(a);
+      const idxB = layerOrder.indexOf(b);
+      if (idxA !== -1 && idxB !== -1 && idxA !== idxB) return idxB - idxA;
+    }
+    return 0;
+  });
+
+  if (!anchors) return sorted;
+
+  const idSet = new Set(sorted);
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const out: string[] = [];
+
+  const visit = (id: string) => {
+    if (visited.has(id) || visiting.has(id)) return;
+    visiting.add(id);
+    const parentId = anchors[id]?.parentId;
+    if (parentId && idSet.has(parentId)) {
+      visit(parentId);
+    }
+    visiting.delete(id);
+    visited.add(id);
+    out.push(id);
+  };
+
+  for (const id of sorted) visit(id);
+  return out;
 }
 
 export function keepElementInsideContainer(

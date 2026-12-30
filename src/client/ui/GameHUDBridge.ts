@@ -52,6 +52,30 @@ function compactObj<T extends Record<string, unknown>>(obj: T): Partial<T> {
   return out;
 }
 
+function normalizeSlotPositions(raw: unknown): Record<number, { left: string; top: string }> {
+  const out: Record<number, { left: string; top: string }> = {};
+  if (Array.isArray(raw)) {
+    raw.forEach((pos, idx) => {
+      if (pos && typeof pos === "object" && typeof (pos as any).left === "string" && typeof (pos as any).top === "string") {
+        out[idx] = { left: (pos as any).left, top: (pos as any).top };
+      }
+    });
+    return out;
+  }
+  if (raw && typeof raw === "object") {
+    for (const [k, pos] of Object.entries(raw)) {
+      const idx = Number(k);
+      if (Number.isInteger(idx) && idx >= 0 && pos && typeof pos === "object") {
+        const p = pos as { left?: unknown; top?: unknown };
+        if (typeof p.left === "string" && typeof p.top === "string") {
+          out[idx] = { left: p.left, top: p.top };
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function legacyHudSettingsToEngineConfig(
   settings: HUDConfig,
   options: LegacyMigrationOptions = {},
@@ -133,12 +157,13 @@ export function legacyHudSettingsToEngineConfig(
       props: {
         slots: s.inventorySlots ?? 9,
         slotSize: s.inventorySlotSize ?? 50,
+        fixedSlotSize: Boolean(s.inventoryFixedSlotSize ?? false),
         padding: s.inventoryPadding ?? 10,
         containerWidth: s.inventoryContainerWidth,
         containerHeight: s.inventoryContainerHeight,
         freeLayout: Boolean(s.inventoryFreeLayout ?? false),
-        slotAlignment: s.inventorySlotAlignment ?? "top-center",
-        slotPositions: s.inventorySlotPositions ?? {},
+        slotAlignment: s.inventorySlotAlignment ?? "center",
+        slotPositions: normalizeSlotPositions(s.inventorySlotPositions),
       },
     });
   }
@@ -308,9 +333,12 @@ export function engineConfigToLegacyHudSettings(
       if (inst.pos) next.inventoryPos = inst.pos;
       if (p.slots !== undefined) next.inventorySlots = p.slots;
       if (p.slotSize !== undefined) next.inventorySlotSize = p.slotSize;
+      if (p.fixedSlotSize !== undefined) next.inventoryFixedSlotSize = Boolean(p.fixedSlotSize);
       if (p.padding !== undefined) next.inventoryPadding = p.padding;
       if (p.containerWidth !== undefined) next.inventoryContainerWidth = p.containerWidth;
+      else delete next.inventoryContainerWidth;
       if (p.containerHeight !== undefined) next.inventoryContainerHeight = p.containerHeight;
+      else delete next.inventoryContainerHeight;
       if (p.freeLayout !== undefined) next.inventoryFreeLayout = p.freeLayout;
       if (p.slotAlignment !== undefined) next.inventorySlotAlignment = p.slotAlignment;
       if (p.slotPositions !== undefined) next.inventorySlotPositions = p.slotPositions;

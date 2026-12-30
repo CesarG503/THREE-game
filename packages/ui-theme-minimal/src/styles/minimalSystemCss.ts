@@ -864,6 +864,78 @@ export const MINIMAL_SYSTEM_CSS = `
   color: var(--vp-item-accent, var(--vp-accent));
 }
 
+#object-inspector .vp-oi-subsurface {
+  border: 1px solid var(--vp-border);
+  border-radius: var(--vp-radius-sm);
+  box-shadow: none;
+}
+
+#object-inspector .vp-oi-sss-summary {
+  background: var(--vp-panel-2);
+  font-weight: 600;
+}
+
+/* ---- Initial Loading & Route Loading Screen ---- */
+#loading {
+  padding: 10px 18px;
+  border-radius: var(--vp-radius-md);
+  border: 1px solid var(--vp-border);
+  background: var(--vp-panel);
+  color: var(--vp-text);
+  font-family: var(--vp-font);
+  font-size: 14px;
+  font-weight: 600;
+  text-shadow: none;
+  box-shadow: none;
+}
+
+html[data-route-loading] #viper-route-loading {
+  background: var(--vp-bg);
+}
+
+#viper-route-loading .loading-card {
+  border: 1px solid var(--vp-border);
+  border-top: 2px solid var(--vp-accent);
+  border-radius: var(--vp-radius-lg);
+  background: var(--vp-panel);
+  box-shadow: none;
+}
+
+#viper-route-loading .loading-mark {
+  width: 34px;
+  height: 34px;
+  border: 2.5px solid var(--vp-border);
+  border-top-color: var(--vp-accent);
+  border-right-color: var(--vp-accent);
+  box-shadow: none;
+}
+
+#viper-route-loading .loading-title {
+  font-family: var(--vp-font);
+  font-size: 18px;
+  font-weight: 600;
+  text-shadow: none;
+}
+
+#viper-route-loading .loading-sub {
+  font-weight: 500;
+}
+
+#viper-route-loading .loading-track {
+  height: 4px;
+  border: 0;
+  background: var(--vp-panel-3);
+  box-shadow: none;
+}
+
+#viper-route-loading .loading-bar {
+  background: var(--vp-accent);
+}
+
+html[data-route-loading="error"] #viper-route-loading .loading-card {
+  border-top-color: var(--vp-danger, var(--vp-red));
+}
+
 #construction-menu.vp-construction-shell {
   border: 1px solid var(--vp-border-normal);
   border-radius: var(--vp-radius-lg);

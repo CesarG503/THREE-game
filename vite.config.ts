@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { SERVICE_THEME } from './src/client/serviceTheme.ts';
 import { resolve } from 'node:path';
 
 const clientRoot = fileURLToPath(new URL('./src/client', import.meta.url));
@@ -16,6 +17,9 @@ export default defineConfig(({ mode }) => {
   appType: 'spa',
   plugins: [{
     name: 'viper-vite-services',
+    transformIndexHtml(html) {
+      return html.replace('__SERVICE_THEME__', SERVICE_THEME);
+    },
     config(config) {
       // SSR middleware instances have no HTTP server for Vite's HMR socket.
       if (config.server?.middlewareMode === true) {

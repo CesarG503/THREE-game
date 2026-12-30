@@ -1158,6 +1158,7 @@ export const VP_SYSTEM_CSS = `
   --vp-tree-depth: 0;
   --vp-item-accent: var(--vp-accent);
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -1366,5 +1367,71 @@ export const VP_SYSTEM_CSS = `
   .vp-tree-row {
     transition: none;
   }
+}
+
+/* ---- Initial Loading & Route Loading (Vanilla Toon) ---- */
+#loading {
+  padding: 12px 22px;
+  border-radius: var(--vp-radius-lg, 18px);
+  border: 3px solid var(--vp-ink, #101429);
+  background: var(--vp-panel, #283059);
+  color: var(--vp-text, #fffdf5);
+  font-family: var(--vp-font-display, "Fredoka", "Nunito", system-ui, sans-serif);
+  font-size: 18px;
+  font-weight: 900;
+  text-shadow: 0 2px 0 var(--vp-ink, #101429);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 6px 0 var(--vp-ink, #101429);
+}
+
+html[data-route-loading] #viper-route-loading {
+  color: var(--vp-text, #fffdf5);
+  font-family: var(--vp-font, "Nunito", system-ui, -apple-system, sans-serif);
+  background:
+    radial-gradient(circle, rgba(255,255,255,0.06) 1.5px, transparent 1.5px),
+    radial-gradient(circle at 82% 16%, color-mix(in srgb, var(--vp-magenta, #ff6eb4) 24%, transparent), transparent 36%),
+    radial-gradient(circle at 16% 84%, color-mix(in srgb, var(--vp-cyan, #33d6ff) 22%, transparent), transparent 34%),
+    var(--vp-bg, #1b2140);
+  background-size: 26px 26px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+#viper-route-loading .loading-card {
+  border-radius: var(--vp-radius-xl, 22px);
+  border: 3px solid var(--vp-ink, #101429);
+  border-top: 6px solid var(--vp-cyan, #33d6ff);
+  background: var(--vp-panel, #283059);
+  box-shadow:
+    inset 0 3px 0 rgba(255,255,255,0.18),
+    0 8px 0 var(--vp-ink, #101429);
+}
+
+#viper-route-loading .loading-mark {
+  width: 46px;
+  height: 46px;
+  border: 5px solid var(--vp-panel-3, #1f2648);
+  border-top-color: var(--vp-cyan, #33d6ff);
+  border-right-color: var(--vp-amber, #ffd447);
+  box-shadow: 0 3px 0 var(--vp-ink, #101429);
+}
+
+#viper-route-loading .loading-title {
+  font-family: var(--vp-font-display, "Fredoka", "Nunito", system-ui, sans-serif);
+  font-size: 22px;
+  font-weight: 900;
+  text-shadow: 0 2.5px 0 var(--vp-ink, #101429);
+}
+
+#viper-route-loading .loading-sub {
+  font-weight: 700;
+}
+
+#viper-route-loading .loading-track {
+  height: 12px;
+  border: 2.5px solid var(--vp-ink, #101429);
+  background: var(--vp-panel-3, #1f2648);
+  box-shadow: inset 0 2px 0 rgba(16,20,41,0.45);
+}
+
+#viper-route-loading .loading-bar {
+  background: linear-gradient(90deg, var(--vp-purple, #8d6bff), var(--vp-cyan, #33d6ff));
 }
 `;

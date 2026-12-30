@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html data-vp-system-theme="__SERVICE_THEME__">
 
 <head>
     <meta charset="UTF-8">
@@ -92,6 +92,45 @@
             border-radius:999px;
             background:linear-gradient(90deg, var(--vp-purple, #8d6bff), var(--vp-cyan, #33d6ff));
             animation:viper-route-slide 1.35s ease-in-out infinite;
+        }
+        html[data-vp-system-theme="minimal"][data-route-loading] #viper-route-loading {
+            color:var(--vp-text, #f2f4f8);
+            font-family:var(--vp-font, system-ui, -apple-system, sans-serif);
+            background:var(--vp-bg, #111318);
+        }
+        html[data-vp-system-theme="minimal"] #viper-route-loading .loading-card {
+            border-radius:var(--vp-radius-lg, 12px);
+            border:1px solid var(--vp-border, rgba(255,255,255,0.12));
+            border-top:2px solid var(--vp-accent, #5ea0ff);
+            background:var(--vp-panel, #181b22);
+            box-shadow:none;
+        }
+        html[data-vp-system-theme="minimal"] #viper-route-loading .loading-mark {
+            width:34px;
+            height:34px;
+            border:2.5px solid var(--vp-border, rgba(255,255,255,0.16));
+            border-top-color:var(--vp-accent, #5ea0ff);
+            border-right-color:var(--vp-accent, #5ea0ff);
+            box-shadow:none;
+        }
+        html[data-vp-system-theme="minimal"] #viper-route-loading .loading-title {
+            font-family:var(--vp-font, system-ui, -apple-system, sans-serif);
+            font-size:18px;
+            font-weight:600;
+            text-shadow:none;
+        }
+        html[data-vp-system-theme="minimal"] #viper-route-loading .loading-sub {
+            font-weight:500;
+            color:var(--vp-muted, #9aa3b5);
+        }
+        html[data-vp-system-theme="minimal"] #viper-route-loading .loading-track {
+            height:4px;
+            border:0;
+            background:var(--vp-panel-3, #14171e);
+            box-shadow:none;
+        }
+        html[data-vp-system-theme="minimal"] #viper-route-loading .loading-bar {
+            background:var(--vp-accent, #5ea0ff);
         }
         #viper-route-loading .loading-action {
             margin-top:6px;

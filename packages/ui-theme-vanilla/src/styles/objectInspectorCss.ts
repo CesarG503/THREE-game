@@ -61,7 +61,6 @@ export const OBJECT_INSPECTOR_CSS = `
   width: 22px;
   height: 22px;
   border-radius: var(--vp-radius-xs);
-  color: var(--vp-ink);
 }
 
 #object-inspector .vp-oi-section.vp-config-group {
@@ -485,6 +484,81 @@ export const OBJECT_INSPECTOR_CSS = `
   margin-bottom: 6px;
 }
 
+#object-inspector .vp-oi-subsurface {
+  grid-column: 1 / -1;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--vp-ink);
+  border-radius: var(--vp-radius-sm);
+  background: var(--vp-panel-3);
+  box-shadow: inset 0 2px 0 rgba(16, 20, 41, 0.35), 0 2px 0 var(--vp-ink);
+}
+
+#object-inspector .vp-oi-sss-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  margin: 0;
+  list-style: none;
+  color: var(--vp-cyan);
+  background: linear-gradient(180deg, var(--vp-panel-2), var(--vp-panel-3));
+  user-select: none;
+}
+
+#object-inspector .vp-oi-sss-summary::-webkit-details-marker {
+  display: none;
+}
+
+#object-inspector .vp-oi-sss-summary::after {
+  content: "▸";
+  margin-left: auto;
+  color: var(--vp-muted);
+  transition: transform 0.14s var(--vp-ease);
+}
+
+#object-inspector .vp-oi-subsurface[open] > .vp-oi-sss-summary {
+  margin-bottom: 0;
+  border-bottom: 2px solid var(--vp-border);
+}
+
+#object-inspector .vp-oi-subsurface[open] > .vp-oi-sss-summary::after {
+  transform: rotate(90deg);
+}
+
+#object-inspector .vp-oi-sss-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+#object-inspector .vp-oi-sss-toggle {
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid var(--vp-border);
+}
+
+#object-inspector .vp-oi-sss-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+#object-inspector .vp-oi-sss-label {
+  font-size: var(--vp-text-xs);
+  font-weight: 700;
+  color: var(--vp-text);
+  min-width: 0;
+}
+
+#object-inspector .vp-oi-sss-input {
+  width: 84px;
+  flex: 0 0 auto;
+  text-align: center;
+}
+
 #object-inspector .vp-oi-section :is(label, span):not(.vp-config-group-icon):not(.vp-icon):not(.vp-badge):not(.vp-badge-label) {
   color: var(--vp-text);
 }
@@ -493,9 +567,8 @@ export const OBJECT_INSPECTOR_CSS = `
   color: inherit;
 }
 
-#object-inspector .vp-oi-section .vp-config-group-icon,
 #object-inspector .vp-oi-section .vp-config-group-icon .vp-icon {
-  color: var(--vp-ink);
+  color: inherit;
 }
 
 #object-inspector .vp-oi-section .vp-oi-num.has-axis .vp-oi-num-label {

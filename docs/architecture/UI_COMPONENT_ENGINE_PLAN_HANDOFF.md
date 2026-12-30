@@ -72,9 +72,27 @@ Decide según lo que tendría que cambiar al sustituir Vanilla. Una acción pued
 | Aplicación | `document.documentElement.dataset.vpSystemTheme` y una hoja `#vp-system-styles` | `data-ui-theme` y `data-ui-themes` en el stage y en la previsualización |
 | Persistencia | Pendiente de publicación por el servicio | Mantener la compatibilidad con `hudSettings.themeId`, las instancias, roles y mapas existentes |
 
-[main.ts](../../src/client/main.ts) importa [install.ts](../../packages/ui-theme-vanilla/src/install.ts) antes de construir la interfaz. El instalador registra y activa Vanilla si todavía no hay tema activo. `injectVpSystemStyles()` asegura el montaje de un tema ya activo. En una página aislada importa el instalador antes de crear controles.
-
 El HUD base hereda los tokens globales por CSS. Un pack puede sobrescribirlos localmente. El stage limpia sus anteriores sobrescrituras al cambiar de pack. Copiar el diccionario completo de Vanilla al stage impediría heredar los cambios globales. Los dos registros usan el ID `vanilla` con propósitos independientes. Cambiar el servicio no debe llamar a `stage.setTheme()` ni guardar el mapa.
+
+### Arranque del tema del servicio
+
+**Configuración actual.** `SERVICE_THEME` vale `vanilla`. Para cambiarlo a `minimal`, edita [serviceTheme.ts](../../src/client/serviceTheme.ts). En producción vuelve a compilar y despliega juntos el HTML y los módulos del cliente. El servidor todavía no selecciona el tema por petición.
+
+Antes, el HTML consultaba `localStorage["vp.systemTheme"]` y el cliente guardaba allí el tema después de activarlo. Si la clave conservaba otro tema, los indicadores de carga podían cambiar de aspecto durante el arranque. Se eliminaron la lectura y la escritura. Las claves antiguas se ignoran y no hace falta borrarlas.
+
+1. [Vite](../../vite.config.ts) sustituye `__SERVICE_THEME__` en [index.html](../../index.html). El atributo `data-vp-system-theme` permite aplicar desde el primer render los estilos de `#loading` y `#viper-route-loading`.
+2. [main.ts](../../src/client/main.ts) importa primero [themeBootstrap.ts](../../src/client/themeBootstrap.ts). Este registra Vanilla antes de Minimal porque Minimal hereda de Vanilla. Activa el mismo `SERVICE_THEME` sin leer el atributo del DOM.
+3. `ThemeManager` monta los tokens y estilos en `#vp-system-styles`. `injectVpSystemStyles()` asegura el montaje del tema activo. En una página aislada importa el instalador antes de crear controles.
+
+**Alcance de DevTools.** El cliente incluye ambos temas. Quien tenga acceso a la instancia de `systemThemes` puede activar localmente el otro tema. También puede editar el CSS de su pestaña. Estos cambios no publican una configuración ni afectan a otros usuarios. Distribuir solo el tema elegido y sus dependencias es una opción futura. Minimal necesita la base de Vanilla.
+
+**Verificación realizada.** Pasaron `npm run typecheck` y `node --test tests/uiComponentEngine.test.mjs`. En una comprobación con Vite se verificó por separado para Vanilla y Minimal que el atributo del HTML transformado coincide con el tema activado por el módulo. Falta observar el primer render en navegador.
+
+**Prueba manual pendiente para cada tema**
+
+- Guarda en `vp.systemTheme` el ID del tema contrario desde DevTools. Desactiva la caché y simula una red lenta.
+- Recarga la portada y abre directamente `/play/<id>` y `/editor/<id>` con una experiencia válida. Comprueba que ningún indicador muestra el tema contrario antes de aparecer la pantalla.
+- Comprueba que la clave permanece intacta y que existe una sola hoja `#vp-system-styles`. Repite sin la clave y restaura la configuración original al terminar.
 
 ## Migrar una pantalla
 
@@ -308,11 +326,11 @@ La migración de las UIs actuales está **cerrada**. Usa el [plan vigente](UI_CO
 | D.2 · Futuras UIs / opcionales | `HUD_EDITOR_CSS`, `settingsPanelCss.ts`, `editorExplorerCss.ts`, `objectInspectorCss.ts` y `chatCss.ts` ya están en `ui-theme-vanilla`. Solo queda aplicar el estándar a nuevas UIs y, si se editan, limpiar estilos locales de [UIPositionSelector.ts](../../packages/ui-components/src/editor/UIPositionSelector.ts) y [environmentMenu.css](../../src/client/ui/environmentMenu.css). | Cada superficie toma su presentación del tema. Quedan identificados y justificados los datos y medidas funcionales inline. El editor y su previsualización mantienen ámbitos separados. |
 | F · Iconos | [Registro Solar](../../packages/ui-engine/src/icons/index.ts), alias y [generador](../../scripts/sync-solar-icons.mjs). | Dos proveedores resuelven los mismos alias offline. Se conservan los estilos fijados explícitamente y se actualizan los iconos ya montados. |
 | G · Experiencias | [ThemeResolver](../../packages/ui-engine/src/registry/ThemeResolver.ts), bridge, editor y [UiPackStorage](../../src/client/ui/UiPackStorage.ts). | Los widgets heredados y sustituidos coinciden en edición y partida. Se conservan ajustes, compatibilidad y propiedad. |
-| H · Segundo tema | Crear un tema de contraste, provisionalmente Minimal. Usa primero la prueba de ida y vuelta. | Cambian controles, tipografía, iconos y HUD base sin bifurcar pantallas. Regresar a Vanilla deja un solo tema activo y conserva el estado. |
+| H · Segundo tema | Validar el tema Minimal ya integrado y la transición Vanilla → Minimal → Vanilla. | Cambian controles, tipografía, iconos y HUD base sin bifurcar pantallas. Regresar a Vanilla deja un solo tema activo y conserva el estado. |
 | I · Servicio | Diseñar la publicación descrita abajo, con carga inicial y reversión. | El servidor decide la versión autorizada. Sesiones distintas ven lo publicado y un usuario sin permisos no puede cambiarlo. |
 | J · Adopción | Nuevas UIs por venir y retiro opcional de rutas legacy `public/js/` / [viperTheme.ts](../../src/client/ui/viperTheme.ts). | Migración comprobada por flujo. Retirar una ruta histórica solo tras comprobar consumidores y compilación. |
 
-**Cuándo retomar trabajo.** Cada nueva pantalla debe nacer directamente con `@viper/ui-components`, `createVpIcon` y un módulo en `packages/ui-theme-vanilla/src/styles/`. Si se desea evolucionar la plataforma de temas, el siguiente paso de mayor valor es **H** (crear un tema derivado Minimal para ejercitar el intercambio real en vivo) y luego **I** (publicación administrativa en servidor).
+**Cuándo retomar trabajo.** Cada nueva pantalla debe nacer directamente con `@viper/ui-components`, `createVpIcon` y un módulo en `packages/ui-theme-vanilla/src/styles/`. Si se desea evolucionar la plataforma de temas, el siguiente paso de mayor valor es **H** (validar el arranque y el intercambio en vivo con Minimal) y luego **I** (publicación administrativa en servidor).
 
 ### Publicación administrativa pendiente
 

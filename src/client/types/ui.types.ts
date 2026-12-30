@@ -117,6 +117,7 @@ export interface HUDConfig {
     inventoryPos?: UIPosition;
     inventorySlots?: number;
     inventorySlotSize?: number;
+    inventoryFixedSlotSize?: boolean;
     inventoryPadding?: number;
     inventoryContainerWidth?: number;
     inventoryContainerHeight?: number;

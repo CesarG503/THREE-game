@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import { performance } from "node:perf_hooks";
 import { createServer } from "vite";
@@ -45,4 +46,43 @@ test("flattens ten thousand nodes promptly", () => {
   const start = performance.now();
   assert.equal(sceneTreeRows(model, new Set(), "node").length, 10000);
   assert.ok(performance.now() - start < 500);
+});
+
+test("EditorExplorer updates virtualized window on scroll and keeps tree rows non-shrinking", () => {
+  const explorerSrc = readFileSync(new URL("../src/client/editor/explorer/EditorExplorer.ts", import.meta.url), "utf8");
+  const systemCss = readFileSync(new URL("../packages/ui-theme-vanilla/src/styles/systemCss.ts", import.meta.url), "utf8");
+  assert.match(explorerSrc, /treeContainer\.addEventListener\?\.\("scroll",\s*\(\)\s*=>\s*this\.scheduleWindow\(\)/);
+  assert.ok(explorerSrc.includes("treeResizeObserver"));
+  assert.ok(explorerSrc.includes("measuredPitch"));
+  assert.ok(explorerSrc.includes("rowHeightMeasured"));
+  assert.ok(explorerSrc.includes("this.moveInList(node, -1)"));
+  assert.ok(explorerSrc.includes("this.moveInList(node, 1)"));
+  assert.ok(explorerSrc.includes("btnUp.onmousedown = (e) => e.stopPropagation()"));
+  assert.ok(explorerSrc.includes("const fromIndex = siblings.findIndex"));
+  assert.match(systemCss, /\.vp-tree-row\s*\{[^}]*flex-shrink:\s*0/s);
+});
+
+test("reorderChild moves siblings cleanly even with duplicate or sparse orders", () => {
+  const dup = new EditorHierarchyModel();
+  for (const id of ["a", "b", "c"]) {
+    dup.addNode({ id, name: id, type: "object", parentId: null, order: 0, isGroup: false });
+  }
+  const moveByIndex = (model, id, by) => {
+    const node = model.getNode(id);
+    const siblings = model.getChildren(node.parentId);
+    const from = siblings.findIndex((s) => s.id === id);
+    const to = Math.max(0, Math.min(siblings.length - 1, from + by));
+    model.reorderChild(id, to);
+  };
+  moveByIndex(dup, "c", -1);
+  assert.deepEqual(dup.getChildren(null).map((n) => n.id), ["a", "c", "b"]);
+  moveByIndex(dup, "a", 1);
+  assert.deepEqual(dup.getChildren(null).map((n) => n.id), ["c", "a", "b"]);
+
+  const sparse = new EditorHierarchyModel();
+  for (const [id, order] of [["x", 10], ["y", 20], ["z", 30]]) {
+    sparse.addNode({ id, name: id, type: "object", parentId: null, order, isGroup: false });
+  }
+  moveByIndex(sparse, "z", -1);
+  assert.deepEqual(sparse.getChildren(null).map((n) => n.id), ["x", "z", "y"]);
 });

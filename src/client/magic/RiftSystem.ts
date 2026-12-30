@@ -11,8 +11,6 @@ import {
   makeRift,
   climateArea,
   riftMask,
-  riftStart,
-  riftWidth,
   RIFT_ID,
   MAX_RIFTS,
   RIFT_IMPACT_MS,
@@ -31,7 +29,8 @@ import { RiftLens } from './RiftShaders';
 import { RiftRemnants } from './RiftFracture';
 import { RiftPhysics } from './RiftPhysics';
 import { RiftGround } from './RiftGround';
-import { makeChannel } from './RiftChannel';
+import { flatSurface, makeChannel } from './RiftChannel';
+import { baseHeight, instanceId, ImpactPreparation } from './ImpactPreparation';
 
 import { structuralBreaks, RiftDebris, type Break } from './RiftStructures';
 type Live = {
@@ -320,18 +319,41 @@ export class RiftSystem {
   surfaceY(x: number, z: number) {
     const terrain = this.g.proceduralTerrain;
     if (terrain?.settings.enabled) return terrain.surfaceHeight(x, z) ?? 0;
-    let y = 0;
-    for (const cut of this.cuts) {
-      const along = (x - cut.x) * cut.dx + (z - cut.z) * cut.dz - riftStart;
+    return flatSurface(this.cuts, x, z);
+  }
+  private preparation?: ImpactPreparation;
+  private skipPrediction?: string;
+  private discardPreparation() {
+    this.preparation?.dispose();
+    this.preparation = undefined;
+  }
+  prepareImpact(cut: RiftCast, now: number) {
+    const when = cut.time + RIFT_IMPACT_MS;
+    if (now >= when || document.hidden || this.skipPrediction === cut.id || !this.g.groundGroup) return;
+    const pending = this.preparation;
+    if (pending && pending.when < when && pending.when + 500 > now) return;
+    try {
       if (
-        along > 0 &&
-        along < cut.length &&
-        Math.abs((z - cut.z) * cut.dx - (x - cut.x) * cut.dz) <
-          riftWidth(cut, along, (z - cut.z) * cut.dx - (x - cut.x) * cut.dz)
-      )
-        y = Math.min(y, -cut.depth);
+        !pending ||
+        pending.cut.at(-1) !== cut ||
+        (pending.terrain && pending.terrain.source !== this.g.proceduralTerrain.field)
+      ) {
+        this.discardPreparation();
+        const next = [...this.cuts, cut].slice(-MAX_RIFTS);
+        this.preparation = new ImpactPreparation(this.g, this.ground, next, when);
+      }
+      this.preparation?.step();
+    } catch (error) {
+      this.discardPreparation();
+      this.skipPrediction = cut.id;
+      console.warn('Se calculará el cráter al confirmar el golpe', error);
     }
-    return y;
+  }
+  preparedChannel(id: string) {
+    if (this.preparation?.cut.at(-1)?.vortex === id) return this.preparation.channel?.root;
+  }
+  cancelImpact(id: string) {
+    if (this.preparation?.cut.at(-1)?.vortex === id) this.discardPreparation();
   }
   vortexShake(power: number) {
     this.shake.power = Math.max(this.shake.power, power);
@@ -348,7 +370,9 @@ export class RiftSystem {
   }
   receive(state: RiftSync) {
     if (state.fires) this.g.blade?.vortex.fire.sync(state.fires);
-    if (state.pillars)for (const c of state.pillars)if(c.owner!==this.g.networkManager.playerId)this.g.blade?.arts.effects.play(c);
+    if (state.pillars)
+      for (const c of state.pillars)
+        if (c.owner !== this.g.networkManager.playerId) this.g.blade?.arts.effects.play(c);
     if (state.vortices) this.g.blade?.vortex.sync(state.vortices);
 
     if (!state.cuts.length) {
@@ -366,6 +390,7 @@ export class RiftSystem {
       if (area && endOfClimate(area) > now) areas.set(area.id, area);
     }
     this.climateAreas = [...areas.values()].slice(-MAX_CLIMATE_AREAS);
+    if (this.preparation && !this.preparation.matches(state.cuts)) this.discardPreparation();
     this.cuts = state.cuts;
     this.physics.prune(this.cuts, now);
     if (!state.live) {
@@ -432,23 +457,19 @@ export class RiftSystem {
       headshot: false,
     });
   }
-  private reconcileObjects(active: RiftCast[]) {
+  private reconcileObjects(active: RiftCast[], prepared?: Break[]) {
     const g = this.g;
     this.structuresDirty = false;
     const restore = new Set(this.broken.keys());
     const debris = new Map<Live, Break[]>();
-    const broken = structuralBreaks(
-      g.sceneManager.scene,
-      active,
-      (x, z) => {
-        if (!g.proceduralTerrain.settings.enabled) return 0;
-        const p = g.proceduralTerrain.field.sample(x, z);
-        return p.height + p.fracture;
-      },
-      (o) =>
-        g.editorHierarchy?.getNode(o.userData.uuid)?.metadata?.prefabInstanceId ??
-        o.userData.prefabInstanceId,
-    );
+    const broken =
+      prepared ??
+      structuralBreaks(
+        g.sceneManager.scene,
+        active,
+        (x, z) => baseHeight(g.proceduralTerrain, x, z),
+        (o) => instanceId(g, o),
+      );
     for (const part of broken) {
       const obj = part.object,
         data = obj.userData;
@@ -539,14 +560,15 @@ export class RiftSystem {
     const g = this.g,
       t = g.proceduralTerrain;
     const proc = t.settings.enabled;
+    const prepared = this.preparation?.matches(active) ? this.preparation : undefined;
     if (key !== this.key) {
       this.key = key;
       t.fractures = active;
-      if (proc) t.configure(g.environmentConfig.proceduralTerrain, g.environmentConfig);
-      this.reconcileObjects(active);
+      if (proc) t.configure(g.environmentConfig.proceduralTerrain, g.environmentConfig, prepared?.terrain);
+      this.reconcileObjects(active, prepared?.breaks(active));
     }
     if (this.floorKey !== key) {
-      this.ground.rebuild(active);
+      this.ground.rebuild(active, prepared?.floors);
       this.floorKey = key;
       const grid = g.sceneManager.scene.getObjectByName('mapGrid');
       if (active.length && grid?.visible) {
@@ -559,7 +581,10 @@ export class RiftSystem {
       }
     }
     this.disposeChannel?.();
-    this.disposeChannel = active.length ? makeChannel(g, active) : undefined;
+    this.disposeChannel = active.length ? (prepared?.attachChannel() ?? makeChannel(g, active)) : undefined;
+    this.discardPreparation();
+    const scene = g.sceneManager.scene;
+    scene.userData.floorRevision = (scene.userData.floorRevision ?? 0) + 1;
     this.physics.terrainChanged();
     const now = this.now();
     for (const cut of active) {
@@ -573,6 +598,7 @@ export class RiftSystem {
     this.ground.floorCount = n;
   }
   beforeGroundChange() {
+    this.discardPreparation();
     this.ground.reset();
     this.ground.floorCount = undefined;
     this.floorKey = '';
@@ -583,6 +609,7 @@ export class RiftSystem {
   private display(text: string) {
     if (!this.hud) {
       this.hud = document.createElement('div');
+      this.hud.dataset.playerHud = 'rift';
       this.hud.style.cssText =
         'position:fixed;left:50%;transform:translateX(-50%);bottom:16%;color:#ccfaff;letter-spacing:.09em;background:linear-gradient(90deg,transparent,#06132cec 19% 81%,transparent);padding:7px 48px;font:600 12px system-ui;pointer-events:none;z-index:91;white-space:nowrap';
       document.body.append(this.hud);
@@ -736,6 +763,8 @@ export class RiftSystem {
     if (snapshot.length) this.receive({ type: 'riftState', cuts: snapshot, falls, pastAreas });
   }
   clear(keepBodies = false) {
+    this.discardPreparation();
+    this.skipPrediction = undefined;
     this.shake.power = 0;
     if (!keepBodies) this.physics.clear();
     this.cancel();

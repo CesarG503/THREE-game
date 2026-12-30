@@ -6,7 +6,20 @@ import type { FireCell, FireLook } from '../../../server/shared/vortexFire';
 let atlas: T.Texture | undefined;
 function plume() {
   if (!atlas) {
-    atlas = new T.TextureLoader().load('/assets/fire/plume.webp');
+    const texture = (atlas = new T.Texture());
+    const url = '/assets/fire/plume.webp';
+    const ready = (image: HTMLImageElement | ImageBitmap) => {
+      texture.image = image;
+      texture.needsUpdate = true;
+    };
+    const fallback = () => new T.ImageLoader().load(url, ready);
+    // Decode the 2048px sheet away from the first GPU upload. This flipbook
+    // already has WebGL orientation, so ImageBitmap needs no vertical flip.
+    if (typeof createImageBitmap !== 'undefined')
+      new T.ImageBitmapLoader()
+        .setOptions({ imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+        .load(url, ready, undefined, fallback);
+    else fallback();
     atlas.flipY = false;
     atlas.minFilter = T.LinearFilter;
     atlas.generateMipmaps = false;
@@ -192,6 +205,10 @@ const sparkFragment = `
 export type FireSource = { cells: FireCell[]; size: number; start: number; end: number; look: FireLook };
 export class HybridFire extends T.Group {
   private passes: T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>[] = [];
+  static upload(renderer: T.WebGLRenderer) {
+    const map = plume();
+    if (map.image) renderer.initTexture(map);
+  }
   static preload() {
     plume();
   }

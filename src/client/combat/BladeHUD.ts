@@ -115,6 +115,7 @@ export class BladeHUD {
     private press: (i: number) => void,
     private release: (key: string) => void,
   ) {
+    this.root.dataset.playerHud = 'blade';
     this.root.style.cssText =
       'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:20px clamp(5px,1vw,14px);flex-wrap:wrap;justify-content:center;width:max-content;max-width:90vw;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
     this.label.style.cssText =

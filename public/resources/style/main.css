@@ -940,3 +940,11 @@ input:checked+.toggle-slider:before {
     #chat-hint { font-size: 0; }
     #chat-hint::after { content: "Toca ☰ → Chat para escribir"; font-size: 11px; }
 }
+
+/* Role and temporary cinematic visibility. Keep each control's own display state. */
+body.player-hud-hidden :is(#game-hud-layer, #inventory-container, #crosshair, #fuego-counter,
+    #interaction-prompt, #button-interaction-prompt, #move-prompt-container, [data-player-hud], [id^="fz-counter-"]),
+body.player-cinematic :is(#viper-editor-quick, #viper-editor-tool-strip, #viper-editor-tool-selector,
+    #aerial-grid-status, #game-timer-display, #chat-hint, #chat-messages, .viper-touch-controls) {
+    display: none !important;
+}

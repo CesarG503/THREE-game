@@ -217,7 +217,15 @@ float distanceOf(float z){
   if(lens.w<-.5)return mix(lens.x,lens.y,z);
   return lens.x/max(1.e-8,1.-z*(1.-lens.x/lens.y));
 }
-float lightAt(vec2 uv){return luma(textureLod(viewColor,clamp(uv,0.,1.),0.).rgb);}
+vec4 inkSource(vec2 uv){
+  vec4 c=textureLod(viewColor,clamp(uv,0.,1.),0.);
+  #ifdef FRAMEBUFFER_INK
+    return sRGBTransferEOTF(c);
+  #else
+    return c;
+  #endif
+}
+float lightAt(vec2 uv){return luma(inkSource(uv).rgb);}
 float widthPx(){return 1./max(1.,pixels*scaleArt);}
 float plate(float d,float aa){return 1.-smoothstep(-aa,aa,d);}
 float masked(float z,vec2 uv){
@@ -480,8 +488,12 @@ vec2 starAnchor(vec2 anchor,float margin){
 void main(){
   vec2 p=pos/scaleArt;
   float pose=floor(frame);
-  vec4 source=texture2D(viewColor,viewUV);
-  float z=depthSample(viewUV);
+  vec4 source=inkSource(viewUV);
+  #ifdef FRAMEBUFFER_INK
+    float z=1.;
+  #else
+    float z=depthSample(viewUV);
+  #endif
   #ifdef CLEAR_INK_DEPTH
   float body=0.;
   #else
@@ -787,6 +799,16 @@ void main(){
 			blending: three.NoBlending,
 			depthFunc: three.AlwaysDepth
 		});
+		// For a screen-space hit, sample the already rendered world. Keep the
+		// existing depth buffer and avoid re-compiling the world for a HDR target.
+		let overlayMaterial, screenCopy;
+		function screenInk() {
+			return overlayMaterial ??= new three.ShaderMaterial({
+				uniforms, vertexShader: sceneMaterial.vertexShader, fragmentShader: sceneMaterial.fragmentShader,
+				defines: { CLEAR_INK_DEPTH: 1, FRAMEBUFFER_INK: 1 },
+				transparent: true, blending: three.NoBlending, depthTest: false, depthWrite: false, toneMapped: false
+			});
+		}
 		const strokes = layer(marks, marksVertex, marksFragment, 1);
 		const ribbon = layer(new three.PlaneGeometry(2, 2, 64, 1), ribbonVertex, ribbonFragment, 2);
 		ribbon.material.depthTest = true;
@@ -990,6 +1012,41 @@ void main(){
 				renderer.autoClear = clear;
 			}
 		}
+		function prewarmOverlay(renderer) {
+			const active = plate.material;
+			try {
+				renderer.initTexture(texture);
+				plate.material = screenInk();
+				return renderer.compile(post, quadCamera);
+			} finally {
+				plate.material = active;
+			}
+		}
+		function renderOverlay(renderer, camera) {
+			if (disposed || !group.visible || settings.strength <= 0 || visualTime >= VISUAL_DURATION) return;
+			prepareViewport(renderer, camera);
+			plate.visible = strokes.visible = visualTime < DURATION;
+			if (plate.visible) {
+				const w = outputSize.z, h = outputSize.w;
+				if (!screenCopy || screenCopy.image.width !== w || screenCopy.image.height !== h) {
+					screenCopy?.dispose();
+					screenCopy = new three.FramebufferTexture(w, h);
+				}
+				renderer.copyFramebufferToTexture(screenCopy);
+				uniforms.viewColor.value = screenCopy;
+				uniforms.useSubject.value = uniforms.anchorDepth.value = 0;
+				plate.material = screenInk();
+			}
+			ribbon.visible = uniforms.frame.value >= RIBBON_START && settings.starPower > 0;
+			if (ribbon.visible) placeRibbon(camera);
+			const clear = renderer.autoClear;
+			try {
+				renderer.autoClear = false;
+				renderer.render(post, quadCamera);
+			} finally {
+				renderer.autoClear = clear;
+			}
+		}
 		async function prewarm(renderer, camera, scene) {
 			if (disposed) return;
 			renderer.initTexture(texture);
@@ -1023,6 +1080,8 @@ void main(){
 			setTarget,
 			render,
 			prewarm,
+			prewarmOverlay,
+			renderOverlay,
 			get elapsed() {
 				return Math.min(visualTime, DURATION);
 			},
@@ -1056,6 +1115,8 @@ void main(){
 				post.clear();
 				plate.material = sceneMaterial;
 				colorMaterial.dispose();
+				overlayMaterial?.dispose();
+				screenCopy?.dispose();
 				capture.dispose();
 				mask?.dispose();
 				texture.dispose();

@@ -2,6 +2,7 @@ import { fadeStep } from "./characterFade";
 import { isTextInput } from "../input/InteractionCoordinator";
 import { canToggleCameraWithTab } from "../input/keyboardGuards";
 import * as THREE from "three";
+import RAPIER from "@dimforge/rapier3d-compat";
 import type { CameraMode, CameraModeEventDetail, CameraPauseEventDetail } from "../types";
 import { blendCameraSettings, type CameraProfile, type CameraSettings } from "./cameraProfiles";
 import { ScopeSettings } from "./scope/ScopeSettings";
@@ -50,7 +51,12 @@ export class CameraController {
   alwaysRotateThirdPerson: boolean;
   minDistance: number;
   maxDistance: number;
+  // Clearance relative to the local surface, in metres.
   minCameraHeight: number;
+  private readonly wallRay = new RAPIER.Ray({x:0,y:0,z:0}, {x:0,y:0,z:1});
+  private readonly floorRay = new RAPIER.Ray({x:0,y:0,z:0}, {x:0,y:-1,z:0});
+  private readonly floorStart = new THREE.Vector3();
+  private readonly down = new THREE.Vector3(0,-1,0);
   firstPersonHeight: number;
   firstPersonForwardOffset: number;
   theta: number;
@@ -948,6 +954,7 @@ export class CameraController {
   }
 
   isCollisionExcluded(object: THREE.Object3D): boolean {
+    if (object.userData.riftDecoration) return true;
     if (this.collisionIgnoreRoot) {
       let isIgnored = object === this.collisionIgnoreRoot;
       if (!isIgnored) object.traverseAncestors((ancestor) => { if (ancestor === this.collisionIgnoreRoot) isIgnored = true; });
@@ -1335,16 +1342,28 @@ export class CameraController {
       }
     }
     for (const object of this.cameraRayCandidates) {
-      if (object instanceof THREE.Mesh && !(object as any).isSkinnedMesh && !(object as any).isInstancedMesh && !object.geometry.morphAttributes?.position?.length) this.raycastMeshChunks(object, this.cameraIntersectionBuffer);
+      if (object.userData.riftWalls) {
+        // The trench already has an accelerated triangle index in Rapier.
+        const wall: RAPIER.Collider | undefined = object.userData.riftWalls();
+        if (!wall?.isValid()) continue;
+        this.wallRay.origin = origin;
+        this.wallRay.dir = direction;
+        const t = wall.castRay(this.wallRay, distance, false);
+        if (t >= near && t <= distance) {
+          this.cameraIntersectionBuffer.push({ object, distance: t, point: this.cameraRaycaster.ray.at(t, new THREE.Vector3()) });
+        }
+      } else if (object instanceof THREE.Mesh && !(object as any).isSkinnedMesh && !(object as any).isInstancedMesh && !object.geometry.morphAttributes?.position?.length) this.raycastMeshChunks(object, this.cameraIntersectionBuffer);
       else this.cameraRaycaster.intersectObject(object, false, this.cameraIntersectionBuffer);
     }
     this.cameraIntersectionBuffer.sort((a, b) => a.distance - b.distance);
     return this.cameraIntersectionBuffer;
   }
 
+  private floorRevision?: number;
   private refreshCollidables(scene: THREE.Scene, reach: number) {
     const now = performance.now();
-    if (!this.collidableCache || now - this.lastCacheTime > 500) {
+    if (!this.collidableCache || now - this.lastCacheTime > 500 || this.floorRevision !== scene.userData.floorRevision) {
+      this.floorRevision = scene.userData.floorRevision;
       this.collidableCache = [];
       scene.traverse((child) => {
         if (child instanceof THREE.Mesh && !this.isCollisionExcluded(child)) this.collidableCache.push(child);
@@ -1433,6 +1452,26 @@ export class CameraController {
     return [0, 0.25, 0.5, 0.75, 1].find(clear) ?? 0;
   }
 
+  private clearFloor(position: THREE.Vector3, eye: THREE.Vector3, up: THREE.Vector3, scene?: THREE.Scene) {
+    if (up.y < .99 || this.mode === 'third-person-free' || position.y > eye.y + this.minCameraHeight) return;
+    // Start at eye level, not at the top of the map. A bridge or the roof
+    // above a cave must not drag the camera up when the player is underneath.
+    const start = this.floorStart.set(position.x, eye.y, position.z);
+    const reach = start.y - position.y + this.minCameraHeight;
+    const world: RAPIER.World | undefined = this.character?.world;
+    if (world?.castRayAndGetNormal) {
+      this.floorRay.origin = start;
+      const hit = world.castRayAndGetNormal(this.floorRay, reach, false,
+        RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined, this.character?.collider, this.character?.rigidBody);
+      if (hit && hit.normal.y > .15) position.y = Math.max(position.y, start.y - hit.timeOfImpact + this.minCameraHeight);
+    } else if (scene) {
+      if (!this.cameraBoundsReady) this.refreshCollidables(scene, Infinity);
+      const hit = this.raycastCameraObstacles(start, this.down, reach, 0)[0];
+      if (hit) position.y = Math.max(position.y, hit.point.y + this.minCameraHeight);
+    }
+  }
+
   /** Original main-branch third-person camera: direct framing, single-ray pull-in collision, and immediate lookAt. */
   private updateThirdPersonStandard(characterPosition: THREE.Vector3, dt: number, scene?: THREE.Scene) {
     if (!this.lastCharacterPos) {
@@ -1491,14 +1530,9 @@ export class CameraController {
       .addScaledVector(up, currentHeight + verticalDist)
       .add(lateralOffset);
 
-    if (this.mode !== 'third-person-free') {
-      if (up.y > 0.99) {
-        targetCameraPos.y = Math.max(targetCameraPos.y, this.minCameraHeight);
-      }
-    }
-
     const targetLookAt = characterPosition.clone().addScaledVector(up, currentLookAtY).add(lateralOffset);
 
+    this.clearFloor(targetCameraPos, targetLookAt, up, scene);
     const arm = new THREE.Vector3().subVectors(targetCameraPos, targetLookAt);
     const idealDist = arm.length();
     const armDir = idealDist > 1e-6 ? arm.clone().divideScalar(idealDist) : forward.clone().negate();
@@ -1512,6 +1546,7 @@ export class CameraController {
         const hit = intersects.find(h => !this.isCollisionExcluded(h.object));
         if (hit) {
           desiredDistance = Math.max(0.1, hit.distance - 0.25);
+          if (hit.object.userData.riftWalls) this.currentCollisionDistance = desiredDistance;
         }
       }
       this.cameraBoundsReady = false;
@@ -1529,11 +1564,7 @@ export class CameraController {
 
     this.currentPosition.copy(targetLookAt).addScaledVector(armDir, this.currentCollisionDistance);
 
-    if (this.mode !== 'third-person-free') {
-      if (up.y > 0.99) {
-        this.currentPosition.y = Math.max(this.currentPosition.y, this.minCameraHeight);
-      }
-    }
+    this.clearFloor(this.currentPosition, targetLookAt, up, scene);
 
     this.camera.position.copy(this.currentPosition);
 
@@ -1697,15 +1728,10 @@ export class CameraController {
       .addScaledVector(up, currentLookAtY + lift)
       .add(lateralOffset);
 
-    if (this.mode !== 'third-person-free') {
-      if (up.y > 0.99) {
-        targetCameraPos.y = Math.max(targetCameraPos.y, this.minCameraHeight);
-      }
-    }
-
     const targetLookAt = characterPosition.clone().addScaledVector(up, currentLookAtY).add(lateralOffset).add(this.anticipationOffset);
 
     // Calculate camera arm direction and ideal distance from targetLookAt
+    this.clearFloor(targetCameraPos, targetLookAt, up, scene);
     const arm = new THREE.Vector3().subVectors(targetCameraPos, targetLookAt);
     const idealDist = arm.length();
     const armDir = arm.clone().normalize();
@@ -1781,11 +1807,7 @@ export class CameraController {
     // Set position based on interpolated collision distance
     this.currentPosition.copy(targetLookAt).addScaledVector(armDir, this.currentCollisionDistance).addScaledVector(up, this.currentCollisionRise);
 
-    if (this.mode !== 'third-person-free') {
-      if (up.y > 0.99) {
-        this.currentPosition.y = Math.max(this.currentPosition.y, this.minCameraHeight);
-      }
-    }
+    this.clearFloor(this.currentPosition, targetLookAt, up, scene);
 
     this.camera.position.copy(this.currentPosition);
 

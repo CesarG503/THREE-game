@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { blastTime, landingTime, vortexPoint, type Vortex } from '../../../server/shared/vortex';
 
+export const RETURN_MS = 1550;
+
 // Borrow the render camera only during the world pass. Input orientation,
 // spectator mode and any camera sequence continue independently underneath.
 export class DescentCamera {
@@ -15,7 +17,7 @@ export class DescentCamera {
       blast = blastTime(v);
     const t = T.MathUtils.smoothstep(now, v.stamp, landing);
     const dive = T.MathUtils.smoothstep(t, 0.44, 1);
-    const after = T.MathUtils.smoothstep(now, blast + 850, blast + 1550);
+    const after = T.MathUtils.smoothstep(now, blast + 850, blast + RETURN_MS);
     this.eye.copy(camera.position);
     this.rotation.copy(camera.quaternion);
     this.frame = camera;

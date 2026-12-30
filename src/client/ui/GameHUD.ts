@@ -205,6 +205,22 @@ export class GameHUD {
         window.visualViewport?.addEventListener('scroll', this.onViewportChange)
     }
 
+    // Never serialize a temporary cinematic into a role. Timers, bindings and
+    // changes to the active profile continue behind the visibility layer.
+    private cinematic = false;
+    setCinematic(hidden: boolean) {
+        if (this.isDestroyed || hidden === this.cinematic) return;
+        this.cinematic = hidden;
+        this.syncVisibility();
+    }
+
+    private syncVisibility() {
+        const roleHidden = !!this.game?.playerConfigManager?.getCurrentProfile?.()?.hideHUD;
+        document.body.classList.toggle('player-hud-hidden', this.cinematic || roleHidden);
+        document.body.classList.toggle('player-cinematic', this.cinematic);
+        return roleHidden;
+    }
+
     createHUD(settings: HUDConfig) {
         if (this.isDestroyed) return
         this.settings = settings || {};
@@ -223,8 +239,7 @@ export class GameHUD {
         const sharedInventory = document.getElementById('inventory-container')
 
         // Hide HUD check based on player role profile
-        const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
-        if (profile?.hideHUD) {
+        if (this.syncVisibility()) {
             if (this.healthElement) { this.healthElement.remove(); this.healthElement = null; }
             if (this.jumpElement) { this.jumpElement.remove(); this.jumpElement = null; }
             if (this.staminaElement) { this.staminaElement.remove(); this.staminaElement = null; }
@@ -884,6 +899,7 @@ export class GameHUD {
     destroy() {
         if (this.isDestroyed) return
         this.isDestroyed = true
+        document.body.classList.remove('player-hud-hidden', 'player-cinematic')
         for (const widget of this.vehicleWidgets.values()) widget.destroy();
         this.vehicleWidgets.clear();
         this.mobileEvents?.abort();

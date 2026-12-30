@@ -153,7 +153,7 @@ const fragment = `
 // The equator and Fresnel rim share a sphere. Ground fire, dust and smoke use
 // a single instanced draw with a fixed budget, even on a long burn.
 export class VortexBlast {
-  private root = new T.Group();
+  readonly root = new T.Group();
   private burnTime = 0;
   private sparks?: ParticleSystem;
   private shell = new T.Mesh(
@@ -190,19 +190,13 @@ export class VortexBlast {
     }),
   );
   constructor(
-    parent: T.Group,
     private pool: EmberPool,
     v: Vortex,
-    target: T.Vector3,
-    game: any,
-    age: number,
   ) {
     this.burnTime = v.options.fire;
     const r = v.options.ground * 1.12;
     this.uniforms.radius.value = r;
     this.uniforms.lifetime.value = Math.min(0.68, v.options.fire);
-    this.root.position.copy(target);
-    this.root.position.y = v.landingY;
     const plane = new T.PlaneGeometry(1, 1),
       geo = this.plume.geometry;
     geo.setIndex(plane.index);
@@ -216,20 +210,33 @@ export class VortexBlast {
       const dist = r * (i % 5 === 1 ? 0.76 + seed * 0.16 : 1.02 + seed * 0.17);
       const x = Math.cos(a) * dist,
         z = Math.sin(a) * dist;
-      const h = game.rifts.surfaceY(target.x + x, target.z + z);
-      offsets.set([x, h - this.root.position.y, z, seed], i * 4);
+      offsets.set([x, 0, z, seed], i * 4);
     }
     geo.setAttribute('source', new T.InstancedBufferAttribute(offsets, 4));
     this.shell.material.forceSinglePass = true;
     this.plume.frustumCulled = false;
     this.root.add(this.shell, this.plume);
-    parent.add(this.root);
-    if (v.options.fire > 0 && age < 0.5)
-      this.sparks = pool.take(this.root, r, Math.max(0.2, v.options.fire - 0.65));
     this.root.traverse((o) => {
       o.userData.ignorePlacementRaycast = true;
       o.raycast = () => {};
     });
+  }
+  // Only sample actual surface heights and emit particles after impact.
+  start(parent: T.Group, v: Vortex, target: T.Vector3, game: any, age: number) {
+    this.root.position.set(target.x, v.landingY, target.z);
+    const offsets = this.plume.geometry.getAttribute('source');
+    for (let i = 0; i < count; i++) {
+      const h = game.rifts.surfaceY(target.x + offsets.getX(i), target.z + offsets.getZ(i));
+      offsets.setY(i, h - v.landingY);
+    }
+    offsets.needsUpdate = true;
+    parent.add(this.root);
+    if (v.options.fire > 0 && age < 0.5)
+      this.sparks = this.pool.take(
+        this.root,
+        this.uniforms.radius.value,
+        Math.max(0.2, v.options.fire - 0.65),
+      );
   }
   update(t: number) {
     this.uniforms.age.value = t;

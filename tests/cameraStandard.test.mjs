@@ -20,6 +20,7 @@ globalThis.requestAnimationFrame ??= () => 0;
 globalThis.cancelAnimationFrame ??= () => {};
 globalThis.document ??= makeTarget();
 globalThis.window ??= makeTarget();
+globalThis.window.performance ??= globalThis.performance;
 globalThis.CustomEvent ??= class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
 
 test('standard camera preset matches original main camera behavior, Tab FP/TP toggle, and new map default', async () => {
@@ -110,6 +111,41 @@ test('standard camera preset matches original main camera behavior, Tab FP/TP to
     assert.equal(controller.currentCollisionRise, 0);
     assert.ok(controller.currentCollisionDistance < 1.0, `pulled in to ${controller.currentCollisionDistance}`);
     controller.dispose();
+
+    // The follow arm can descend below map zero, but never through a physical
+    // floor. An overhead platform and a trigger must not lift it out of a pit.
+    const { default: R } = await import('@dimforge/rapier3d-compat');
+    await R.init();
+    const world = new R.World({x:0,y:-9.81,z:0});
+    try {
+      const slab = y => R.ColliderDesc.cuboid(30,.5,30).setTranslation(0,y-.5,0);
+      const ground=world.createCollider(slab(-8));
+      world.createCollider(slab(-7).setSensor(true));
+      world.createCollider(slab(0));
+      world.step();
+      for(const profile of [standardProfile,createProfileFromPreset('classic-third', [], {}, 'c')]){
+        const view = new THREE.PerspectiveCamera(70,16/9,.1,500);
+        const follow = new CameraController(view,makeTarget());
+        follow.character = {world};
+        follow.applyProfile(profile,{immediate:true});
+        follow.thirdPersonDistance=6;
+        follow.phi=-Math.PI / 3;
+        const followAt = height => {
+          for(let i=0;i<90;i++)follow.update(new THREE.Vector3(0,height,0),0,1/60,null,null);
+          return view.position.y;
+        };
+        assert.ok(Math.abs(followAt(-8)+7.5)<.01,'tracks the floor inside a crater');
+        assert.ok(Math.abs(followAt(0)-.5)<.01,'tracks the original surface');
+        ground.setTranslation({x:0,y:4.5,z:0});
+        world.step();
+        assert.ok(Math.abs(followAt(5)-5.5)<.01,'tracks a raised platform');
+        ground.setTranslation({x:0,y:-8.5,z:0});
+        world.step();
+        follow.dispose?.();
+      }
+    } finally {
+      world.free();
+    }
 
     // PlayerConfigManager assigns Cámara estándar by default to built-in and newly added roles on new maps.
     globalThis.localStorage ??= { getItem() { return null; }, setItem() {}, removeItem() {} };

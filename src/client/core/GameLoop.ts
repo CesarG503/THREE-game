@@ -60,7 +60,7 @@ export function setupOrientationGizmo(this: any) {
 
 export function renderOrientationGizmo(this: any) {
 	if (!this.gizmoScene || !this.gizmoCamera || !this.sceneManager) return;
-	if (this.sceneManager.hasDeathScreenScene?.()) return;
+	if (this.sceneManager.hasDeathScreenScene?.() || this.blade?.vortex?.cinematic) return;
 	if (this.gameMode !== "editor" || this.actorStudio?.active || this.observerCamera?.active || this.editorView?.active) return;
 
 	const renderer = this.sceneManager.renderer;

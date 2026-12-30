@@ -7943,6 +7943,20 @@ test('Fire God Sword Descent locks witnesses, follows the server target and leav
     await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()})
     await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'&&g.networkManager.remotePlayers.size===1})
     await other.waitForFunction(()=>(window as any).game.character.grounded)
+    const hud = () => {
+      const g=(window as any).game
+      const visible=(selector:string)=>Array.from(document.querySelectorAll(selector)).some(e=>e.getClientRects().length>0)
+      return {cinematic:document.body.classList.contains('player-cinematic'),hidden:!!g.playerConfigManager.getCurrentProfile().hideHUD,
+        visible:visible('#game-hud-layer, #inventory-container, #crosshair, [data-player-hud]')}
+    }
+    const original=await page.evaluate(hud)
+    expect(original).toEqual({cinematic:false,hidden:false,visible:true})
+    // The second role already opted out. It must stay hidden after the shot.
+    await other.evaluate(()=>{
+      const g=(window as any).game, role=g.playerConfigManager.getCurrentProfile()
+      role.hideHUD=true
+      g.hud.createHUD(role.hudSettings)
+    })
     await page.keyboard.press('y')
     await other.waitForFunction(()=>(window as any).game.blade.vortex.frozen,undefined,{timeout:4200})
     const v=room.rifts.get('E2E')!.snapshot().vortices![0]!
@@ -7950,6 +7964,17 @@ test('Fire God Sword Descent locks witnesses, follows the server target and leav
     expect(v.descent?.witnesses).toHaveLength(2)
     await other.keyboard.down('w')
     await page.waitForFunction(()=>{const g=(window as any).game;return g.sceneManager.scene.getObjectByName('fire-god-sword')&&[...g.blade.vortex.casts.values()].some((c:any)=>c.visual?.sword?.elapsed>=3.2)})
+    for(const tab of [page,other]){
+      expect(await tab.evaluate(hud)).toEqual({cinematic:true,hidden:tab===other,visible:false})
+      expect(await tab.evaluate(()=>{
+        const g=(window as any).game,plan=g.rifts.preparation
+        g.expectedCrater=plan?.channel?.root
+        return {ready:plan?.complete,detached:plan?.channel?.root.parent===null,unchanged:plan?.floors.size>0 &&
+          [...plan.floors].every(([mesh,part])=>mesh.geometry===part.original && mesh.geometry!==part.geo),
+          cuts:g.rifts.cuts.length,health:g.character.currentHealth}
+      })).toEqual({ready:true,detached:true,unchanged:true,cuts:0,health:500})
+    }
+    await expect(page.locator('#viper-editor-tool-strip')).toBeHidden()
     await page.screenshot({path:testInfo.outputPath('espada-cielo.png')})
     expect(await other.evaluate(()=>(window as any).game.character.getPosition().z)).toBeCloseTo(12,0)
     await other.keyboard.up('w')
@@ -7960,6 +7985,29 @@ test('Fire God Sword Descent locks witnesses, follows the server target and leav
     expect(room.rifts.get('E2E')!.snapshot().cuts[0]?.vortex).toBe(v.id)
     await expect.poll(()=>room.rifts.get('E2E')!.snapshot().fires?.length,{timeout:3000}).toBe(1)
     expect(await page.evaluate(()=>(window as any).game.blade.vortex.frozen)).toBe(false)
+    for(const tab of [page,other])expect(await tab.evaluate(()=>{
+      const g=(window as any).game
+      return g.expectedCrater.parent===g.sceneManager.scene && !g.rifts.preparation
+    })).toBe(true)
+    await expect.poll(()=>page.evaluate(hud)).toEqual(original)
+    await expect.poll(()=>other.evaluate(hud)).toEqual({cinematic:false,hidden:true,visible:false})
+    // Probe the confirmed crater with a separate copy of the normal follow
+    // camera. No teleport, map reset or changes to the remote character.
+    const bottom=await page.evaluate(({x,z})=>{
+      const g=(window as any).game, view=g.sceneManager.camera.clone()
+      const follow=new g.cameraController.constructor(view,document.createElement('canvas'))
+      try {
+        follow.character=g.character
+        follow.applyProfile(g.gameConfig.cameraProfiles.find((p:any)=>p.id==='standard'),{immediate:true})
+        follow.thirdPersonDistance=5
+        follow.phi=-Math.PI/3
+        const floor=g.rifts.surfaceY(x,z),feet=view.position.clone().set(x,floor,z)
+        for(let i=0;i<45;i++)follow.update(feet,0,1/60,null,g.sceneManager.scene)
+        return {y:view.position.y,clearance:view.position.y-floor}
+      } finally {follow.dispose()}
+    },v.origin)
+    expect(bottom.y).toBeLessThan(0)
+    expect(bottom.clearance).toBeCloseTo(.5,1)
     expect(errors).toEqual([])
   }finally{close()}
 })

@@ -1,5 +1,5 @@
 import clipping, { type Pair } from 'polygon-clipping';
-import { footprint, triangles } from './RiftBasin';
+import { footprint, triangles, finish } from './RiftBasin';
 import { partitionRoad } from '../roads/RoadSpatial';
 import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -77,6 +77,9 @@ function subtract(poly: V[], edges: Plane[], out: V[][]) {
   }
 }
 export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
+  return finish(clipGround(source, cuts));
+}
+function* clipGround(source: T.BufferGeometry, cuts: RiftCast[]) {
   const { position: p, normal: n, uv } = source.attributes;
   const vert = (i: number) => [
     p.getX(i),
@@ -112,6 +115,7 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
     index = source.index;
   const vertex = (i: number) => vert(index ? index.getX(i) : i);
   for (let i = 0; i < (index?.count ?? p.count); i += 3) {
+    if (i % 288 === 0) yield;
     const a = vertex(i),
       b = vertex(i + 1),
       c = vertex(i + 2);
@@ -145,6 +149,7 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
         data[2] = z;
         return data;
       };
+      yield;
       const pieces = clipping.difference(
         [
           [
@@ -187,7 +192,7 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
   geo.setAttribute('uv', new T.Float32BufferAttribute(tex, 2));
   return geo;
 }
-export function meshCollider(game: any, geo: T.BufferGeometry, body?: RAPIER.RigidBody) {
+export function colliderShape(geo: T.BufferGeometry) {
   const p = geo.getAttribute('position');
   if (!p.count) return;
   const indices = geo.index
@@ -210,39 +215,61 @@ export function meshCollider(game: any, geo: T.BufferGeometry, body?: RAPIER.Rig
     indices[count++] = indices[i + 2];
   }
   if (!count) return;
-  return game.world.createCollider(
-    RAPIER.ColliderDesc.trimesh(
-      p.array as Float32Array,
-      indices.subarray(0, count),
-      RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
-    ),
-    body,
-  ) as RAPIER.Collider;
+  return RAPIER.ColliderDesc.trimesh(
+    p.array as Float32Array,
+    indices.subarray(0, count),
+    RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+  );
+}
+export function meshCollider(game: any, geo: T.BufferGeometry, body?: RAPIER.RigidBody) {
+  const shape = colliderShape(geo);
+  if (shape) return game.world.createCollider(shape, body) as RAPIER.Collider;
 }
 
+export type PreparedGround = Map<
+  T.Mesh,
+  { original: T.BufferGeometry; geo: T.BufferGeometry; shape?: RAPIER.ColliderDesc }
+>;
+
+// The detached geometry and descriptors have no Rapier handles until commit.
 // Temporary floor layer. Original map geometry and collider handles survive
 // the preview, including custom cells. Ceiling colliders are left untouched.
 export class RiftGround {
-  private originals = new Map<T.Mesh, () => void>();
+  private originals = new Map<T.Mesh, { original: T.BufferGeometry; restore: () => void }>();
   private disabled: RAPIER.Collider[] = [];
   private extras: RAPIER.Collider[] = [];
   floorCount?: number;
   constructor(private game: any) {}
   reset() {
-    for (const restore of this.originals.values()) restore();
+    for (const { restore } of this.originals.values()) restore();
     for (const c of this.disabled) if (c.isValid()) c.setEnabled(true);
     for (const c of this.extras) if (c.isValid()) this.game.world.removeCollider(c, true);
     this.originals.clear();
     this.extras = [];
     this.disabled = [];
   }
-  rebuild(cuts: RiftCast[]) {
+  *prepare(cuts: RiftCast[], result: PreparedGround) {
+    const meshes: T.Mesh[] = [];
+    this.game.groundGroup.traverse((mesh: T.Mesh) => {
+      if (mesh.isMesh && mesh.userData.mapObjectType === 'environment_ground') meshes.push(mesh);
+    });
+    for (const mesh of meshes) {
+      const original = this.originals.get(mesh)?.original ?? mesh.geometry;
+      const geo = yield* clipGround(original, cuts);
+      result.set(mesh, { original, geo, shape: colliderShape(geo) });
+      yield;
+    }
+  }
+  rebuild(cuts: RiftCast[], prepared?: PreparedGround) {
     this.reset();
     const g = this.game;
     if (!cuts.length || g.proceduralTerrain.settings.enabled) return;
     g.groundGroup.traverse((mesh: T.Mesh) => {
       if (!mesh.isMesh || mesh.userData.mapObjectType !== 'environment_ground') return;
-      const geo = cutFloor(mesh.geometry, cuts);
+      const plan = prepared?.get(mesh);
+      const ready = plan && plan.original === mesh.geometry ? plan : undefined;
+      const geo = ready?.geo ?? cutFloor(mesh.geometry, cuts);
+      if (ready) prepared!.delete(mesh);
       const original = mesh.geometry,
         raycast = mesh.raycast;
       const sectors = mesh.children.filter((o) => o.userData.isRoadSector && o.visible);
@@ -250,13 +277,18 @@ export class RiftGround {
       mesh.geometry = geo;
       mesh.raycast = T.Mesh.prototype.raycast;
       if (g.environmentConfig.shapeType === 'custom') partitionRoad(mesh);
-      this.originals.set(mesh, () => {
-        geo.dispose();
-        mesh.geometry = original;
-        mesh.raycast = raycast;
-        for (const sector of sectors) sector.visible = true;
+      this.originals.set(mesh, {
+        original,
+        restore: () => {
+          geo.dispose();
+          mesh.geometry = original;
+          mesh.raycast = raycast;
+          for (const sector of sectors) sector.visible = true;
+        },
       });
-      const collider = meshCollider(g, geo, g.groundBody);
+      const collider = ready?.shape
+        ? g.world.createCollider(ready.shape, g.groundBody)
+        : meshCollider(g, geo, g.groundBody);
       if (collider) this.extras.push(collider);
     });
     if (!this.originals.size) return;

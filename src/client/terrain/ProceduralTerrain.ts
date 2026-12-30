@@ -20,6 +20,23 @@ function changedLocalStrokes(before: TerrainSettings, after: TerrainSettings) {
   return delta.every(t => !!t.fracture||t.tool === 'dig'||t.tool==='biome') ? delta : null;
 }
 
+type Volume = ReturnType<typeof buildTerrainVolume> extends Generator<any,infer V> ? V : never;
+function withFractures(raw:Partial<TerrainSettings> | null, cuts:RiftCast[]) {
+  const settings=normalizeTerrain(raw);
+  if(settings.enabled) for(const c of cuts){
+    const mid=riftPoint(c,c.length/2);
+    settings.strokes.push({tool:'lower',height:c.y,strength:c.depth,radius:Math.hypot(c.length/2,c.width/2+5)+1,...mid,fracture:c});
+  }
+  return settings;
+}
+export type FutureTerrain = {
+  field:TerrainField;
+  source:TerrainField;
+  settings:TerrainSettings;
+  bounds:TerrainBounds | null;
+  volumes:Map<string,Volume>;
+};
+
 type Chunk = { cx: number; cz: number; bounds:TerrainBounds; foliage: THREE.InstancedMesh[]; mesh: THREE.Mesh; water: THREE.Mesh; collider?: RAPIER.Collider };
 /** Camera-centred streaming with collidable sectors also pinned around the player. */
 export class ProceduralTerrain {
@@ -72,12 +89,29 @@ export class ProceduralTerrain {
         diffuseColor.a *= smoothstep(0.05, 0.5, vTerrainWater.y) * smoothstep(0.0, 1.0, terrainWaterLevel - vTerrainWater.x);`);
     };
   }
-  configure(raw: Partial<TerrainSettings> | null, environment: any) {
-    const settings = normalizeTerrain(raw), bounds = terrainBounds(settings, environment);
-    if(settings.enabled)for(const c of this.fractures){
-      const mid=riftPoint(c,c.length/2);
-      settings.strokes.push({tool:'lower',height:c.y,strength:c.depth,radius:Math.hypot(c.length/2,c.width/2+5)+1,...mid,fracture:c});
+  private stagedVolumes?:Map<string,Volume>;
+  upcoming(raw:Partial<TerrainSettings> | null, cuts:RiftCast[]):FutureTerrain {
+    const settings=withFractures(raw,cuts);
+    return {settings,field:new TerrainField(settings),source:this.field,bounds:this.bounds,volumes:new Map()};
+  }
+  *prepareVolumes(terrain:FutureTerrain) {
+    const impact=terrain.settings.strokes.at(-1)!;
+    const distance=(c:Chunk)=>Math.hypot((c.cx+.5)*terrain.settings.chunkSize-impact.x,(c.cz+.5)*terrain.settings.chunkSize-impact.z);
+    const nearby=[...this.chunks.values()].filter(c=>distance(c)<impact.radius+terrain.settings.chunkSize)
+      .sort((a,b)=>distance(a)-distance(b)).slice(0,6);
+    // Never insert a speculative body, plant or water sector into the live scene.
+    let bytes=0;
+    for(const chunk of nearby){
+      const volume=yield* buildTerrainVolume(terrain.field,chunk.bounds);
+      for(const array of Object.values(volume)) if(ArrayBuffer.isView(array))bytes+=array.byteLength;
+      if(bytes>12*1024*1024)break;
+      terrain.volumes.set(`${chunk.cx},${chunk.cz}`,volume);
+      yield;
     }
+  }
+  configure(raw: Partial<TerrainSettings> | null, environment: any, preview?:FutureTerrain) {
+    this.stagedVolumes=undefined;
+    const settings = withFractures(raw,this.fractures), bounds = terrainBounds(settings, environment);
     this.weather.configure(settings);
     this.landMaterial.configure(settings);
     const natureKeys = ['grassEnabled','mixtures','treeStyle','ezRatio','natureDensity','foliage','natureByLandscape','landscapeName'] as const;
@@ -104,6 +138,9 @@ export class ProceduralTerrain {
     if (delta && settings.enabled) {
       if(natureChanged) for(const chunk of this.chunks.values()) this.queueNature(chunk);
       this.invalidate(delta);
+      if(preview) {
+        this.stagedVolumes = new Map([...preview.volumes].filter(([key])=>this.dirty.has(key)));
+      }
       return true;
     }
     // Keep existing collision surfaces until each edited sector is ready. This avoids
@@ -200,7 +237,7 @@ export class ProceduralTerrain {
       if (collider.isValid()) this.world.removeCollider(collider, true);
       this.rebuildingColliders.delete(key);
     }
-    for (const [key, chunk] of this.chunks) if (!wanted.has(key)) { this.remove(chunk); this.chunks.delete(key); this.dirty.delete(key); }
+    for (const [key, chunk] of this.chunks) if (!wanted.has(key)) { this.remove(chunk); this.chunks.delete(key); this.dirty.delete(key); this.stagedVolumes?.delete(key); }
     for (const [key,job] of this.jobs) if (!wanted.has(key)) { job.return(undefined as never); this.jobs.delete(key); }
     // Work in rows within a time budget. Completing one sector cannot trigger building a whole ring.
     const deadline = started + (this.dirty.size ? 5 : 2.5);
@@ -274,8 +311,11 @@ export class ProceduralTerrain {
     const s = this.settings, b = this.bounds;
     const x0 = Math.max(cx * s.chunkSize, b?.minX ?? -Infinity), x1 = Math.min((cx + 1) * s.chunkSize, b?.maxX ?? Infinity);
     const z0 = Math.max(cz * s.chunkSize, b?.minZ ?? -Infinity), z1 = Math.min((cz + 1) * s.chunkSize, b?.maxZ ?? Infinity);
+    const sector=`${cx},${cz}`;
+    const staged=this.stagedVolumes?.get(sector);
+    this.stagedVolumes?.delete(sector);
     const {positions:pos,normals,indices,regionTint,scorch,splat0,splat1,waterPos,waterInfo,waterIndices} =
-      yield* buildTerrainVolume(this.field,{minX:x0,maxX:x1,minZ:z0,maxZ:z1});
+      staged ?? (yield* buildTerrainVolume(this.field,{minX:x0,maxX:x1,minZ:z0,maxZ:z1}));
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(pos,3));
     geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
@@ -305,6 +345,7 @@ export class ProceduralTerrain {
         console.warn('ProceduralTerrain: failed to create chunk collider', cx, cz, err);
       }
     }
+    if (staged || this.dirty.has(sector)) this.scene.userData.floorRevision=(this.scene.userData.floorRevision??0)+1;
     const chunk:Chunk={cx,cz,mesh,water,collider,foliage:[],bounds:{minX:x0,maxX:x1,minZ:z0,maxZ:z1}};
     this.queueNature(chunk);
     return chunk;
@@ -331,6 +372,7 @@ export class ProceduralTerrain {
     }
   }
   private clear(clearColliders = true) {
+    this.stagedVolumes=undefined;
     this.dirty.clear();
     for (const {collider} of this.supports.values()) if (collider.isValid()) this.world.removeCollider(collider,true);
     this.supports.clear();

@@ -693,6 +693,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 
 //#endregion
 //#region src/effects/rolling-fireburst-runtime.js
+	let decodedGeometry;
 	function createRollingFireburst(T, spec, options = {}) {
 		const group = new T.Group(), root = new T.Group(), cloud = new T.Group();
 		group.name = spec.id;
@@ -768,7 +769,10 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
   #include <colorspace_fragment>
  }`
 		});
-		const raw = Uint8Array.from(atob(rollingFireburstGeometry), (c) => c.charCodeAt(0));
+		// Shared read-only interleaved data. Each cast still owns its GPU buffers.
+		const raw = decodedGeometry ??= Uint8Array.fromBase64
+			? Uint8Array.fromBase64(rollingFireburstGeometry)
+			: Uint8Array.from(atob(rollingFireburstGeometry), (c) => c.charCodeAt(0));
 		const geometry = new T.BufferGeometry(), buffer = new T.InterleavedBuffer(new Float32Array(raw.buffer, 0, 190476), 6);
 		geometry.setAttribute("position", new T.InterleavedBufferAttribute(buffer, 3, 0));
 		geometry.setAttribute("normal", new T.InterleavedBufferAttribute(buffer, 3, 3));

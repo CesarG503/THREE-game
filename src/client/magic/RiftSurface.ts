@@ -3,6 +3,12 @@ import * as T from 'three';
 // The same packed PBR maps as the terrain. Sample in world coordinates to keep
 // rock detail aligned across a sliced edge, even on faces with no UV channel.
 let maps: T.Texture[] | undefined;
+export function* uploadRubble(renderer: T.WebGLRenderer) {
+  for (const map of maps ?? []) {
+    if (map.image) renderer.initTexture(map);
+    yield;
+  }
+}
 export function rubbleMaterial(color: T.ColorRepresentation, vertexColors = false) {
   const mat = new T.MeshStandardMaterial({
     color,

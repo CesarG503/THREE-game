@@ -1213,3 +1213,86 @@ test('a capsule falls through a curved Hellfire trench at every seam, without sl
   dispose();carved.reset()
  }finally{world.free()}
 })
+
+test('Descent can abandon a detached crater and invalidates support plans when structures move', async () => {
+  const { ImpactPreparation } = await load('src/client/magic/ImpactPreparation');
+  await RAPIER.init();
+  const world = new RAPIER.World({x:0,y:-9.81,z:0});
+  const scene = new THREE.Scene(), groundGroup = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(100,1,100));
+  const original = mesh.geometry;
+  mesh.userData.mapObjectType = 'environment_ground';
+  groundGroup.add(mesh);
+  const building = new THREE.Mesh(new THREE.BoxGeometry(2,3,2));
+  building.position.set(0,1.5,-12);
+  building.userData={mapObjectType:'wall',isEditableMapObject:true,uuid:'house'};
+  scene.add(groundGroup,building);
+  const g={world,sceneManager:{scene},groundGroup,environmentConfig:{},proceduralTerrain:{settings:{enabled:false}}};
+  const cut = cast({destruction:2,breakProps:true});
+  const plan = new ImpactPreparation(g,new RiftGround(g),[cut],9000);
+  try {
+    for(let i=0;i<300&&!plan.complete;i++)plan.step();
+    assert.ok(plan.complete);
+    assert.equal(plan.channel.root.parent,null);
+    assert.equal(world.colliders.len(),0);
+    assert.equal(mesh.geometry,original);
+    assert.ok(plan.matches([{...cut,rockCount:0}]));
+    assert.equal(plan.matches([{...cut,depth:cut.depth+.1}]),false);
+    assert.equal(plan.breaks([cut])[0].object,building);
+    building.position.x=36;
+    assert.equal(plan.breaks([cut]),undefined);
+    let disposed=false;
+    plan.floors.get(mesh).geo.addEventListener('dispose',()=>{disposed=true;});
+    plan.dispose();
+    assert.ok(disposed);
+    assert.equal(mesh.geometry,original);
+    assert.equal(scene.children.length,2);
+    assert.equal(world.colliders.len(),0);
+  } finally {
+    plan.dispose();
+    world.free();
+  }
+});
+
+test('Descent prepares procedural sectors without moving the live floor or colliders', async () => {
+  const { ProceduralTerrain } = await load('src/client/terrain/ProceduralTerrain');
+  await RAPIER.init();
+  const scene=new THREE.Scene(), world=new RAPIER.World({x:0,y:-9.81,z:0});
+  const terrain=new ProceduralTerrain(scene,world);
+  const focus=new THREE.Vector3(0,0,-10);
+  const raw=normalizeTerrain({enabled:true,height:0,baseHeight:3,spawnPlateau:0,chunkSize:16,resolution:32,
+    grassEnabled:false,foliage:false,waterEnabled:false});
+  const env={mapSizeX:42,mapSizeZ:42};
+  const drain=()=>{
+    let count=0;
+    do {terrain.update(focus);assert.ok(++count<1000);} while(terrain.stats.pendingSectors);
+    world.step();
+  };
+  try {
+    terrain.configure(raw,env);
+    drain();
+    const before=terrain.surfaceHeight(0,-10), original=terrain.chunks.get('0,-1');
+    const cut=cast({depth:4,width:10,length:20});
+    const future=terrain.upcoming(raw,[cut]);
+    let steps=0;
+    for(const _ of terrain.prepareVolumes(future))steps++;
+    assert.ok(steps>5);
+    assert.ok(future.volumes.size>0 && future.volumes.size<=6);
+    const volume=future.volumes.get('0,-1');
+    assert.ok(volume);
+    assert.equal(terrain.surfaceHeight(0,-10),before);
+    assert.equal(terrain.chunks.get('0,-1'),original);
+    assert.ok(original.collider.isEnabled());
+    terrain.fractures=[cut];
+    terrain.configure(raw,env,future);
+    drain();
+    const next=terrain.chunks.get('0,-1');
+    assert.equal(next.mesh.geometry.getAttribute('position').array,volume.positions);
+    assert.ok(Math.abs(terrain.surfaceHeight(0,-10)-(before-4))<.01);
+    const hit=world.castRay(new RAPIER.Ray({x:0,y:9,z:-10},{x:0,y:-1,z:0}),40,false);
+    assert.ok(Math.abs(9-hit.timeOfImpact-terrain.surfaceHeight(0,-10))<.01);
+  } finally {
+    terrain.dispose();
+    world.free();
+  }
+});

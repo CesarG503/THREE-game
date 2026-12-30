@@ -1,3 +1,4 @@
+import { DescentWarmup } from './DescentWarmup';
 import { VortexCracks } from './VortexCracks';
 import { VortexBlast, type EmberPool } from './VortexBlast';
 import * as T from 'three';
@@ -163,6 +164,16 @@ export class VortexVisual {
       });
     }
   }
+  private makeBurst(radius: number) {
+    const burst = this.art[1].default({ size: Math.min(4, radius * 0.28), speed: 1 });
+    burst.group.traverse(unpickable);
+    burst.group.scale.setScalar(1.9);
+    return burst;
+  }
+  private warm?: DescentWarmup;
+  prepareOverlay(fx: ReturnType<Art[3]['default']>) {
+    this.warm?.overlay(fx, this.game);
+  }
   update(v: Vortex, now: number) {
     const s = (now - v.stamp) * 0.001,
       travel = (now - v.launch) * 0.001,
@@ -173,6 +184,16 @@ export class VortexVisual {
     const growth = T.MathUtils.smoothstep(s, 0, 0.65) * (1 - T.MathUtils.smoothstep(after, -0.17, 0.02));
     const live = after < 0,
       flash = Math.exp(-Math.abs(after) * 4);
+    if (live && v.descent && after < -0.2 && s > 0.24 && this.game.sceneManager.renderer?.compile) {
+      this.warm ??= new DescentWarmup(
+        this.game,
+        v,
+        () => (this.burst ??= this.makeBurst(v.radius)).group,
+        () => (this.blast ??= new VortexBlast(this.pool, v)).root,
+        this.root,
+      );
+      this.warm.step();
+    }
     if (this.hole) this.hole.group.visible = live;
     if (this.sword && v.descent && !this.sword.finished) {
       this.sword.group.position.copy(v.origin);
@@ -210,12 +231,11 @@ export class VortexVisual {
       this.hole.update(Math.max(0, s - this.hole.elapsed));
       this.light.position.y -= 2;
     } else if (!live) {
-      this.blast ??= new VortexBlast(this.root, this.pool, v, t, this.game, after);
+      this.blast ??= new VortexBlast(this.pool, v);
+      if (!this.blast.root.parent) this.blast.start(this.root, v, t, this.game, after);
       this.blast.update(after);
-      if (!this.burst && after < 1.75) {
-        this.burst = this.art[1].default({ size: Math.min(4, radius * 0.28), speed: 1 });
-        this.burst.group.traverse(unpickable);
-        this.burst.group.scale.setScalar(1.9);
+      if (!this.burst?.group.parent && after < 1.75) {
+        this.burst ??= this.makeBurst(radius);
         this.burst.group.position.copy(t);
         this.root.add(this.burst.group);
       }
@@ -334,6 +354,7 @@ export class VortexVisual {
   dispose() {
     this.root.removeFromParent();
     this.cracks.dispose();
+    this.warm?.dispose();
     this.blast?.dispose();
     this.hole?.dispose();
     this.sword?.dispose();

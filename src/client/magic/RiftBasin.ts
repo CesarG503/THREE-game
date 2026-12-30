@@ -135,9 +135,24 @@ export function triangles(polygon: Polygon, emit: (a: Pair, b: Pair, c: Pair) =>
   const points = rings.flat().map((v) => v.toArray() as Pair);
   for (const [a, b, c] of faces) emit(points[a], points[c], points[b]);
 }
+// Synchronous callers (painting, RIFT, late joins) use the identical algorithm.
+export function finish<T>(work: Generator<void, T>): T {
+  let step = work.next();
+  while (!step.done) step = work.next();
+  return step.value;
+}
 export function basin(g: any, cuts: RiftCast[]) {
+  return finish(prepareBasin(g, cuts));
+}
+export function* prepareBasin(g: any, cuts: RiftCast[]) {
   const procedural = g.proceduralTerrain.settings.enabled;
-  const footprints = cuts.map((c) => ({ c, area: limits(g, footprint(c)) })).filter((v) => v.area.length);
+  const footprints: { c: RiftCast; area: MultiPolygon }[] = [];
+  if (!procedural)
+    for (const c of cuts) {
+      const area = limits(g, footprint(c));
+      if (area.length) footprints.push({ c, area });
+      yield;
+    }
   const walls: { top: number; bottom: number; outline: MultiPolygon; floor: MultiPolygon }[] = [];
   // Deeper cuts add a step below the shallower floor.
   if (!procedural) {
@@ -154,6 +169,7 @@ export function basin(g: any, cuts: RiftCast[]) {
         floor: deeper.length ? clipping.difference(current, deeper) : outline,
       });
       deeper = outline;
+      yield;
     }
   }
   return { walls };

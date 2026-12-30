@@ -75,6 +75,8 @@ export interface ImpactOptions {
   target?: T.Object3D;
   point?: T.Vector3;
   priority?: number;
+  // Server-timed shots skip missed beats instead of extending a flash on slow devices.
+  elapsedMs?: () => number;
   rays?: number;
 }
 // Nominal 60 Hz beats. VFX and HUD never depend on the stopped clock.
@@ -230,12 +232,20 @@ export class ImpactFrames {
     this.pausedUntil = 0;
     this.last = -Infinity;
   }
+  prewarm(renderer: T.WebGLRenderer) {
+    return renderer.compile(this.screen, this.eye);
+  }
   render(renderer: T.WebGLRenderer, aspect: number) {
     if (!this.active) return;
     const { sequence, options, start } = this.active;
     if (renderer.getRenderTarget() || renderer.xr.isPresenting) return;
     const now = performance.now();
-    const sample = now - start > 2600 ? undefined : this.active.timer.sample(sequence, now, options.speed);
+    const sample =
+      now - start > 2600
+        ? undefined
+        : options.elapsedMs
+          ? sampleImpact(sequence, options.elapsedMs(), options.speed)
+          : this.active.timer.sample(sequence, now, options.speed);
     if (!sample || document.hidden || !this.enabled || this.reduced.matches) {
       this.active = undefined;
       return;

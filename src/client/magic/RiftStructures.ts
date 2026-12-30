@@ -2,7 +2,7 @@ import * as T from 'three';
 import clipping, { type Pair, type MultiPolygon } from 'polygon-clipping';
 import { riftPoint, type RiftCast } from '../../../server/shared/rift';
 import { shardTemplate } from './RiftFracture';
-import { footprint } from './RiftBasin';
+import { finish, footprint } from './RiftBasin';
 
 export const constructionTypes = new Set([
   'wall',
@@ -144,7 +144,11 @@ function overlaps(a: Pair[], b: Pair[], axes: Pair[]) {
   }
   return true;
 }
-export function structuralBreaks(
+export function structuralBreaks(...args: Parameters<typeof planBreaks>) {
+  return finish(planBreaks(...args));
+}
+
+export function* planBreaks(
   scene: T.Scene,
   cuts: RiftCast[],
   base: (x: number, z: number) => number,
@@ -194,7 +198,9 @@ export function structuralBreaks(
     const data = o.userData;
     if (data.isEditableMapObject && constructionTypes.has(data.mapObjectType)) objects.push(o);
   });
+  let processed = 0;
   for (const o of objects) {
+    if (++processed % 12 === 0) yield;
     const p = part(o);
     if (!p) continue;
     parts.push(p);
@@ -281,6 +287,7 @@ export function structuralBreaks(
   const tops = new Map<number, { all: Part[]; large: Part[]; cells: Map<string, Part[]> }>(),
     bucket = (y: number) => Math.floor(y * 2);
   for (const p of parts) {
+    if (++processed % 32 === 0) yield;
     const { min, max } = p.bounds;
     const x0 = Math.floor(min.x / 10),
       x1 = Math.floor(max.x / 10),
@@ -370,6 +377,7 @@ export function structuralBreaks(
   };
   const loads = new Map<Part, Part[]>();
   for (const p of parts) {
+    if (++processed % 32 === 0) yield;
     if (p.over) touch(p, p.over);
     if (p.owner?.structuralGravity) touch(p, p.owner);
     for (const q of p.supports ?? []) {
@@ -393,6 +401,7 @@ export function structuralBreaks(
   const center = new T.Vector3(),
     box = new T.Box3();
   for (const [id, members] of prefabs) {
+    if (++processed % 12 === 0) yield;
     let cause = instances.get(id),
       engulfed = false;
     if (cores.length) {
@@ -435,6 +444,7 @@ export function structuralBreaks(
     }
   }
   for (const p of parts) {
+    if (++processed % 32 === 0) yield;
     if (p.fixed || p.prefab) continue;
     if (p.area && p.over) {
       // A bridge cut in two must not use the grounded end as an anchor

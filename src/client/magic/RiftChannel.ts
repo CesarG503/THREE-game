@@ -1,9 +1,9 @@
 import { terrainSurfaceSampler } from '../terrain/TerrainVolume';
-import { basin, triangles, groundBounds } from './RiftBasin';
+import { prepareBasin, triangles, groundBounds, finish } from './RiftBasin';
 import { rubbleMaterial } from './RiftSurface';
 import * as T from 'three';
 import { riftPoint, riftWidth, riftStart, type RiftCast } from '../../../server/shared/rift';
-import { meshCollider } from './RiftGround';
+import { colliderShape } from './RiftGround';
 
 type Point = [number, number, number];
 function buffer(positions: number[], idx: number[]) {
@@ -12,11 +12,23 @@ function buffer(positions: number[], idx: number[]) {
   geo.setIndex(idx);
   return geo;
 }
+export function flatSurface(cuts: RiftCast[], x: number, z: number) {
+  let y = 0;
+  for (const cut of cuts) {
+    const along = (x - cut.x) * cut.dx + (z - cut.z) * cut.dz - riftStart;
+    const side = (z - cut.z) * cut.dx - (x - cut.x) * cut.dz;
+    if (along > 0 && along < cut.length && Math.abs(side) < riftWidth(cut, along, side))
+      y = Math.min(y, -cut.depth);
+  }
+  return y;
+}
 export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
-  const cuts = Array.isArray(input) ? input : [input];
-  const { walls } = basin(g, cuts);
-  const terrain = g.proceduralTerrain,
-    procedural = terrain.settings.enabled;
+  return finish(prepareChannel(g, Array.isArray(input) ? input : [input])).attach();
+}
+export function* prepareChannel(g: any, cuts: RiftCast[], terrain = g.proceduralTerrain) {
+  const { walls } = yield* prepareBasin(g, cuts);
+  const procedural = terrain.settings.enabled;
+  yield;
   const root = new T.Group();
   root.name = 'RIFT · cauce';
   const inMap = groundBounds(g);
@@ -51,6 +63,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     for (const polygon of layer.outline)
       for (const ring of polygon) {
         for (let j = 1; j < ring.length; j++) {
+          if (j % 24 === 1) yield;
           const [x, z] = ring[j - 1],
             dx = ring[j][0] - x,
             dz = ring[j][1] - z;
@@ -92,6 +105,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     for (const polygon of perimeter.outline)
       for (const ring of polygon) {
         for (let i = 1; i < ring.length; i++) {
+          if (i % 24 === 1) yield;
           const [x, z] = ring[i - 1],
             dx = ring[i][0] - x,
             dz = ring[i][1] - z,
@@ -141,6 +155,8 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     rubbleMaterial(0xffffff),
     cuts.reduce((sum, c) => sum + extra(c) + bankCount(c) + 2 * Math.ceil(c.length * 1.6), 0),
   );
+  // The pieces have never reached the renderer before attach. Only release
+  // GPU resources for a complete plan that was handed to the shader warmup.
   const block = new T.Object3D();
   let count = 0;
   // Coincident casts share a single decorative rim.
@@ -162,6 +178,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     // Broken strata sit just inside the lip. Sample once and batch all visible faces.
     for (let i = 0; i < sections; i++)
       for (const side of [-1, 1]) {
+        if (i % 24 === 0 && side === -1) yield;
         const d = ((i + 0.5) * c.length) / sections;
         if (d < 1.4 || c.length - d < 1.4) continue;
         const variation = Math.sin((i + 31 * side) * 3.89 + c.x) * 0.5 + 0.5;
@@ -202,6 +219,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     let d = 0,
       across = 0;
     for (let i = 0; i < amount; i++) {
+      if (i % 48 === 0) yield;
       // Changing the inner density must not reshuffle the outer bank.
       if (i === original) seed = bankSeed;
       const outer = i >= original;
@@ -225,9 +243,7 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
         rot = random() * Math.PI * 2,
         shade = random();
       if (!inMap(p.x, p.z)) continue;
-      const y = sample
-        ? sample(p.x, p.z).height
-        : (g.rifts?.surfaceY(p.x, p.z) ?? (occupied(p.x, p.z, 0) ? -c.depth : 0));
+      const y = sample ? sample(p.x, p.z).height : flatSurface(cuts, p.x, p.z);
       const r =
         (outer
           ? j
@@ -263,7 +279,9 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     pieces.material.dispose();
     pieces.dispose();
   }
-  let collider: ReturnType<typeof meshCollider>;
+  pieces.userData.riftDecoration = true;
+  let shape: ReturnType<typeof colliderShape>;
+  let collider: import('@dimforge/rapier3d-compat').Collider | undefined;
   if (pos.length) {
     const geo = buffer(pos, idx);
     geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
@@ -271,14 +289,14 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
     const rock = new T.Mesh(geo, rubbleMaterial(0xffffff, true));
     rock.receiveShadow = true;
     root.add(rock);
-    collider = meshCollider(g, geo);
+    rock.userData.riftWalls = () => collider;
+    shape = colliderShape(geo);
   }
   root.traverse((m) => {
     m.userData.ignorePlacementRaycast = true;
     m.raycast = () => {};
   });
-  g.sceneManager.scene.add(root);
-  return () => {
+  const dispose = () => {
     if (collider?.isValid()) g.world.removeCollider(collider, true);
     root.removeFromParent();
     root.children.forEach((obj: T.Mesh) => {
@@ -287,4 +305,14 @@ export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
       (obj.material as T.Material).dispose();
     });
   };
+  return {
+    root,
+    dispose,
+    attach() {
+      if (shape) collider = g.world.createCollider(shape);
+      g.sceneManager.scene.add(root);
+      return dispose;
+    },
+  };
 }
+export type PreparedChannel = ReturnType<typeof prepareChannel> extends Generator<void, infer V> ? V : never;

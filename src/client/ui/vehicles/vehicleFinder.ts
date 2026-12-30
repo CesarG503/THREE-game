@@ -44,7 +44,14 @@ function near(a: string, b: string) {
  if (a.length === b.length) { const diff = [...a].map((c, i) => c === b[i] ? -1 : i).filter(i => i >= 0); return diff.length <= 1 || (diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]); }
  const [short, long] = a.length < b.length ? [a, b] : [b, a]; let i = 0, j = 0, errors = 0; while (i < short.length && j < long.length) { if (short[i] === long[j]) { i++; j++; } else { errors++; j++; } } return errors <= 1;
 }
+const termsOf = (query: string) => normalize(query).match(/[a-z0-9]+/g)?.filter(w => !ignored.has(w)) ?? [];
+const says = (d: Destination, term: string) => (normalize(d.title + " " + d.words).match(/[a-z0-9]+/g) ?? []).some(w => near(term, w));
+/** For a search with no answer: what exists for another kind of vehicle, and what comes closest in this one. */
+export function findElsewhere(query: string, definition: VehicleDefinition): { other: Destination | null; close: Destination[] } {
+ const terms = termsOf(query), here = destinations.filter(d => !d.when || d.when(definition)); if (!terms.length) return { other: null, close: [] };
+ return { other: destinations.find(d => !here.includes(d) && terms.every(t => says(d, t))) ?? null, close: here.map(d => ({ d, n: terms.filter(t => says(d, t)).length })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, 5).map(x => x.d) };
+}
 export function findDestinations(query: string, definition: VehicleDefinition): Destination[] {
- const terms = normalize(query).match(/[a-z0-9]+/g)?.filter(w => !ignored.has(w)) ?? [];
- return destinations.filter(d => (!d.when || d.when(definition)) && (!terms.length || terms.every(t => (normalize(d.title + " " + d.words).match(/[a-z0-9]+/g) ?? []).some(w => near(t, w))))).slice(0, 8);
+ const terms = termsOf(query);
+ return destinations.filter(d => (!d.when || d.when(definition)) && (!terms.length || terms.every(t => says(d, t)))).slice(0, 8);
 }

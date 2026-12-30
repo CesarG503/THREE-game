@@ -14,7 +14,7 @@ import type { StudioIconName } from "../studio/StudioIcons";
 import { familyName, VehicleHome } from "./vehicleHome";
 import { VehicleOutline, wheelName } from "./vehicleOutline";
 import { VehiclePanels } from "./vehiclePanels";
-import { findDestinations, type Destination } from "./vehicleFinder";
+import { findDestinations, findElsewhere, type Destination } from "./vehicleFinder";
 import { AID_COLORS, type RigAid } from "./VehicleStage";
 import { BODY, type StudioArea, type VehicleStudio } from "./VehicleStudio";
 import { ensureVehicleStudioStyles } from "./vehicleStudioStyles";
@@ -208,13 +208,15 @@ export class VehicleStudioView {
 		let chosen = 0, results: Destination[] = [];
 		const input = el("input", { class: "va-input", attrs: { type: "search", placeholder: "¿Qué querés hacer?", "aria-label": "Buscar un control", autocomplete: "off" } }), list = el("div", { class: "vv-finder-list", attrs: { "aria-live": "polite" } });
 		let finish = (_d: Destination) => {};
-		const show = () => { results = findDestinations(input.value, this.studio.definition); chosen = Math.min(chosen, Math.max(0, results.length - 1)); list.replaceChildren(...results.map((d, i) => el("button", { class: i === chosen ? "on" : "", attrs: { type: "button", "aria-selected": String(i === chosen) }, on: { click: () => finish(d) } }, el("span", {}, d.title), el("small", {}, this.areaName(d.area) + " › " + d.title))), ...(!results.length ? [el("p", { class: "vv-hint" }, "No encontré controles.")] : [])); };
+		const show = () => { results = findDestinations(input.value, this.studio.definition); let hint = ""; if (!results.length) { const { other, close } = findElsewhere(input.value, this.studio.definition); results = close; hint = (other ? `«${other.title}» existe, pero no para este vehículo.` : "No encontré ese control.") + (close.length ? " Lo más parecido:" : " Probá con otra palabra, como luz, asiento, color o velocidad."); } chosen = Math.min(chosen, Math.max(0, results.length - 1)); list.replaceChildren(...(hint ? [el("p", { class: "vv-hint" }, hint)] : []), ...results.map((d, i) => el("button", { class: i === chosen ? "on" : "", attrs: { type: "button", "aria-selected": String(i === chosen) }, on: { click: () => finish(d) } }, el("span", {}, d.title), el("small", {}, this.areaName(d.area) + " › " + d.title)))); };
 		void this.show<Destination | null>("¿Qué querés hacer?", done => { finish = d => done(d); input.addEventListener("input", () => { chosen = 0; show(); }); show(); return [input, list]; }, null).then(d => { this.finderKey = null; if (d) this.goToDestination(d); });
-		this.finderKey = event => { if (event.code === "ArrowDown" || event.code === "ArrowUp") { event.preventDefault(); if (results.length) { chosen = (chosen + (event.code === "ArrowDown" ? 1 : results.length - 1)) % results.length; show(); } return true; } if (event.code === "Enter") { event.preventDefault(); if (results[chosen]) finish(results[chosen]); return true; } return false; };
+		this.finderKey = event => { if ((event.ctrlKey || event.metaKey) && event.code === "KeyK") { event.preventDefault(); input.focus(); input.select(); return true; } if (event.code === "ArrowDown" || event.code === "ArrowUp") { event.preventDefault(); if (results.length) { chosen = (chosen + (event.code === "ArrowDown" ? 1 : results.length - 1)) % results.length; show(); } return true; } if (event.code === "Enter") { event.preventDefault(); if (results[chosen]) finish(results[chosen]); return true; } return false; };
 		input.addEventListener("blur", () => { setTimeout(() => { if (this.finderKey && this.dialog && document.activeElement === document.body) this.handleKey(new KeyboardEvent("keydown", { code: "Escape" })); }, 0); });
 		input.focus();
 	}
 	private goToDestination(d: Destination) {
+		// A colour being chosen keeps its panel from being drawn again: leave it first.
+		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 		const s = this.studio, def = s.definition;
 		s.setArea(d.area); s.select(null); if (d.area !== "drive") s.setList(true);
 		if (d.select === "seat") { const seat = def.seats.find(x => x.id === "driver") ?? def.seats[0]; if (seat) s.select("seat", seat.id); }

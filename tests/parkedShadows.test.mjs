@@ -43,3 +43,11 @@ test("what is already made does not cost a picture each, and nobody is shown whi
 		ready = true; for (let i = 0; i < 3; i++) { now += 16; shaders.drew(renderer, camera, [late]); } assert.equal(held.has(late), false);
 	} finally { performance.now = real; } shaders.dispose();
 });
+test("the loading screen waits for the vehicle beside the player and not for one that failed or is away, and its shader outlives the model", async () => {
+	const { VehicleShaders } = await server.ssrLoadModule("/src/client/vehicles/vehicleShaders.ts"), scene = new THREE.Scene(), shaders = new VehicleShaders(scene, new THREE.MeshBasicMaterial()), at = new THREE.Vector3(), camera = new THREE.PerspectiveCamera(), of = new Map(), info = { programs: [] };
+	const vehicle = (x) => Object.assign(new THREE.Group(), { model: null, userData: { logicProperties: { vehicle: { look: { kind: "glb" } } } } }), near = vehicle(4), away = vehicle(90), broken = vehicle(6); near.position.x = 4; away.position.x = 90; broken.position.x = 6; broken.userData.vehicleError = "x"; scene.add(near, away, broken);
+	assert.equal(shaders.busy(at, [away, broken], 40), false); assert.equal(shaders.busy(at, [near], 40), true, "still loading");
+	const renderer = { info, properties: { get: (o) => ({ currentProgram: of.get(o) }) }, compile(one) { const s = new Set(); one.traverse((o) => { const p = { isReady: () => true, getUniforms() {}, usedTimes: 1 }; info.programs.push(p); of.set(o.material, p); s.add(o.material); }); return s; }, initTexture() {} };
+	near.model = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); near.add(near.model); shaders.before(at, [near]); assert.equal(shaders.busy(at, [near], 40), true, "being prepared");
+	for (let i = 0; i < 20; i++) shaders.drew(renderer, camera, [near]); assert.equal(shaders.busy(at, [near], 40), false); const program = of.get(near.model.material); assert.equal(program.usedTimes, 2); shaders.dispose(); assert.equal(program.usedTimes, 1);
+});

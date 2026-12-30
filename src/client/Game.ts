@@ -1451,7 +1451,7 @@ export class Game {
 			this.constructionMenu?.refreshLogicList?.();
 			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
 			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.
-			await this.waitForWorldSettled(1500);
+			await this.waitForWorldSettled(1500, 5000);
 			if (this.isDisposed) return;
 			if (loadingPlayer) await loadingPlayer.finish({ autoDispose: false });
 			if (this.isDisposed) return;
@@ -1509,8 +1509,8 @@ export class Game {
 		}
 	}
 
-	/** Resolves once the map's sky is in place and a few frames have rendered, or after `maxMs`. */
-	private waitForWorldSettled(maxMs: number): Promise<void> {
+	/** Resolves once the map's sky is in place and a few frames have rendered, or after `maxMs`. Vehicles beside the player get until `vehiclesMs`: prepared later, they stop the game. */
+	private waitForWorldSettled(maxMs: number, vehiclesMs = maxMs): Promise<void> {
 		const started = performance.now();
 		let frames = 0;
 		return new Promise<void>((resolve) => {
@@ -1520,7 +1520,8 @@ export class Game {
 				const sm: any = this.sceneManager;
 				const sky = String(sm?.activeVisualSkyType ?? "");
 				const skyReady = !sky.startsWith("skybox:") || Boolean(sm?.scene?.background?.isCubeTexture);
-				if ((skyReady && frames >= 4) || performance.now() - started > maxMs) return resolve();
+				const waited = performance.now() - started, vehicles = waited < vehiclesMs && this.vehicleSystem?.arriving();
+				if (((skyReady && frames >= 4) || waited > maxMs) && !vehicles) return resolve();
 				requestAnimationFrame(tick);
 			};
 			requestAnimationFrame(tick);

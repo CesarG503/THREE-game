@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { trailMaterial } from "./VehicleSpeedTrails";
 
-export type Program = { isReady(): boolean; getUniforms(): unknown };
+export type Program = { isReady(): boolean; getUniforms(): unknown; usedTimes?: number };
 export type Insides = { properties: { get(o: object): { currentProgram?: Program; __webglTexture?: unknown; __version?: number } }; compile(a: THREE.Object3D, b: THREE.Camera, c: THREE.Scene): Set<THREE.Material> };
 
 /** A scene of its own with the lights of the map: shaders made with it suit the map, whose materials keep their state. */
@@ -22,6 +22,8 @@ const PATIENCE = 6000;
 const BUDGET = 3;
 /** Pixels sent to the card in one picture, unless a single texture is larger. */
 const PIXELS = 1024 * 1024;
+/** Shaders kept although no vehicle uses them now: thrown away with the last model of their kind, they were made again when it came back. */
+const KEEP = 96;
 /**
  * Shaders and textures of the first ride: the vehicles close by that were not in view yet, the trails, the tyre marks and, in the editor, the
  * rider who was hidden until then. The graphics driver takes hundreds of milliseconds to make each one. Asked for as soon
@@ -36,6 +38,7 @@ export class VehicleShaders {
 	private readonly textures: THREE.Texture[] = [];
 	private making: Program[] = [];
 	private since = 0;
+	private readonly kept = new Set<Program>();
 	/** The vehicle whose shader is being made: it is not shown before that one is ready. */
 	private owner: Work | null = null;
 	private rider: THREE.Object3D | null = null;
@@ -61,6 +64,21 @@ export class VehicleShaders {
 		return best;
 	}
 
+	/** Whether a vehicle this close is still loading or being prepared: worth a moment more of the loading screen. */
+	busy(at: THREE.Vector3, vehicles: readonly THREE.Object3D[], reach: number): boolean {
+		return vehicles.some((vehicle) => {
+			if (vehicle.position.distanceToSquared(at) >= reach * reach || vehicle.userData.vehicleError) return false;
+			const look = (vehicle.userData.logicProperties?.vehicle as { look?: { kind?: string } } | undefined)?.look?.kind;
+			return this.work.has(vehicle) || (look === "glb" && !(vehicle as { model?: THREE.Object3D | null }).model);
+		});
+	}
+	/** One more user of the shader than there are materials, so it stays. Only the renderer throws one away: when there are too many, one still in use goes back to its care. */
+	private keep(program: Program) {
+		if (program.usedTimes === undefined || this.kept.has(program)) return;
+		if (this.kept.size >= KEEP) { const spare = [...this.kept].find((old) => old.usedTimes! > 1); if (!spare) return; spare.usedTimes!--; this.kept.delete(spare); }
+		program.usedTimes++; this.kept.add(program);
+	}
+
 	/** Called right after the map is drawn, while the renderer still has the state its shaders depend on. */
 	drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera, vehicles: readonly THREE.Object3D[], rider?: THREE.Object3D | null) {
 		if (!vehicles.length) return;
@@ -79,7 +97,7 @@ export class VehicleShaders {
 			// One at a time: the driver makes them in a row, and all at once would hold the picture.
 			if (!this.making.every((program) => program.isReady())) { if (performance.now() - this.since < PATIENCE) return; this.making.length = 0; }
 			// Ready is not the end: the first use still makes the driver finish it, so that happens here as well.
-			if (this.making.length) { this.making.pop()!.getUniforms(); continue; }
+			if (this.making.length) { const program = this.making.pop()!; program.getUniforms(); this.keep(program); continue; }
 			const own = this.queue.length ? null : this.closest(camera.position), next = (own?.meshes ?? this.queue).pop();
 			if (!next) { if (own) continue; return; }
 			this.since = performance.now(); this.owner = own; stage ??= lightStage(this.scene);
@@ -104,5 +122,5 @@ export class VehicleShaders {
 		this.own.push(new THREE.Mesh(flat, this.skid), new THREE.Mesh(tinted, trailMaterial())); this.queue.push(...this.own);
 	}
 	/** Only with the game: a shader nobody uses is thrown away, and the next skid would make it again. */
-	dispose() { for (const mesh of this.own) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); } this.own.length = this.queue.length = this.textures.length = 0; for (const vehicle of this.work.keys()) this.held.delete(vehicle); this.work.clear(); }
+	dispose() { for (const program of this.kept) if (program.usedTimes! > 1) program.usedTimes!--; this.kept.clear(); for (const mesh of this.own) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); } this.own.length = this.queue.length = this.textures.length = 0; for (const vehicle of this.work.keys()) this.held.delete(vehicle); this.work.clear(); }
 }

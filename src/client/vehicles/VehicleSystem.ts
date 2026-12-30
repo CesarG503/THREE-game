@@ -502,6 +502,8 @@ export class VehicleSystem {
     return true;
   }
 
+  /** Whether a vehicle beside whoever plays is still being prepared. */
+  arriving(): boolean { const at = this.game.character?.getPosition?.(); return !!at && this.shaders.busy(at, this.bikes, 40); }
   prepareRecovery(carry: boolean) {
     if (this.isDriver) this.lastDriven = this.mounted;
     if (this.mounted && !carry) this.dismount(true);

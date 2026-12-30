@@ -9,10 +9,14 @@ const NEAR = 160;
 interface Work { meshes: THREE.Object3D[]; textures: THREE.Texture[] }
 /** A driver that does not answer in this time is not waited for any longer, in milliseconds. */
 const PATIENCE = 6000;
+/** Milliseconds of each picture for what is already made or small. A garage shares most of its shaders: one per picture, dozens of vehicles took most of a minute to appear. */
+const BUDGET = 3;
+/** Pixels sent to the card in one picture, unless a single texture is larger. */
+const PIXELS = 1024 * 1024;
 /**
  * Shaders and textures of the first ride: the vehicles close by that were not in view yet, the trails, the tyre marks and, in the editor, the
  * rider who was hidden until then. The graphics driver takes hundreds of milliseconds to make each one. Asked for as soon
- * as there is a vehicle near, it makes them in the background and gets one texture per picture; asked for by the first picture that needs them, the game
+ * as there is a vehicle near, it makes them in the background and gets a few textures per picture; asked for by the first picture that needs them, the game
  * stops just when somebody gets on. Until all of a vehicle is ready it is not drawn: it appears a moment later, instead of
  * holding everybody's picture. The closest goes first, and the one being ridden is never left out.
  */
@@ -23,6 +27,8 @@ export class VehicleShaders {
 	private readonly textures: THREE.Texture[] = [];
 	private making: Program[] = [];
 	private since = 0;
+	/** The vehicle whose shader is being made: it is not shown before that one is ready. */
+	private owner: Work | null = null;
 	private rider: THREE.Object3D | null = null;
 	private readonly work = new Map<THREE.Object3D, Work>();
 	/** `held` is what the scene leaves out of its next picture. */
@@ -42,7 +48,7 @@ export class VehicleShaders {
 	/** What is left of the closest one; those that are done are shown. */
 	private closest(at: THREE.Vector3): Work | null {
 		let best: Work | null = null, near = Infinity;
-		for (const [vehicle, work] of this.work) { if (!work.meshes.length && !work.textures.length) { this.work.delete(vehicle); this.held.delete(vehicle); continue; } const far = vehicle.position.distanceToSquared(at); if (far < near) { near = far; best = work; } }
+		for (const [vehicle, work] of this.work) { if (!work.meshes.length && !work.textures.length) { if (work === this.owner && this.making.length) continue; this.work.delete(vehicle); this.held.delete(vehicle); continue; } const far = vehicle.position.distanceToSquared(at); if (far < near) { near = far; best = work; } }
 		return best;
 	}
 
@@ -53,22 +59,34 @@ export class VehicleShaders {
 		if (rider && rider !== this.rider) { this.rider = rider; this.add(rider, { meshes: this.queue, textures: this.textures }); }
 		this.before(camera.position, vehicles);
 		const { properties } = renderer as unknown as Insides, there = (t: THREE.Texture) => { const own = properties.get(t); return !!own.__webglTexture && own.__version === t.version; };
-		// The card is asked, not a list of what was done: a model that left took its textures and shaders with it.
-		for (let list = this.textures.length ? this.textures : this.closest(camera.position)?.textures; list?.length;) { const texture = list.pop()!; if (!there(texture)) { renderer.initTexture(texture); return; } }
-		// One at a time: the driver makes them in a row, and all at once would hold the picture.
-		if (!this.making.every((program) => program.isReady())) { if (performance.now() - this.since < PATIENCE) return; this.making.length = 0; }
-		// Ready is not the end: the first use still makes the driver finish it, so that happens here as well.
-		if (this.making.length) { this.making.pop()!.getUniforms(); return; }
-		const queue = this.queue.length ? this.queue : this.closest(camera.position)?.meshes; if (!queue) return;
-		const next = queue.pop();
-		if (!next) return; this.since = performance.now();
-		const lights: THREE.Object3D[] = [], stage = new THREE.Scene(), one = new THREE.Object3D(), mesh = next;
+		const until = performance.now() + BUDGET; let stage: THREE.Scene | null = null, sent = 0;
+		do {
+			// The card is asked, not a list of what was done: a model that left took its textures and shaders with it.
+			for (let list = this.textures.length ? this.textures : this.closest(camera.position)?.textures; list?.length;) {
+				const texture = list.pop()!; if (there(texture)) continue;
+				renderer.initTexture(texture); const { width = 0, height = 0 } = texture.image as { width?: number; height?: number }; sent += width * height || PIXELS;
+				if (sent >= PIXELS || performance.now() >= until) return;
+			}
+			// One at a time: the driver makes them in a row, and all at once would hold the picture.
+			if (!this.making.every((program) => program.isReady())) { if (performance.now() - this.since < PATIENCE) return; this.making.length = 0; }
+			// Ready is not the end: the first use still makes the driver finish it, so that happens here as well.
+			if (this.making.length) { this.making.pop()!.getUniforms(); continue; }
+			const own = this.queue.length ? null : this.closest(camera.position), next = (own?.meshes ?? this.queue).pop();
+			if (!next) { if (own) continue; return; }
+			this.since = performance.now(); this.owner = own; stage ??= this.stage();
+			const one = new THREE.Object3D(), made = renderer.info?.programs?.length; one.traverse = (visit) => { visit(next); };
+			for (const material of (renderer as unknown as Insides).compile(one, camera, stage)) { const { currentProgram } = properties.get(material); if (currentProgram) this.making.push(currentProgram); }
+			// A new shader is the driver's work for the pictures to come; one that was there goes on.
+			if (made === undefined || renderer.info.programs!.length > made) return;
+		} while (performance.now() < until);
+	}
+	/** A scene of its own with the lights of the map: the materials of the map keep their state. */
+	private stage(): THREE.Scene {
+		const lights: THREE.Object3D[] = [], stage = new THREE.Scene();
 		this.scene.traverseVisible((object) => { if ((object as THREE.Light).isLight) lights.push(object); });
-		// A scene of its own with the lights of the map: the materials of the map keep their state.
 		stage.fog = this.scene.fog; stage.environment = this.scene.environment; stage.background = this.scene.background;
 		stage.traverseVisible = (visit) => { for (const light of lights) visit(light); };
-		one.traverse = (visit) => { visit(mesh); };
-		for (const material of (renderer as unknown as Insides).compile(one, camera, stage)) { const { currentProgram } = properties.get(material); if (currentProgram) this.making.push(currentProgram); }
+		return stage;
 	}
 	/** False while its model is still loading: until then there is only a wireframe box. */
 	private add(root: THREE.Object3D, work: Work): boolean {

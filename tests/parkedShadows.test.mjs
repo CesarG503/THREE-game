@@ -31,3 +31,15 @@ test("a vehicle is shown when all of it is ready, the closest first, and the one
 	held.add(near); shaders.drew(renderer, camera, list); assert.equal(held.has(near), true); ready = true; let nearAt = 0, farAt = 0; for (let i = 1; i < 40; i++) { shaders.drew(renderer, camera, list); if (!nearAt && !held.has(near)) nearAt = i; if (!farAt && !held.has(far)) farAt = i; }
 	assert.ok(nearAt > 0 && nearAt < farAt, `${nearAt} ${farAt}`); assert.deepEqual(order.filter((o) => o === near || o === far), [near, near, far, far]); assert.equal(held.size, 0); shaders.dispose();
 });
+test("what is already made does not cost a picture each, and nobody is shown while the last shader is still being made", async () => {
+	const { VehicleShaders } = await server.ssrLoadModule("/src/client/vehicles/vehicleShaders.ts"), held = new Set(), scene = new THREE.Scene(), shaders = new VehicleShaders(scene, new THREE.MeshBasicMaterial(), held), camera = new THREE.PerspectiveCamera(), of = new Map(), info = { programs: [] }; let ready = true, shared = null, sent = 0, most = 0, now = 0;
+	const program = () => { const p = { isReady: () => ready, getUniforms() {} }; info.programs.push(p); return p; }, texture = (size) => Object.assign(new THREE.Texture({ width: size, height: size }), { needsUpdate: true }), known = new Map();
+	const garage = Array.from({ length: 40 }, (_, i) => { const g = new THREE.Group(); g.position.x = i; for (let k = 0; k < 10; k++) g.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: texture(256) }))); scene.add(g); return g; });
+	const renderer = { info, properties: { get: (o) => o.isTexture ? known.get(o) ?? {} : { currentProgram: of.get(o) } }, compile(one) { const s = new Set(); one.traverse((o) => { of.set(o.material, o.material.isMeshStandardMaterial ? shared ??= program() : program()); s.add(o.material); }); return s; }, initTexture(t) { sent += t.image.width ** 2; known.set(t, { __webglTexture: 1, __version: t.version }); } };
+	const real = performance.now; performance.now = () => now; let pictures = 0; try {
+		shaders.before(camera.position, garage); assert.equal(held.size, 40); while (held.size && pictures < 5000) { sent = 0; now += 16; shaders.drew(renderer, camera, garage); most = Math.max(most, sent); pictures++; }
+		assert.ok(pictures < 60, `${pictures} pictures`); assert.ok(most <= 1024 * 1024 + 256 * 256, `${most} pixels`);
+		const late = new THREE.Group(); late.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); scene.add(late); shared = null; ready = false; for (let i = 0; i < 9; i++) { now += 16; shaders.drew(renderer, camera, [late]); } assert.equal(held.has(late), true, "still being made");
+		ready = true; for (let i = 0; i < 3; i++) { now += 16; shaders.drew(renderer, camera, [late]); } assert.equal(held.has(late), false);
+	} finally { performance.now = real; } shaders.dispose();
+});

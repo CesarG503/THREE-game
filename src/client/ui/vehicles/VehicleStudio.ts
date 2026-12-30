@@ -2,6 +2,7 @@ import { hudDesignerKey } from "./vehicleHudDesigner";
 import { clipTravel } from "../../vehicles/clipTravel";
 import { profileFor } from "../../vehicles/profileFor";
 import { settleRoom } from "../../vehicles/vehicleRoom";
+import { settleCameras } from "../../vehicles/importCameras";
 import { guessFacing, type Facing } from "../../vehicles/modelFront";
 import * as THREE from "three";
 import { familyProfiles, onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleMotion, type VehiclePart, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
@@ -15,7 +16,7 @@ import { TestDrive } from "../../vehicles/TestDrive";
 import { analyzeModel, inBasket, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
 import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
 import { findNode, placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
-import { baseRefs, inspectImport, prepareWheelImport, readImportModel, separatedWheelRefs, settleSeats, type ImportVariant } from "../../vehicles/modelPieces";
+import { baseRefs, inspectImport, prepareWheelImport, readImportModel, separatedWheelRefs, settleSeats, unsupportedMaterialsNotice, type ImportVariant } from "../../vehicles/modelPieces";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
 import { withLife, type RideSignals } from "../../vehicles/riderLife";
 import { freshVehicle, VEHICLE_TEMPLATES, type VehicleTemplate } from "../../vehicles/vehicleTemplates";
@@ -647,6 +648,8 @@ export class VehicleStudio {
 			const made = id === BODY ? rebody(ref, m.analysis, { size: m.size, look: l }) : rigFrom(m.analysis, { name: title, size: m.size, look: l }, ref);
 			if (!original && prepared.separated) made.report.found.unshift(`Separé ${prepared.wheels.length} ${prepared.wheels.length === 1 ? "rueda que venía pegada" : "ruedas que venían pegadas"}.`);
 			if (prepared.warning) made.report.check.unshift({ text: prepared.warning });
+			const materials = unsupportedMaterialsNotice(input.unsupportedMaterials); if (materials) made.report.check.push({ text: materials });
+			let lit = false; input.scene.traverse((n) => { lit ||= !!(n as THREE.Light).isLight; }); if (lit) made.report.optional.push("El archivo trae luces de su escena: no iluminan el mapa. Los faros se ponen en Rigging, Luces.");
 			// Seats guessed from the reference can end up beside a narrow body, or under it.
 			if (id !== BODY && m.analysis.seats.some((s) => s.certainty !== "sure") && made.definition.look.kind === "glb" && !inBasket(made.definition.controller, m.size)) {
 				const hull = made.definition.chassis, tall = made.definition.controller === "boat" && hull.size[1] < m.size[1] * 0.75, clearance: { headOutside?: boolean } = {}, moved = settleSeats(placeModel(variant(original).source, l), made.definition.seats, new Set([...made.definition.wheels.flatMap((w) => w.node ?? []), ...(made.definition.rotors ?? []).flatMap((r) => r.node ?? []), ...l.kind === "glb" ? l.hidden : []]), clearance, tall || ["creature", "hover"].includes(made.definition.controller), tall ? hull.center[1] + hull.size[1] / 2 : undefined);
@@ -659,6 +662,7 @@ export class VehicleStudio {
 				if (note) { if (result.confidence >= 0.7) made.report.check = made.report.check.filter((x) => !/^Acerqué a la carrocería|la cabeza asoma por el techo/.test(x.text)); made.report.check.push({ text: note, go: { kind: "seat", id: "driver" } }); }
 				const drive = profileFor({ controller: made.definition.controller, name: title, size: m.size, mass: made.definition.handling.mass }), named = drive.profile && drive.profile !== made.definition.profile && familyProfiles(made.definition.controller).find((p) => p.id === drive.profile);
 				if (named) made.report.optional.push(`${drive.reason}: en Manejo podés probar «${named.name}».`);
+				for (const text of settleCameras(made.definition, ref.definition, placed, result.confidence >= 0.7 || result.kind === "asiento" ? result.kind : null, m.size[1])) made.report.check.push({ text });
 			}
 			if (id !== BODY && facing(original).by === "habit") made.report.check.unshift({ text: UNKNOWN_FRONT, fix: "turn" });
 			if (made.definition.controller === "creature" && !input.animations.length && !made.definition.joints?.length) { made.definition.life = { amount: 0.6, pace: 1 }; made.report.found.push("El archivo no trae animaciones: le di vida al cuerpo. Se cambia en Rigging, Vida del cuerpo"); }

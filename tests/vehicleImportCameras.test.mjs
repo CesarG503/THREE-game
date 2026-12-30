@@ -1,0 +1,38 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+import * as THREE from 'three';
+globalThis.self ??= globalThis;
+const server = await createServer({ configFile: false, cacheDir: 'node_modules/.cache/vite-import-cameras', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
+after(() => server.close());
+const { settleCameras, covered } = await server.ssrLoadModule('/src/client/vehicles/importCameras.ts');
+
+const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-3, `${a} is not ${b}`));
+const cam = (id, name, position, seat) => ({ id, name, kind: 'mount', position, pitch: -4, yaw: 0, fov: 80, ...(seat ? { seat } : {}) });
+const reference = { seats: [{ id: 'driver', position: [-0.3, -0.4, 0.2], pose: 'sit' }], cameras: [{ id: 'seguimiento', name: 'Seguimiento', kind: 'chase', position: [0, 1, 6], pitch: -10, yaw: 0, fov: 70 }, cam('cabina', 'Cabina', [-0.3, 0.5, 0.15], 'driver'), cam('capo', 'Capó', [0, 0.4, -0.8])] };
+const rig = (seat) => ({ seats: [{ id: 'driver', position: [0, 1, -0.5], pose: 'sit', ...seat }], cameras: structuredClone(reference.cameras) });
+const box = (size, at) => { const o = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); m.position.set(...at); o.add(m); return o; };
+const eyes = (d) => d.cameras.find((c) => c.id === 'cabina');
+
+test('the eyes go where the person ended up, and a model without a cabin does not promise one', () => {
+  const d = rig(); assert.deepEqual(settleCameras(d, reference, new THREE.Group(), 'lomo', 2), []);
+  near(eyes(d).position, [0, 1.9, -0.55]); assert.equal(eyes(d).name, 'Vista de quien maneja');
+});
+test('a real cabin keeps its name and a smaller person looks from lower', () => {
+  const d = rig({ body: { scale: 0.5 } }); settleCameras(d, reference, new THREE.Group(), 'cabina', 2);
+  near(eyes(d).position, [0, 1.45, -0.525]); assert.equal(eyes(d).name, 'Cabina');
+});
+test('nobody in sight: no cabin view, and the creator is told', () => {
+  const d = rig({ hidden: true }), notes = settleCameras(d, reference, new THREE.Group(), 'cerrado', 2);
+  assert.equal(eyes(d), undefined); assert.equal(notes.length, 1); assert.deepEqual(d.cameras.map((c) => c.id), ['seguimiento', 'capo']);
+});
+test('a seat inside the body does not offer a view of its inner walls', () => {
+  const d = rig(), notes = settleCameras(d, reference, box([0.5, 0.5, 0.5], [0, 1.9, -0.55]), 'dudoso', 2);
+  assert.equal(eyes(d), undefined); assert.equal(notes.length, 1);
+});
+test('a view of the body goes over it, never through it', () => {
+  const model = box([0.5, 0.5, 0.5], [0, 0.4, -0.8]), d = rig(); model.updateWorldMatrix(true, true); assert.ok(covered(model, reference.cameras[2]));
+  settleCameras(d, reference, model, 'lomo', 2);
+  const hood = d.cameras.find((c) => c.id === 'capo'); assert.ok(hood.position[1] > 0.65, hood.position.join()); assert.ok(!covered(model, hood));
+});
+test('the following camera is not touched', () => { const d = rig(); settleCameras(d, reference, new THREE.Group(), null, 2); assert.deepEqual(d.cameras[0], reference.cameras[0]); });

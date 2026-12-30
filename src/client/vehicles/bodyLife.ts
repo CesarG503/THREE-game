@@ -18,7 +18,8 @@ type Skin = { mesh: THREE.Mesh; original: THREE.Material | THREE.Material[]; wor
 
 /** Breath, steps and weight for a creature whose file moves nothing by itself. Only what is seen: the physics never hears of it. */
 export class BodyLife {
-	private a = new THREE.Vector4(); private b = new THREE.Vector4(); private min = new THREE.Vector3(); private size = new THREE.Vector3(); private skins: Skin[] = [];
+	// Zero in all four: a new Vector4 brings w = 1, which stretched the body a metre up until its first step.
+	private a = new THREE.Vector4(0, 0, 0, 0); private b = new THREE.Vector4(0, 0, 0, 0); private min = new THREE.Vector3(); private size = new THREE.Vector3(); private skins: Skin[] = [];
 	private shared = { lifeA: { value: this.a }, lifeB: { value: this.b }, lifeMin: { value: this.min }, lifeSize: { value: this.size } };
 	private phase = 0; private breath = 0; private go = 0; private lean = 0; private pitch = 0; private speed = 0; private drop = 0; private fall = 0; private grounded = true; private heading: number | null = null;
 	/** `space` is the vehicle at its design size, without its scale. */

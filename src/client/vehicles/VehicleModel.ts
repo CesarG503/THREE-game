@@ -1,7 +1,7 @@
 import { BodyLife } from "./bodyLife";
 import { leanContactFromPoints } from "./vehicleLeanContact";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { loadVehicleGltf } from "./vehicleGltf";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { nodeRef, VEHICLE_LIMITS, type MotionPose, type VehicleDefinition, type VehicleLook, type VehicleSignal, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 import { zoneResource } from "../map/MapVisualZones";
@@ -99,15 +99,15 @@ export function checkVehicleModel(data: ArrayBuffer) {
 }
 export async function readVehicleFile(data: ArrayBuffer): Promise<THREE.Group> {
 	checkVehicleModel(data);
-	const manager = new THREE.LoadingManager();
-	manager.setURLModifier((url) => { if (/^(blob:|data:)/.test(url)) return url; throw new Error("El modelo pide un archivo de fuera."); });
-	const gltf = await new GLTFLoader(manager).parseAsync(data, "").catch((cause: unknown) => { throw /^El modelo/.test((cause as Error)?.message ?? "") ? cause : new Error("El modelo está dañado y no se pudo leer.", { cause }); });
+	const { gltf } = await loadVehicleGltf(data).catch((cause: unknown) => { throw /^El modelo/.test((cause as Error)?.message ?? "") ? cause : new Error("El modelo está dañado y no se pudo leer.", { cause }); });
 	gltf.scene.animations = gltf.animations; return gltf.scene;
 }
 
 /** Places a copy of the file as the look says: front to -Z, metres, moved to its place. */
 export function placeModel(source: THREE.Object3D, look: GlbLook): THREE.Object3D {
 	const model = clone(source);
+	// The lamps of whoever drew it lit the whole map, not the vehicle: they stay in the file and out of the world.
+	model.traverse((node: any) => { if (node.isLight) { if (node.children.some((x: any) => !node.target || x !== node.target)) node.layers.mask = 0; else node.visible = false; } });
 	model.position.set(...look.offset);
 	model.rotation.set(...(look.rotation.map(THREE.MathUtils.degToRad) as Vec3));
 	model.scale.setScalar(look.scale);

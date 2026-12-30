@@ -1,13 +1,14 @@
 import * as THREE from "three";
 
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { loadVehicleGltf, exportWithOriginalImages } from "./vehicleGltf";
+import type { GLTFParser } from "three/addons/loaders/GLTFLoader.js";
 import { checkVehicleModel, findNode, freeModel, type ModelTreeNode } from "./VehicleModel";
 import { VEHICLE_LIMITS } from "../../../server/shared/vehicleContract";
 
 type Point = [number, number, number];
 export interface SeparatedWheel { name: string; center: Point; radius: number; width: number }
-export interface ImportedModel { scene: THREE.Group; animations: THREE.AnimationClip[] }
+export interface ImportedModel { scene: THREE.Group; animations: THREE.AnimationClip[]; unsupportedMaterials?: string[]; parser?: GLTFParser }
+export const unsupportedMaterialsNotice = (materials?: readonly string[]): string => materials?.length ? `Algunos materiales pueden verse distintos: ${materials.join(", ")}.` : "";
 export interface ImportVariant { source: THREE.Group; bytes: ArrayBuffer }
 export interface PreparedImport { original: ImportVariant; separated: ImportVariant | null; wheels: SeparatedWheel[]; warning?: string }
 export function separatedWheelRefs(tree: readonly ModelTreeNode[], wheels: readonly SeparatedWheel[] = [], source?: THREE.Object3D): Set<string> {
@@ -17,9 +18,8 @@ export function separatedWheelRefs(tree: readonly ModelTreeNode[], wheels: reado
 /** Keep the file's clips when the scene needs to be written again. */
 export async function readImportModel(bytes: ArrayBuffer): Promise<ImportedModel> {
  checkVehicleModel(bytes);
- const manager = new THREE.LoadingManager();
- manager.setURLModifier((url) => { if (/^(blob:|data:)/.test(url)) return url; throw new Error("El modelo pide un archivo de fuera."); });
- const { scene, animations } = await new GLTFLoader(manager).parseAsync(bytes, ""); return { scene, animations };
+ const { gltf, unsupportedMaterials } = await loadVehicleGltf(bytes); gltf.scene.animations = gltf.animations; // Shown straight from here after an import: without them nothing would move until the next visit.
+ return { scene: gltf.scene, animations: gltf.animations, parser: gltf.parser, ...(unsupportedMaterials ? { unsupportedMaterials } : {}) };
 }
 
 /** The analyzed scene is loaded from exactly the bytes that will be saved. */
@@ -34,7 +34,9 @@ export async function prepareWheelImport(input: ImportedModel, bytes: ArrayBuffe
  }
  let saved: ImportedModel | undefined;
  try {
-  const data = await new GLTFExporter().parseAsync(input.scene, { binary: true, onlyVisible: false, animations: input.animations }) as ArrayBuffer;
+  if (!input.parser) throw new Error("Falta el archivo original.");
+  const data = await exportWithOriginalImages(input.scene, input.animations, bytes, input.parser);
+  if (data.byteLength > 25 * 1024 * 1024) { const untouched = await readImportModel(bytes); return { original: { source: untouched.scene, bytes }, separated: null, wheels: [], warning: "El modelo separado supera 25 MB: dejé el original." }; }
   saved = await readImportModel(data); const untouched = await readImportModel(bytes);
   return { original: { source: untouched.scene, bytes }, separated: { source: saved.scene, bytes: data }, wheels: found.wheels };
  } catch {
@@ -144,7 +146,7 @@ export function lengthAlongX(root: THREE.Object3D, skip: ReadonlySet<THREE.Objec
  }
  const mirrored = (sx: number, sz: number) => { let same = 0; for (const key of cells) { const [x, y, z] = key.split(",").map(Number); let hit = false; for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) for (let dz = -1; dz <= 1 && !hit; dz++) hit = cells.has(`${x * sx + dx},${y + dy},${z * sz + dz}`); if (hit) same++; } return same / cells.size; };
  const acrossX = mirrored(-1, 1), acrossZ = mirrored(1, -1);
- return acrossX > 0.97 && acrossZ < 0.8 ? false : acrossZ > 0.97 && acrossX < 0.8 ? true : undefined;
+ return acrossX > 0.97 && acrossX - acrossZ > 0.12 ? false : acrossZ > 0.97 && acrossZ - acrossX > 0.12 ? true : undefined;
 }
 /** What has to be known about a file before it is brought to size. */
 export function inspectImport(root: THREE.Object3D): { base: THREE.Mesh[]; alongX?: boolean } {
@@ -171,8 +173,10 @@ export function cabinOf(placed: THREE.Object3D, skip: ReadonlySet<string>): THRE
  }
  return cabin.isEmpty() || cabin.max.z - cabin.min.z > (whole.max.z - whole.min.z) * 0.85 ? null : cabin;
 }
+/** From the soles to the hips, where a seat is measured: whoever stands on a deck has the feet on it, not through it. */
+const STANDING = 0.74;
 /** `onTop`: a back, a deck or a cloth, where one goes over what is seen and never inside. `ceiling`: what is over it is a mast or a sail, not a place. */
-export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }, onTop = false, ceiling = Infinity): number {
+export function settleSeats(placed: THREE.Object3D, seats: { id?: string; position: Point; pose?: string }[], skip: ReadonlySet<string>, result?: { headOutside?: boolean }, onTop = false, ceiling = Infinity): number {
  const body = bodyMeshes(placed, skip), cabin = onTop ? null : cabinOf(placed, skip), before = seats.map((seat) => [...seat.position]);
  const driver = seats.find((seat) => seat.id === "driver") ?? seats[0];
  if (cabin && driver && (driver.position[2] < cabin.min.z || driver.position[2] > cabin.max.z)) {
@@ -199,7 +203,7 @@ export function settleSeats(placed: THREE.Object3D, seats: { id?: string; positi
   for (const nx of [x, x / 2, 0]) {
    const here = column(nx, z);
    if (!here || (nx && !onTop && y < here.low - 0.15)) continue;
-   let ny = onTop ? here.high : y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
+   let ny = onTop ? here.high + (seat.pose === "stand" ? STANDING : 0) : y < here.low - 0.15 ? here.low : y > here.high + 0.4 ? here.high : y;
    if (cabin) {
     const ray = new THREE.Ray(new THREE.Vector3(nx, ny + 1e-6, z), new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3(); let roof = Infinity;
     for (const mesh of body) { const attr = mesh.geometry.getAttribute("position"), count = mesh.geometry.index?.count ?? attr.count; for (let face = 0; face + 2 < count; face += 3) { for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(attr, indexAt(mesh.geometry, face + k)).applyMatrix4(mesh.matrixWorld); if (ray.intersectTriangle(v[0], v[1], v[2], false, hit)) roof = Math.min(roof, hit.y); } }

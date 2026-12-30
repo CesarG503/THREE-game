@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { placeModel, readModelTree } from "../../vehicles/VehicleModel";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { exportWithOriginalImages } from "../../vehicles/vehicleGltf";
+import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import { isSupportedVehicle, normalizeVehicle, VEHICLE_SIGNALS, type Vec3, type VehicleDefinition } from "../../../../server/shared/vehicleContract";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PrefabDataPayload } from "../../editor/prefabs/PrefabTypes";
@@ -79,7 +81,7 @@ export async function packedModel(raw: string): Promise<ArrayBuffer | null> {
 /** Shape, place and colour of what a file draws, whatever its order and names: tells whether somebody changed it since it left VIPER. */
 export function modelMark(root: THREE.Object3D): string {
 	root.updateMatrixWorld(true); const list: string[] = [], inverse = root.matrixWorld.clone().invert(), at = new THREE.Matrix4(), p = new THREE.Vector3();
-	root.traverse((node: any) => {
+	root.traverseVisible((node: any) => {
 		if (!node.isMesh) return;
 		const position = node.geometry.getAttribute("position"), color = node.geometry.getAttribute("color"), index = node.geometry.index, m = Array.isArray(node.material) ? node.material[0] : node.material; at.multiplyMatrices(inverse, node.matrixWorld);
 		let a = 0, b = 0, c = 0; const n = index?.count ?? position.count;
@@ -150,8 +152,29 @@ export async function vehicleGlb(visual: VehicleVisual, name: string, document?:
 	};
 	visual.updateMatrixWorld(true);
 	const inverse = visual.matrixWorld.clone().invert(), used = new Map<string, number>();
+	const model = document?.definition.look.kind === "glb" ? visual.model : null;
+	let clips = model?.animations ?? [];
+	if (model) {
+		const copy = cloneSkeleton(model), matrix = inverse.clone().multiply(model.matrixWorld);
+		copy.matrixAutoUpdate = false; copy.matrix.copy(matrix); matrix.decompose(copy.position, copy.quaternion, copy.scale);
+		copy.traverse((node: any) => { const tag = node.userData.rig as [string, string] | undefined; if (tag && !node.isBone) node.name = nodeName(tag[0], tag[1]); node.userData = {}; });
+		root.add(copy);
+		const visible = new Set<THREE.Object3D>(); root.traverseVisible((node) => visible.add(node));
+		copy.traverseVisible((node: any) => { if (node.isSkinnedMesh && node.skeleton.bones.some((bone: THREE.Bone) => !visible.has(bone))) throw new Error("Un hueso necesario está oculto o fuera del modelo. No exporté el vehículo."); });
+		const originals: THREE.Object3D[] = [], copies: THREE.Object3D[] = [], lost: string[] = []; model.traverse((n) => originals.push(n)); copy.traverse((n) => copies.push(n));
+		clips = clips.map((clip) => { const next = clip.clone(); next.tracks = next.tracks.filter((track) => {
+			const binding = THREE.PropertyBinding.parseTrackName(track.name); let target: any = THREE.PropertyBinding.findNode(model, binding.nodeName);
+			if (binding.objectName === "bones") target = target?.skeleton?.getBoneByName(binding.objectIndex);
+			const matched = copies[originals.indexOf(target)];
+			if (!matched || !visible.has(matched) || !["position", "quaternion", "scale", "morphTargetInfluences"].includes(binding.propertyName)) { lost.push(`${clip.name}: ${track.name}`); return false; }
+			track.name = matched.uuid + "." + binding.propertyName + (binding.propertyIndex !== undefined ? `[${binding.propertyIndex}]` : ""); return true;
+		}); return next; }).filter((clip) => clip.tracks.length);
+		if (lost.length) alert(`No encontré destino para estas pistas: ${lost.join(", ")}.`);
+	}
 	visual.traverseVisible((node: any) => {
 		if (!node.isMesh) return;
+		for (let parent = node; parent && parent !== visual; parent = parent.parent) if (parent === model) return;
+		if (node.isSkinnedMesh || node.morphTargetInfluences) throw new Error("No se puede conservar el esqueleto o los morphs de una pieza separada. No exporté el vehículo.");
 		for (let parent = node; parent && parent !== visual; parent = parent.parent) if (!parent.visible) return;
 		const pieces = splitFinishes(node.geometry) ?? [{ geometry: node.geometry.clone() as THREE.BufferGeometry, material: node.material }];
 		const add = (matrix: THREE.Matrix4, color?: THREE.Color, from: THREE.Object3D = node) => { for (const piece of pieces) {
@@ -172,11 +195,12 @@ export async function vehicleGlb(visual: VehicleVisual, name: string, document?:
 		const { vehicle, ...logic } = vehicleProperties(document), definition: any = structuredClone(vehicle ?? document.definition); if (definition.look.kind === "glb") { delete definition.look.assetId; delete definition.look.path; definition.look.path = ""; }
 		root.userData[RIG] = JSON.stringify({ definition, logic, mark: modelMark(root) });
 	}
-	try { return await new GLTFExporter().parseAsync(root, { binary: true, onlyVisible: true }) as ArrayBuffer; }
+	try { return model ? await exportWithOriginalImages(root, clips, undefined, undefined, true) : await new GLTFExporter().parseAsync(root, { binary: true, onlyVisible: true, animations: clips }) as ArrayBuffer; }
 	finally { for (const thing of new Set(owned)) thing.dispose(); }
 }
 export function download(data: BlobPart, name: string, type: string) {
-	const url = URL.createObjectURL(new Blob([data], { type })), link = document.createElement("a");
+	const blob = new Blob([data], { type }); if (type === "model/gltf-binary" && blob.size > MAX_MODEL) alert(`El archivo pesa ${(blob.size / 1048576).toFixed(2)} MB y supera el límite de importación de 25 MB.`);
+	const url = URL.createObjectURL(blob), link = document.createElement("a");
 	link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 export const fileName = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "vehiculo";

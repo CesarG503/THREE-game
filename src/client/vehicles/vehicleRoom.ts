@@ -87,15 +87,19 @@ export function roomBox({ cell, min, dims, sums }: RoomGrid, lo: Vec3, hi: Vec3)
 export function settleRoom(definition: Pick<VehicleDefinition, "controller" | "seats" | "size">, model: THREE.Object3D, skip: ReadonlySet<THREE.Object3D>, sure: boolean): { result: RoomResult; note?: string } {
 	const { seats, controller, size } = definition, driver = seats.find((s) => s.id === "driver"); if (!driver) return { result: { kind: "dudoso", seats: [], confidence: 0, reason: "No hay asientos." } };
 	const result = suggestRoom(roomGrid(model, size, skip), size, controller, sure ? [driver] : []), [to] = result.seats;
-	if (result.grow) return { result, note: `Tiene cabina, pero una persona no entra: probá agrandarlo ${result.grow.toLocaleString("es")} veces.` };
+	const settle = () => {
+		const move = to.position.map((v, i) => v - driver.position[i]), beside = Math.abs(to.position[0]) > 0.05;
+		for (const seat of seats) {
+			if (seat === driver) seat.position = [...to.position];
+			else if (!sure) seat.position = [beside && seat.position[0] > 0 ? -to.position[0] : seat.position[0], seat.position[1] + move[1], THREE.MathUtils.clamp(seat.position[2] + move[2], Math.min(0.3 - size[2] / 2, 0), Math.max(size[2] / 2 - 0.3, 0))];
+			if (to.body?.scale) seat.body = { ...seat.body, scale: to.body.scale };
+			if (to.hidden) seat.hidden = true;
+		}
+	};
+	// Too small, but still its place: better there than under the wings.
+	if (result.grow) { settle(); return { result, note: `Tiene cabina, pero una persona no entra: probá agrandarlo ${result.grow.toLocaleString("es")} veces.` }; }
 	if (!to || result.confidence < 0.7) return { result, ...(result.kind === "cerrado" ? { note: "No le encontré un lugar abierto. Si preferís que la persona vaya adentro, activá «Viaja adentro, sin verse» en el asiento." } : {}) };
-	const move = to.position.map((v, i) => v - driver.position[i]), beside = Math.abs(to.position[0]) > 0.05;
-	for (const seat of seats) {
-		if (seat === driver) seat.position = [...to.position];
-		else if (!sure) seat.position = [beside && seat.position[0] > 0 ? -to.position[0] : seat.position[0], seat.position[1] + move[1], seat.position[2] + move[2]];
-		if (to.body?.scale) seat.body = { ...seat.body, scale: to.body.scale };
-		if (to.hidden) seat.hidden = true;
-	}
+	settle();
 	return { result, note: `${result.reason} Revisalo.` };
 }
 
@@ -127,6 +131,8 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 	let inner = 0, seen = 0, thick = 0;
 	for (let z = Math.floor(nz * 0.35); z < nz * 0.65; z++) { let deep = 0; for (let y = 0; y < ny; y++) { const i = Math.floor(nx / 2) + nx * (y + ny * z); if (d[2][i] < NONE && d[3][i] < NONE) { seen++; deep++; if (sides(i) >= 3) inner++; } } thick = Math.max(thick, deep * cell); }
 	const solid = seen > 0 && inner / seen > 0.7 && thick >= 0.55;
+	// Between two wings there is a roof and a floor too, and it is no cabin.
+	const wings = controller === "plane" && size[0] > size[2] * 0.6;
 	let cabin: Spot | undefined, tub: Spot | undefined;
 	const better = (a: Spot | undefined, b: Spot) => (!a || b.score > a.score ? b : a);
 	for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) for (let y = 0; y < ny; y++) {
@@ -135,16 +141,16 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 		const up = d[3][i], roofed = up !== NONE, room = roofed ? up * cell : Infinity; if (room < TALL * 0.3 + 0.04) continue;
 		const scale = SCALES.find((s) => TALL * s + 0.04 <= room && head(p, s) <= 0.03 && torso(p, s) <= 0.08); if (!scale) continue;
 		const score = scale * 4 - Math.min(1, Math.abs(gap - 0.25 * scale)) * 1.5 - legs(p, scale) * 2 - Math.abs(p[0]) / size[0] * 1.5;
-		if (roofed) { if (!covered(p, up, scale)) continue; if (cabin && score + 2 <= cabin.score) continue; const open = openness([p[0], p[1] + 0.95 * scale, p[2]]); if (open >= 3) cabin = better(cabin, { at: p, scale, open, score: score + open * 0.12 - p[2] / size[2] * 1.5 }); }
-		// The walls of a tub reach the waist.
-		else { const waist = index([p[0], p[1] + 0.2 * scale, p[2]]), walls = waist < 0 ? 0 : sides(waist); if (scale >= LEAST && walls >= 2 && Math.abs(p[0]) <= size[0] * 0.2 && p[1] < size[1] * 0.2) tub = better(tub, { at: p, scale, open: walls, score: score + walls * 0.4 + sides(i) * 0.3 - (controller === "wheeled" ? p[2] / size[2] * 0.5 : 0) }); }
+		if (roofed) { if (!covered(p, up, scale) || (wings && Math.abs(p[0]) > size[0] * 0.12)) continue; if (cabin && score + 2 <= cabin.score) continue; const open = openness([p[0], p[1] + 0.95 * scale, p[2]]); if (open >= 3) cabin = better(cabin, { at: p, scale, open, score: score + open * 0.12 - p[2] / size[2] * 1.5 }); }
+		// The walls of a tub reach the waist. The gap behind a bumper is not one, nor what hangs over an end.
+		else { const waist = index([p[0], p[1] + 0.2 * scale, p[2]]), walls = waist < 0 ? 0 : sides(waist); if (scale >= LEAST && walls >= 2 && Math.abs(p[0]) <= size[0] * 0.2 && p[1] < size[1] * 0.2 && Math.abs(p[2]) <= size[2] * 0.46 && (controller !== "wheeled" || p[2] >= size[2] * -0.36)) tub = better(tub, { at: p, scale, open: walls, score: score + walls * 0.4 + sides(i) * 0.3 - (controller === "wheeled" ? p[2] / size[2] * 0.5 : 0) }); }
 	}
 	// Painted windows, or a body filled up to them: only the head has to find its place under the roof.
 	if (!cabin) for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
 		let y = ny - 1; while (y >= 0 && !cells[x + nx * (y + ny * z)]) y--; if (y < 0) continue;
 		const roof = min[1] + y * cell, at = (s: number): Vec3 => [min[0] + (x + 0.5) * cell, roof - 0.04 - TALL * s, min[2] + (z + 0.5) * cell];
 		const scale = SCALES.find((s) => { const p = at(s), i = index(p); return i >= 0 && d[2][i] < NONE && sides(i) >= 3 && head(p, s) <= 0.03 && torso(p, s) <= 0.35; }); if (!scale) continue;
-		const p = at(scale), open = openness([p[0], p[1] + 0.95 * scale, p[2]]); if (open < 4 || !covered(p, 1 + Math.round(TALL * scale / cell), scale)) continue;
+		const p = at(scale), open = openness([p[0], p[1] + 0.95 * scale, p[2]]); if (open < 4 || !covered(p, 1 + Math.round(TALL * scale / cell), scale) || (wings && Math.abs(p[0]) > size[0] * 0.12)) continue;
 		cabin = better(cabin, { at: p, scale, open, score: scale * 4 + open * 0.12 - torso(p, scale) * 2 - Math.abs(p[0]) / size[0] * 1.5 - p[2] / size[2] * 1.5 });
 	}
 	if (cabin && (cabin.scale >= LEAST || cabin.open >= 5) && !(controller === "tracked" && solid && cabin.scale < 0.85)) {

@@ -104,3 +104,8 @@ test('upright imported vehicles show the orientation control without warning nor
  d.size = [2,6,4]; assert.ok(!vehicleIssues(d).some(x => /parado de punta/.test(x.text)));
  d.size = [2,7,4]; d.controller = 'helicopter'; assert.ok(!vehicleIssues(d).some(x => /parado de punta/.test(x.text)));
 });
+
+test("the names files use for flying ships and beasts pick their family", () => {
+ const body = () => { const o = new THREE.Group(); o.add(box("Object_2", [1.5, 0.8, 3], [0, 0, 0])); return o; }, family = (title) => analyzeModel(model.readModelTree(body()), [1.5, 0.8, 3], title).families[0].controller;
+ for (const [title, controller] of [["Space Ship mk2", "plane"], ["Phantom Sabre jet", "plane"], ["Cartoony Pirate Ship", "boat"], ["Add your part to this airship", "hover"], ["Fire Leviathan", "creature"], ["Exalted Beast", "creature"], ["Hover car", "hover"]]) assert.equal(family(title), controller, title);
+});

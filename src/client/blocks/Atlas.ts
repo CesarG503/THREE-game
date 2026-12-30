@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 import { Resources } from './Resources';
 
+// With MSAA, the pixel center can be outside a face even when a sample is inside.
+// Interpolate UVs at a covered sample so alphaTest cannot read the next tile or empty atlas.
+export const atlasShader: THREE.Material['onBeforeCompile'] = (shader) => {
+  for (const stage of ['vertex', 'fragment'] as const) {
+    const chunk = `uv_pars_${stage}` as const;
+    const key = `${stage}Shader` as const;
+    shader[key] = shader[key].replace(
+      '#include <' + chunk + '>',
+      THREE.ShaderChunk[chunk].replace('varying vec2 vMapUv;', 'centroid varying vec2 vMapUv;'),
+    );
+  }
+};
+
 type Frame = { index: number; time: number };
 export function sequence(meta: any, count: number): Frame[] {
   const frames: unknown[] =
@@ -45,6 +58,7 @@ export class Page {
           side: THREE.FrontSide,
         }),
     );
+    for (const material of this.materials) material.onBeforeCompile = atlasShader;
   }
   fits(w: number, h: number) {
     return w <= this.size && (this.x + w <= this.size ? this.y : this.y + this.row) + h <= this.size;

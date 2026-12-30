@@ -1,3 +1,4 @@
+import { families, heads, groups as headGroups, axisBlock } from './Families';
 type Choice = Record<string, string[]>;
 const toggle = ['false', 'true'],
   levels = ['1', '2', '3', '4'],
@@ -89,7 +90,7 @@ for (const [group, items] of Object.entries({
 }))
   for (const id of items.split(' ')) groups[id] = group;
 export function category(id: string) {
-  return groups[id] || 'Materiales';
+  return groups[id] || headGroups[id] || 'Materiales';
 }
 export const extraBlocks = Object.values(categories).flatMap((group) => Object.entries(group));
 export const passThrough = new Set(
@@ -157,7 +158,55 @@ export const choices: Record<string, Choice> = {
   water: { level: ['0', '1', '2', '3', '4', '5', '6', '7'] },
   lava: { level: ['0', '1', '2', '3', '4', '5', '6', '7'] },
 };
+for (const [root, entries] of families)
+  for (const id of entries.keys()) {
+    if (axisBlock(id)) choices[id] = { axis };
+    else if (
+      choices[root] &&
+      !choices[id] &&
+      !['snow', 'vine', 'grass_block', 'flower_pot', 'cauldron', 'anvil'].includes(root)
+    )
+      choices[id] = choices[root]!;
+  }
+for (const [id] of heads) if (axisBlock(id)) choices[id] = { axis };
+for (const id of [
+  'furnace',
+  'blast_furnace',
+  'smoker',
+  'campfire',
+  'soul_campfire',
+  'redstone_lamp',
+  'redstone_torch',
+])
+  choices[id] = { lit: toggle };
+for (const id of ['powered_rail', 'activator_rail', 'detector_rail'])
+  choices[id] = { ...choices.rail, ...powered };
+for (const id of families.get('copper_bulb')!.keys()) choices[id] = { lit: toggle, ...powered };
+for (const id of [
+  'wheat',
+  'carrots',
+  'potatoes',
+  'beetroots',
+  'sweet_berry_bush',
+  'nether_wart',
+  'frosted_ice',
+])
+  choices[id] = {
+    age: Array.from({ length: ['wheat', 'carrots', 'potatoes'].includes(id) ? 8 : 4 }, (_, i) => String(i)),
+  };
+choices.sea_pickle = { pickles: levels };
+choices.water_cauldron = choices.powder_snow_cauldron = { level: ['1', '2', '3'] };
+choices.nether_portal = { axis: ['x', 'z'] };
+choices.barrel = { open: toggle };
+choices.daylight_detector = { inverted: toggle };
+choices.composter = { level: Array.from({ length: 9 }, (_, i) => String(i)) };
+choices.observer = powered;
+choices.cave_vines = { berries: toggle };
+choices.redstone_wire = powered;
 export const labels: Record<string, string> = {
+  pickles: 'Pepinos',
+  berries: 'Bayas',
+  inverted: 'Invertido',
   axis: 'Eje',
   facing: 'Orientación',
   up: 'Arriba',

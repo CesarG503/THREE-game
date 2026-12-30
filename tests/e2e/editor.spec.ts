@@ -8655,6 +8655,15 @@ test('Java blocks snap like the small cube, batch exposed faces, connect and sur
   );
   expect(count).toBeGreaterThan(90);
   await expect(section.locator('[data-block] img[src]')).toHaveCount(count, { timeout: 20000 });
+  await section.locator('[data-block="minecraft:oak_planks"]').click();
+  await expect(section.locator('.jb-variants img[src]')).toHaveCount(13);
+  await section.locator('[data-variant="minecraft:cherry_planks"]').click();
+  await expect(page.locator('.jb-inspector code')).toHaveText('minecraft:cherry_planks');
+  await page.screenshot({ path: info.outputPath('maderas.png') });
+  await section.getByLabel('Buscar bloques').fill('abedul');
+  await section.locator('[data-block="minecraft:birch_stairs"]').click();
+  await expect(page.locator('.jb-inspector').getByLabel('Forma')).toBeVisible();
+  await section.getByLabel('Buscar bloques').fill('');
   await section.getByRole('button', { name: /^Decoración/ }).click();
   await expect(stone).toHaveCount(0);
   await section.locator('[data-block="minecraft:candle"]').click();
@@ -8887,13 +8896,20 @@ test('Java palette uses real sprites, culls across chunk boundaries and releases
     const { blocks, disposeBlocks } = await import(base + 'BlockWorld.ts');
     const { palette, dimensions } = await import(base + 'Catalog.ts');
     const { choices } = await import(base + 'BlockTypes.ts');
+    const { families } = await import(base + 'Families.ts');
     const { MapObjectItem } = await import(items);
     const g = (window as any).game;
     const scene = new g.sceneManager.scene.constructor();
     const runtime = blocks(scene);
     await runtime.ready;
     const missing = [];
-    for (const [id] of palette) {
+    const ids = new Set<string>(palette.map(([id]: string[]) => id));
+    for (const [root, variants] of families) {
+      if (!ids.has(root)) throw Error('Familia sin tarjeta ' + root);
+      for (const id of variants.keys()) ids.add(id);
+    }
+    if (ids.size < 914) throw Error('Catálogo incompleto');
+    for (const id of ids) {
       const shape = await runtime.models.get('minecraft:' + id);
       if (!shape.faces.length || shape.faces.some((f: any) => f.tile.missing)) missing.push(id);
       for (const [key, values] of Object.entries(choices[id] || {}) as [string, string[]][]) {
@@ -9152,4 +9168,144 @@ test('Java community imports stay local until sync and an uploaded structure can
   expect(sent).toHaveLength(1);
   expect(sent[0].data.objects[0].logicProperties.structure.count).toBe(158);
   expect(sent[0].isPublished).toBe(false);
+});
+
+test('Java atlas keeps a solid wall opaque between cubes at different zoom levels', async ({ page }) => {
+  const counts = await page.evaluate(async () => {
+    const base = '/src/client/blocks/';
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const { Batch } = await import(base + 'Geometry.ts');
+    const { blocks, disposeBlocks } = await import(base + 'BlockWorld.ts');
+    const scene = new THREE.Scene();
+    const model = await blocks(scene).models.get('minecraft:oak_log');
+    const front = model.faces.find((f: any) => f.cull?.z === 1);
+    const batch = new Batch();
+    const matrix = new THREE.Matrix4(),
+      color = new THREE.Color();
+    for (let i = -32; i < 32; i++)
+      for (let j = -32; j < 32; j++) batch.add(front, matrix.makeTranslation(i, j, 0), color);
+    const geo = batch.build();
+    scene.add(new THREE.Mesh(geo, front.tile.page.materials[0]), new THREE.AmbientLight(0xffffff, 1));
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const size = 256;
+    renderer.setSize(size, size);
+    const gl = renderer.getContext(),
+      pixels = new Uint8Array(size * size * 4);
+    const result = [];
+    for (const zoom of [3.8, 17.3, 38.7]) {
+      const cam = new THREE.OrthographicCamera(-zoom / 2, zoom / 2, zoom / 2, -zoom / 2, 0.1, 200);
+      cam.position.set(18, 24, 91);
+      cam.lookAt(0.3, 0.18, 0);
+      renderer.render(scene, cam);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      let holes = 0;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) holes++;
+      result.push(holes);
+    }
+    geo.dispose();
+    renderer.dispose();
+    disposeBlocks(scene);
+    return result;
+  });
+  expect(counts).toEqual([0, 0, 0]);
+});
+
+test('Java automatic stair corners follow the cursor, reset on ground and survive save', async ({
+  page,
+}, info) => {
+  await page.evaluate(() => {
+    const m = (window as any).game.constructionMenu;
+    if (!m.isVisible) m.toggle();
+  });
+  await page.getByText('Librería de Objetos', { exact: true }).click();
+  const section = page.locator('.java-blocks');
+  await section.locator('summary').click();
+  await section.locator('[data-block="minecraft:oak_stairs"]').click();
+  await section.locator('[data-variant="minecraft:spruce_stairs"]').click();
+  await expect(page.locator('.jb-inspector').getByLabel('Forma')).toHaveValue('');
+  await page.locator('.jb-inspector').getByLabel('Ajustar a cuadrícula').check();
+  await page.getByRole('button', { name: 'Equipar bloque' }).click();
+  await page.screenshot({ path: info.outputPath('escaleras.png') });
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game,
+      p = g.placementManager,
+      scene = g.sceneManager.scene;
+    const item = g.inventoryManager.getCurrentItem(),
+      cam = p.camera;
+    const { placementState } = await import('/src/client/blocks/BlockPlacement.ts' as string);
+    g.constructionMenu.toggle();
+    p.isPointerOverCanvas = true;
+    p.pointerNDC.set(0, 0);
+    const aim = (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
+      cam.position.set(x, y, z);
+      cam.lookAt(tx, ty, tz);
+      cam.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      return p.update(item, 0)?.toArray();
+    };
+    const place = () => {
+      if (!item.use({ game: g, scene, world: g.world, placementManager: p })) throw Error('Placement failed');
+    };
+    const floor = (x: number) => {
+      p.setAerialGrid(true);
+      p.aerialGridFixed = true;
+      p.aerialCollider.position.y = 10;
+      aim(x, 16, 12.5, x, 10, 12.5);
+      place();
+      p.setAerialGrid(false);
+    };
+    floor(12.5);
+    const base = scene.children.find((o: any) => o.userData.mapObjectType === 'java_block');
+    for (let i = 0; i < 30 && !base.shape; i++) await new Promise((r) => requestAnimationFrame(r));
+    const a = aim(18, 10.8, 12.25, 12.5, 10.8, 12.25),
+      outer = p.blockPlacementState?.shape;
+    place();
+    const b = aim(8, 10.25, 12.3, 12.5, 10.25, 12.3),
+      inner = p.blockPlacementState?.shape;
+    place();
+    floor(18.5);
+    const hit = {
+      object: base,
+      point: base.position.clone().addScalar(0.2),
+      face: { normal: base.position.clone().set(1, 0, 0) },
+    };
+    const auto = (id: string, turn = 0, props = {}) => placementState('minecraft:' + id, props, hit, turn);
+    const log = auto('oak_log').axis,
+      rotated = auto('oak_log', 1).axis,
+      slab = auto('birch_slab').type,
+      forced = auto('oak_stairs', 0, { shape: 'straight' }).shape;
+    hit.face.normal.set(0, -1, 0);
+    const lantern = auto('soul_lantern').hanging;
+    const map = g.saveMap();
+    const placed = map.objects
+      .filter((o: any) => o.type === 'java_block')
+      .map((o: any) => [o.logicProperties.blockId, o.logicProperties.blockState.shape]);
+    const hotbar = item.logicProperties.blockState.shape;
+    g.loadMap(JSON.parse(JSON.stringify(map)));
+    return { a, b, outer, inner, placed, hotbar, log, rotated, slab, forced, lantern };
+  });
+  expect(result.a).toEqual([13.5, 10, 12.5]);
+  expect(result.b).toEqual([11.5, 10, 12.5]);
+  expect(result).toMatchObject({
+    outer: 'outer_left',
+    inner: 'inner_right',
+    log: 'x',
+    rotated: 'z',
+    slab: 'top',
+    forced: 'straight',
+    lantern: 'true',
+  });
+  expect(result.hotbar).toBeUndefined();
+  expect(result.placed).toEqual(
+    ['straight', 'outer_left', 'inner_right', 'straight'].map((s) => ['minecraft:spruce_stairs', s]),
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).game.sceneManager.scene.children
+          .filter((o: any) => o.userData.mapObjectType === 'java_block')
+          .map((o: any) => o.shape?.boxes.length),
+      ),
+    )
+    .toEqual([2, 2, 3, 2]);
 });

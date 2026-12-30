@@ -1,3 +1,4 @@
+import { axisBlock } from './Families';
 import * as THREE from 'three';
 import { Atlas, type Tile } from './Atlas';
 import {
@@ -204,6 +205,7 @@ export class Models {
       if (!selected.length) {
         let model = 'block/' + id;
         if (name.includes(':')) model = name.replace(':', ':block/');
+        if (id.endsWith('_rail') && local.powered === 'true') model += '_on';
         if (id.endsWith('_door'))
           model +=
             '_' +
@@ -230,22 +232,25 @@ export class Models {
         if (
           id.endsWith('_wall_sign') ||
           id.endsWith('_wall_hanging_sign') ||
+          local.mount === 'wall' ||
           id === 'ladder' ||
           id.endsWith('wall_torch') ||
           local.face === 'wall' ||
           id === 'tripwire_hook'
         )
           y = turn + 180;
-        if (id.endsWith('_log') || id.endsWith('chain')) {
+        if (axisBlock(id) || id.endsWith('chain')) {
           x = axis === 'y' ? 0 : 90;
           y = axis === 'x' ? 90 : 0;
         }
+        if (id === 'nether_portal') y = axis === 'z' ? 90 : 0;
         if (id.endsWith('rail')) y = local.shape === 'east_west' ? 90 : 0;
         if (
           id === 'end_rod' ||
           id === 'lightning_rod' ||
           id === 'pointed_dripstone' ||
-          id === 'amethyst_cluster'
+          id === 'amethyst_cluster' ||
+          id.endsWith('_amethyst_bud')
         ) {
           const face = properties.vertical_direction || properties.facing || 'up';
           x = face === 'up' ? 0 : face === 'down' ? 180 : 90;
@@ -265,7 +270,7 @@ export class Models {
   ): Promise<Shape> {
     const faces: Quad[] = [],
       boxes: THREE.Box3[] = [];
-    const blend = /(glass|water|ice|slime_block|honey_block)/.test(id);
+    const blend = /(glass|ice|slime_block|honey_block|nether_portal)/.test(id) || id === 'water';
     let full = false;
     const pending: Promise<void>[] = [];
     for (const { part, local, i } of parts) {

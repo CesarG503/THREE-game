@@ -1,3 +1,4 @@
+import { heads, solidId, flora, tallPlant } from './Families';
 import { extraBlocks, passThrough, choices } from './BlockTypes';
 import { specialModel } from './SpecialModels';
 export const blockType = 'java_block';
@@ -44,6 +45,7 @@ export const palette = [
   ['lava', 'Lava'],
   ['fire', 'Fuego'],
   ...extraBlocks,
+  ...heads,
 ] as const;
 export type State = Record<string, string>;
 export type XYZ = [number, number, number];
@@ -62,13 +64,22 @@ export const shortId = (id: string) => id.replace(/^minecraft:/, '');
 export function dimensions(id: string) {
   return {
     x: 1,
-    y: id.endsWith('_door') || ['small_dripleaf', 'armor_stand'].includes(shortId(id)) ? 2 : 1,
+    y:
+      id.endsWith('_door') ||
+      tallPlant(shortId(id)) ||
+      ['small_dripleaf', 'armor_stand'].includes(shortId(id))
+        ? 2
+        : 1,
     z: id.endsWith('_bed') ? 2 : 1,
   };
 }
 export function permeable(id: string) {
   return (
     passThrough.has(shortId(id)) ||
+    flora(shortId(id)) ||
+    ['sculk_vein', 'soul_fire', 'nether_portal', 'frogspawn', 'redstone_wire', 'glow_item_frame'].includes(
+      shortId(id),
+    ) ||
     /_(sign|button|torch|rail)$/.test(id) ||
     ['water', 'lava', 'fire', 'short_grass', 'fern', 'poppy', 'dandelion', 'torch', 'rail'].includes(
       shortId(id),
@@ -163,7 +174,9 @@ function rails(state: State, texture: string, kind: string) {
 
 // Templates for resource packs which rely on the game's built-in parent models.
 export function template(name: string, state: State, bedSkin = false): Model {
-  const id = shortId(name).replace(/^block\//, '');
+  const id = shortId(name)
+    .replace(/^block\//, '')
+    .replace(/^waxed_(?=.*copper)/, '');
   const tex = 'block/' + id;
   const special = specialModel(id, state, box, cross);
   if (special) return { elements: special };
@@ -268,7 +281,9 @@ export function template(name: string, state: State, bedSkin = false): Model {
         ? tex.replace('_pane', '')
         : id.endsWith('_wall')
           ? materialFor(id)
-          : tex.replace('_fence', '_planks'),
+          : id === 'nether_brick_fence'
+            ? 'block/nether_bricks'
+            : tex.replace('_fence', '_planks'),
       pane ? 'pane' : id.endsWith('_wall') ? 'wall' : 'fence',
     );
   } else if (id.endsWith('_door'))
@@ -300,18 +315,24 @@ export function template(name: string, state: State, bedSkin = false): Model {
       box(
         [0, 0, 0],
         [16, id === 'snow' ? Math.min(16, Math.max(1, Number(state.layers) || 1) * 2) : 1, 16],
-        id === 'carpet' ? '#wool' : tex.replace('_carpet', '_wool'),
+        id === 'carpet' ? '#wool' : tex.replace(/moss_carpet$/, 'moss_block').replace('_carpet', '_wool'),
       ),
     ];
   else elements = [cube(tex)];
   return { elements };
 }
 function materialFor(id: string) {
-  let base = id.replace(/_(stairs|slab|wall)$/, '');
-  if (/^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|warped|crimson|bamboo)$/.test(base))
-    base += '_planks';
-  if (/(brick|tile)$/.test(base)) base += 's';
-  return 'block/' + base;
+  const base = solidId(id.replace(/_(stairs|slab|wall)$/, ''));
+  return (
+    'block/' +
+    (base === 'smooth_quartz'
+      ? 'quartz_block_bottom'
+      : base === 'quartz_block'
+        ? 'quartz_block_side'
+        : base.match(/^smooth_(red_)?sandstone$/)
+          ? base.slice(7) + '_top'
+          : base)
+  );
 }
 function mattressEdge(y: number) {
   return [1.5, y / 4, 5.5, (y + 6) / 4];

@@ -673,14 +673,16 @@ export class MapObjectItem extends Item {
         return true;
       }
       if (position) {
-        this.spawnObject(context.scene, context.world, position, rotationIndex);
+        const state = this.type === blockType && context.placementManager.currentItem === this
+          ? context.placementManager.blockPlacementState : undefined;
+        this.spawnObject(context.scene, context.world, position, rotationIndex, state);
         return true;
       }
     }
     return false;
   }
 
-  spawnObject(scene: any, world: any, position: any, rotationOrIndex: any = 0) {
+  spawnObject(scene: any, world: any, position: any, rotationOrIndex: any = 0, blockState?: Record<string, string>) {
     let rotationIndex = 0;
     let quaternion = null;
     const rotation = new THREE.Euler(0, 0, 0);
@@ -701,7 +703,7 @@ export class MapObjectItem extends Item {
       rigidBodyDesc.setRotation(quaternion);
     }
 
-    this.createObjectInWorld(scene, world, position, rotation);
+    this.createObjectInWorld(scene, world, position, rotation, false, blockState);
   }
 
   spawnObjectFromData(scene: any, world: any, pos: any, rot: any) {
@@ -715,7 +717,7 @@ export class MapObjectItem extends Item {
     this.createObjectInWorld(scene, world, position, rotation, true);
   }
 
-  createObjectInWorld(scene: any, world: any, position: any, rotation: any, isCenterPosition = false) {
+  createObjectInWorld(scene: any, world: any, position: any, rotation: any, isCenterPosition = false, blockState?: Record<string, string>) {
     const randomAreaId = this.logicProperties?.randomAreaId;
     let object3D: any;
     const collidersDesc: any[] = [];
@@ -1823,6 +1825,7 @@ export class MapObjectItem extends Item {
       object3D.userData.customName = props.name;
     } else if (this.logicProperties) {
       object3D.userData.logicProperties = this.type === "viper_actor" ? structuredClone(this.logicProperties) : { ...this.logicProperties };
+      if (blockState && this.type === blockType) object3D.userData.logicProperties.blockState = { ...blockState };
       if (this.type === 'motorbike') object3D.userData.logicProperties.gravityOrientation = orientationFromRotation(object3D.quaternion);
     }
 

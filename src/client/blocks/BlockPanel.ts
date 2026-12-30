@@ -5,9 +5,23 @@ import { category, choices, labels as propertyLabels } from './BlockTypes';
 import { blocks, tintFor } from './BlockWorld';
 import { resource } from './Resources';
 import { thumbnail } from './Geometry';
+import { families, familyOf } from './Families';
+import { automaticKey } from './BlockPlacement';
 
 type Entry = { id: string; label: string; group: string };
 const builtins = palette.map(([id, label]) => ({ id: 'minecraft:' + id, label, group: category(id) }));
+const variants = new Map<string, Entry[]>();
+for (const base of builtins) {
+  const options = families.get(shortId(base.id));
+  if (!options) continue;
+  const items = [base];
+  for (const [id, label] of options)
+    if ('minecraft:' + id !== base.id) items.push({ id: 'minecraft:' + id, label, group: base.group });
+  variants.set(base.id, items);
+}
+const collection = builtins.flatMap((e) => variants.get(e.id) ?? [e]);
+const mainId = (entry: Entry) =>
+  entry.id.startsWith('minecraft:') ? 'minecraft:' + familyOf(shortId(entry.id)) : entry.id;
 const initialPage = builtins.length + 12;
 const normalize = (text: string) =>
   text
@@ -25,7 +39,7 @@ export function blockPanel(menu: any) {
       <button type="button" class="vp-btn vp-btn--ghost vp-btn--sm" data-reset>Restaurar</button>
       <input type="file" hidden accept=".zip" aria-label="Pack ZIP">
       <input type="file" hidden webkitdirectory multiple aria-label="Carpeta de recursos">
-      <small>El pack se guarda en este navegador. Los mapas conservan los identificadores de los bloques.</small>
+      <small>El número de cada tarjeta indica sus variantes. El pack se guarda en este navegador.</small>
       <output aria-live="polite"></output>
       <input class="vp-input" type="search" placeholder="Buscar por nombre o ID…" aria-label="Buscar bloques">
     </div><div class="jb-categories" role="group" aria-label="Categorías de bloques"></div>
@@ -42,6 +56,8 @@ export function blockPanel(menu: any) {
   ];
   const more = root.querySelector<HTMLButtonElement>('[data-more]')!;
   const panel = document.createElement('div');
+  const shelf = document.createElement('div');
+  shelf.className = 'jb-variants';
   panel.className = 'jb-inspector';
   let entries: Entry[] = [],
     pageSize = initialPage,
@@ -52,6 +68,19 @@ export function blockPanel(menu: any) {
     tint = '',
     version = 0;
   let world: ReturnType<typeof blocks>;
+  const thumbnails = new Map<string, Promise<string>>();
+  function displayIcon(entry: Entry, image: HTMLImageElement, card: HTMLElement) {
+    let pending = thumbnails.get(entry.id);
+    if (!pending) {
+      pending = world.models.get(entry.id).then((shape) => thumbnail(shape, tintFor(entry.id)));
+      thumbnails.set(entry.id, pending);
+    }
+    void pending
+      .then((url) => {
+        if (grid.contains(card)) image.src = url;
+      })
+      .catch(() => (card.title = 'Modelo no disponible'));
+  }
   const inventory = menu.inventoryManager;
   function item(entry: Entry) {
     const it = new MapObjectItem(entry.id, entry.label, blockType, '', 0xffffff, dimensions(entry.id));
@@ -61,10 +90,10 @@ export function blockPanel(menu: any) {
       blockTint: entry === selected ? tint : tintFor(entry.id),
       isTraversable: entry === selected ? traversable : permeable(entry.id),
     };
-    const card = Array.from(grid.querySelectorAll<HTMLElement>('[data-block]')).find(
-      (c) => c.dataset.block === entry.id,
+    const card = Array.from(grid.querySelectorAll<HTMLElement>('[data-block],[data-variant]')).find(
+      (c) => (c.dataset.block ?? c.dataset.variant) === entry.id,
     );
-    const icon = entry === selected ? panel.querySelector('img')?.src : card?.querySelector('img')?.src;
+    const icon = (entry === selected && panel.querySelector('img')?.src) || card?.querySelector('img')?.src;
     if (icon) it.iconPath = icon;
     return it;
   }
@@ -79,7 +108,54 @@ export function blockPanel(menu: any) {
     }
     panel.querySelector('output')!.textContent = result;
   }
-  async function inspect(entry: Entry) {
+  function displayVariants(entry: Entry, card: HTMLElement) {
+    const id = mainId(entry);
+    const options = variants.get(id);
+    if (!options) {
+      shelf.remove();
+      return;
+    }
+    if (shelf.isConnected && shelf.dataset.root === id) return;
+    shelf.remove();
+    shelf.dataset.root = id;
+    shelf.innerHTML =
+      '<div class="jb-variant-head"><strong></strong><button type="button" class="vp-btn vp-btn--xs vp-btn--secondary">Cerrar</button></div><div class="jb-swatches" role="group" aria-label="Variantes"></div>';
+    shelf.querySelector('strong')!.textContent = 'Variantes · ' + options.length;
+    shelf.querySelector('button')!.onclick = () => {
+      shelf.remove();
+      card.focus();
+    };
+    const swatches = shelf.querySelector('.jb-swatches')!;
+    for (const option of options) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.dataset.variant = option.id;
+      chip.title = option.label + ' · ' + option.id;
+      chip.setAttribute('aria-label', option.label);
+      chip.draggable = true;
+      chip.onclick = () => void inspect(option);
+      chip.ondblclick = () => equip(option);
+      chip.ondragstart = (e) => drag(e, option);
+      chip.ondragend = () => (menu.draggedItem = null);
+      const img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      chip.append(img);
+      swatches.append(chip);
+      displayIcon(option, img, chip);
+    }
+    // Insert after the clicked row, preserving the source card for drag and double-click.
+    let last = card;
+    while (
+      last.nextElementSibling instanceof HTMLElement &&
+      last.nextElementSibling.offsetTop === card.offsetTop
+    )
+      last = last.nextElementSibling;
+    last.after(shelf);
+    shelf.scrollIntoView({ block: 'nearest' });
+  }
+  async function inspect(entry: Entry, card?: HTMLElement) {
+    if (card) displayVariants(entry, card);
     if (selected?.id !== entry.id) {
       state = {};
       tint = tintFor(entry.id);
@@ -90,14 +166,16 @@ export function blockPanel(menu: any) {
       .querySelectorAll('.vp-item-card.is-selected')
       .forEach((c: HTMLElement) => c.classList.remove('is-selected'));
     for (const c of grid.querySelectorAll<HTMLElement>('[data-block]'))
-      c.classList.toggle('is-selected', c.dataset.block === entry.id);
+      c.classList.toggle('is-selected', c.dataset.block === (search.value.trim() ? entry.id : mainId(entry)));
+    for (const chip of shelf.querySelectorAll<HTMLElement>('[data-variant]'))
+      chip.setAttribute('aria-pressed', String(chip.dataset.variant === entry.id));
     menu.panelEditor.style.display = 'none';
     menu.panelPlaceholder.style.display = '';
     menu.panelPlaceholder.replaceChildren(panel);
     menu.libraryPanel.scrollTop = 0;
     const size = dimensions(entry.id);
-    panel.innerHTML = `<img alt="" draggable="true"><strong></strong><code></code>
-      <small>${size.x} × ${size.y} × ${size.z} · R para girar</small>
+    panel.innerHTML = `<div class="jb-identity"><img alt="" draggable="true"><div><strong></strong><code></code>
+      <small>${size.x} × ${size.y} × ${size.z} · R para girar</small></div></div>
       <div class="jb-states"></div>
       <label class="vp-check-row"><input type="checkbox" class="vp-check"> Ajustar a cuadrícula</label>
       <label class="vp-check-row"><input type="checkbox" class="vp-check" data-pass> Atravesable</label>
@@ -161,9 +239,9 @@ export function blockPanel(menu: any) {
         options.get(k)!.add(v);
       }
     const id = shortId(entry.id);
-    if (id === 'oak_door' || id === 'oak_trapdoor') options.set('open', new Set(['false', 'true']));
-    if (id === 'oak_door') options.delete('half');
-    if (id === 'oak_stairs') options.set('half', new Set(['bottom', 'top']));
+    if (id.endsWith('_door') || id.endsWith('_trapdoor')) options.set('open', new Set(['false', 'true']));
+    if (id.endsWith('_door')) options.delete('half');
+    if (id.endsWith('_stairs')) options.set('half', new Set(['bottom', 'top']));
     if (id === 'snow') options.set('layers', new Set(['1', '2', '3', '4', '5', '6', '7', '8']));
     for (const [key, values] of Object.entries(choices[id] || {}))
       if (!options.has(key)) options.set(key, new Set(values));
@@ -185,17 +263,26 @@ export function blockPanel(menu: any) {
       const label = document.createElement('label'),
         select = document.createElement('select');
       select.className = 'vp-select';
-      label.textContent = id === 'oak_stairs' && key === 'shape' ? 'Forma' : labels[key] || key;
+      label.textContent = id.endsWith('_stairs') && key === 'shape' ? 'Forma' : labels[key] || key;
+      const automatic = automaticKey(id) === key;
+      if (automatic) select.add(new Option('Automático', ''));
       for (const v of values) select.add(new Option(labels[v] || v, v));
-      select.value = state[key] ?? defaults(id)[key] ?? select.value;
+      select.value = state[key] ?? (automatic ? '' : (defaults(id)[key] ?? select.value));
       if (select.selectedIndex < 0) select.selectedIndex = 0;
-      state[key] = select.value;
+      if (select.value) state[key] = select.value;
       select.onchange = () => {
-        state[key] = select.value;
+        if (select.value) state[key] = select.value;
+        else delete state[key];
         void update();
       };
       label.append(select);
       controls.append(label);
+    }
+    if (id.endsWith('_stairs')) {
+      const help = document.createElement('small');
+      help.textContent =
+        'Suelo para un tramo recto. Apunta al peldaño bajo para una esquina interior o al alto para una exterior.';
+      controls.append(help);
     }
     if (options.size) void update();
   }
@@ -205,7 +292,9 @@ export function blockPanel(menu: any) {
   }
   function render() {
     const q = normalize(search.value.trim());
-    const matches = entries.filter((e) => normalize(e.label + ' ' + e.id).includes(q));
+    const matches = entries.filter((e) =>
+      q ? normalize(e.label + ' ' + e.id.replaceAll('_', ' ') + ' ' + e.id).includes(q) : mainId(e) === e.id,
+    );
     const list = matches.filter((e) => group === 'Todos' || e.group === group);
     for (const button of filters.querySelectorAll('button')) {
       const name = button.dataset.group!;
@@ -224,8 +313,8 @@ export function blockPanel(menu: any) {
         color: 0x77ba84,
         showSwatch: false,
         draggable: true,
-        selected: entry === selected,
-        onClick: () => void inspect(entry),
+        selected: selected && entry.id === (q ? selected.id : mainId(selected)),
+        onClick: () => void inspect(entry, card),
       });
       card.setAttribute('aria-label', entry.label);
       card.dataset.block = entry.id;
@@ -234,23 +323,27 @@ export function blockPanel(menu: any) {
       image.alt = '';
       image.draggable = false;
       card.prepend(image);
+      const count = variants.get(mainId(entry))?.length;
+      if (count && !q) {
+        const badge = document.createElement('span');
+        badge.className = 'jb-count';
+        badge.textContent = String(count);
+        badge.title = count + ' variantes';
+        card.append(badge);
+      }
       card.ondblclick = () => equip(entry);
       card.ondragstart = (e) => drag(e, entry);
       card.ondragend = () => (menu.draggedItem = null);
       grid.append(card);
-      void world.models
-        .get(entry.id)
-        .then((shape) => {
-          if (grid.contains(card)) image.src = thumbnail(shape, tintFor(entry.id));
-        })
-        .catch(() => (card.title = 'Modelo no disponible'));
+      displayIcon(entry, image, card);
     }
   }
   function refresh() {
+    thumbnails.clear();
     const { resources } = world.models;
-    const ids = new Set(builtins.map((e) => e.id));
+    const ids = new Set(collection.map((e) => e.id));
     entries = [
-      ...builtins,
+      ...collection,
       ...resources.extraIds
         .filter((id) => !ids.has(id))
         .map((id) => ({ id, label: id.split(':')[1]!.replaceAll('_', ' '), group: 'Del pack' })),

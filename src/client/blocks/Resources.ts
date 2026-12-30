@@ -59,6 +59,8 @@ export class Resources {
   }
   async image(id: string) {
     const paths = [resource(id, 'textures')];
+    if (/^(minecraft:)?block\/pale_oak_sapling$/.test(id))
+      paths.push(resource('block/birch_sapling', 'textures'));
     if (/^(minecraft:)?block\/short_grass$/.test(id)) paths.push(resource('block/grass', 'textures'));
     if (/^(minecraft:)?block\/grass$/.test(id)) paths.push(resource('block/short_grass', 'textures'));
     for (const fallback of [false, true])

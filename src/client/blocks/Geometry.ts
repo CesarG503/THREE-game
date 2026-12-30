@@ -23,8 +23,8 @@ export class Batch {
       if (face.tint) this.colors.push(tint.r, tint.g, tint.b);
       else this.colors.push(1, 1, 1);
       // Keep samples inside this tile even at distant grazing angles.
-      const u = THREE.MathUtils.clamp((uv[0]! / 16) * w, 0.01, w - 0.01);
-      const v = THREE.MathUtils.clamp((uv[1]! / 16) * h, 0.01, h - 0.01);
+      const u = THREE.MathUtils.clamp((uv[0]! / 16) * w, 0.5, w - 0.5);
+      const v = THREE.MathUtils.clamp((uv[1]! / 16) * h, 0.5, h - 0.5);
       this.uvs.push((x + u) / page.size, 1 - (y + v) / page.size);
     }
     this.index.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);

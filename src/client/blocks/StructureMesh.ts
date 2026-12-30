@@ -11,6 +11,19 @@ const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => 
 const gridKey: unique symbol = Symbol.for('viper.structureGrid');
 type StructureObject = THREE.Object3D & { [gridKey]?: { size: THREE.Vector3; cells: Uint16Array } };
 
+export function structureCellAt(group: StructureObject | null, point: THREE.Vector3, normal: THREE.Vector3) {
+  const grid = group?.[gridKey];
+  if (!grid || !group) return;
+  const half = grid.size.clone().multiplyScalar(0.5);
+  const local = group.worldToLocal(point.clone().addScaledVector(normal, -1e-4)).add(half).floor();
+  const { x, y, z } = local;
+  if (x < 0 || y < 0 || z < 0 || x >= grid.size.x || y >= grid.size.y || z >= grid.size.z) return;
+  const index = grid.cells[x + grid.size.x * (z + y * grid.size.z)]!;
+  const data: Structure = group.userData.logicProperties.structure;
+  const block = data.palette[index - 1];
+  if (block) return { ...block, center: group.localToWorld(local.addScalar(0.5).sub(half)) };
+}
+
 // Check occupied cells in the building's local frame. Empty space under a bridge stays usable.
 export function structureOverlaps(group: StructureObject, box: THREE.Box3) {
   const grid = group[gridKey];

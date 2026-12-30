@@ -1,3 +1,4 @@
+import { familyOf, flora, tallPlant } from './Families';
 import type { State, Element, XYZ } from './Catalog';
 
 // Coordinates are in sixteenths, in the same local frame as Java model elements.
@@ -8,6 +9,7 @@ export function specialModel(
   cross: typeof import('./Catalog').cross,
 ): Element[] | undefined {
   const result: Element[] = [];
+  const original = id;
   const family = id.match(
     /^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|warped|crimson|bamboo)_(fence_gate|(?:wall_)?(?:hanging_)?sign|button|pressure_plate)$/,
   );
@@ -70,7 +72,230 @@ export function specialModel(
     for (const x of [edge, 16 - edge - width])
       for (const z of [edge, 16 - edge - width]) part(mat, x, 0, z, width, height, width);
   }
+  // Variant materials without an explicit blockstate model in the resource pack.
+  function solid(side: string, top = side, bottom = top, front?: string, back?: string) {
+    const cube = part(side, 0, 0, 0, 16, 16, 16, top, bottom);
+    if (front) cube.faces.north!.texture = 'block/' + front;
+    if (back) cube.faces.south!.texture = 'block/' + back;
+    return result;
+  }
+  const series = familyOf(id);
+  if (series === 'candle') id = 'candle';
+  if (series === 'item_frame') id = 'item_frame';
+  if (series === 'stone_button') id = 'stone_button';
+  if (series === 'oak_pressure_plate') id = 'oak_pressure_plate';
+  if (series === 'amethyst_cluster') {
+    sprite(id);
+    return result;
+  }
+  if (series === 'flower_pot' && id.startsWith('potted_')) {
+    s = { ...s, plant: id.slice(7) };
+    id = 'flower_pot';
+  }
+  if (id === 'azalea' || id === 'flowering_azalea') {
+    sprite('azalea_plant');
+    part(id + '_side', 0, 8, 0, 16, 8, 16, id + '_top');
+    return result;
+  }
+  if (id === 'spore_blossom') {
+    topSprite('spore_blossom_base', 0, 15.9, 0, 16);
+    topSprite(id, 0, 14, 0, 16);
+    return result;
+  }
+  if (id === 'pitcher_plant') {
+    if (s.half === 'upper') sprite('pitcher_crop_top');
+    else part('pitcher_crop_side', 4, 0, 4, 8, 16, 8, 'pitcher_crop_top', 'pitcher_crop_bottom');
+    return result;
+  }
+  if (series === 'wheat' && id.endsWith('_stem')) {
+    sprite(id, 0, 0, 0, 16, 16, true);
+    return result;
+  }
+  if (series === 'wheat') {
+    const age = n('age', 0, 7);
+    const stage =
+      id === 'carrots' || id === 'potatoes'
+        ? Math.floor(age / 2)
+        : id === 'nether_wart'
+          ? [0, 1, 1, 2][Math.min(age, 3)]
+          : age;
+    sprite(id + '_stage' + stage);
+    return result;
+  }
+  if (flora(id)) {
+    const mat = tallPlant(id)
+      ? id + (s.half === 'upper' ? '_top' : '_bottom')
+      : id === 'cave_vines' && s.berries === 'true'
+        ? 'cave_vines_lit'
+        : id;
+    sprite(
+      mat,
+      0,
+      0,
+      0,
+      16,
+      id.endsWith('_fan') ? 9 : 16,
+      ['short_grass', 'tall_grass', 'fern', 'large_fern'].includes(id),
+    );
+    if (id === 'sunflower' && s.half === 'upper') sprite('sunflower_front', 2, 3, 3, 12, 12);
+    return result;
+  }
+  if (id.endsWith('_wood') || id.endsWith('_hyphae'))
+    return solid(id.replace(/_wood$/, '_log').replace(/_hyphae$/, '_stem'));
+  if (
+    /(bamboo_block|_pillar|^(stripped_)?(warped|crimson)_stem|chiseled_quartz_block|chiseled_tuff|chiseled_tuff_bricks|blackstone)$/.test(
+      id,
+    ) &&
+    !id.includes('polished') &&
+    !id.includes('gilded')
+  )
+    return solid(id, id + '_top');
+  if (
+    /_froglight$/.test(id) ||
+    [
+      'ancient_debris',
+      'basalt',
+      'polished_basalt',
+      'bone_block',
+      'hay_block',
+      'mangrove_roots',
+      'muddy_mangrove_roots',
+      'target',
+      'lodestone',
+      'jukebox',
+      'sculk_shrieker',
+    ].includes(id)
+  )
+    return solid(id + '_side', id + '_top');
+  if (['quartz_block', 'tnt', 'honey_block', 'reinforced_deepslate', 'dried_kelp_block'].includes(id)) {
+    const key = id.replace('dried_kelp_block', 'dried_kelp');
+    return solid(key + '_side', key + '_top', key + '_bottom');
+  }
+  if (series === 'furnace')
+    return solid(
+      id + '_side',
+      id + '_top',
+      id === 'smoker' ? 'smoker_bottom' : id + '_top',
+      id + '_front' + (s.lit === 'true' ? '_on' : ''),
+    );
+  if (series === 'dispenser') return solid('furnace_side', 'furnace_top', 'furnace_top', id + '_front');
+  if (series === 'piston')
+    return solid('piston_side', id === 'piston' ? 'piston_top' : 'piston_top_sticky', 'piston_bottom');
+  if (series === 'command_block')
+    return solid(id + '_side', id + '_side', id + '_side', id + '_front', id + '_back');
+  if (series === 'copper_bulb') return solid(id + (s.lit === 'true' ? '_lit' : '') + (on ? '_powered' : ''));
+  if (['smooth_sandstone', 'smooth_red_sandstone'].includes(id)) return solid(id.slice(7) + '_top');
+  if (id.endsWith('_nylium')) return solid(id + '_side', id, 'netherrack');
+  if (series === 'shulker_box') {
+    const mat = id === 'shulker_box' ? id : id.replace('_shulker_box', '_concrete');
+    part(mat, 0, 0, 0, 16, 7, 16);
+    part('shulker_box', 0.3, 7, 0.3, 15.4, 1, 15.4);
+    part(mat, 0, 8, 0, 16, 8, 16);
+    return result;
+  }
+  if (id === 'podzol' || id === 'mycelium') return solid(id + '_side', id + '_top', 'dirt');
+  if (id.endsWith('_rail')) {
+    topSprite(id + (on ? '_on' : ''), 0, 0.15, 0, 16);
+    return result;
+  }
   switch (id) {
+    case 'conduit':
+      part('conduit', 5, 5, 5, 6, 6, 6);
+      break;
+    case 'nether_portal':
+      part('nether_portal', 0, 0, 6, 16, 16, 4);
+      break;
+    case 'frogspawn':
+      topSprite(id, 0, 0.25, 0, 16);
+      break;
+    case 'sea_pickle':
+      for (let i = 0; i < n('pickles', 1, 4); i++)
+        part(id, 3 + (i % 2) * 7, 0, 3 + Math.floor(i / 2) * 7, 4, 7 - i, 4);
+      break;
+    case 'chorus_plant':
+      part(id, 2, 0, 2, 12, 16, 12);
+      break;
+    case 'suspicious_gravel':
+    case 'suspicious_sand':
+      return solid(id + '_0');
+    case 'frosted_ice':
+      return solid(id + '_' + n('age', 0, 3));
+    case 'snow_block':
+      return solid('snow');
+    case 'magma_block':
+      return solid('magma');
+    case 'smooth_quartz':
+      return solid('quartz_block_bottom');
+    case 'beehive':
+      return solid('beehive_side', 'beehive_end', 'beehive_end', 'beehive_front');
+    case 'chiseled_bookshelf':
+      return solid(
+        'chiseled_bookshelf_side',
+        'chiseled_bookshelf_top',
+        'chiseled_bookshelf_top',
+        'chiseled_bookshelf_empty',
+      );
+    case 'barrel':
+      return solid('barrel_side', s.open === 'true' ? 'barrel_top_open' : 'barrel_top', 'barrel_bottom');
+    case 'pumpkin':
+    case 'carved_pumpkin':
+    case 'jack_o_lantern':
+      return solid('pumpkin_side', 'pumpkin_top', 'pumpkin_top', id === 'pumpkin' ? undefined : id);
+    case 'melon':
+      return solid('melon_side', 'melon_top');
+    case 'observer':
+      return solid(
+        'observer_side',
+        'observer_top',
+        'observer_top',
+        'observer_front',
+        on ? 'observer_back_on' : 'observer_back',
+      );
+    case 'redstone_lamp':
+      return solid(s.lit === 'true' ? 'redstone_lamp_on' : 'redstone_lamp');
+    case 'redstone_wire':
+      topSprite('redstone_dust_line0', 0, 0.15, 0, 16, true);
+      topSprite('redstone_dust_line1', 0, 0.16, 0, 16, true);
+      if (on || Number(s.power) > 0) topSprite('redstone_dust_dot', 0, 0.18, 0, 16, true);
+      break;
+    case 'daylight_detector':
+      part(
+        'daylight_detector_side',
+        0,
+        0,
+        0,
+        16,
+        6,
+        16,
+        s.inverted === 'true' ? 'daylight_detector_inverted_top' : 'daylight_detector_top',
+      );
+      break;
+    case 'soul_torch':
+    case 'redstone_torch': {
+      const t = part(id + (id === 'redstone_torch' && s.lit === 'false' ? '_off' : ''), 7, 0, 7, 2, 10, 2);
+      t.faces.up!.uv = [7, 6, 9, 8];
+      break;
+    }
+    case 'soul_fire':
+      sprite('soul_fire_0');
+      break;
+    case 'campfire':
+    case 'soul_campfire': {
+      for (const a of [1, 11]) {
+        part('campfire_log', 0, 0, a, 16, 4, 4);
+        part('campfire_log', a, 4, 0, 4, 4, 16);
+      }
+      if (s.lit === 'true') sprite(id + '_fire', 0, 5, 0, 16, 11);
+      break;
+    }
+    case 'composter': {
+      part('composter_bottom', 0, 0, 0, 16, 2, 16);
+      rim('composter_side', 2, 14, 0, 2, 'composter_top');
+      const level = n('level', 0, 8);
+      if (level) topSprite(level === 8 ? 'composter_ready' : 'composter_compost', 2, 2 + level * 1.6, 2, 12);
+      break;
+    }
+
     case 'oak_fence_gate': {
       for (const x of [0, 14]) part(wood, x, 5, 7, 2, 11, 2);
       if (s.open === 'true')
@@ -166,8 +391,13 @@ export function specialModel(
     case 'flower_pot':
       part('terracotta', 5, 0, 5, 6, 5, 6, 'dirt');
       rim('terracotta', 5, 1, 4, 1);
-      if (['poppy', 'dandelion', 'red_mushroom', 'fern'].includes(s.plant!))
-        sprite(s.plant!, 3, 5, 3, 10, 11, s.plant === 'fern');
+      if (s.plant === 'cactus' || s.plant === 'bamboo')
+        part(s.plant === 'cactus' ? 'cactus_side' : 'bamboo_stalk', 6, 5, 6, 4, 11, 4);
+      else if (s.plant?.endsWith('azalea_bush')) {
+        sprite(original + '_plant', 3, 5, 3, 10, 11);
+        part(original + '_side', 3, 10, 3, 10, 5, 10, original + '_top');
+      } else if (s.plant && s.plant !== 'empty' && /^[a-z_]+$/.test(s.plant))
+        sprite(s.plant, 3, 5, 3, 10, 11, s.plant === 'fern');
       break;
     case 'player_head':
     case 'skeleton_skull': {
@@ -195,7 +425,7 @@ export function specialModel(
         const x = count === 1 ? 7 : 5 + 4 * (j % 2),
           z = count < 3 ? 7 : 5 + 4 * Math.floor(j / 2),
           h = 7 - j;
-        part('white_wool', x, 0, z, 2, h, 2);
+        part(original === 'candle' ? 'white_wool' : original.replace('_candle', '_wool'), x, 0, z, 2, h, 2);
         part('black_wool', x + 0.7, h, z + 0.7, 0.6, 1, 0.6);
         if (s.lit !== 'false') sprite('fire_0', x - 0.5, h + 1, z - 0.5, 3, 4);
       }
@@ -274,6 +504,7 @@ export function specialModel(
       break;
     case 'cauldron':
     case 'water_cauldron':
+    case 'powder_snow_cauldron':
     case 'lava_cauldron': {
       feet('cauldron_side', 3, 0, 4);
       part('cauldron_side', 0, 3, 0, 16, 1, 16, 'cauldron_inner');
@@ -281,12 +512,16 @@ export function specialModel(
       const level = id === 'lava_cauldron' ? 3 : n('level', 0, 3);
       if (level)
         topSprite(
-          id === 'lava_cauldron' ? 'lava_still' : 'water_still',
+          id === 'lava_cauldron'
+            ? 'lava_still'
+            : id === 'powder_snow_cauldron'
+              ? 'powder_snow'
+              : 'water_still',
           2,
           4 + 3.7 * level,
           2,
           12,
-          id !== 'lava_cauldron',
+          id === 'cauldron' || id === 'water_cauldron',
         );
       break;
     }
@@ -300,6 +535,7 @@ export function specialModel(
       part('anvil', 3, 10, 0, 10, 6, 16, id === 'anvil' ? top : id + '_top');
       break;
     }
+    case 'sculk_vein':
     case 'vine':
     case 'glow_lichen': {
       const tint = id === 'vine';
@@ -316,8 +552,7 @@ export function specialModel(
     case 'red_mushroom':
     case 'brown_mushroom':
     case 'sugar_cane':
-    case 'brain_coral_fan':
-      sprite(id, 0, 0, 0, 16, id === 'brain_coral_fan' ? 9 : 16, id === 'sugar_cane');
+      sprite(id, 0, 0, 0, 16, 16, id === 'sugar_cane');
       break;
     case 'bamboo':
       part('bamboo_stalk', 7, 0, 7, 2, 16, 2);
@@ -374,9 +609,6 @@ export function specialModel(
     case 'pointed_dripstone':
       sprite('pointed_dripstone_up_' + (s.thickness || 'tip'));
       break;
-    case 'amethyst_cluster':
-      sprite(id);
-      break;
     case 'pink_petals':
       for (let j = 0; j < n('flower_amount', 1, 4); j++)
         topSprite('pink_petals', (j % 2) * 8, 0.5, Math.floor(j / 2) * 8, 8);
@@ -386,10 +618,32 @@ export function specialModel(
       tilt(part('lever', 7, 2, 7, 2, 10, 2), on ? 42 : -42, [8, 2, 8]);
       break;
     case 'stone_button':
-      part(family ? wood : stone, 5, 0, 6, 6, on ? 1 : 2, 4);
+      part(
+        family ? wood : original.startsWith('polished') ? 'polished_blackstone' : stone,
+        5,
+        0,
+        6,
+        6,
+        on ? 1 : 2,
+        4,
+      );
       break;
     case 'oak_pressure_plate':
-      part(wood, 1, 0, 1, 14, on ? 0.5 : 1, 14);
+      part(
+        family
+          ? wood
+          : original.startsWith('light_')
+            ? gold
+            : original.startsWith('heavy_')
+              ? metal
+              : original.replace('_pressure_plate', ''),
+        1,
+        0,
+        1,
+        14,
+        on ? 0.5 : 1,
+        14,
+      );
       break;
     case 'comparator':
     case 'repeater': {

@@ -25,6 +25,7 @@ const ray = new THREE.Ray(),
   inverse = new THREE.Matrix4(),
   point = new V();
 export function tintFor(name: string) {
+  if (shortId(name) === 'redstone_wire') return '#ff2720';
   return shortId(name) === 'water' ? '#4198ec' : '#79c05a';
 }
 

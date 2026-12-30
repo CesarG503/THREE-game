@@ -3,6 +3,7 @@ import { blockType } from "../blocks/Catalog";
 import { structureType } from "../blocks/StructureData";
 import { snapToStructure, structureOverlaps } from "../blocks/StructureMesh";
 import { BlockGhost } from "../blocks/BlockGhost";
+import { placementState } from "../blocks/BlockPlacement";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
@@ -48,6 +49,7 @@ export class PlacementManager {
     aerialVisual: THREE.Group | null;
     ghostBoxMesh: THREE.Mesh | null;
     private blockGhost = new BlockGhost();
+    blockPlacementState?: Record<string, string>;
     ghostSphereMesh: THREE.Mesh | null;
     ghostCylinderMesh: THREE.Mesh | null;
     ghostRampMesh: THREE.Mesh | null;
@@ -1121,6 +1123,7 @@ export class PlacementManager {
      */
     update(item, rotationIndex, playerPosition, playerGravity = new THREE.Quaternion()) {
         this.blockGhost.hide();
+        this.blockPlacementState = undefined;
         if (this.ghostMotorbike) this.ghostMotorbike.visible = false;
         const changed = this.currentItem !== item;
         this.currentItem = item;
@@ -1975,7 +1978,10 @@ export class PlacementManager {
                 isValid = false;
             }
 
-            this.blockGhost.show(this.scene, this.placementGhost, this.ghostBoxMesh, item, isValid);
+            if (item.type === blockType && item.logicProperties?.blockId) {
+                this.blockPlacementState = placementState(item.logicProperties.blockId, item.logicProperties.blockState, hit, rotationIndex);
+            }
+            this.blockGhost.show(this.scene, this.placementGhost, this.ghostBoxMesh, item, isValid, this.blockPlacementState);
             // Return Base Position (Bottom Center) for Spawner
             const basePos = targetPos.clone();
             const isSurfaceAligned = surfaceAlignedTypes.includes(item.type);

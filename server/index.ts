@@ -17,6 +17,7 @@ import { connectRedis, disconnectRedis } from "./cache/redis.js"
 import { prisma } from "./db/prisma.js"
 import { handleHttpRequest, isAllowedBrowserOrigin } from "./http/ApiServer.js"
 import { getUserBySessionToken } from "./services/AuthService.js"
+import { addIncludedMaps } from "./services/IncludedMaps.js"
 import { sanitizeLabel } from "./game/deathSchema.js"
 import { decideRoomJoin, findRoomMap, type RoomMap } from "./platform/roomAccess.js"
 import { presenceHub } from "./platform/PresenceHub.js"
@@ -172,6 +173,7 @@ if (process.env.LOG_STATS === "true") {
 }
 
 httpServer.listen(PORT, HOST)
+void addIncludedMaps()
 
 let stopping = false
 async function shutdown(signal: string): Promise<void> {

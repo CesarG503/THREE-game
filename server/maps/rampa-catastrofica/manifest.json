@@ -1,0 +1,462 @@
+{
+	"slug": "rampa-catastrofica",
+	"name": "Rampa Catastrófica",
+	"description": "Una bajada en moto entre vehículos y dinosaurios, con vueltas en el aire, obstáculos y una meta.",
+	"models": [
+		{
+			"id": "214755d1-997f-4b5f-82b4-bfeb2771a76d",
+			"file": "alfombra.glb",
+			"name": "Alfombra persa.glb",
+			"sha256": "e2fc6236527bad9977389e633850fe6c028522a734a6aa0ee6c6795f3772212c",
+			"title": "Magic Carpet",
+			"author": "Anna M",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/b5etBd2ELng"
+		},
+		{
+			"id": "5c378a8e-b86f-443c-bf9a-c53b7fa0a4eb",
+			"file": "h-bus.glb",
+			"name": "Autobus escolar.glb",
+			"sha256": "8d53270bf4ac5f84a07ecd021141dfc0d42b487152368d377494a212ed764898",
+			"title": "SCHOOL BUS",
+			"author": "Kyle Li",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/2_1dZHNPJqJ"
+		},
+		{
+			"id": "5bd536fe-ebb0-4462-a9c3-02ed5c7627ef",
+			"file": "h-banera.glb",
+			"name": "Banera.glb",
+			"sha256": "46c98db7c9c0870262145182c9082808415a0c3177057b8a2c178d02151b094a",
+			"title": "Bathtub",
+			"author": "Kenney",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/kVFRyNEn4F"
+		},
+		{
+			"id": "ac27b1b6-f345-437a-b740-5537d101ad0f",
+			"file": "oruga-bicho.glb",
+			"name": "Bicho rayado.glb",
+			"sha256": "6b76e9476b60b2a9cd634b61a22aa15c5a15ca368e586a7cba52864cbe202283",
+			"title": "Caterpillar",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/64T47O5VHAB"
+		},
+		{
+			"id": "88597246-6ae1-43fa-9629-2f3462c8eadb",
+			"file": "caballo.glb",
+			"name": "Caballo.glb",
+			"sha256": "fae7a7ec91e0d6a33554efb896fac9c4e8c632644183bcb8cc962f673d3ce609",
+			"title": "Horse",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/qvTrSG9pZF"
+		},
+		{
+			"id": "447a036b-0601-432d-b6c3-abe0b780cddf",
+			"file": "m-casa-rodante.glb",
+			"name": "Casa rodante.glb",
+			"sha256": "b200eed0424d9bfda449f28c8da8726eea9e8cc348ddca8f7ee1d1f213ec7167",
+			"title": "Caravan",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/77t77GQMubf"
+		},
+		{
+			"id": "db5eaca7-cf47-401c-a6eb-bec6a706d9fc",
+			"file": "m-pajaro.glb",
+			"name": "Cuervo.glb",
+			"sha256": "47fd1b811be3f70e2fd07a0c2ff7868206d32dc2e612d4942537fc9466efa1f1",
+			"title": "Bird",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/8Ph79kHbt9s"
+		},
+		{
+			"id": "be51e06e-22b6-4f95-acf1-19ed640dbd06",
+			"file": "dragon.glb",
+			"name": "Dragon.glb",
+			"sha256": "983f28d4864199f45e1ca67005466d35f2381f08ecf2e234735bf65ecd7be252",
+			"title": "Dragon",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/VBvzjFIYws"
+		},
+		{
+			"id": "9bab7681-2f89-4de0-a870-4c50bb8427c3",
+			"file": "e-ae0831.glb",
+			"name": "Dragón de hielo.glb",
+			"sha256": "2c6b231c32ab0d7086843612c233ea4df39f63a0b74d5d451637f98a490d09f5",
+			"title": "Dragon Flying Cycle",
+			"author": "RedCoreTimber",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/ae0831702eac462a9969ff4f8bd57710",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "af036dd5-94d4-4606-9626-cf780f0c304f",
+			"file": "m-dron.glb",
+			"name": "Dron.glb",
+			"sha256": "bc9f0d765e0fdb838a9baf26b472f955a11bb2509a3337e918054241b134638d",
+			"title": "Drone",
+			"author": "NateGazzard",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/DNbUoMtG3H"
+		},
+		{
+			"id": "b6ed1574-5a05-46fc-bb06-b7d26899bfdc",
+			"file": "h-elefante.glb",
+			"name": "Elefante.glb",
+			"sha256": "58508ba4a8d026d54091cc13651906783254ad37226213c42638d6d7fca4b130",
+			"title": "Elephant",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/a27MA0rXyyj"
+		},
+		{
+			"id": "5c7d1377-ea1e-4531-bd2e-097d35e08437",
+			"file": "m-globo.glb",
+			"name": "Globo aerostatico.glb",
+			"sha256": "57fee045a0fb017a5328abb713e544639c79d614930edc91760cb009c5f3bb04",
+			"title": "Hot air balloon",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/7Fej0Jd3_Di"
+		},
+		{
+			"id": "2b40d169-62b0-4391-8ff6-7fc40b62d2f4",
+			"file": "h-gusano.glb",
+			"name": "Gusano.glb",
+			"sha256": "5a2f5b7bcd7a826000a8af57c204a6510effc82626fa61de62d7f708714d2370",
+			"title": "Worm",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/KiNAaBa4cK"
+		},
+		{
+			"id": "20dad584-04c3-482b-9b7a-a2ea5795ab27",
+			"file": "h-helicoptero.glb",
+			"name": "Helicoptero.glb",
+			"sha256": "98ed6f66bef79b5b3791908236f971da7d7d0cde7f4f60d5b2e858a677d6fb09",
+			"title": "Helicopter",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/cTzINMr0WdS"
+		},
+		{
+			"id": "8928970f-1842-4271-acf1-63532bc363ae",
+			"file": "e-054f00.glb",
+			"name": "Helicóptero naval.glb",
+			"sha256": "05de28bbfb07a6e245d0b47f1c92417384883566b364c496368e19ac3b748d99",
+			"title": "Kamov Ka-27 Soviet Military Helicopter",
+			"author": "MaX3Dd",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/054f00ec16eb4f1d94cd1b65324107d6",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "7ae31ff9-58bd-4274-90c0-2550bbd017c5",
+			"file": "h-hoverboard.glb",
+			"name": "Hoverboard 2.glb",
+			"sha256": "af5e5d5f6750f51f4b6ef27449548b6ba5f26c452826ca3e88ee5a7253ad4e6b",
+			"title": "Hoverboard",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/bc3IRfe17b1"
+		},
+		{
+			"id": "3b9852ac-5b60-44f0-92c6-f7657fa78f24",
+			"file": "hoverboard.glb",
+			"name": "Hoverboard.glb",
+			"sha256": "4b547bd576c309162b1fba70f44a47bc9e016453ddf2998cfb28eccc9ba89b76",
+			"title": "Hoverboard",
+			"author": "jeremy",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/95H4hdlIJnl"
+		},
+		{
+			"id": "9b253108-4a87-472e-8ae2-6aeb3e573031",
+			"file": "m-lobo.glb",
+			"name": "Lobo.glb",
+			"sha256": "16ac96339d06f7def9af20d5d9b27622d61e53580dab43970c9edb1bffbe8f84",
+			"title": "Wolf",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/P1gU3Qkr9r"
+		},
+		{
+			"id": "e9e1384e-9e46-47bb-93bf-09e0d7378fb1",
+			"file": "h-buggy.glb",
+			"name": "Nave de las dunas.glb",
+			"sha256": "fb2e8c8b10f1b16819070539d709515228a3d57eb840711af35a1de770b94fc5",
+			"title": "dune spaceship",
+			"author": "Tom De Wispelaere",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/fo5Gj1JPq-v"
+		},
+		{
+			"id": "453580dd-9d51-48ad-832c-88fecc5d1f6d",
+			"file": "m-nube.glb",
+			"name": "Nubes.glb",
+			"sha256": "5da85845f45f15ba1fe3b87ba5360f825affa2cc97acd0d6f6fdb258e0b369dc",
+			"title": "Clouds",
+			"author": "Jarlan Perez",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/b3Kia9N2fS2"
+		},
+		{
+			"id": "97f892fd-bc9c-4a27-9c67-4aa5f0f5e145",
+			"file": "h-ovni.glb",
+			"name": "Ovni.glb",
+			"sha256": "c23e2dfec3ab75178a4dfbd88975171cf9721f4d27f0a79b33adad2de368fb53",
+			"title": "ricks ufo",
+			"author": "eeee",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/q6vNUoHZXr"
+		},
+		{
+			"id": "b9ce4cc3-7d20-49b7-be5b-e87f5353e18c",
+			"file": "e-daf9fe.glb",
+			"name": "Pantera robótica.glb",
+			"sha256": "b7e01c55015f6a9be6e9c8d40783722c73cc0b497c8bd5f0dd137660e2d0d087",
+			"title": "Prowling robot",
+			"author": "chaitanyak",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/daf9fe6c2cbf42e0b12a53440c397b7e",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "21a45061-aef6-46b0-8e43-fabd9549a5a1",
+			"file": "m-patineta.glb",
+			"name": "Patineta.glb",
+			"sha256": "5e74118963832b24d7e1bc5fc7de1c17ec641a305f197b0a3e4bd8b4af214355",
+			"title": "Skateboard",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/7Dfn4VtTCWY"
+		},
+		{
+			"id": "02ff6a79-40d3-468a-bd1e-8abe87a63ddd",
+			"file": "e-234560.glb",
+			"name": "Rinoceronte.glb",
+			"sha256": "27a659dc319e1f9bd095f25210931b8102a4f2adae78ae2c2b03e9c52f4ed3b7",
+			"title": "Animated 3D Grey Rhino Running Loop",
+			"author": "LasquetiSpice",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/2345603eec5e4e54a293c39833684525",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "5aba5f28-63ab-4b59-9e65-bb01a3f6ec55",
+			"file": "robot.glb",
+			"name": "Robot.glb",
+			"sha256": "54f1a6999cca701cdc2f8fb67bcd9a283e1154cb80cac356f031bed7c2e74cbe",
+			"title": "Animated Robot",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/QCm7qe9uNJ"
+		},
+		{
+			"id": "0f0b3608-a907-4181-9fc8-106cb12775ae",
+			"file": "h-moto.glb",
+			"name": "Scooter.glb",
+			"sha256": "2466ba84d2d153d3d28308a200a66befcef952b5f1df79081f1882ab6b337831",
+			"title": "Scooter",
+			"author": "Julien Savoie",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/5FDNl4MP9H3"
+		},
+		{
+			"id": "0bd64439-074d-4685-93e3-0409e66a7b2b",
+			"file": "serpiente.glb",
+			"name": "Serpiente.glb",
+			"sha256": "70b4af1088dec939e167b07c0a5e69992a4851beac8bd24a9da1189b65ae101c",
+			"title": "Snake",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/x9x0viZs8V"
+		},
+		{
+			"id": "eda41a9c-037e-4b0c-80aa-ae54996f3818",
+			"file": "m-submarino.glb",
+			"name": "Submarino.glb",
+			"sha256": "f8a92f1cca7df587c89f636acc0b5a07ce03c5ff0ef32958c759ffc9ac79482e",
+			"title": "Submarine",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/8PgPdFGg3MO"
+		},
+		{
+			"id": "93d6d98e-d204-4eda-a2b8-f5d9f35ef026",
+			"file": "e-420106.glb",
+			"name": "T-Rex robótico.glb",
+			"sha256": "06decbdbdc539c964f78c9f41ed77e9d4e3d88e103f8f58e86b0d4855136438b",
+			"title": "Robotic T-Rex Roaring Animation",
+			"author": "syaadanY2K",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/42010648d97c4d43a319db0255a08f7d",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "fc3a82a7-6721-4bd6-a448-be92b3df8436",
+			"file": "e-5bbcad.glb",
+			"name": "T-Rex.glb",
+			"sha256": "e28406d3e3495639f73a88a9217b67ea9132cae5f6525e4518740b4b691476e3",
+			"title": "Animated T-Rex Dinosaur Biting Attack Loop",
+			"author": "LasquetiSpice",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/5bbcadb7d9274843abb5ada35767dba1",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "420ab75a-b792-4658-beaa-d0391d8cc58c",
+			"file": "m-tanque.glb",
+			"name": "Tanque.glb",
+			"sha256": "e6050023af3c703a912418adf2f6564b3e0068ba9cfdbc11dba18e047a50e653",
+			"title": "Tank",
+			"author": "KolosStudios",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/egcLMSGiuA"
+		},
+		{
+			"id": "8607e27e-b2ad-4052-934c-df78a31134c5",
+			"file": "m-tiburon.glb",
+			"name": "Tiburon.glb",
+			"sha256": "3dcdf22febab6a86987c389e753d0e94ff7f829b0136d6e30d263c57a781af0d",
+			"title": "Shark",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/8Ke5qCnWxsZ"
+		},
+		{
+			"id": "b2a251da-51d2-487f-b1d0-9f5006d134b6",
+			"file": "m-dinosaurio.glb",
+			"name": "Tiranosaurio.glb",
+			"sha256": "e1c9862deef89f096c7d85dacf62aa9ce48089e5867d2bf632ed1e1733013349",
+			"title": "T-Rex",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/UYtneO5FpF"
+		},
+		{
+			"id": "e4a1d4f6-30d5-4fa8-8a4d-bbf7a5ca368f",
+			"file": "m-velero.glb",
+			"name": "Velero.glb",
+			"sha256": "927ba742128f7bd844c71c63d8385f7477552b833574d9e9432f97b2c409dd3b",
+			"title": "Sailboat",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/7AOnch2wREC"
+		},
+		{
+			"id": "0b96a79b-461b-4699-9f79-f935aa037691",
+			"file": "h-barco.glb",
+			"name": "Yate.glb",
+			"sha256": "8480d79a20a1510429b8ac5650c40ec2df29cc85e3dd012f7004dd7eaeab880f",
+			"title": "Yacht",
+			"author": "Alex Safayan",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/9znU2c-dTSR"
+		},
+		{
+			"id": "80dc557f-9d5c-4c04-9781-8accea42f9a7",
+			"file": "m-ambulancia.glb",
+			"name": "ambulancia.glb",
+			"sha256": "f2e34b14f1c2b9981149fb598cf2b89d34b0549fa214651d860aa9efebe23fb8",
+			"title": "Ambulance",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/8NOFImgkI5N",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "bea24dd7-75a8-4192-bf69-46a746233ca7",
+			"file": "m-bici.glb",
+			"name": "bicicleta.glb",
+			"sha256": "28b66f2d16cbb52a299cc02296cb449c3459c4111d6cfd9533cfd4bb90f19339",
+			"title": "Bicycle",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/19VoUuA2pcN",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "85a4bc43-1676-42f5-b83c-050f3dc61c55",
+			"file": "h-carrito.glb",
+			"name": "carrito-de-compras.glb",
+			"sha256": "3958aa6f5bb1c3abf7fd0dc54ad12f9457f4a46dcbf2eb492d454bfd16250383",
+			"title": "Shopping cart",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/4lhRcMbl1pw",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "7b2cb43e-6baa-4c56-b939-2b8bce57fc48",
+			"file": "jeep.glb",
+			"name": "jeep.glb",
+			"sha256": "96bb694206edf690fe183cbfc4cb7b81d27c5160c4c38d55151ceb4d2f980a1d",
+			"title": "Jeep",
+			"author": "Zsky",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/AcSdGGrgYP",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "3d973b61-75e3-4d70-8f53-5afc0c72c938",
+			"file": "e-13771f.glb",
+			"name": "moto-custom.glb",
+			"sha256": "d88bd04b44a31205c2dc86dbc58b8915b4258dddca571f4efe4c11265de19f3f",
+			"title": "Motorcycle - Custom Bike \"JAWA\" (LOW-POLY)",
+			"author": "kreems",
+			"license": "CC-BY 4.0",
+			"source": "https://sketchfab.com/3d-models/13771fe558604aedae09b5157029e790",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "b910456e-7f43-4fa9-b477-87338d2d4d33",
+			"file": "m-pickup.glb",
+			"name": "pickup-blindada.glb",
+			"sha256": "b7e35d132507942588ea12b33c92f1be60d204d4cead017216c8c92e681914be",
+			"title": "Pickup Truck Armored",
+			"author": "Quaternius",
+			"license": "CC0 1.0",
+			"source": "https://poly.pizza/m/RUwMItmU4B",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "ca893c38-b248-468d-974e-c1f64b251c8c",
+			"file": "m-monster.glb",
+			"name": "todoterreno-azul.glb",
+			"sha256": "e48aeff7a7601e93a774bc0ad36d52d13e2576d870756f10653c6ccbb540ca98",
+			"title": "Truck",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/36sY8cTSgKL",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "f4d7b8a9-f915-4fef-b66c-fee358aa46bc",
+			"file": "excavadora.glb",
+			"name": "topadora.glb",
+			"sha256": "0de2cc179f719917006df75fdab1d6dba06dbb35822bd08a08c3823f3ca25f2f",
+			"title": "Bulldozer",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/eY1N7Rz9Drr",
+			"changes": "Made lighter for this map."
+		},
+		{
+			"id": "49e328da-3ed9-4d0c-ab8e-85e9d107879e",
+			"file": "m-tractor.glb",
+			"name": "tractor.glb",
+			"sha256": "ffa4a024cac503dbea88dac454a579506125bbac04cdf3903322a8a09988a2fa",
+			"title": "Tractor",
+			"author": "Poly by Google",
+			"license": "CC-BY 3.0",
+			"source": "https://poly.pizza/m/5TGoA5N14c5",
+			"changes": "Made lighter for this map."
+		}
+	]
+}

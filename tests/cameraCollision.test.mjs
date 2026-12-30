@@ -8,7 +8,7 @@ globalThis.window ??= target();
 globalThis.CustomEvent ??= class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
 
 test('camera collision profiles control entry, clearance and frame-rate independent recovery', async () => {
-  const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
   try {
     const THREE = await import('three');
     const { CameraController } = await server.ssrLoadModule('/src/client/camera/CameraController.ts');
@@ -110,7 +110,7 @@ test('camera collision profiles control entry, clearance and frame-rate independ
 });
 
 test('camera obstruction separates visible walls, gameplay triggers and explicitly enabled invisible barriers', async () => {
-  const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
   try {
     const THREE = await import('three');
     const { CameraController } = await server.ssrLoadModule('/src/client/camera/CameraController.ts');
@@ -135,7 +135,7 @@ test('camera obstruction separates visible walls, gameplay triggers and explicit
 });
 
 test('observer resolves visible nested bikes and race triggers while filtering hidden targets', async () => {
-  const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
   try {
     const THREE = await import('three');
     const { resolveObserverTargets } = await server.ssrLoadModule('/src/client/observer/ObserverCamera.ts');
@@ -160,7 +160,7 @@ test('observer resolves visible nested bikes and race triggers while filtering h
 });
 
 test('observer director handles the real race signal names', async () => {
-  const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
   try {
     const { ObserverCamera } = await server.ssrLoadModule('/src/client/observer/ObserverCamera.ts');
     const seen = { shot: null, target: null, status: '' };

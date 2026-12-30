@@ -180,6 +180,7 @@ export function impactSettings({ title, options: o, flightKey, pillar: p, hints 
     }
     if (section === 'Terreno') {
       const select = document.createElement('select');
+      select.className = 'vp-select';
       select.setAttribute('aria-label', title + ' · Destrucción');
       select.add(new Option('Destrucción 1 · Clásica', '1'));
       select.add(new Option('Destrucción 2 · Fracturada', '2'));
@@ -199,23 +200,20 @@ export function impactSettings({ title, options: o, flightKey, pillar: p, hints 
     }
     if (section === 'Aspecto') {
       const group = document.createElement('div');
-      group.style.cssText = 'display:flex;gap:6px;margin:8px 0 12px';
+      group.className = 'vp-tabs vortex-tuning-tabs';
+      group.setAttribute('role', 'group');
       group.setAttribute('aria-label', 'Estilo de fuego');
-      for (const [value, title, base] of [
-        ['realistic', 'Realista', '#c95216'],
-        ['stylized', 'Ilustrado', '#902744'],
-        ['hybrid', 'Híbrido', '#ac482a'],
+      for (const [value, title] of [
+        ['realistic', 'Realista'],
+        ['stylized', 'Ilustrado'],
+        ['hybrid', 'Híbrido'],
       ] as const) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = title;
         btn.setAttribute('aria-pressed', String(o.fireStyle === value));
-        btn.style.cssText =
-          'flex:1;border:1px solid ' +
-          (o.fireStyle === value ? '#ffd079' : '#415573') +
-          ';color:#fff4e2;border-radius:8px;padding:10px 2px;background:linear-gradient(160deg,#241c32,' +
-          (o.fireStyle === value ? base : '#243049') +
-          ')';
+        btn.className = 'vp-tab';
+        btn.classList.toggle('is-active', o.fireStyle === value);
         btn.onclick = () => {
           o.fireStyle = value;
           refresh();

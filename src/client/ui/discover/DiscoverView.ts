@@ -1,3 +1,5 @@
+import { createVpButton, injectVpSystemStyles } from "@viper/ui-components";
+import { createVpIcon } from "@viper/ui-engine/core";
 import {
 	GENRE_LABELS, type DiscoverHome, type DiscoverSection, type GameCard, type SearchSort, type SectionId,
 } from "../../../../server/shared/platformContract";
@@ -8,7 +10,7 @@ import { trackMap } from "../../platform/telemetry";
 import { createAvatar, initials } from "../platform/avatar";
 import { showNotice, stateBlock } from "../platform/dialog";
 import { createButton, createElement } from "../platform/dom";
-import { PLAY_ICON, chooseColumns, createCard, createCover, gameMeta, peoplePlaying, type CardActions } from "./cards";
+import { chooseColumns, createCard, createCover, gameMeta, peoplePlaying, type CardActions } from "./cards";
 import { HOME, readPlace, writePlace, type DiscoverPlace } from "./discoverUrl";
 import { openGameSheet } from "./GameSheet";
 import { createViewSwitch } from "./viewSwitch";
@@ -47,6 +49,7 @@ export interface DiscoverView {
 }
 
 export function createDiscoverView(options: DiscoverOptions): DiscoverView {
+	injectVpSystemStyles();
 	const element = createElement("main", "vd");
 	const scroller = createElement("div", "vd-scroll");
 	const homeNode = createElement("div", "vd-page");
@@ -90,11 +93,18 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 	input.oninput = () => { clearTimeout(typing); typing = window.setTimeout(search, 250); };
 	form.onsubmit = (event) => { event.preventDefault(); search(); };
 
-	const friendsButton = createButton("pf-btn vd-friends", "Amigos", () => options.openFriends());
-	const account = createButton("vd-account", "", () => (options.getAuth() ? options.openProfile() : options.openAuth()));
+	const friendsButton = createVpButton({
+		label: "Amigos",
+		variant: "secondary",
+		icon: "users",
+		className: "vd-friends",
+		onClick: () => options.openFriends(),
+	});
+	const account = createButton("vp-avatar vd-account", "", () => (options.getAuth() ? options.openProfile() : options.openAuth()));
 	const paintAccount = () => {
 		const auth = options.getAuth();
 		account.textContent = auth ? initials(getAuthDisplayName(auth)) : "Entrar";
+		account.classList.toggle("vp-avatar", Boolean(auth));
 		account.classList.toggle("is-guest", !auth);
 		account.setAttribute("aria-label", auth ? `Mi perfil, ${getAuthDisplayName(auth)}` : "Entrar a mi cuenta");
 		friendsButton.hidden = !auth;
@@ -106,7 +116,7 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 
 	const unsubscribeSocial = social.subscribe((state) => {
 		const requests = state.snapshot?.incoming.length ?? 0;
-		friendsButton.textContent = "Amigos";
+		friendsButton.querySelector(".vd-count")?.remove();
 		if (requests) {
 			friendsButton.appendChild(createElement("span", "vd-count", String(requests)));
 			friendsButton.setAttribute("aria-label", `Amigos, ${requests === 1 ? "1 solicitud nueva" : `${requests} solicitudes nuevas`}`);
@@ -250,7 +260,7 @@ export function createDiscoverView(options: DiscoverOptions): DiscoverView {
 			if (meta) copy.appendChild(createElement("p", "vd-hero-meta", meta));
 			const row = createElement("div", "pf-row");
 			const play = createButton("pf-btn is-primary vd-play", "Jugar", () => actions.play(game));
-			play.insertAdjacentHTML("afterbegin", PLAY_ICON);
+			play.prepend(createVpIcon("play", { size: 16 }));
 			row.append(play, createButton("pf-btn", "Ver ficha", () => actions.open(game)));
 			copy.appendChild(row);
 			stage.replaceChildren(cover, copy);

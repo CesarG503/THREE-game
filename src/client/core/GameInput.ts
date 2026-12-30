@@ -324,7 +324,7 @@ export function setupGameInput(this: Game) {
 			const statusEl = document.getElementById("aerial-grid-status");
 			if (statusEl) {
 				statusEl.textContent = isFixed ? "G: Suelo Fijado" : "G: Suelo No Fijado";
-				statusEl.style.color = isFixed ? "#FF0000" : "#00FF00";
+				statusEl.style.color = isFixed ? "var(--vp-danger)" : "var(--vp-green)";
 			}
 		}
 

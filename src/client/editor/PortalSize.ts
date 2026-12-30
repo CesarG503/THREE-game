@@ -8,7 +8,7 @@ export function portalGeometry(d:{x:number;y:number;z:number;shapeType?:string})
 export function portalSizeControls(game:any,parent:HTMLElement,obj:Mesh,commit:()=>void){
   const dims=obj.userData.originalScale
   const box=document.createElement("div")
-  box.className="portal-extent"
+  box.className="vp-card portal-extent"
   const title=document.createElement("strong")
   title.textContent="Zona completa · metros"
   box.append(title)
@@ -23,6 +23,7 @@ export function portalSizeControls(game:any,parent:HTMLElement,obj:Mesh,commit:(
     commit()
   }
   const shape=document.createElement("select")
+  shape.className="vp-select"
   shape.setAttribute("aria-label","Forma de la zona")
   shape.add(new Option("Rectángulo","square"))
   shape.add(new Option("Elipse","circle"))
@@ -31,8 +32,13 @@ export function portalSizeControls(game:any,parent:HTMLElement,obj:Mesh,commit:(
   box.append(shape)
   for(const axis of ["x","z"] as const){
     const label=document.createElement("label")
+    label.className="vp-field"
     const text=axis==="x"?"Ancho":"Fondo"
+    const caption=document.createElement("span")
+    caption.className="vp-field-label"
+    caption.textContent=text
     const input=document.createElement("input")
+    input.className="vp-input"
     input.type="number"
     input.min=".5"
     input.max="1000"
@@ -43,7 +49,7 @@ export function portalSizeControls(game:any,parent:HTMLElement,obj:Mesh,commit:(
       if(Number.isFinite(input.valueAsNumber))dims[axis]=Math.min(1000,Math.max(.5,input.valueAsNumber))
       apply()
     }
-    label.append(text,input)
+    label.append(caption,input)
     box.append(label)
   }
   parent.append(box)

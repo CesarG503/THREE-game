@@ -50,7 +50,7 @@ class ImpactControls extends ClimateControls {
     this.root.append(intro);
     if (!p.enabled) return this.root;
     const status = document.createElement('div');
-    status.className = 'biome-heading';
+    status.className = 'vp-card biome-heading';
     const title = document.createElement('strong'),
       duration = document.createElement('small');
     const curve = document.createElement('div');
@@ -84,6 +84,7 @@ class ImpactControls extends ClimateControls {
     }
     const modes = document.createElement('details'),
       summary = document.createElement('summary');
+    modes.className = 'vp-card biome-fold';
     summary.textContent = 'Clima y naturaleza por bioma';
     modes.append(summary);
     modes.open = true;

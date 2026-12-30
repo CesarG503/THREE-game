@@ -1,3 +1,4 @@
+import { syncVpRange } from "@viper/ui-components";
 import { teamColor } from "../../../server/shared/PaintGrid";
 import type { GunItem } from "../items/GunItem";
 import { bounceLimit, liquidRanges } from "../../../server/shared/shotLiquid";
@@ -5,25 +6,23 @@ import { drawPaintMask } from "../weapons/PaintMask";
 
 export function liquidControls(weapon: GunItem, changed: () => void = () => {}, profile?:unknown) {
   const card = document.createElement("div");
-  card.style.cssText = "font-size:12px;color:#dae8ef";
+  card.className = "vp-shot-liquid";
   const panel = () => {
     const el = document.createElement("div");
-    el.style.cssText =
-      "padding:10px;margin:6px 0 10px;background:#101c26;border:1px solid #52879988;border-radius:8px";
+    el.className = "vp-shot-panel";
     card.append(el);
     return el;
   };
   function field(parent: HTMLElement, text: string, key: string, type: string) {
     const label = document.createElement("label");
-    label.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px;margin:7px 0";
+    label.className = "vp-shot-field";
     const input = document.createElement("input");
     input.type = type;
+    input.className = type === "checkbox" ? "vp-check" : type === "number" ? "vp-input" : "vp-" + type;
     input.dataset.key = key;
     input.setAttribute("aria-label", text);
-    input.style.cssText = "min-width:0;width:32%;accent-color:#42dfba;cursor:pointer";
     const title = document.createElement("span");
     title.textContent = text;
-    title.style.flex = "1";
     label.append(title, input);
     parent.append(label);
     return input;
@@ -31,18 +30,17 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}, 
   const bounce = panel();
   const limit = field(bounce, "Rebotes antes de desaparecer", "maxBounces", "number");
   Object.assign(limit, { min: "0", max: "100", step: "1", value: weapon.maxBounces });
-  limit.style.cssText += ";background:#101419;color:white;border:1px solid #405162;border-radius:4px;padding:5px";
   const hint = document.createElement("div");
-  hint.style.cssText = "font-size:11px;line-height:1.5;color:#a5b8cb";
+  hint.className = "vp-shot-hint";
   bounce.append(hint);
   const paint = panel();
   const top = document.createElement("div");
-  top.style.cssText = "display:flex;align-items:center;gap:12px";
+  top.className = "vp-shot-preview";
   const sample = document.createElement("canvas");
   sample.width = sample.height = 256;
-  sample.style.cssText = "width:74px;height:74px;background:#202e3a;border-radius:6px";
+  sample.className = "vp-shot-sample";
   const summary = document.createElement("div");
-  summary.style.cssText = "flex:1;font-size:11px;line-height:1.5;color:#a8c2d2";
+  summary.className = "vp-shot-summary";
   top.append(sample, summary);
   paint.append(top);
   const settings = weapon.liquid;
@@ -107,8 +105,10 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}, 
     const input = field(paint, label, "liquid" + key[0].toUpperCase() + key.slice(1), "range");
     const [min, max, step] = liquidRanges[key];
     Object.assign(input, { min, max, step, value: settings[key] });
+    syncVpRange(input);
+    input.addEventListener("input", () => syncVpRange(input));
     const output = document.createElement("output");
-    output.style.cssText = "width:54px;text-align:right;color:#8ce7d0";
+    output.className = "vp-shot-value";
     input.after(output);
     const display = () => {
       output.textContent =
@@ -125,7 +125,7 @@ export function liquidControls(weapon: GunItem, changed: () => void = () => {}, 
     display();
   }
   const note = document.createElement("small");
-  note.style.cssText = "display:block;color:#a5b8cb;line-height:1.5";
+  note.className = "vp-shot-hint";
   note.textContent = "La pintura del suelo se conserva por sala. Cada celda cuenta para un solo rol.";
   paint.append(note);
   refresh();

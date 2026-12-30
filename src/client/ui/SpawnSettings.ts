@@ -1,3 +1,4 @@
+import { createVpButton, injectVpSystemStyles } from "@viper/ui-components"
 import { portalSizeControls } from "../editor/PortalSize"
 import { portalTeamSettings } from "./PortalTeamSettings"
 import { roomRules } from "../platform/roomMaps"
@@ -5,10 +6,10 @@ import type { RoomRules } from "../../../server/shared/playRoom"
 import { spawnVehiclePanel } from "./SpawnVehiclePanel"
 import { baseBadge, groupBadge } from "./SpawnBadges"
 import { groupId, spawnGroups, profileLabel, matchPresets, type MatchProfile } from "../platform/matchProfiles"
-import "./ServerSettings.css"
 import { openSpawnGroups } from "./SpawnGroups"
 
 export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void,obj?:any,compiled?:RoomRules) {
+  injectVpSystemStyles()
   const panel=document.createElement("div")
   panel.className="spawn-settings"
   const placed=obj?.userData?.uuid && game.roomMaps?.stage==="game" && p.spawnMode!=="portal"
@@ -29,46 +30,61 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     pages.set(name,page)
     const tab=document.createElement("button")
     tab.type="button"
+    const isInitial=!tabs.children.length
+    tab.className="vp-tab"+(isInitial?" is-active":"")
     tab.textContent=name
     tab.setAttribute("role","tab")
     tab.onclick=()=>{
       for(const [title,el] of pages)el.hidden=title!==name
       if(name==="Vehículos")spawnVehiclePanel(game,pages.get(name)!,obj,()=>game.broadcastObjectUpdate(obj))
-      for(const b of Array.from(tabs.children))b.setAttribute("aria-selected",String(b===tab))
+      for(const b of Array.from(tabs.children)){
+        const active=b===tab
+        b.setAttribute("aria-selected",String(active))
+        b.classList.toggle("is-active",active)
+      }
     }
-    tab.setAttribute("aria-selected",String(!tabs.children.length))
-    page.hidden=tabs.children.length>0
+    tab.setAttribute("aria-selected",String(isInitial))
+    page.hidden=!isInitial
     tabs.append(tab)
     panel.append(page)
   }
   if(placed){
     const settings=game.constructionMenu.logicSystem.gameConfig.serverSettings
-    const open=document.createElement("button")
-    open.type="button"
-    open.className="sg-open"
-    open.setAttribute("aria-label","Grupos y reglas de spawn")
-    open.disabled=!!game.roomDay?.linked
-    open.append("Grupos y reglas de spawn")
-    open.append(groupBadge(settings,groupId(p)))
-    open.onclick=()=>openSpawnGroups(game,obj.userData.uuid,()=>{
-      redraw()
-      game.roomMaps.refreshSpawnPanel()
+    const open=createVpButton({
+      label:"Grupos y reglas de spawn",
+      icon:"users",
+      variant:"tinted",
+      accent:"var(--vp-indigo)",
+      size:"sm",
+      className:"sg-open",
+      ariaLabel:"Grupos y reglas de spawn",
+      disabled:!!game.roomDay?.linked,
+      onClick:()=>openSpawnGroups(game,obj.userData.uuid,()=>{
+        redraw()
+        game.roomMaps.refreshSpawnPanel()
+      }),
     })
-    tabs.className="sg-tabs"
+    open.append(groupBadge(settings,groupId(p)))
+    tabs.className="vp-tabs sg-tabs"
     tabs.setAttribute("role","tablist")
     panel.append(open,tabs)
     section("Punto")
   }
   const field=(title:string,key:string,value:any,choices?:[string,string][],min=0,max=1024)=>{
+    const isBool=typeof value==="boolean"
     const row=document.createElement("label")
+    row.className=isBool?"vp-check-row":"vp-field rs-field"
     const el=choices?document.createElement("select"):document.createElement("input")
     if(el instanceof HTMLSelectElement) {
+      el.className="vp-select"
       for(const [id,name] of choices!) el.add(new Option(name,id))
       el.value=value
-    } else if(typeof value==="boolean") {
+    } else if(isBool) {
+      el.className="vp-check"
       el.type="checkbox"
       el.checked=value
     } else {
+      el.className="vp-input"
       if(typeof value==="number") {
         el.type="number"
         el.min=String(min)
@@ -96,7 +112,11 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
       if(["spawnMode","customPlayers","customDelay","profileId","spawnGroupId"].includes(key))redraw()
       else if(el.type==="number") el.value=String(p[key])
     }
-    row.append(title,el)
+    const caption=document.createElement("span")
+    if(!isBool) caption.className="vp-field-label"
+    caption.textContent=title
+    if(isBool) row.append(el,caption)
+    else row.append(caption,el)
     page.append(row)
     return el
   }
@@ -138,6 +158,7 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
     const rules=compiled??roomRules(game.saveMap())
     portalTeamSettings(game,panel,p,rules.portals?.find(zone=>zone.id===obj?.userData?.uuid),rules,()=>{save();redraw()})
     const note=document.createElement("small")
+    note.className="vp-field-hint"
     note.textContent="Mueve, gira o escala el área en el lienzo. El muro permite salir. Si desactivas el bloqueo, el siguiente grupo espera en cola. Ocultar la zona conserva su funcionamiento."
     panel.append(note)
     container.append(panel)
@@ -166,6 +187,7 @@ export function spawnSettings(game:any,container:HTMLElement,p:any,save:()=>void
   if(game.roomMaps?.stage==="game" && game.constructionMenu?.logicSystem?.gameConfig?.serverSettings?.matchProfiles?.length)
     field("Solo para configuraciones de zona","matchOnly",!!p.matchOnly)
   const hint=document.createElement("small")
+  hint.className="vp-field-hint"
   hint.textContent="La capacidad reparte apariciones y no determina el inicio. Gira el objeto para orientar la cámara y ajusta su tamaño para delimitar la zona. El jugador reaparece aquí salvo que tenga un checkpoint."
   page.append(hint)
   container.append(panel)

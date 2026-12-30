@@ -1,3 +1,4 @@
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 import { shotStyle, styleRanges, shotResources, type ShotResource } from "../../../server/shared/shotStyle";
 import { preloadShotResource } from "../weapons/ShotVfx";
 import type { GunItem } from "../items/GunItem";
@@ -5,22 +6,22 @@ import type { GunItem } from "../items/GunItem";
 export function shotControls(weapon: GunItem, expanded: boolean, onChange?: (key: string) => void) {
   const panel = document.createElement("details");
   panel.open = expanded;
-  panel.style.cssText = "background:#0c121b88;border:1px solid #ffffff20;border-radius:6px;padding:10px;margin:4px 0 14px;color:#d5dee8;font-size:12px";
+  panel.className = "vp-shot-panel";
   const summary = document.createElement("summary");
-  summary.style.cssText = "cursor:pointer;color:#8ccaff;font-weight:600";
+  summary.className = "vp-shot-summary";
   summary.textContent = "Destello, bala y estelas";
   panel.append(summary);
   weapon.shotStyle = shotStyle(weapon.shotStyle);
 
   function row(label: string, key: string, type: string) {
     const wrapper = document.createElement("label");
-    wrapper.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0";
+    wrapper.className = "vp-shot-field";
     wrapper.textContent = label;
     const input = document.createElement("input");
     input.type = type;
+    input.className = type === "checkbox" ? "vp-check" : type === "number" ? "vp-input" : "vp-" + type;
     input.dataset.key = key;
     input.setAttribute("aria-label", label);
-    input.style.cssText = "accent-color:#58a6ff;cursor:pointer;margin:0;min-width:0";
     wrapper.append(input);
     panel.append(wrapper);
     return input;
@@ -37,18 +38,18 @@ export function shotControls(weapon: GunItem, expanded: boolean, onChange?: (key
 
   function color(label: string, key: "lineColor" | "smokeColor") {
     const input = row(label, key, "color");
-    input.style.cssText += ";background:transparent;border:0;padding:0;width:64px;height:24px";
     input.value = weapon.shotStyle[key];
     input.oninput = () => { weapon.shotStyle[key] = input.value; onChange?.(key); };
   }
 
   function slider(label: string, key: keyof typeof styleRanges, unit = "") {
     const input = row(label, key, "range");
-    input.style.width = "35%";
     const [min, max, step] = styleRanges[key];
     Object.assign(input, { min, max, step, value: weapon.shotStyle[key] });
+    syncVpRange(input);
+    input.addEventListener("input", () => syncVpRange(input));
     const readout = document.createElement("output");
-    readout.style.cssText = "min-width:48px;color:#8ccaff;font-variant-numeric:tabular-nums;text-align:right";
+    readout.className = "vp-shot-value";
     input.after(readout);
     const refresh = () => { readout.textContent = input.value + unit; };
     refresh();
@@ -63,12 +64,12 @@ export function shotControls(weapon: GunItem, expanded: boolean, onChange?: (key
   toggle("Guía al apuntar", "aimGuide");
   toggle("Compensar caída", "compensateDrop");
   const hint = document.createElement("div");
-  hint.style.cssText = "color:#a5b3c5;line-height:1.45;margin-bottom:12px";
+  hint.className = "vp-shot-hint";
   hint.textContent = "Con clic derecho, el anillo marca el primer contacto previsto hasta 250 m. La compensación ajusta el tiro a la cruceta si el objetivo está al alcance.";
   panel.append(hint);
   function section(title: string) {
     const heading = document.createElement("div");
-    heading.style.cssText = "border-top:1px solid #ffffff24;padding-top:10px;color:#8ccaff;font-weight:600";
+    heading.className = "vp-shot-heading";
     heading.textContent = title;
     panel.append(heading);
   }
@@ -77,17 +78,16 @@ export function shotControls(weapon: GunItem, expanded: boolean, onChange?: (key
     const select = document.createElement("select");
     select.dataset.key = key;
     select.setAttribute("aria-label", label);
-    select.style.cssText = "width:100%;min-width:0;color:#f2f6ff;background:#182432;border:1px solid #41556a;border-radius:5px;padding:7px 4px;font-size:12px;cursor:pointer";
+    select.className = "vp-select";
     for (const [id, title] of Object.entries(shotResources)) select.add(new Option(title, id));
     select.value = weapon.shotStyle[key];
     const bar = document.createElement("div");
-    bar.style.cssText = "display:flex;gap:4px;margin:8px 0";
+    bar.className = "vp-shot-bar";
     const step = (direction: number) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = direction < 0 ? "‹" : "›";
-      button.setAttribute("aria-label", label + (direction < 0 ? " anterior" : " siguiente"));
-      button.style.cssText = "flex:none;background:#20364c;color:#a8d7ff;border:0;border-radius:4px;font-size:20px;width:26px;cursor:pointer";
+      const button = createVpButton({
+        variant: "icon", size: "xs", icon: direction < 0 ? "arrowLeft" : "arrowRight",
+        ariaLabel: label + (direction < 0 ? " anterior" : " siguiente"),
+      });
       button.onclick = () => {
         select.selectedIndex = (select.selectedIndex + direction + select.length) % select.length;
         select.dispatchEvent(new Event("change"));

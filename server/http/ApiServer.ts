@@ -5,6 +5,14 @@ import { AuthError, getUserBySessionToken, loginUser, registerUser, requireUserB
 import { createAsset, getAsset, getAssetObject, listAssets, type UploadedAssetFile } from "../services/AssetService.js"
 import { MAX_MAP_BYTES, createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
 import { deleteEmoteFromLibrary, listEmoteLibrary, saveEmoteToLibrary, type EmoteLibraryWriteInput } from "../services/EmoteLibraryService.js"
+import {
+  deleteUiPack,
+  getMyUiPack,
+  getUiPacksForMap,
+  listMyUiPacks,
+  saveUiPack,
+  type UiPackWriteInput,
+} from "../services/UiPackService.js"
 import { createPrefab, deletePrefab, getPrefab, listPrefabs, updatePrefab, type PrefabWriteInput } from "../services/PrefabService.js"
 import {
   createScreenPreset,
@@ -17,6 +25,7 @@ import {
   type ScreenPresetWriteInput,
 } from "../services/ScreenPresetService.js"
 import { logger } from "../utils/Logger.js"
+import { serveStatic } from "./StaticServer.js"
 import { handlePlatformRequest } from "./platformRoutes.js"
 
 const MAX_BODY_BYTES = 1024 * 1024 * 2
@@ -37,6 +46,11 @@ export async function handleHttpRequest(
   }
 
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "viper.invalid"}`)
+
+  if (!url.pathname.startsWith("/api")) {
+    await serveStatic(req, res, url.pathname)
+    return
+  }
 
   if (req.method === "GET" && url.pathname === "/api/health") {
     sendJson(res, 200, { ok: true })
@@ -209,6 +223,46 @@ export async function handleHttpRequest(
     return withJsonBody(req, res, async (body) => {
       const user = await getRequiredRequestUser(req)
       sendJson(res, 200, await saveEmoteToLibrary(body as EmoteLibraryWriteInput, user.id))
+    })
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/ui-packs") {
+    return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, { uiPacks: await listMyUiPacks(user.id) })
+    })
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/ui-packs") {
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await saveUiPack(body as UiPackWriteInput, user.id))
+    })
+  }
+
+  const uiPackMatch = /^\/api\/ui-packs\/([^/]+)$/.exec(url.pathname)
+  if (uiPackMatch) {
+    const idOrSlug = decodeURIComponent(uiPackMatch[1] ?? "")
+    if (req.method === "GET") {
+      return withApiError(res, async () => {
+        const user = await getRequiredRequestUser(req)
+        sendJson(res, 200, { uiPack: await getMyUiPack(idOrSlug, user.id) })
+      })
+    }
+    if (req.method === "DELETE") {
+      return withApiError(res, async () => {
+        const user = await getRequiredRequestUser(req)
+        sendJson(res, 200, await deleteUiPack(idOrSlug, user.id))
+      })
+    }
+  }
+
+  const mapUiPacksMatch = /^\/api\/maps\/([^/]+)\/ui-packs$/.exec(url.pathname)
+  if (mapUiPacksMatch && req.method === "GET") {
+    const mapId = decodeURIComponent(mapUiPacksMatch[1] ?? "")
+    return withApiError(res, async () => {
+      const user = await getOptionalRequestUser(req)
+      sendJson(res, 200, { uiPacks: await getUiPacksForMap(mapId, user?.id ?? null) })
     })
   }
 

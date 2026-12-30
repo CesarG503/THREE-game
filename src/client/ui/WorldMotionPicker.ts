@@ -1,3 +1,4 @@
+import { injectVpSystemStyles } from "@viper/ui-components";
 import { readWorldMotionTexture, worldMotionTexturePath } from "../fx/WorldMotionTexture";
 import { SCREEN_TEMPLATES } from "./screens/ScreenTemplates";
 import { listScreenPresets } from "../platform/api";
@@ -29,12 +30,15 @@ export class WorldMotionPicker {
 	/** The surface's current screen: kept so a library screen is shown once the library arrives. */
 	private wanted = "";
 	constructor(private apply: (path: string | null) => void, mapScreens: () => Array<{ id: string; label: string }>) {
-		this.element.style.cssText = "display:grid;gap:6px;border:1px solid #56646d;padding:10px;border-radius:6px;margin:8px 0;color:#ddd";
+		injectVpSystemStyles();
+		this.element.className = "vp-card vp-oi-panel-box";
 		const title = document.createElement("strong");
+		title.className = "vp-field-label";
 		title.textContent = "Pantalla Viper Motion";
 		const hint = document.createElement("small");
+		hint.className = "vp-field-hint";
 		hint.textContent = "Muestra una pantalla en la superficie: las del mapa, tu biblioteca o las incluidas. Las que tienen bucle se animan; el HUD de la partida muestra los datos en vivo.";
-		hint.style.opacity = "0.75";
+		this.select.className = "vp-select";
 		this.select.setAttribute("aria-label", "Pantalla Viper Motion en la superficie");
 		const fill = () => {
 			const previous = this.select.value;

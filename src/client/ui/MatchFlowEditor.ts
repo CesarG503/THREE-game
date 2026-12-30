@@ -7,7 +7,6 @@ import { flowGraph, isSignalTrap, MAX_THREADS, waitLimit, waitsForInput } from "
 import type { DayBlock, FlowVisit, FlowView } from "../../../server/shared/daySync"
 import { dataSources, type Source, type Reading } from "../../../server/shared/flowData"
 import { paintTargets, matchSignals, type MatchSignal } from "../platform/matchSignals"
-import "./MatchFlowEditor.css"
 
 type Block = DayBlock & { id: string; x: number; y: number }
 type Port = "next" | "alternate"

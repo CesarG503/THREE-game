@@ -1,4 +1,16 @@
 // @ts-nocheck
+import {
+    applyVpItemAccent,
+    createVpBadge,
+    createVpButton,
+    createVpIcon,
+    applyVpConfigGroup,
+    syncVpRange,
+    createVpItemCard,
+    createVpModal,
+} from "@viper/ui-components";
+import { environmentGroup, setupEnvironmentMenu, syncEnvironmentRanges } from "./environmentMenu";
+import { injectConstructionLibraryStyles } from "./constructionLibraryStyles";
 import {SwordItem} from "../items/SwordItem";
 import {swordPanel} from "./SwordPanel";
 import {RiftItem} from "../items/RiftItem";
@@ -44,7 +56,7 @@ import { MOTORBIKE_SIZE, normalizeMotorbikeSettings } from "../vehicles/Motorbik
 import { MotorbikeLogic } from "./logic_items/MotorbikeLogic";
 import { SectionedItemEditor, SECTION_ICONS } from "./components/SectionedItemEditor";
 import { JetpackItem } from "../items/JetpackItem";
-import { savePlatformMapForRoom } from "../platform/mapRuntime";
+import { mountMapSaveLoad } from "./MapSaveLoad";
 import { listAssets, uploadAsset } from "../platform/api";
 import { getDefaultTextureSettings, normalizeTextureSettings } from "../utils/TextureMapping";
 import { GRAVITY_ORIENTATION_OPTIONS } from "../utils/GravityOrientation";
@@ -564,99 +576,84 @@ export class ConstructionMenu {
     }
 
     setupUI() {
-        // Remove old gridHelper creation, handled by main_rapier.js
+        injectConstructionLibraryStyles();
 
         // Main Container
         this.container = document.createElement("div");
         this.container.id = "construction-menu";
+        this.container.className = "vp-construction-shell";
         this.container.style.cssText = `
             position: absolute;
-            top: 2%;
+            top: 5%;
             left: 50%;
             transform: translateX(-50%);
-            width: 80%; 
-            height: calc(98vh - 118px); min-height: 360px;
-            background: rgba(0,0,0,0.9);
-            border: 2px solid #444; 
-            border-radius: 12px;
+            width: 80%;
+            height: var(--vp-construction-height, 70%);
             display: none;
             flex-direction: column;
-            color: white;
-            font-family: sans-serif;
             z-index: 1000;
-            padding: 20px;
+            padding: 18px 20px;
             box-sizing: border-box;
-            box-shadow: 0 0 20px rgba(0,0,0,0.8);
         `;
 
-        // Header / Tabs
+        // Header / Tabs (unified `.vp-tabs` + Solar icon Emotes shortcut)
         const header = document.createElement("div");
-        header.className = "construction-tabs";
-        header.style.cssText = "display: flex; gap: 20px; font-size: 24px; margin-bottom: 20px; border-bottom: 1px solid #555; padding-bottom: 10px; overflow-x: auto; flex-shrink: 0;";
+        header.className = "vp-construction-header";
 
-        this.tabLibrary = document.createElement("div");
-        this.tabLibrary.textContent = "Librería de Objetos";
-        this.tabLibrary.style.cursor = "pointer";
-        this.tabLibrary.style.fontWeight = "bold";
-        this.tabLibrary.style.borderBottom = "2px solid white";
-        this.tabLibrary.onclick = () => this.switchTab("library");
+        const tabsGroup = document.createElement("div");
+        tabsGroup.className = "vp-tabs";
+        tabsGroup.setAttribute("role", "tablist");
 
-        this.tabLogic = document.createElement("div");
-        this.tabLogic.textContent = "Lógica Interactiva";
-        this.tabLogic.style.cursor = "pointer";
-        this.tabLogic.style.color = "#888";
-        this.tabLogic.style.borderBottom = "none";
-        this.tabLogic.onclick = () => this.switchTab("logic");
+        const mkTab = (label, tabName, iconName) => {
+            const tab = document.createElement("button");
+            tab.type = "button";
+            tab.className = "vp-tab";
+            tab.setAttribute("role", "tab");
+            if (iconName) tab.appendChild(createVpIcon(iconName, { size: 15 }));
+            const span = document.createElement("span");
+            span.textContent = label;
+            tab.appendChild(span);
+            tab.onclick = () => this.switchTab(tabName);
+            return tab;
+        };
 
-        this.tabSettings = document.createElement("div");
-        this.tabSettings.textContent = "Config Entorno";
-        this.tabSettings.style.cursor = "pointer";
-        this.tabSettings.style.color = "#888";
-        this.tabSettings.style.borderBottom = "none";
-        this.tabSettings.onclick = () => this.switchTab("settings");
+        this.tabLibrary = mkTab("Librería de Objetos", "library", "widget");
+        this.tabLibrary.classList.add("is-active");
+        this.tabLogic = mkTab("Lógica Interactiva", "logic", "bolt");
+        this.tabGameConfig = mkTab("Config Partida", "gameConfig", "sliders");
+        this.tabPlayerConfig = mkTab("Config Jugador", "playerConfig", "users");
+        this.tabSettings = mkTab("Config Entorno", "settings", "settings");
+        this.tabSaveLoad = mkTab("Guardar / Cargar", "saveload", "folder");
 
-        this.tabGameConfig = document.createElement("div");
-        this.tabGameConfig.textContent = "Config Partida";
-        this.tabGameConfig.style.cursor = "pointer";
-        this.tabGameConfig.style.color = "#888";
-        this.tabGameConfig.style.borderBottom = "none";
-        this.tabGameConfig.onclick = () => this.switchTab("gameConfig");
-
-        this.tabPlayerConfig = document.createElement("div");
-        this.tabPlayerConfig.textContent = "Config Jugador";
-        this.tabPlayerConfig.style.cursor = "pointer";
-        this.tabPlayerConfig.style.color = "#888";
-        this.tabPlayerConfig.style.borderBottom = "none";
-        this.tabPlayerConfig.style.whiteSpace = "nowrap";
-        this.tabPlayerConfig.onclick = () => this.switchTab("playerConfig");
-
-        this.tabSaveLoad = document.createElement("div");
-        this.tabSaveLoad.textContent = "Guardar / Cargar";
-        this.tabSaveLoad.style.cursor = "pointer";
-        this.tabSaveLoad.style.color = "#888";
-        this.tabSaveLoad.style.borderBottom = "none";
-        this.tabSaveLoad.onclick = () => this.switchTab("saveload");
-
-        header.appendChild(this.tabLibrary);
-        header.appendChild(this.tabLogic);
-        header.appendChild(this.tabGameConfig);
-        header.appendChild(this.tabPlayerConfig);
+        tabsGroup.append(
+            this.tabLibrary,
+            this.tabLogic,
+            this.tabGameConfig,
+            this.tabPlayerConfig,
+            this.tabSettings,
+            this.tabSaveLoad,
+        );
+        header.appendChild(tabsGroup);
 
         // Emote studio in plain sight: opens the full-screen editor for this map's emotes and dances.
-        const tabEmotes = document.createElement("div");
-        tabEmotes.textContent = "Emotes ✨";
-        tabEmotes.title = "Crea bailes y emotes para este mapa";
-        tabEmotes.style.cursor = "pointer";
-        tabEmotes.style.color = "#888";
-        tabEmotes.style.whiteSpace = "nowrap";
-        tabEmotes.onclick = () => {
-            import("./emotes/EmoteStudio")
-                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
-                .catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
-        };
+        const tabEmotes = createVpButton({
+            label: "Emotes",
+            icon: "sparkles",
+            variant: "accent",
+            size: "xs",
+            title: "Crea bailes y emotes para este mapa",
+            onClick: () => {
+                import("./emotes/EmoteStudio")
+                    .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
+                    .catch((err) => console.error("[EmoteStudio] Error al abrir el estudio de emotes:", err));
+            },
+        });
+        tabEmotes.style.marginLeft = "auto";
+        tabEmotes.style.background = "var(--vp-accent-muted)";
+        tabEmotes.style.color = "var(--vp-accent)";
+        tabEmotes.style.borderColor = "var(--vp-accent-border)";
+        tabEmotes.style.boxShadow = "none";
         header.appendChild(tabEmotes);
-        header.appendChild(this.tabSettings);
-        header.appendChild(this.tabSaveLoad);
         this.container.appendChild(header);
 
         // Content Area Containers
@@ -680,38 +677,21 @@ export class ConstructionMenu {
         `;
 
         // Helper to create a collapsible section
-        const createCollapsibleSection = (title, itemsFiltFunc) => {
+        const createCollapsibleSection = (title, itemsFiltFunc, iconName) => {
             const details = document.createElement("details");
             details.open = true;
-            details.style.cssText = `
-                background: #2a2a2a;
-                border-radius: 8px;
-                padding: 10px;
-                border: 1px solid #444;
-            `;
+            details.className = "vp-lib-section";
 
             const summary = document.createElement("summary");
-            summary.textContent = title;
-            summary.style.cssText = `
-                font-size: 18px;
-                font-weight: bold;
-                color: #fff;
-                cursor: pointer;
-                outline: none;
-                user-select: none;
-                padding-bottom: 5px;
-                border-bottom: 2px solid #555;
-                margin-bottom: 15px;
-            `;
+            summary.className = "vp-lib-summary";
+            if (iconName) summary.appendChild(createVpIcon(iconName, { size: 16, color: "var(--vp-accent)" }));
+            const titleSpan = document.createElement("span");
+            titleSpan.textContent = title;
+            summary.appendChild(titleSpan);
             details.appendChild(summary);
 
             const grid = document.createElement("div");
-            grid.style.cssText = `
-                display: grid;
-                grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-                grid-auto-rows: 120px;
-                gap: 10px;
-            `;
+            grid.className = "vp-lib-grid";
 
             const filteredItems = this.libraryItems.filter(itemsFiltFunc);
             this.renderLibraryGrid(grid, filteredItems);
@@ -721,13 +701,13 @@ export class ConstructionMenu {
         };
 
         // Create Sections
-        const sectionConstruction = createCollapsibleSection("Construcción", item => !isShaderProp(item.type) && item.type !== "magic" && item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike");
-        const sectionWeapons = createCollapsibleSection("Armas", item => item.type === "weapon");
-        const sectionConsumables = createCollapsibleSection("Consumibles", item => item.type === "consumable");
+        const sectionConstruction = createCollapsibleSection("Construcción", item => !isShaderProp(item.type) && item.type !== "weapon" && item.type !== "consumable" && item.type !== "collectible" && item.type !== "motorbike", "widget");
+        const sectionWeapons = createCollapsibleSection("Armas", item => item.type === "weapon", "target");
+        const sectionConsumables = createCollapsibleSection("Consumibles", item => item.type === "consumable", "bolt");
 
-        const sectionVehicles = createCollapsibleSection("Vehículos", item => item.type === "motorbike");
+        const sectionVehicles = createCollapsibleSection("Vehículos", item => item.type === "motorbike", "gamepad");
         this.libraryLeftCol.appendChild(sectionVehicles);
-        this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type)));
+        this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type), "sparkles"));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(sectionWeapons);
         this.libraryLeftCol.appendChild(swordPanel(this,this.libraryItems.find(i=>i instanceof SwordItem) as SwordItem));
@@ -736,38 +716,7 @@ export class ConstructionMenu {
 
         // Right: Customizer Panel
         this.libraryPanel = document.createElement("div");
-        this.libraryPanel.style.cssText = `
-            flex: 1;
-            background: #222;
-            border-left: 1px solid #444;
-            padding: 15px;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            border-radius: 8px;
-            overflow-y: auto; /* Global Scroll */
-            scrollbar-width: thin; /* Firefox */
-            scrollbar-color: #444 #222; /* Firefox */
-        `;
-
-        // Inject Custom Scrollbar Style for Webkit
-        const style = document.createElement("style");
-        style.innerHTML = `
-            #construction-menu ::-webkit-scrollbar {
-                width: 6px;
-            }
-            #construction-menu ::-webkit-scrollbar-track {
-                background: #222; 
-            }
-            #construction-menu ::-webkit-scrollbar-thumb {
-                background: #444; 
-                border-radius: 3px;
-            }
-            #construction-menu ::-webkit-scrollbar-thumb:hover {
-                background: #555; 
-            }
-        `;
-        this.container.appendChild(style);
+        this.libraryPanel.className = "vp-lib-panel";
 
         this.sectionRailWrapper = document.createElement("div");
         this.sectionRailWrapper.className = "construction-section-rail-wrapper";
@@ -794,90 +743,7 @@ export class ConstructionMenu {
 
         // Logic Content
         this.contentLogic = document.createElement("div");
-        this.contentLogic.style.cssText = `
-            flex: 1;
-            display: none; 
-            gap: 20px;
-            overflow: hidden;
-            flex-direction: row; /* Horizontal Split */
-        `;
-
-        // Left: Logic Library (New Items)
-        const leftContainer = document.createElement("div");
-        leftContainer.style.cssText = `
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            border-right: 1px solid #444;
-            padding-right: 10px;
-        `;
-        const leftTitle = document.createElement("h3");
-        leftTitle.textContent = "Nuevo Objeto";
-        leftTitle.style.margin = "0 0 10px 0";
-        leftTitle.style.color = "#aaa";
-        leftContainer.appendChild(leftTitle);
-
-        this.logicGrid = document.createElement("div");
-        this.logicGrid.style.cssText = `
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            overflow-y: auto;
-            padding-right: 5px;
-        `;
-        this.renderLogicLibraryGrid(this.logicGrid);
-        leftContainer.appendChild(this.logicGrid);
-
-        this.contentLogic.appendChild(leftContainer);
-
-        // Right: Scene Logic Objects (Tree + Editor)
-        const rightContainer = document.createElement("div");
-        rightContainer.style.cssText = `
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        `;
-        const rightTitle = document.createElement("h3");
-        rightTitle.textContent = "Objetos en Escena";
-        rightTitle.style.margin = "0 0 10px 0";
-        rightTitle.style.color = "#aaa";
-        rightContainer.appendChild(rightTitle);
-
-        // Tree View Container
-        this.logicTreePanel = document.createElement("div");
-        this.logicTreePanel.style.cssText = `
-            flex: 1;
-            background: #222;
-            border: 1px solid #444;
-            border-radius: 8px;
-            padding: 10px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 5px;
-        `;
-        rightContainer.appendChild(this.logicTreePanel);
-
-        // Properties Editor Container (Bottom of Right)
-        this.logicPropertiesPanel = document.createElement("div");
-        this.logicPropertiesPanel.style.cssText = `
-            height: 250px; /* Fixed height for editor */
-            background: #2b2b2b;
-            border-top: 2px solid #555;
-            padding: 10px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            overflow-y: auto;
-            border-radius: 0 0 8px 8px; /* Rounded only bottom if attached */
-        `;
-        this.logicPropertiesPanel.innerHTML = "<div style=\"color:#666; text-align:center; padding-top:20px;\">Selecciona un objeto de la lista para editar</div>";
-
-        rightContainer.appendChild(this.logicPropertiesPanel);
-        this.contentLogic.appendChild(rightContainer);
+        this.setupLogicPanel();
 
         this.contentSettings = document.createElement("div");
         this.contentSettings.style.cssText = `
@@ -891,17 +757,6 @@ export class ConstructionMenu {
         this.renderSettings(this.contentSettings);
 
         this.contentSaveLoad = document.createElement("div");
-        this.contentSaveLoad.style.cssText = `
-            flex: 1;
-            display: none;
-            flex-direction: row;
-            flex-wrap: wrap;
-            gap: 15px;
-            overflow-y: auto;
-            padding: 10px;
-            align-items: flex-start;
-            align-content: flex-start;
-        `;
         this.renderSaveLoad(this.contentSaveLoad);
 
         // Game Config Content
@@ -943,69 +798,54 @@ export class ConstructionMenu {
         const help = this.container.querySelector(".construction-help");
         if (help) help.hidden = tabName === "playerConfig";
         this.contentGameConfig.style.display = "none";
+        this.container.dataset.activeTab = tabName;
         this.contentSaveLoad.style.display = "none";
-
-        this.tabLibrary.style.fontWeight = "normal";
-        this.tabLibrary.style.color = "#888";
-        this.tabLibrary.style.borderBottom = "none";
-
-        this.tabLogic.style.fontWeight = "normal";
-        this.tabLogic.style.color = "#888";
-        this.tabLogic.style.borderBottom = "none";
-
-        this.tabSettings.style.fontWeight = "normal";
-        this.tabSettings.style.color = "#888";
-        this.tabSettings.style.borderBottom = "none";
-
-        this.tabSaveLoad.style.fontWeight = "normal";
-        this.tabSaveLoad.style.color = "#888";
-        this.tabSaveLoad.style.borderBottom = "none";
-
-        this.tabGameConfig.style.fontWeight = "normal";
-        this.tabGameConfig.style.color = "#888";
-        this.tabGameConfig.style.borderBottom = "none";
-
         this.contentPlayerConfig.style.display = "none";
-        this.tabPlayerConfig.style.fontWeight = "normal";
-        this.tabPlayerConfig.style.color = "#888";
-        this.tabPlayerConfig.style.borderBottom = "none";
+
+        const allTabs = [
+            this.tabLibrary,
+            this.tabLogic,
+            this.tabSettings,
+            this.tabSaveLoad,
+            this.tabGameConfig,
+            this.tabPlayerConfig,
+        ];
+        allTabs.forEach((tab) => {
+            tab.classList.remove("is-active");
+            tab.setAttribute("aria-selected", "false");
+        });
 
         // Activate Selected
         if (tabName === "library") {
             this.contentLibrary.style.display = "flex";
-            this.tabLibrary.style.fontWeight = "bold";
-            this.tabLibrary.style.color = "white";
-            this.tabLibrary.style.borderBottom = "2px solid white";
+            this.tabLibrary.classList.add("is-active");
+            this.tabLibrary.setAttribute("aria-selected", "true");
         } else if (tabName === "logic") {
             this.contentLogic.style.display = "flex";
-            this.tabLogic.style.fontWeight = "bold";
-            this.tabLogic.style.color = "white";
-            this.tabLogic.style.borderBottom = "2px solid white";
+            this.tabLogic.classList.add("is-active");
+            this.tabLogic.setAttribute("aria-selected", "true");
             this.renderLogicLibraryGrid(this.logicGrid);
             this.refreshLogicList();
         } else if (tabName === "settings") {
             this.contentSettings.style.display = "flex";
-            this.tabSettings.style.fontWeight = "bold";
-            this.tabSettings.style.color = "white";
-            this.tabSettings.style.borderBottom = "2px solid white";
+            this.tabSettings.classList.add("is-active");
+            this.tabSettings.setAttribute("aria-selected", "true");
             this.refreshSettings();
         } else if (tabName === "gameConfig") {
             this.contentGameConfig.style.display = "flex";
-            this.tabGameConfig.style.fontWeight = "bold";
-            this.tabGameConfig.style.color = "white";
-            this.tabGameConfig.style.borderBottom = "2px solid white";
+            this.tabGameConfig.classList.add("is-active");
+            this.tabGameConfig.setAttribute("aria-selected", "true");
             this.gameConfigPanel.render();
         } else if (tabName === "playerConfig") {
             this.contentPlayerConfig.style.display = "flex";
-            this.tabPlayerConfig.style.fontWeight = "bold";
-            this.tabPlayerConfig.style.color = "white";
-            this.tabPlayerConfig.style.borderBottom = "2px solid white";
+            this.tabPlayerConfig.classList.add("is-active");
+            this.tabPlayerConfig.setAttribute("aria-selected", "true");
             this.playerConfigPanel.render();
         } else if (tabName === "saveload") {
             this.contentSaveLoad.style.display = "flex";
-            this.tabSaveLoad.style.fontWeight = "bold";
-            this.tabSaveLoad.style.color = "white";
-            this.tabSaveLoad.style.borderBottom = "2px solid white";
+            this.refreshSaveLoad();
+            this.tabSaveLoad.classList.add("is-active");
+            this.tabSaveLoad.setAttribute("aria-selected", "true");
         }
     }
 
@@ -1021,15 +861,14 @@ export class ConstructionMenu {
             this.skyboxPreviewCleanup = null;
         }
 
+        const controls = setupEnvironmentMenu(container);
         // Grid Toggle
         const row = document.createElement("div");
-        row.style.cssText = "display: flex; align-items: center; gap: 10px;";
 
         const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        checkbox.type = "checkbox"; checkbox.classList.add("vp-check");
         checkbox.id = "chk-show-grid";
         checkbox.checked = true;
-        checkbox.style.transform = "scale(1.5)";
         checkbox.addEventListener("change", (e) => {
             if (this.game && this.game.sceneManager) {
                 this.game.sceneManager.scene.children.forEach(child => {
@@ -1043,21 +882,19 @@ export class ConstructionMenu {
         const label = document.createElement("label");
         label.textContent = "Mostrar Cuadrícula de Mapa";
         label.htmlFor = "chk-show-grid";
-        label.style.fontSize = "18px";
         label.style.cursor = "pointer";
 
         row.appendChild(checkbox);
         row.appendChild(label);
-        container.appendChild(row);
+        row.className = "vp-check-row";
+        controls.appendChild(row);
 
         // Snapping Toggle
         const rowSnap = document.createElement("div");
-        rowSnap.style.cssText = "display: flex; align-items: center; gap: 10px;";
 
         const checkSnap = document.createElement("input");
-        checkSnap.type = "checkbox";
+        checkSnap.type = "checkbox"; checkSnap.classList.add("vp-check");
         checkSnap.id = "chk-snap-grid";
-        checkSnap.style.transform = "scale(1.5)";
         checkSnap.addEventListener("change", (e) => {
             if (this.game.placementManager) {
                 this.game.placementManager.snapToGrid = e.target.checked;
@@ -1067,21 +904,19 @@ export class ConstructionMenu {
         const labelSnap = document.createElement("label");
         labelSnap.textContent = "Activar Construcción en Cuadrícula";
         labelSnap.htmlFor = "chk-snap-grid";
-        labelSnap.style.fontSize = "18px";
         labelSnap.style.cursor = "pointer";
 
         rowSnap.appendChild(checkSnap);
         rowSnap.appendChild(labelSnap);
-        container.appendChild(rowSnap);
+        rowSnap.className = "vp-check-row";
+        controls.appendChild(rowSnap);
 
         // No-Clip Toggle
         const rowClip = document.createElement("div");
-        rowClip.style.cssText = "display: flex; align-items: center; gap: 10px;";
 
         const checkClip = document.createElement("input");
-        checkClip.type = "checkbox";
+        checkClip.type = "checkbox"; checkClip.classList.add("vp-check");
         checkClip.id = "chk-no-clip";
-        checkClip.style.transform = "scale(1.5)";
         checkClip.addEventListener("change", (e) => {
             if (this.game.character && this.game.character.setNoClip) {
                 this.game.character.setNoClip(e.target.checked);
@@ -1091,21 +926,19 @@ export class ConstructionMenu {
         const labelClip = document.createElement("label");
         labelClip.textContent = "Desactivar Colisión (Fantasma)";
         labelClip.htmlFor = "chk-no-clip";
-        labelClip.style.fontSize = "18px";
         labelClip.style.cursor = "pointer";
 
         rowClip.appendChild(checkClip);
         rowClip.appendChild(labelClip);
-        container.appendChild(rowClip);
+        rowClip.className = "vp-check-row";
+        controls.appendChild(rowClip);
 
         // Aerial Grid Toggle
         const rowAerial = document.createElement("div");
-        rowAerial.style.cssText = "display: flex; align-items: center; gap: 10px; margin-top: 10px; border-top: 1px solid #444; padding-top: 10px;";
 
         const checkAerial = document.createElement("input");
-        checkAerial.type = "checkbox";
+        checkAerial.type = "checkbox"; checkAerial.classList.add("vp-check");
         checkAerial.id = "chk-aerial-grid";
-        checkAerial.style.transform = "scale(1.5)";
         checkAerial.addEventListener("change", (e) => {
             if (this.game.placementManager) {
                 this.game.placementManager.setAerialGrid(e.target.checked);
@@ -1115,44 +948,32 @@ export class ConstructionMenu {
                 if (statusEl) {
                     statusEl.style.display = e.target.checked ? "block" : "none";
                     statusEl.textContent = "G: Suelo No Fijado";
-                    statusEl.style.color = "#00FF00";
+                    statusEl.style.color = "var(--vp-green)";
                 }
             }
         });
 
         const labelAerial = document.createElement("label");
-        labelAerial.textContent = "Activar Grid Aéreo (Construcción en el Aire)";
+        labelAerial.textContent = "Activar cuadrícula aérea";
         labelAerial.htmlFor = "chk-aerial-grid";
-        labelAerial.style.fontSize = "18px";
         labelAerial.style.cursor = "pointer";
-        labelAerial.style.color = "#00ffcc";
 
         rowAerial.appendChild(checkAerial);
         rowAerial.appendChild(labelAerial);
-        container.appendChild(rowAerial);
+        rowAerial.className = "vp-check-row";
+        controls.appendChild(rowAerial);
 
         this.rimPanel = new RimPanel(this.game);
         container.appendChild(this.rimPanel.element);
 
         // Environment / Sky Config
         const rowSky = document.createElement("div");
-        rowSky.style.cssText = "display: flex; flex-direction: column; gap: 10px; margin-top: 15px; border-top: 1px solid #444; padding-top: 15px;";
 
         const labelSky = document.createElement("label");
         labelSky.textContent = "Apariencia del Cielo";
-        labelSky.style.fontSize = "18px";
-        labelSky.style.color = "#aaa";
 
         this.selectSky = document.createElement("select");
-        this.selectSky.style.cssText = `
-            padding: 8px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 4px;
-            font-size: 16px;
-            cursor: pointer;
-        `;
+        this.selectSky.className = "vp-select";
         const selectedSkyType = this.getSelectedEnvironmentState()?.skyType || this.game.environmentConfig?.skyType || "day";
         let pendingSkyType = selectedSkyType;
         const options = [
@@ -1167,18 +988,18 @@ export class ConstructionMenu {
         const previewWrap = document.createElement("div");
         previewWrap.style.cssText = `
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
             gap: 12px;
             align-items: stretch;
         `;
 
         const previewFrame = document.createElement("div");
+        previewFrame.className = "vp-card";
         previewFrame.style.cssText = `
             min-height: 220px;
-            border: 1px solid #555;
-            border-radius: 8px;
+            padding: 0;
             overflow: hidden;
-            background: #111;
+            background: var(--vp-panel-3);
             position: relative;
         `;
 
@@ -1196,7 +1017,7 @@ export class ConstructionMenu {
             position: absolute;
             inset: 0;
             display: none;
-            background: #070910;
+            background: var(--vp-bg);
             cursor: grab;
             user-select: none;
             touch-action: none;
@@ -1209,13 +1030,16 @@ export class ConstructionMenu {
             left: 8px;
             right: 8px;
             bottom: 8px;
-            padding: 6px 8px;
-            border-radius: 6px;
-            background: rgba(0,0,0,0.62);
-            color: white;
+            padding: 6px 10px;
+            border-radius: var(--vp-radius-sm);
+            border: 2px solid var(--vp-ink);
+            background: color-mix(in srgb, var(--vp-ink) 78%, transparent);
+            backdrop-filter: blur(4px);
+            color: var(--vp-text);
+            font-family: var(--vp-font-display);
             font-size: 13px;
-            font-weight: bold;
-            text-shadow: 0 1px 2px #000;
+            font-weight: 800;
+            box-shadow: 0 2px 0 var(--vp-ink);
         `;
         previewFrame.appendChild(previewLabel);
 
@@ -1235,23 +1059,10 @@ export class ConstructionMenu {
         const actionsRow = document.createElement("div");
         actionsRow.style.cssText = "display: flex; align-items: center; gap: 10px; flex-wrap: wrap;";
 
-        const applySkyBtn = document.createElement("button");
-        applySkyBtn.textContent = "Aplicar cielo";
-        applySkyBtn.style.cssText = `
-            padding: 8px 12px;
-            background: #2563eb;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            font-size: 14px;
-            font-weight: bold;
-            cursor: pointer;
-        `;
-        applySkyBtn.onmouseover = () => applySkyBtn.style.background = "#1d4ed8";
-        applySkyBtn.onmouseout = () => applySkyBtn.style.background = "#2563eb";
+        const applySkyBtn = createVpButton({ label: "Aplicar cielo", icon: "check", variant: "accent", size: "sm" });
 
         const previewStatus = document.createElement("span");
-        previewStatus.style.cssText = "color: #9ca3af; font-size: 13px;";
+        previewStatus.style.cssText = "color: var(--vp-muted); font-size: 13px;";
 
         actionsRow.appendChild(this.selectSky);
         actionsRow.appendChild(applySkyBtn);
@@ -1299,8 +1110,7 @@ export class ConstructionMenu {
 
             Array.from(skyboxGrid.children).forEach((child: any) => {
                 const isActive = child.dataset.skyValue === pendingSkyType;
-                child.style.borderColor = isActive ? "#60a5fa" : "#555";
-                child.style.boxShadow = isActive ? "0 0 0 2px rgba(96,165,250,0.35)" : "none";
+                child.setAttribute("aria-pressed", String(isActive));
             });
         };
 
@@ -1355,15 +1165,13 @@ export class ConstructionMenu {
         };
 
         const createSkyCard = (opt) => {
-            const card = document.createElement("button");
-            card.type = "button";
+            const card = createVpButton({ className: "vp-env-sky", ariaLabel: opt.text });
             card.dataset.skyValue = opt.value;
             card.title = opt.text;
             card.style.cssText = `
                 height: 76px;
-                border: 1px solid #555;
-                border-radius: 7px;
-                background: #222;
+                border-radius: var(--vp-radius-md);
+                background: var(--vp-panel-3);
                 overflow: hidden;
                 cursor: pointer;
                 padding: 0;
@@ -1397,7 +1205,7 @@ export class ConstructionMenu {
                 padding: 3px 4px;
                 border-radius: 4px;
                 background: rgba(0,0,0,0.64);
-                color: white;
+                color: var(--vp-text);
                 font-size: 11px;
                 font-weight: bold;
                 line-height: 1.1;
@@ -1462,56 +1270,42 @@ export class ConstructionMenu {
         });
         applySkyBtn.addEventListener("click", applyPendingSky);
 
+        environmentGroup(rowSky, labelSky, "clouds", "var(--vp-cyan)");
         rowSky.appendChild(labelSky);
         rowSky.appendChild(actionsRow);
         rowSky.appendChild(previewWrap);
 
         // ------------------ Panel de Propiedades Predeterminadas & Edición de Skybox ------------------
         const skyboxParamsGroup = document.createElement("div");
+        skyboxParamsGroup.className = "vp-card";
         skyboxParamsGroup.style.cssText = `
             display: flex;
             flex-direction: column;
             gap: 12px;
-            margin-top: 14px;
+            margin-top: 6px;
             padding: 14px;
-            background: rgba(24, 28, 38, 0.85);
-            border: 1px solid #3b82f6;
-            border-radius: 8px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            background: var(--vp-panel);
+            border-top: 5px solid var(--vp-cyan);
+            --vp-item-accent: var(--vp-cyan);
         `;
 
         const presetHeader = document.createElement("div");
-        presetHeader.style.cssText = "display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid #334155; padding-bottom: 10px;";
+        presetHeader.style.cssText = "display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; border-bottom: 2px solid color-mix(in srgb, var(--vp-cyan) 40%, transparent); padding-bottom: 10px;";
 
         const presetTitle = document.createElement("div");
         presetTitle.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
         this.presetNameSpan = document.createElement("span");
-        this.presetNameSpan.style.cssText = "font-size: 15px; font-weight: bold; color: #60a5fa;";
+        this.presetNameSpan.style.cssText = "font-family: var(--vp-font-display); font-size: 16px; font-weight: 900; color: var(--vp-cyan);";
         this.presetNameSpan.textContent = "Propiedades Predeterminadas del Skybox";
 
         this.presetDescSpan = document.createElement("span");
-        this.presetDescSpan.style.cssText = "font-size: 12px; color: #94a3b8;";
+        this.presetDescSpan.className = "vp-field-hint";
         this.presetDescSpan.textContent = "Cargando temática...";
 
         presetTitle.appendChild(this.presetNameSpan);
         presetTitle.appendChild(this.presetDescSpan);
 
-        const resetDefaultsBtn = document.createElement("button");
-        resetDefaultsBtn.type = "button";
-        resetDefaultsBtn.textContent = "Restablecer Predeterminados del Skybox";
-        resetDefaultsBtn.style.cssText = `
-            padding: 6px 12px;
-            background: #374151;
-            color: #f3f4f6;
-            border: 1px solid #4b5563;
-            border-radius: 6px;
-            font-size: 12px;
-            font-weight: bold;
-            cursor: pointer;
-            transition: all 0.2s;
-        `;
-        resetDefaultsBtn.onmouseover = () => resetDefaultsBtn.style.background = "#4b5563";
-        resetDefaultsBtn.onmouseout = () => resetDefaultsBtn.style.background = "#374151";
+        const resetDefaultsBtn = createVpButton({ label: "Restablecer valores del skybox", icon: "restart", variant: "secondary", size: "sm" });
 
         resetDefaultsBtn.onclick = () => {
             const skyType = pendingSkyType || "day";
@@ -1551,18 +1345,16 @@ export class ConstructionMenu {
         skyboxParamsGroup.appendChild(presetHeader);
 
         this.selectedStateInfo = document.createElement("div");
+        this.selectedStateInfo.className = "vp-callout vp-callout--accent";
         this.selectedStateInfo.style.cssText = `
             display: flex;
+            flex-direction: row;
             justify-content: space-between;
             align-items: center;
             gap: 8px;
             flex-wrap: wrap;
-            padding: 8px 10px;
-            background: rgba(2, 132, 199, 0.14);
-            border: 1px solid rgba(56, 189, 248, 0.35);
-            border-radius: 6px;
-            color: #e0f2fe;
-            font-size: 12px;
+            padding: 8px 12px;
+            font-size: var(--vp-text-xs);
         `;
         skyboxParamsGroup.appendChild(this.selectedStateInfo);
 
@@ -1570,18 +1362,18 @@ export class ConstructionMenu {
             const row = document.createElement("div");
             row.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
             const labelRow = document.createElement("div");
-            labelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1;";
+            labelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 12px; color: var(--vp-text);";
             const lbl = document.createElement("span");
             lbl.textContent = labelText;
             const valSpan = document.createElement("span");
-            valSpan.style.color = "#60a5fa";
+            valSpan.style.color = "var(--vp-cyan)";
             valSpan.style.fontWeight = "bold";
             valSpan.textContent = initialVal + unit;
             labelRow.appendChild(lbl);
             labelRow.appendChild(valSpan);
 
             const slider = document.createElement("input");
-            slider.type = "range";
+            slider.type = "range"; slider.classList.add("vp-range");
             slider.min = String(min);
             slider.max = String(max);
             slider.step = String(step);
@@ -1602,18 +1394,18 @@ export class ConstructionMenu {
             row.style.cssText = "display: flex; justify-content: space-between; align-items: center; gap: 8px;";
             const lbl = document.createElement("span");
             lbl.textContent = labelText;
-            lbl.style.cssText = "font-size: 12px; color: #cbd5e1;";
+            lbl.style.cssText = "font-size: 12px; color: var(--vp-text);";
 
             const colorWrap = document.createElement("div");
             colorWrap.style.cssText = "display: flex; align-items: center; gap: 6px;";
 
             const colorInput = document.createElement("input");
-            colorInput.type = "color";
+            colorInput.type = "color"; colorInput.classList.add("vp-color");
             colorInput.value = initialVal || "#ffffff";
-            colorInput.style.cssText = "border: none; width: 28px; height: 28px; border-radius: 4px; cursor: pointer; background: transparent;";
+
 
             const hexSpan = document.createElement("span");
-            hexSpan.style.cssText = "font-size: 12px; color: #94a3b8; font-family: monospace;";
+            hexSpan.style.cssText = "font-size: 12px; color: var(--vp-muted); font-family: var(--vp-font-mono);";
             hexSpan.textContent = initialVal || "#ffffff";
 
             colorInput.addEventListener("input", (e: any) => {
@@ -1634,10 +1426,11 @@ export class ConstructionMenu {
 
         // 1. Reflejos IBL & Fondo
         const section1 = document.createElement("div");
-        section1.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-left: 2px solid #3b82f6; padding-left: 10px;";
+        section1.className = "vp-card";
+        section1.style.cssText = "display: flex; flex-direction: column; gap: 9px; padding: 12px; background: var(--vp-panel-3); border-top: 4px solid var(--vp-purple); --vp-item-accent: var(--vp-purple);";
         const sec1Title = document.createElement("span");
-        sec1Title.textContent = "Reflejos IBL & Apariencia de Skybox:";
-        sec1Title.style.cssText = "font-size: 13px; font-weight: bold; color: #93c5fd;";
+        sec1Title.textContent = "Reflejos IBL & Apariencia de Skybox";
+        sec1Title.style.cssText = "font-family: var(--vp-font-display); font-size: 13px; font-weight: 800; color: var(--vp-purple); padding-bottom: 6px; border-bottom: 2px solid color-mix(in srgb, var(--vp-purple) 35%, transparent);";
         section1.appendChild(sec1Title);
 
         const updateEnvProp = (partial: any) => {
@@ -1677,25 +1470,25 @@ export class ConstructionMenu {
 
         // 2. Luces Sol y Ambiente
         const section2 = document.createElement("div");
-        section2.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-left: 2px solid #eab308; padding-left: 10px;";
+        section2.className = "vp-card";
+        section2.style.cssText = "display: flex; flex-direction: column; gap: 9px; padding: 12px; background: var(--vp-panel-3); border-top: 4px solid var(--vp-amber); --vp-item-accent: var(--vp-amber);";
         const sec2Title = document.createElement("span");
-        sec2Title.textContent = "Luces Directas del Skybox:";
-        sec2Title.style.cssText = "font-size: 13px; font-weight: bold; color: #fde047;";
+        sec2Title.textContent = "Luces Directas del Skybox";
+        sec2Title.style.cssText = "font-family: var(--vp-font-display); font-size: 13px; font-weight: 800; color: var(--vp-amber); padding-bottom: 6px; border-bottom: 2px solid color-mix(in srgb, var(--vp-amber) 35%, transparent);";
         section2.appendChild(sec2Title);
 
         const rowChkSun = document.createElement("div");
-        rowChkSun.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        rowChkSun.className = "vp-check-row";
         this.checkSunLight = document.createElement("input");
-        this.checkSunLight.type = "checkbox";
+        this.checkSunLight.type = "checkbox"; this.checkSunLight.classList.add("vp-check");
         this.checkSunLight.id = "chk-sun-light";
-        this.checkSunLight.style.transform = "scale(1.2)";
         this.checkSunLight.addEventListener("change", (e: any) => {
             updateEnvProp({ enableSunLight: e.target.checked });
         });
         const lblChkSun = document.createElement("label");
         lblChkSun.textContent = "Habilitar Luz Solar Directa";
         lblChkSun.htmlFor = "chk-sun-light";
-        lblChkSun.style.cssText = "font-size: 12px; color: #cbd5e1; cursor: pointer;";
+        lblChkSun.style.cssText = "font-size: 12px; color: var(--vp-text); cursor: pointer;";
         rowChkSun.appendChild(this.checkSunLight);
         rowChkSun.appendChild(lblChkSun);
         section2.appendChild(rowChkSun);
@@ -1715,18 +1508,18 @@ export class ConstructionMenu {
         section2.appendChild(ctrlSunInt.row);
 
         const rowChkAmb = document.createElement("div");
-        rowChkAmb.style.cssText = "display: flex; align-items: center; gap: 8px; margin-top: 4px;";
+        rowChkAmb.className = "vp-check-row";
+        rowChkAmb.style.marginTop = "2px";
         this.checkAmbientLight = document.createElement("input");
-        this.checkAmbientLight.type = "checkbox";
+        this.checkAmbientLight.type = "checkbox"; this.checkAmbientLight.classList.add("vp-check");
         this.checkAmbientLight.id = "chk-ambient-light";
-        this.checkAmbientLight.style.transform = "scale(1.2)";
         this.checkAmbientLight.addEventListener("change", (e: any) => {
             updateEnvProp({ enableAmbientLight: e.target.checked });
         });
         const lblChkAmb = document.createElement("label");
         lblChkAmb.textContent = "Habilitar Luz Ambiental";
         lblChkAmb.htmlFor = "chk-ambient-light";
-        lblChkAmb.style.cssText = "font-size: 12px; color: #cbd5e1; cursor: pointer;";
+        lblChkAmb.style.cssText = "font-size: 12px; color: var(--vp-text); cursor: pointer;";
         rowChkAmb.appendChild(this.checkAmbientLight);
         rowChkAmb.appendChild(lblChkAmb);
         section2.appendChild(rowChkAmb);
@@ -1749,25 +1542,25 @@ export class ConstructionMenu {
 
         // 3. Niebla de Skybox
         const section3 = document.createElement("div");
-        section3.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-left: 2px solid #10b981; padding-left: 10px;";
+        section3.className = "vp-card";
+        section3.style.cssText = "display: flex; flex-direction: column; gap: 9px; padding: 12px; background: var(--vp-panel-3); border-top: 4px solid var(--vp-green); --vp-item-accent: var(--vp-green);";
         const sec3Title = document.createElement("span");
-        sec3Title.textContent = "Niebla Armónica del Skybox:";
-        sec3Title.style.cssText = "font-size: 13px; font-weight: bold; color: #6ee7b7;";
+        sec3Title.textContent = "Niebla Armónica del Skybox";
+        sec3Title.style.cssText = "font-family: var(--vp-font-display); font-size: 13px; font-weight: 800; color: var(--vp-green); padding-bottom: 6px; border-bottom: 2px solid color-mix(in srgb, var(--vp-green) 35%, transparent);";
         section3.appendChild(sec3Title);
 
         const rowChkFog = document.createElement("div");
-        rowChkFog.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        rowChkFog.className = "vp-check-row";
         this.checkSkyboxFog = document.createElement("input");
-        this.checkSkyboxFog.type = "checkbox";
+        this.checkSkyboxFog.type = "checkbox"; this.checkSkyboxFog.classList.add("vp-check");
         this.checkSkyboxFog.id = "chk-skybox-fog";
-        this.checkSkyboxFog.style.transform = "scale(1.2)";
         this.checkSkyboxFog.addEventListener("change", (e: any) => {
             updateEnvProp({ enableSkyboxFog: e.target.checked });
         });
         const lblChkFog = document.createElement("label");
         lblChkFog.textContent = "Habilitar Niebla Atmosférica";
         lblChkFog.htmlFor = "chk-skybox-fog";
-        lblChkFog.style.cssText = "font-size: 12px; color: #cbd5e1; cursor: pointer;";
+        lblChkFog.style.cssText = "font-size: 12px; color: var(--vp-text); cursor: pointer;";
         rowChkFog.appendChild(this.checkSkyboxFog);
         rowChkFog.appendChild(lblChkFog);
         section3.appendChild(rowChkFog);
@@ -1871,12 +1664,10 @@ export class ConstructionMenu {
 
         // Lighting Config Container
         const rowLighting = document.createElement("div");
-        rowLighting.style.cssText = "display: flex; flex-direction: column; gap: 12px; margin-top: 15px; border-top: 1px solid #444; padding-top: 15px;";
 
         const labelLighting = document.createElement("label");
         labelLighting.textContent = "Iluminación del Mundo";
-        labelLighting.style.fontSize = "18px";
-        labelLighting.style.color = "#aaa";
+        environmentGroup(rowLighting, labelLighting, "sun", "var(--vp-amber)");
         rowLighting.appendChild(labelLighting);
 
         // Modo de Iluminación Unificado
@@ -1885,11 +1676,10 @@ export class ConstructionMenu {
         const labelLMode = document.createElement("span");
         labelLMode.textContent = "Modo de Iluminación:";
         labelLMode.style.fontSize = "14px";
-        labelLMode.style.color = "#ccc";
-        const badgeLMode = document.createElement("span");
-        badgeLMode.textContent = "☀️ Modo Día / Base Unificado";
-        badgeLMode.style.cssText = "padding: 5px 10px; background:#1e293b; color:#38bdf8; border:1px solid #38bdf8; border-radius:6px; font-size:12px; font-weight:bold;";
-        rowLightMode.appendChild(labelLMode);
+        labelLMode.style.color = "var(--vp-text)";
+        const badgeLMode = createVpBadge({
+            text: "Modo día / Base unificado", icon: "sun", accent: "var(--vp-amber)", size: "compact",
+        });
         rowLightMode.appendChild(badgeLMode);
         rowLighting.appendChild(rowLightMode);
 
@@ -1899,9 +1689,9 @@ export class ConstructionMenu {
         const labelSQ = document.createElement("span");
         labelSQ.textContent = "Calidad de Sombras:";
         labelSQ.style.fontSize = "14px";
-        labelSQ.style.color = "#ccc";
+        labelSQ.style.color = "var(--vp-text)";
         this.selectShadowQuality = document.createElement("select");
-        this.selectShadowQuality.style.cssText = "padding: 6px; background:#333; color:white; border:1px solid #555; border-radius:4px; cursor:pointer; width:150px;";
+        this.selectShadowQuality.className = "vp-select";
         [
             { value: "low", label: "Bajo (Alto Rendimiento)" },
             { value: "medium", label: "Medio" },
@@ -1935,24 +1725,24 @@ export class ConstructionMenu {
         titleSunPos.textContent = "Sistema solar/lunar (luz y sombras):";
         titleSunPos.style.fontSize = "13px";
         titleSunPos.style.fontWeight = "bold";
-        titleSunPos.style.color = "#fbbf24";
+        titleSunPos.style.color = "var(--vp-amber)";
         rowSunPositionGroup.appendChild(titleSunPos);
 
         const rowSolarVisual = document.createElement("div");
-        rowSolarVisual.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:10px; background:#111827; border:1px solid #263244; border-radius:4px; padding:7px 8px;";
+        rowSolarVisual.className = "vp-check-row";
+        rowSolarVisual.style.justifyContent = "space-between";
         const labelSolarVisual = document.createElement("label");
         labelSolarVisual.textContent = "Sol y luna visibles";
-        labelSolarVisual.style.cssText = "font-size:12px; color:#e5e7eb; cursor:pointer;";
+        labelSolarVisual.style.cssText = "font-size: var(--vp-text-sm); color: var(--vp-text); cursor: pointer;";
         this.checkSolarVisual = document.createElement("input");
-        this.checkSolarVisual.type = "checkbox";
-        this.checkSolarVisual.style.transform = "scale(1.15)";
+        this.checkSolarVisual.type = "checkbox"; this.checkSolarVisual.classList.add("vp-check");
         this.checkSolarVisual.addEventListener("change", (e: any) => {
             this.game.updateEnvironmentConfig({ enableSolarVisual: e.target.checked });
             this.refreshSettings();
         });
         labelSolarVisual.onclick = () => this.checkSolarVisual.click();
-        rowSolarVisual.appendChild(labelSolarVisual);
         rowSolarVisual.appendChild(this.checkSolarVisual);
+        rowSolarVisual.appendChild(labelSolarVisual);
         rowSunPositionGroup.appendChild(rowSolarVisual);
         this.celestialPanel=new CelestialPanel(celestial=>{
             this.game.updateEnvironmentConfig({celestial});
@@ -1962,19 +1752,23 @@ export class ConstructionMenu {
         rowSunPositionGroup.appendChild(this.celestialPanel.element);
 
         const stateSolar = document.createElement("label");
-        stateSolar.style.cssText = "display:flex;align-items:center;gap:8px;font-size:12px;color:#d1e3ea";
+        stateSolar.className = "vp-check-row";
         this.checkStateSolar = document.createElement("input");
         this.checkStateSolar.type = "checkbox";
+        this.checkStateSolar.className = "vp-check";
         this.checkStateSolar.onchange = () => this.updateSelectedEnvironmentState({ showSunMoon: this.checkStateSolar.checked });
-        stateSolar.append(this.checkStateSolar, "Mostrar el sol y la luna en este estado");
+        const stateSolarText = document.createElement("span");
+        stateSolarText.textContent = "Mostrar el sol y la luna en este estado";
+        stateSolar.append(this.checkStateSolar, stateSolarText);
         rowSunPositionGroup.appendChild(stateSolar);
 
         const solarPreviewWrap = document.createElement("div");
-        solarPreviewWrap.style.cssText = "display:flex; flex-direction:column; gap:8px; background:#101318; border:1px solid #334155; border-radius:6px; padding:8px;";
+        solarPreviewWrap.className = "vp-card";
+        solarPreviewWrap.style.cssText = "display:flex; flex-direction:column; gap:8px; padding:8px; background:var(--vp-panel-3);";
 
         this.solarPathCanvas = document.createElement("canvas");
         this.solarPathCanvas.height = 190;
-        this.solarPathCanvas.style.cssText = "width:100%; height:190px; display:block; border-radius:4px; background:#0b1020; cursor:crosshair; touch-action:none;";
+        this.solarPathCanvas.style.cssText = "width:100%; height:190px; display:block; border-radius:var(--vp-radius-xs); background:var(--vp-bg); cursor:crosshair; touch-action:none;";
         this.solarPathCanvas.setAttribute("aria-label", "Trayectoria y puntos del sol o la luna");
         this.solarPathCanvas.addEventListener("pointerdown", (e) => {
             this.solarPathCanvas.setPointerCapture(e.pointerId);
@@ -2005,20 +1799,20 @@ export class ConstructionMenu {
         solarStatsRow.style.cssText = "display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:6px;";
         const makeSolarStat = (label: string, color: string) => {
             const wrap = document.createElement("div");
-            wrap.style.cssText = "display:flex; flex-direction:column; gap:2px; background:#0f172a; border:1px solid #263244; border-radius:4px; padding:6px; min-width:0;";
+            wrap.style.cssText = "display:flex; flex-direction:column; gap:2px; background:var(--vp-panel); border:2px solid var(--vp-ink); border-radius:var(--vp-radius-xs); padding:6px 8px; min-width:0;";
             const labelEl = document.createElement("span");
             labelEl.textContent = label;
-            labelEl.style.cssText = "font-size:10px; color:#94a3b8;";
+            labelEl.style.cssText = "font-size:10px; color:var(--vp-muted); font-family:var(--vp-font-display); font-weight:800; text-transform:uppercase;";
             const valueEl = document.createElement("span");
-            valueEl.style.cssText = `font-size:12px; font-family:monospace; font-weight:bold; color:${color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
+            valueEl.style.cssText = `font-size:12px; font-family:var(--vp-font-mono); font-weight:700; color:${color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
             wrap.appendChild(labelEl);
             wrap.appendChild(valueEl);
             solarStatsRow.appendChild(wrap);
             return valueEl;
         };
-        this.valSolarPathTime = makeSolarStat("Hora", "#38bdf8");
-        this.valSunElevation = makeSolarStat("Elevación", "#fbbf24");
-        this.valSunAzimuth = makeSolarStat("Azimut", "#a7f3d0");
+        this.valSolarPathTime = makeSolarStat("Hora", "var(--vp-cyan)");
+        this.valSunElevation = makeSolarStat("Elevación", "var(--vp-amber)");
+        this.valSunAzimuth = makeSolarStat("Azimut", "var(--vp-green)");
         solarPreviewWrap.appendChild(solarStatsRow);
         rowSunPositionGroup.appendChild(solarPreviewWrap);
         this.solarVisualEditor = new SolarVisualTimelineEditor({
@@ -2037,17 +1831,17 @@ export class ConstructionMenu {
             const wrap = document.createElement("div");
             wrap.style.cssText = "display:flex; flex-direction:column; gap:3px; min-width:0;";
             const labelRow = document.createElement("div");
-            labelRow.style.cssText = "display:flex; justify-content:space-between; gap:8px; font-size:11px; color:#cbd5e1;";
+            labelRow.style.cssText = "display:flex; justify-content:space-between; gap:8px; font-size:11px; color:var(--vp-text);";
             const labelEl = document.createElement("span");
             labelEl.textContent = labelStr;
             labelEl.style.cssText = "overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
             const valEl = document.createElement("span");
-            valEl.style.cssText = "font-family:monospace; color:#fbbf24; white-space:nowrap;";
+            valEl.style.cssText = "font-family:monospace; color:var(--vp-amber); white-space:nowrap;";
             labelRow.appendChild(labelEl);
             labelRow.appendChild(valEl);
 
             const slider = document.createElement("input");
-            slider.type = "range";
+            slider.type = "range"; slider.classList.add("vp-range");
             slider.min = String(minVal);
             slider.max = String(maxVal);
             slider.step = String(stepVal);
@@ -2080,30 +1874,31 @@ export class ConstructionMenu {
         createSolarPathSlider("Azimut inicial", "solarPathAzimuthStart", 0, 360, 1, (v) => `${Math.round(v)}°`);
         createSolarPathSlider("Azimut final", "solarPathAzimuthEnd", 0, 360, 1, (v) => `${Math.round(v)}°`);
         const orbitDetails = document.createElement("details");
+        orbitDetails.className = "vp-card";
+        orbitDetails.style.cssText = "padding: 9px 12px; background: var(--vp-panel-3);";
         const orbitSummary = document.createElement("summary");
         orbitSummary.textContent = "Órbita de 24 horas";
-        orbitSummary.style.cssText = "cursor:pointer;color:#ccc;font-size:12px;padding:8px 0;";
+        orbitSummary.style.cssText = "cursor:pointer; color:var(--vp-amber); font-family:var(--vp-font-display); font-weight:800; font-size:var(--vp-text-sm); list-style-position:inside;";
+        solarControlsGrid.style.paddingTop = "8px";
         orbitDetails.append(orbitSummary, solarControlsGrid);
         rowSunPositionGroup.appendChild(orbitDetails);
 
         // Star Options Container
         const rowStarsGroup = document.createElement("div");
-        rowStarsGroup.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-left: 2px solid #8b5cf6; padding-left: 10px; margin-top: 5px;";
+        rowStarsGroup.className = "vp-card";
+        rowStarsGroup.style.cssText = "display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--vp-panel-3); border-top: 4px solid var(--vp-purple); --vp-item-accent: var(--vp-purple);";
 
         const titleStars = document.createElement("span");
-        titleStars.textContent = "Configuración de Estrellas Nocturnas:";
-        titleStars.style.fontSize = "13px";
-        titleStars.style.fontWeight = "bold";
-        titleStars.style.color = "#c084fc";
+        titleStars.textContent = "Configuración de Estrellas Nocturnas";
+        titleStars.style.cssText = "font-family: var(--vp-font-display); font-size: 13px; font-weight: 800; color: var(--vp-purple); padding-bottom: 6px; border-bottom: 2px solid color-mix(in srgb, var(--vp-purple) 35%, transparent);";
         rowStarsGroup.appendChild(titleStars);
 
         // Checkbox: Stars in Night mode
         const rowStarsNight = document.createElement("div");
-        rowStarsNight.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        rowStarsNight.className = "vp-check-row";
         this.checkStarsNight = document.createElement("input");
-        this.checkStarsNight.type = "checkbox";
+        this.checkStarsNight.type = "checkbox"; this.checkStarsNight.classList.add("vp-check");
         this.checkStarsNight.id = "chk-stars-night";
-        this.checkStarsNight.style.transform = "scale(1.2)";
         this.checkStarsNight.addEventListener("change", (e: any) => {
             this.game.updateEnvironmentConfig({ enableStarsNight: e.target.checked });
         });
@@ -2118,11 +1913,10 @@ export class ConstructionMenu {
 
         // Checkbox: Stars in Night Skybox
         const rowStarsSkybox = document.createElement("div");
-        rowStarsSkybox.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        rowStarsSkybox.className = "vp-check-row";
         this.checkStarsSkybox = document.createElement("input");
-        this.checkStarsSkybox.type = "checkbox";
+        this.checkStarsSkybox.type = "checkbox"; this.checkStarsSkybox.classList.add("vp-check");
         this.checkStarsSkybox.id = "chk-stars-skybox";
-        this.checkStarsSkybox.style.transform = "scale(1.2)";
         this.checkStarsSkybox.addEventListener("change", (e: any) => {
             this.game.updateEnvironmentConfig({ enableStarsSkybox: e.target.checked });
         });
@@ -2137,11 +1931,10 @@ export class ConstructionMenu {
 
         // Checkbox: Stars in Dynamic Cycle
         const rowStarsCycle = document.createElement("div");
-        rowStarsCycle.style.cssText = "display: flex; align-items: center; gap: 8px;";
+        rowStarsCycle.className = "vp-check-row";
         this.checkStarsCycle = document.createElement("input");
-        this.checkStarsCycle.type = "checkbox";
+        this.checkStarsCycle.type = "checkbox"; this.checkStarsCycle.classList.add("vp-check");
         this.checkStarsCycle.id = "chk-stars-cycle";
-        this.checkStarsCycle.style.transform = "scale(1.2)";
         this.checkStarsCycle.addEventListener("change", (e: any) => {
             this.updateSelectedEnvironmentState({ enableStars: e.target.checked });
         });
@@ -2158,73 +1951,45 @@ export class ConstructionMenu {
 
         // ------------------ Panel de Simulación de 24 Horas & Línea del Tiempo ------------------
         const simContainer = document.createElement("div");
-        simContainer.style.cssText = `
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            margin-top: 10px;
-            padding: 12px;
-            background: #141414;
-            border: 1px solid #333;
-            border-radius: 8px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-        `;
+        simContainer.className = "vp-env-simulation";
 
         // Top Control Bar matching GameConfigPanel styles
         const simTopBar = document.createElement("div");
-        simTopBar.style.cssText = "display: flex; gap: 5px; background: #222; padding: 8px; border-radius: 6px; align-items: center; border: 1px solid #444; flex-wrap: wrap;";
+        simTopBar.className = "vp-card";
+        simTopBar.style.cssText = "display: flex; gap: 6px; background: var(--vp-panel-3); padding: 8px 10px; align-items: center; flex-wrap: wrap;";
 
         const simLabel = document.createElement("span");
         simLabel.textContent = "Simulación:";
-        simLabel.style.cssText = "font-size: 11px; color: #aaa; margin-right: 5px;";
+        simLabel.style.cssText = "font-size: 11px; color: var(--vp-muted); margin-right: 5px;";
         simTopBar.appendChild(simLabel);
 
         const createCtrlBtn = (icon: string, title: string, color: string, onClick: () => void) => {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.innerHTML = icon;
-            btn.title = title;
-            btn.style.cssText = `
-                background: #333; color: ${color}; border: 1px solid #555; 
-                width: 30px; height: 30px; border-radius: 4px; cursor: pointer;
-                display: flex; align-items: center; justify-content: center; font-size: 14px;
-            `;
-            btn.onclick = onClick;
-            btn.onmouseenter = () => { if (btn.dataset.active !== "true") btn.style.background = "#444"; };
-            btn.onmouseleave = () => { if (btn.dataset.active !== "true") btn.style.background = "#333"; };
+            const btn = createVpButton({ icon, title, ariaLabel: title, variant: "icon", size: "sm", onClick });
+            btn.style.setProperty("--env-control", color);
             simTopBar.appendChild(btn);
             return btn;
         };
 
-        this.simPlayBtn = createCtrlBtn("▶", "Iniciar Simulación del Día", "#0f0", () => {
-            if (this.game.dayCycle?.linked) return this.logicSystem.playConfig();
-            if (this.game.roomDay?.control("play", false)) return;
+        this.simPlayBtn = createCtrlBtn("play", "Iniciar Simulación del Día", "var(--vp-green)", () => {
             this.game.updateEnvironmentConfig({ enableDayNightCycle: true, isCycleSimulating: true });
             this.refreshSettings();
         });
 
-        this.simPauseBtn = createCtrlBtn("⏸", "Pausar Simulación", "#fa0", () => {
-            if (this.game.dayCycle?.linked) return this.logicSystem.pauseConfig();
-            if (this.game.roomDay?.control("pause", false)) return;
+        this.simPauseBtn = createCtrlBtn("pause", "Pausar Simulación", "var(--vp-amber)", () => {
             this.game.updateEnvironmentConfig({ enableDayNightCycle: false, isCycleSimulating: false });
             this.refreshSettings();
         });
 
-        this.simStopBtn = createCtrlBtn("⏹", "Detener y Reiniciar (12:00 Mediodía)", "#f44", () => {
-            if (this.game.dayCycle?.linked) return this.logicSystem.stopConfig();
-            if (this.game.roomDay?.control("stop", false)) return;
-            this.game.dayCycle?.reset();
-            const states = this.game.environmentConfig.dayNightTimeline;
-            this.game.updateEnvironmentConfig({ enableDayNightCycle: false, isCycleSimulating: false, timeOfDay: 12,
-                selectedEnvironmentStateId: states[currentStateIndex(states, 12)].id });
+        this.simStopBtn = createCtrlBtn("stop", "Detener y Reiniciar (12:00 Mediodía)", "var(--vp-red)", () => {
+            this.game.updateEnvironmentConfig({ enableDayNightCycle: false, isCycleSimulating: false, timeOfDay: 12 });
             this.refreshSettings();
         });
 
         const sep1 = document.createElement("div");
-        sep1.style.cssText = "width: 1px; height: 20px; background: #555; margin: 0 5px;";
+        sep1.style.cssText = "width: 1px; height: 20px; background: var(--vp-ink); margin: 0 5px;";
         simTopBar.appendChild(sep1);
 
-        this.simPrevBtn = createCtrlBtn("⏮", "Estado Anterior", "#fff", () => {
+        this.simPrevBtn = createCtrlBtn("prev", "Estado Anterior", "var(--vp-text)", () => {
             const config = this.game.environmentConfig || {};
             const timeline = config.dayNightTimeline && config.dayNightTimeline.length > 0 ? config.dayNightTimeline : DEFAULT_DAY_NIGHT_PROFILES[0].timeline;
             const sorted = [...timeline].sort((a, b) => a.time - b.time);
@@ -2240,7 +2005,7 @@ export class ConstructionMenu {
             this.refreshSettings();
         });
 
-        this.simNextBtn = createCtrlBtn("⏭", "Estado Siguiente", "#fff", () => {
+        this.simNextBtn = createCtrlBtn("next", "Estado Siguiente", "var(--vp-text)", () => {
             const config = this.game.environmentConfig || {};
             const timeline = config.dayNightTimeline && config.dayNightTimeline.length > 0 ? config.dayNightTimeline : DEFAULT_DAY_NIGHT_PROFILES[0].timeline;
             const sorted = [...timeline].sort((a, b) => a.time - b.time);
@@ -2261,13 +2026,13 @@ export class ConstructionMenu {
         timeContainer.style.cssText = "margin-left: auto; display: flex; align-items: center; gap: 5px;";
 
         const timeIcon = document.createElement("span");
-        timeIcon.textContent = "⏱";
+        timeIcon.append(createVpIcon("clock"));
         timeIcon.style.fontSize = "12px";
         timeContainer.appendChild(timeIcon);
 
         this.simClockSpan = document.createElement("span");
         this.simClockSpan.textContent = "12:00";
-        this.simClockSpan.style.cssText = "font-family: monospace; font-size: 14px; color: #0ff;";
+        this.simClockSpan.style.cssText = "font-family: var(--vp-font-mono); font-size: 14px; color: var(--vp-cyan);";
         timeContainer.appendChild(this.simClockSpan);
 
         simTopBar.appendChild(timeContainer);
@@ -2297,24 +2062,25 @@ export class ConstructionMenu {
         });
         this.cameraShaderPanel = this.dayEditor.camera;
         this.dayLinkNotice = document.createElement("small");
-        this.dayLinkNotice.style.color = "#9cefe0";
+        this.dayLinkNotice.className = "vp-field-hint";
+        this.dayLinkNotice.style.color = "var(--vp-cyan)";
         simContainer.append(this.dayLinkNotice, this.dayEditor.element);
 
         // Sliders for Time of Day & Speed inside Sim Container
         this.rowTimeOfDay = document.createElement("div");
         this.rowTimeOfDay.style.cssText = "display: flex; flex-direction: column; gap: 4px; margin-top: 6px;";
         const labelTODRow = document.createElement("div");
-        labelTODRow.style.cssText = "display: flex; justify-content: space-between; font-size:12px; color:#cbd5e1;";
+        labelTODRow.style.cssText = "display: flex; justify-content: space-between; font-size:12px; color:var(--vp-text);";
         const labelTOD = document.createElement("span");
         labelTOD.textContent = "Control Manual de Hora (0 a 24h):";
         this.valTimeOfDay = document.createElement("span");
-        this.valTimeOfDay.style.color = "#38bdf8";
+        this.valTimeOfDay.style.color = "var(--vp-cyan)";
         this.valTimeOfDay.style.fontWeight = "bold";
         labelTODRow.appendChild(labelTOD);
         labelTODRow.appendChild(this.valTimeOfDay);
 
         this.sliderTimeOfDay = document.createElement("input");
-        this.sliderTimeOfDay.type = "range";
+        this.sliderTimeOfDay.type = "range"; this.sliderTimeOfDay.classList.add("vp-range");
         this.sliderTimeOfDay.min = "0";
         this.sliderTimeOfDay.max = "24";
         this.sliderTimeOfDay.step = String(1 / 60);
@@ -2333,17 +2099,17 @@ export class ConstructionMenu {
         this.rowCycleSpeed = document.createElement("div");
         this.rowCycleSpeed.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
         const labelCSRow = document.createElement("div");
-        labelCSRow.style.cssText = "display: flex; justify-content: space-between; font-size:12px; color:#cbd5e1;";
+        labelCSRow.style.cssText = "display: flex; justify-content: space-between; font-size:12px; color:var(--vp-text);";
         const labelCS = document.createElement("span");
         labelCS.textContent = "Velocidad de Simulación:";
         this.valCycleSpeed = document.createElement("span");
-        this.valCycleSpeed.style.color = "#4ade80";
+        this.valCycleSpeed.style.color = "var(--vp-green)";
         this.valCycleSpeed.style.fontWeight = "bold";
         labelCSRow.appendChild(labelCS);
         labelCSRow.appendChild(this.valCycleSpeed);
 
         this.sliderCycleSpeed = document.createElement("input");
-        this.sliderCycleSpeed.type = "range";
+        this.sliderCycleSpeed.type = "range"; this.sliderCycleSpeed.classList.add("vp-range");
         this.sliderCycleSpeed.min = "0";
         this.sliderCycleSpeed.max = "1";
         this.sliderCycleSpeed.step = "0.01";
@@ -2363,24 +2129,24 @@ export class ConstructionMenu {
 
         // Custom Light intensities and colors rows
         this.rowCustomLights = document.createElement("div");
-        this.rowCustomLights.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-left: 2px solid #555; padding-left: 10px; margin-top: 5px;";
+        this.rowCustomLights.style.cssText = "display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--vp-ink); padding-left: 10px; margin-top: 5px;";
 
         // Sun Light row
         const rowSunL = document.createElement("div");
-        rowSunL.style.cssText = "display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#ccc;";
+        rowSunL.style.cssText = "display:flex; justify-content:space-between; align-items:center; font-size:13px; color:var(--vp-text);";
         rowSunL.textContent = "Luz Sol (Intensidad / Color):";
         const wrapSunL = document.createElement("div");
         wrapSunL.style.cssText = "display:flex; gap:6px; align-items:center;";
         this.inputSunIntensity = document.createElement("input");
-        this.inputSunIntensity.type = "number";
+        this.inputSunIntensity.type = "number"; this.inputSunIntensity.classList.add("vp-input");
         this.inputSunIntensity.step = "0.1";
-        this.inputSunIntensity.style.cssText = "background:#333; border:1px solid #555; color:white; padding:3px; width:45px; text-align:right;";
+
         this.inputSunIntensity.addEventListener("change", (e) => {
             this.updateSelectedEnvironmentState({ sunIntensity: parseFloat(e.target.value) || 0 });
         });
         this.inputSunColor = document.createElement("input");
-        this.inputSunColor.type = "color";
-        this.inputSunColor.style.cssText = "background:transparent; border:none; width:28px; height:24px; padding:0; cursor:pointer;";
+        this.inputSunColor.type = "color"; this.inputSunColor.classList.add("vp-color");
+
         this.inputSunColor.addEventListener("change", (e) => {
             this.updateSelectedEnvironmentState({ sunColor: e.target.value });
         });
@@ -2391,20 +2157,20 @@ export class ConstructionMenu {
 
         // Ambient Light row
         const rowAmbL = document.createElement("div");
-        rowAmbL.style.cssText = "display:flex; justify-content:space-between; align-items:center; font-size:13px; color:#ccc;";
+        rowAmbL.style.cssText = "display:flex; justify-content:space-between; align-items:center; font-size:13px; color:var(--vp-text);";
         rowAmbL.textContent = "Luz Ambiente (Intensidad / Color):";
         const wrapAmbL = document.createElement("div");
         wrapAmbL.style.cssText = "display:flex; gap:6px; align-items:center;";
         this.inputAmbientIntensity = document.createElement("input");
-        this.inputAmbientIntensity.type = "number";
+        this.inputAmbientIntensity.type = "number"; this.inputAmbientIntensity.classList.add("vp-input");
         this.inputAmbientIntensity.step = "0.1";
-        this.inputAmbientIntensity.style.cssText = "background:#333; border:1px solid #555; color:white; padding:3px; width:45px; text-align:right;";
+
         this.inputAmbientIntensity.addEventListener("change", (e) => {
             this.updateSelectedEnvironmentState({ ambientIntensity: parseFloat(e.target.value) || 0 });
         });
         this.inputAmbientColor = document.createElement("input");
-        this.inputAmbientColor.type = "color";
-        this.inputAmbientColor.style.cssText = "background:transparent; border:none; width:28px; height:24px; padding:0; cursor:pointer;";
+        this.inputAmbientColor.type = "color"; this.inputAmbientColor.classList.add("vp-color");
+
         this.inputAmbientColor.addEventListener("change", (e) => {
             this.updateSelectedEnvironmentState({ ambientColor: e.target.value });
         });
@@ -2416,20 +2182,20 @@ export class ConstructionMenu {
 
         // Solar/lunar trajectory and shader atmosphere controls
         this.rowSkyShader = document.createElement("div");
-        this.rowSkyShader.style.cssText = "display: flex; flex-direction: column; gap: 10px; border-left: 2px solid #f59e0b; padding-left: 10px; margin-top: 5px;";
+        this.rowSkyShader.style.cssText = "display: flex; flex-direction: column; gap: 10px; border-left: 2px solid var(--vp-amber); padding-left: 10px; margin-top: 5px;";
 
         const skyShaderTitle = document.createElement("div");
         skyShaderTitle.textContent = "Trayectoria solar/lunar y atmósfera";
-        skyShaderTitle.style.cssText = "font-size:12px; color:#ffffff; font-weight:bold; text-transform:uppercase; letter-spacing:0.04em;";
+        skyShaderTitle.style.cssText = "font-size:12px; color:var(--vp-text); font-weight:bold; text-transform:uppercase; letter-spacing:0.04em;";
         this.rowSkyShader.appendChild(skyShaderTitle);
         this.rowSkyShader.appendChild(rowSunPositionGroup);
 
         const transitionRow = document.createElement("div");
-        transitionRow.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#ddd;";
+        transitionRow.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:var(--vp-text);";
         const transitionLabel = document.createElement("span");
         transitionLabel.textContent = "Cambio al siguiente estado:";
         this.selectTransitionMode = document.createElement("select");
-        this.selectTransitionMode.style.cssText = "background:#222; color:#fff; border:1px solid #555; border-radius:4px; padding:4px; font-size:12px; width:130px;";
+        this.selectTransitionMode.className = "vp-select";
         [
             { value: "procedural", label: "Suave" },
             { value: "instant", label: "Instantáneo" }
@@ -2448,27 +2214,27 @@ export class ConstructionMenu {
         this.rowSkyShader.appendChild(transitionRow);
 
         this.shaderAtmosphereGroup = document.createElement("div");
-        this.shaderAtmosphereGroup.style.cssText = "display:flex; flex-direction:column; gap:8px; border-top:1px solid #334155; padding-top:10px;";
+        this.shaderAtmosphereGroup.style.cssText = "display:flex; flex-direction:column; gap:8px; border-top:1px solid var(--vp-ink); padding-top:10px;";
 
         const atmosphereTitle = document.createElement("span");
         atmosphereTitle.textContent = "Atmósfera del sol en este estado:";
-        atmosphereTitle.style.cssText = "font-size:12px; color:#93c5fd; font-weight:bold;";
+        atmosphereTitle.style.cssText = "font-size:12px; color:var(--vp-purple); font-weight:bold;";
         this.shaderAtmosphereGroup.appendChild(atmosphereTitle);
 
         const createShaderSlider = (labelStr, key, minVal, maxVal, stepVal, unit = "") => {
             const wrap = document.createElement("div");
             wrap.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
             const labelRow = document.createElement("div");
-            labelRow.style.cssText = "display: flex; justify-content: space-between; font-size:12px; color:#aaa;";
+            labelRow.style.cssText = "display: flex; justify-content: space-between; font-size:12px; color:var(--vp-muted);";
             const labelText = document.createElement("span");
             labelText.textContent = labelStr;
             const valSpan = document.createElement("span");
-            valSpan.style.color = "#ffaa00";
+            valSpan.style.color = "var(--vp-amber)";
             labelRow.appendChild(labelText);
             labelRow.appendChild(valSpan);
 
             const slider = document.createElement("input");
-            slider.type = "range";
+            slider.type = "range"; slider.classList.add("vp-range");
             slider.min = String(minVal);
             slider.max = String(maxVal);
             slider.step = String(stepVal);
@@ -2508,24 +2274,14 @@ export class ConstructionMenu {
 
         // Map Boundaries and Rules Config
         const rowMap = document.createElement("div");
-        rowMap.style.cssText = "display: flex; flex-direction: column; gap: 15px; margin-top: 15px; border-top: 1px solid #444; padding-top: 15px;";
 
         const labelMap = document.createElement("h3");
         labelMap.textContent = "Límites y Reglas del Mapa";
-        labelMap.style.color = "#fff";
-        labelMap.style.margin = "0 0 5px 0";
+        environmentGroup(rowMap, labelMap, "mapPin", "var(--vp-magenta)");
         rowMap.appendChild(labelMap);
 
         // Open Advanced Editor Button
-        const btnOpenEditor = document.createElement("button");
-        btnOpenEditor.textContent = "Abrir Editor Avanzado de Forma";
-        btnOpenEditor.style.cssText = `
-            padding: 10px; background: #4d4d4dff; color: white; border: none; border-radius: 4px;
-            font-size: 16px; font-weight: bold; cursor: pointer; transition: background 0.2s;
-            margin-bottom: 10px;
-        `;
-        btnOpenEditor.onmouseover = () => btnOpenEditor.style.background = "#7e7e7ea5";
-        btnOpenEditor.onmouseout = () => btnOpenEditor.style.background = "#4d4d4dff";
+        const btnOpenEditor = createVpButton({ label: "Abrir editor avanzado de forma", icon: "edit", variant: "accent", size: "sm" });
         btnOpenEditor.onclick = () => {
             this.mapShapeEditor.open();
         };
@@ -2567,10 +2323,10 @@ export class ConstructionMenu {
         const labelSizeX = document.createElement("label");
         labelSizeX.textContent = "Ancho del Mapa (X):";
         this.inputSizeX = document.createElement("input");
-        this.inputSizeX.type = "number";
+        this.inputSizeX.type = "number"; this.inputSizeX.classList.add("vp-input");
         this.inputSizeX.min = "10";
         this.inputSizeX.step = "10";
-        this.inputSizeX.style.cssText = "padding: 5px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; width: 80px; text-align: center;";
+
         this.inputSizeX.value = String(this.game.environmentConfig ? this.game.environmentConfig.mapSizeX : 100);
         if (this.game.environmentConfig && this.game.environmentConfig.shapeType === "custom") {
             this.inputSizeX.disabled = true;
@@ -2586,10 +2342,10 @@ export class ConstructionMenu {
         const labelSizeZ = document.createElement("label");
         labelSizeZ.textContent = "Largo del Mapa (Z):";
         this.inputSizeZ = document.createElement("input");
-        this.inputSizeZ.type = "number";
+        this.inputSizeZ.type = "number"; this.inputSizeZ.classList.add("vp-input");
         this.inputSizeZ.min = "10";
         this.inputSizeZ.step = "10";
-        this.inputSizeZ.style.cssText = "padding: 5px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; width: 80px; text-align: center;";
+
         this.inputSizeZ.value = String(this.game.environmentConfig ? this.game.environmentConfig.mapSizeZ : 100);
         if (this.game.environmentConfig && (this.game.environmentConfig.shapeType === "custom" || this.game.environmentConfig.shapeType === "circle")) {
             this.inputSizeZ.disabled = true;
@@ -2605,8 +2361,7 @@ export class ConstructionMenu {
         const labelWalls = document.createElement("label");
         labelWalls.textContent = "Paredes en Límites:";
         this.checkInvisibleWalls = document.createElement("input");
-        this.checkInvisibleWalls.type = "checkbox";
-        this.checkInvisibleWalls.style.transform = "scale(1.5)";
+        this.checkInvisibleWalls.type = "checkbox"; this.checkInvisibleWalls.classList.add("vp-check");
         this.checkInvisibleWalls.checked = this.game.environmentConfig ? this.game.environmentConfig.invisibleWalls : false;
         rowWalls.appendChild(labelWalls);
         rowWalls.appendChild(this.checkInvisibleWalls);
@@ -2616,19 +2371,12 @@ export class ConstructionMenu {
         this.rowWallsAdvanced = document.createElement("div");
         this.rowWallsAdvanced.style.display = "none";
         this.checkWallsAdvanced = document.createElement("input");
-        this.checkWallsAdvanced.type = "checkbox";
+        this.checkWallsAdvanced.type = "checkbox"; this.checkWallsAdvanced.classList.add("vp-check");
 
         // Advanced Walls Configure Row
         this.rowWallsConfigure = document.createElement("div");
-        this.rowWallsConfigure.style.cssText = "display: none; align-items: center; justify-content: flex-end; margin-left: 15px; border-left: 2px solid #555; padding-left: 10px; margin-top: 5px; margin-bottom: 5px;";
-        const btnConfigureWalls = document.createElement("button");
-        btnConfigureWalls.textContent = "🛠 Configurar Paredes";
-        btnConfigureWalls.style.cssText = `
-            padding: 6px 12px; background: #FF9800; color: white; border: none; border-radius: 4px;
-            font-size: 13px; font-weight: bold; cursor: pointer; transition: background 0.2s;
-        `;
-        btnConfigureWalls.onmouseover = () => btnConfigureWalls.style.background = "#e68a00";
-        btnConfigureWalls.onmouseout = () => btnConfigureWalls.style.background = "#FF9800";
+        this.rowWallsConfigure.style.cssText = "display: none; align-items: center; justify-content: flex-end; margin-left: 15px; border-left: 2px solid var(--vp-ink); padding-left: 10px; margin-top: 5px; margin-bottom: 5px;";
+        const btnConfigureWalls = createVpButton({ label: "Configurar paredes", icon: "settings", variant: "secondary", size: "sm" });
         btnConfigureWalls.onclick = () => {
             this.mapShapeEditor.open("walls");
         };
@@ -2653,8 +2401,7 @@ export class ConstructionMenu {
         const labelCeilings = document.createElement("label");
         labelCeilings.textContent = "Techos:";
         this.checkInvisibleCeilings = document.createElement("input");
-        this.checkInvisibleCeilings.type = "checkbox";
-        this.checkInvisibleCeilings.style.transform = "scale(1.5)";
+        this.checkInvisibleCeilings.type = "checkbox"; this.checkInvisibleCeilings.classList.add("vp-check");
         this.checkInvisibleCeilings.checked = this.game.environmentConfig ? !!this.game.environmentConfig.ceilingsEnabled : false;
         rowCeilings.appendChild(labelCeilings);
         rowCeilings.appendChild(this.checkInvisibleCeilings);
@@ -2664,21 +2411,14 @@ export class ConstructionMenu {
         this.rowCeilingsAdvanced = document.createElement("div");
         this.rowCeilingsAdvanced.style.display = "none";
         this.checkCeilingsAdvanced = document.createElement("input");
-        this.checkCeilingsAdvanced.type = "checkbox";
+        this.checkCeilingsAdvanced.type = "checkbox"; this.checkCeilingsAdvanced.classList.add("vp-check");
 
         // Advanced Ceilings Configure Row
         this.rowCeilingsConfigure = document.createElement("div");
-        this.rowCeilingsConfigure.style.cssText = "display: none; align-items: center; justify-content: flex-end; margin-left: 15px; border-left: 2px solid #555; padding-left: 10px; margin-top: 5px; margin-bottom: 5px;";
-        const btnConfigureCeilings = document.createElement("button");
-        btnConfigureCeilings.textContent = "🛠 Configurar Techos";
-        btnConfigureCeilings.style.cssText = `
-            padding: 6px 12px; background: #FF9800; color: white; border: none; border-radius: 4px;
-            font-size: 13px; font-weight: bold; cursor: pointer; transition: background 0.2s;
-        `;
-        btnConfigureCeilings.onmouseover = () => btnConfigureCeilings.style.background = "#e68a00";
-        btnConfigureCeilings.onmouseout = () => btnConfigureCeilings.style.background = "#FF9800";
+        this.rowCeilingsConfigure.style.cssText = "display: none; align-items: center; justify-content: flex-end; margin-left: 15px; border-left: 2px solid var(--vp-ink); padding-left: 10px; margin-top: 5px; margin-bottom: 5px;";
+        const btnConfigureCeilings = createVpButton({ label: "Configurar techos", icon: "settings", variant: "secondary", size: "sm" });
         btnConfigureCeilings.onclick = () => {
-            this.mapShapeEditor.open("ceilings");
+            this.mapShapeEditor.open("ceiling");
         };
         this.rowCeilingsConfigure.appendChild(btnConfigureCeilings);
         rowMap.appendChild(this.rowCeilingsConfigure);
@@ -2701,8 +2441,7 @@ export class ConstructionMenu {
         const labelFall = document.createElement("label");
         labelFall.textContent = "Muerte Instantánea por Caída:";
         this.checkFallDeath = document.createElement("input");
-        this.checkFallDeath.type = "checkbox";
-        this.checkFallDeath.style.transform = "scale(1.5)";
+        this.checkFallDeath.type = "checkbox"; this.checkFallDeath.classList.add("vp-check");
         this.checkFallDeath.checked = this.game.environmentConfig ? this.game.environmentConfig.fallDeath : true;
         this.checkFallDeath.addEventListener("change", configChangeHandler);
         rowFall.appendChild(labelFall);
@@ -2715,9 +2454,9 @@ export class ConstructionMenu {
         const labelFallY = document.createElement("label");
         labelFallY.textContent = "Límite Y de Caída (Muerte):";
         this.inputFallY = document.createElement("input");
-        this.inputFallY.type = "number";
+        this.inputFallY.type = "number"; this.inputFallY.classList.add("vp-input");
         this.inputFallY.step = "5";
-        this.inputFallY.style.cssText = "padding: 5px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; width: 80px; text-align: center;";
+
         this.inputFallY.value = String(this.game.environmentConfig ? this.game.environmentConfig.fallDeathY : -20);
         this.inputFallY.addEventListener("change", configChangeHandler);
         rowFallY.appendChild(labelFallY);
@@ -2727,6 +2466,7 @@ export class ConstructionMenu {
         this.terrainPanel = new TerrainPanel(this.game);
         rowMap.appendChild(this.terrainPanel.element);
         container.appendChild(rowMap);
+        syncEnvironmentRanges(container);
     }
 
     getTimelineStateContext() {
@@ -3026,44 +2766,17 @@ export class ConstructionMenu {
     openAddDayState() {
         const { timeline } = this.getTimelineStateContext();
         const sortedTimeline = timeline;
-        // Backdrop
-        const backdrop = document.createElement("div");
-        backdrop.style.cssText = `
-            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-            background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px);
-            display: flex; align-items: center; justify-content: center;
-            z-index: 100000;
-        `;
-        backdrop.onclick = (e) => {
-            if (e.target === backdrop) backdrop.remove();
-        };
+        const body = document.createElement("div");
+        body.style.cssText = "display:flex; flex-direction:column; gap:12px;";
 
-        // Modal Box
-        const modal = document.createElement("div");
-        modal.style.cssText = `
-            background: #181818; border: 1px solid #444; border-radius: 8px;
-            padding: 18px; width: 380px; max-width: 92vw; color: white;
-            display: flex; flex-direction: column; gap: 12px;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6);
-        `;
-
-        // Header
-        const header = document.createElement("div");
-        header.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; padding-bottom: 8px;";
-        const title = document.createElement("h3");
-        title.textContent = "➕ Agregar Estado al Día";
-        title.style.cssText = "margin: 0; font-size: 15px; color: #00ffff;";
-        const closeBtn = document.createElement("button");
-        closeBtn.textContent = "×";
-        closeBtn.style.cssText = "background: none; border: none; color: #aaa; font-size: 20px; cursor: pointer;";
-        closeBtn.onclick = () => backdrop.remove();
-        header.appendChild(title);
-        header.appendChild(closeBtn);
-        modal.appendChild(header);
-
-        // Options Container
-        const optionsWrap = document.createElement("div");
-        optionsWrap.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
+        const modalHandle = createVpModal({
+            title: "Agregar Estado al Día",
+            subtitle: "Elige una plantilla horaria o crea un estado personalizado.",
+            width: "430px",
+            zIndex: 100000,
+            className: "vp-env-modal",
+            content: body,
+        });
 
         const applyState = (presetType: "night" | "sunrise" | "noon" | "sunset" | "custom", customTime?: number, customLabel?: string, copyFromId?: string) => {
             const previousIds = new Set(timeline.map(k => k.id));
@@ -3075,85 +2788,76 @@ export class ConstructionMenu {
                 timeOfDay: newState.time
             });
             this.refreshSettings();
-            backdrop.remove();
+            modalHandle.close();
         };
 
+        const optionsWrap = document.createElement("div");
+        optionsWrap.style.cssText = "display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px;";
+
         const presets = [
-            { type: "night", label: "Noche", time: "00:00", desc: "Cielo nocturno con estrellas y luz de luna.", color: "#8899bb" },
-            { type: "sunrise", label: "Amanecer", time: "06:00", desc: "Luz cálida y sol dorada naciente.", color: "#ff5722" },
-            { type: "noon", label: "Mediodía", time: "12:00", desc: "Sol cenital brillante y máxima iluminación.", color: "#ffaa00" },
-            { type: "sunset", label: "Atardecer", time: "18:00", desc: "Luz anaranjada y crepúsculo de la tarde.", color: "#ff8f70" }
-        ];
+            { type: "night", label: "Noche", time: "00:00", desc: "Cielo nocturno con estrellas y luz de luna.", accent: "var(--vp-indigo)", icon: "moon" },
+            { type: "sunrise", label: "Amanecer", time: "06:00", desc: "Luz cálida y sol dorado naciente.", accent: "var(--vp-amber)", icon: "ascent" },
+            { type: "noon", label: "Mediodía", time: "12:00", desc: "Sol cenital brillante y máxima iluminación.", accent: "var(--vp-amber)", icon: "sun" },
+            { type: "sunset", label: "Atardecer", time: "18:00", desc: "Luz anaranjada y crepúsculo de la tarde.", accent: "var(--vp-magenta)", icon: "descent" }
+        ] as const;
 
         presets.forEach(p => {
-            const btnOption = document.createElement("button");
-            btnOption.type = "button";
-            btnOption.style.cssText = `
-                display: flex; flex-direction: column; gap: 2px; text-align: left;
-                padding: 8px 10px; background: #222; border: 1px solid #333; border-radius: 6px;
-                color: white; cursor: pointer; transition: all 0.2s;
-            `;
-            btnOption.onmouseover = () => {
-                btnOption.style.background = "#2a2a2a";
-                btnOption.style.borderColor = p.color;
-            };
-            btnOption.onmouseout = () => {
-                btnOption.style.background = "#222";
-                btnOption.style.borderColor = "#333";
-            };
-            btnOption.onclick = () => applyState(p.type as any);
+            const btnOption = createVpButton({
+                variant: "tinted",
+                accent: p.accent,
+                size: "sm",
+                className: "vp-env-preset",
+                onClick: () => applyState(p.type),
+            });
 
             const row1 = document.createElement("div");
-            row1.style.cssText = "display: flex; justify-content: space-between; font-weight: bold; font-size: 13px;";
-            const labelSpan = document.createElement("span");
-            labelSpan.textContent = p.label;
-            labelSpan.style.color = p.color;
-            const timeSpan = document.createElement("span");
-            timeSpan.textContent = p.time;
-            timeSpan.style.cssText = "font-family: monospace; color: #00ffff;";
-            row1.appendChild(labelSpan);
-            row1.appendChild(timeSpan);
+            row1.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:6px; width:100%;";
+            const labelGroup = document.createElement("span");
+            labelGroup.style.cssText = "display:inline-flex; align-items:center; gap:6px; font-family:var(--vp-font-display); font-weight:800; font-size:var(--vp-text-sm); color:var(--vp-text);";
+            labelGroup.append(createVpIcon(p.icon, { size: 15, color: p.accent }), document.createTextNode(p.label));
+            const timeBadge = createVpBadge({ text: p.time, tone: "muted", size: "compact" });
+            row1.append(labelGroup, timeBadge);
 
             const descSpan = document.createElement("span");
+            descSpan.className = "vp-field-hint";
             descSpan.textContent = p.desc;
-            descSpan.style.cssText = "font-size: 11px; color: #888888;";
 
-            btnOption.appendChild(row1);
-            btnOption.appendChild(descSpan);
+            btnOption.append(row1, descSpan);
             optionsWrap.appendChild(btnOption);
         });
 
         // Custom Cycle Option
         const customSection = document.createElement("div");
-        customSection.style.cssText = "border-top: 1px solid #333; padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px;";
-
-        const customTitle = document.createElement("span");
-        customTitle.textContent = "⚙️ Ciclo Personalizado / Copiar Configuración";
-        customTitle.style.cssText = "font-size: 12px; font-weight: bold; color: #10b981;";
+        const customTitle = document.createElement("h4");
+        customTitle.textContent = "Ciclo Personalizado / Copiar Configuración";
+        environmentGroup(customSection, customTitle, "settings", "var(--vp-green)");
+        customSection.appendChild(customTitle);
 
         const customRow1 = document.createElement("div");
-        customRow1.style.cssText = "display: flex; gap: 8px; align-items: center;";
+        customRow1.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:10px;";
 
         const labelTime = document.createElement("span");
-        labelTime.textContent = "Hora de Inicio (0-24):";
-        labelTime.style.cssText = "font-size: 11px; color: #aaa;";
+        labelTime.className = "vp-field-label";
+        labelTime.textContent = "Hora de Inicio (0-24)";
 
         const inputCustomTime = document.createElement("input");
         inputCustomTime.type = "time";
+        inputCustomTime.className = "vp-input";
         inputCustomTime.value = "15:00";
-        inputCustomTime.style.cssText = "width: 115px; color-scheme:dark; background: #111; color: #00ffff; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 12px; text-align: center;";
+        inputCustomTime.style.width = "120px";
 
-        customRow1.appendChild(labelTime);
-        customRow1.appendChild(inputCustomTime);
+        customRow1.append(labelTime, inputCustomTime);
 
         const customRow2 = document.createElement("div");
-        customRow2.style.cssText = "display: flex; gap: 8px; align-items: center;";
+        customRow2.style.cssText = "display:flex; align-items:center; gap:10px;";
         const labelCopy = document.createElement("span");
-        labelCopy.textContent = "Iniciar con:";
-        labelCopy.style.cssText = "font-size: 11px; color: #aaa; min-width: 65px;";
+        labelCopy.className = "vp-field-label";
+        labelCopy.textContent = "Iniciar con";
+        labelCopy.style.whiteSpace = "nowrap";
 
         const selectCopy = document.createElement("select");
-        selectCopy.style.cssText = "flex: 1; background: #111; color: white; border: 1px solid #444; border-radius: 4px; padding: 4px; font-size: 11px;";
+        selectCopy.className = "vp-select";
+        selectCopy.style.flex = "1";
 
         const optInterp = document.createElement("option");
         optInterp.value = "interpolated";
@@ -3183,40 +2887,31 @@ export class ConstructionMenu {
             selectCopy.appendChild(optK);
         });
 
-        customRow2.appendChild(labelCopy);
-        customRow2.appendChild(selectCopy);
+        customRow2.append(labelCopy, selectCopy);
 
-        const btnAddCustom = document.createElement("button");
-        btnAddCustom.type = "button";
-        btnAddCustom.textContent = "Crear Estado Personalizado";
-        btnAddCustom.style.cssText = `
-            padding: 8px; background: #10b981; border: none; border-radius: 4px;
-            color: white; font-weight: bold; font-size: 12px; cursor: pointer; transition: background 0.2s; margin-top: 4px;
-        `;
-        btnAddCustom.onmouseover = () => btnAddCustom.style.background = "#059669";
-        btnAddCustom.onmouseout = () => btnAddCustom.style.background = "#10b981";
-        btnAddCustom.onclick = () => {
-            const cTime = Number.isFinite(inputCustomTime.valueAsNumber) ? inputCustomTime.valueAsNumber / 3600000 : 12;
-            const selectedVal = selectCopy.value;
-            if (selectedVal === "interpolated") {
-                applyState("custom", cTime, "Estado Personalizado");
-            } else if (selectedVal.startsWith("copy_")) {
-                const kfId = selectedVal.replace("copy_", "");
-                applyState("custom", cTime, "Estado Copiado", kfId);
-            } else {
-                applyState(selectedVal as any, cTime, "Estado Personalizado");
-            }
-        };
+        const btnAddCustom = createVpButton({
+            label: "Crear Estado Personalizado",
+            icon: "add",
+            variant: "success",
+            size: "sm",
+            onClick: () => {
+                const cTime = Number.isFinite(inputCustomTime.valueAsNumber) ? inputCustomTime.valueAsNumber / 3600000 : 12;
+                const selectedVal = selectCopy.value;
+                if (selectedVal === "interpolated") {
+                    applyState("custom", cTime, "Estado Personalizado");
+                } else if (selectedVal.startsWith("copy_")) {
+                    const kfId = selectedVal.replace("copy_", "");
+                    applyState("custom", cTime, "Estado Copiado", kfId);
+                } else {
+                    applyState(selectedVal as any, cTime, "Estado Personalizado");
+                }
+            },
+        });
+        btnAddCustom.style.width = "100%";
 
-        customSection.appendChild(customTitle);
-        customSection.appendChild(customRow1);
-        customSection.appendChild(customRow2);
-        customSection.appendChild(btnAddCustom);
-
-        modal.appendChild(optionsWrap);
-        modal.appendChild(customSection);
-        backdrop.appendChild(modal);
-        document.body.appendChild(backdrop);
+        customSection.append(customRow1, customRow2, btnAddCustom);
+        body.append(optionsWrap, customSection);
+        document.body.appendChild(modalHandle.overlay);
     }
 
     refreshDayClock() {
@@ -3306,14 +3001,10 @@ export class ConstructionMenu {
         const isPlaying = !!config.enableDayNightCycle || !!config.isCycleSimulating;
         if (this.simPlayBtn && this.simPauseBtn) {
             if (isPlaying) {
-                this.simPlayBtn.style.background = "#050";
                 this.simPlayBtn.dataset.active = "true";
-                this.simPauseBtn.style.background = "#333";
                 this.simPauseBtn.dataset.active = "false";
             } else {
-                this.simPlayBtn.style.background = "#333";
                 this.simPlayBtn.dataset.active = "false";
-                this.simPauseBtn.style.background = "#333";
                 this.simPauseBtn.dataset.active = "false";
             }
         }
@@ -3337,10 +3028,10 @@ export class ConstructionMenu {
             this.selectedStateInfo.innerHTML = "";
             const label = document.createElement("span");
             label.textContent = `Estado seleccionado: ${selectedState.label}`;
-            label.style.cssText = "font-weight:bold; color:#ffffff;";
+            label.style.cssText = "font-weight:bold; color:var(--vp-text);";
             const meta = document.createElement("span");
             meta.textContent = `${stateInfo.rangeStr} · ${this.getSkyTypeLabel(selectedState.skyType || "shader")}`;
-            meta.style.cssText = "font-family:monospace; color:#7dd3fc;";
+            meta.style.cssText = "font-family:monospace; color:var(--vp-cyan);";
             this.selectedStateInfo.appendChild(label);
             this.selectedStateInfo.appendChild(meta);
         }
@@ -3434,7 +3125,7 @@ export class ConstructionMenu {
 
         const isFogEnabled = selectedConfig.enableSkyboxFog !== undefined ? !!selectedConfig.enableSkyboxFog : !!interp.enableSkyboxFog;
         if (this.checkSkyboxFog) this.checkSkyboxFog.checked = isFogEnabled;
-        
+
         if (this.inputSkyFogColor) {
             const fc = selectedConfig.fogColor || interp.fogColor || "#87ceeb";
             this.inputSkyFogColor.value = fc;
@@ -3450,751 +3141,34 @@ export class ConstructionMenu {
             this.sliderSkyFogFar.value = String(ff);
             if (this.valSkyFogFar) this.valSkyFogFar.textContent = Number(ff).toFixed(0) + "m";
         }
+        if (this.contentSettings && this.contentSettings.style.display !== "none") syncEnvironmentRanges(this.contentSettings);
     }
 
     renderSaveLoad(container) {
-        // Change container layout to support split view
-        container.style.flexWrap = "wrap";
-        container.style.alignItems = "stretch";
-
-        const leftColumn = document.createElement("div");
-        leftColumn.style.cssText = `
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            flex: 1 1 300px;
-        `;
-
-        const rightColumn = document.createElement("div");
-        rightColumn.style.cssText = `
-            flex: 2 1 300px;
-            min-width: 280px;
-            background: #222;
-            padding: 20px;
-            border-radius: 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            border: 1px solid #444;
-            box-sizing: border-box;
-            overflow: hidden;
-        `;
-
-        const rightTitleRow = document.createElement("div");
-        rightTitleRow.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #555; padding-bottom: 10px; flex-wrap: wrap; gap: 10px;";
-
-        const rightTitle = document.createElement("h3");
-        rightTitle.textContent = "Visualizador de Mapa (JSON)";
-        rightTitle.style.margin = "0";
-
-        // State for JSON logic
-        let filters = {
-            gameVersion: true,
-            timestamp: true,
-            objects: true,
-            gameConfig: true,
-            playerConfig: true
-        };
-        let isEditing = false;
-
-        // Edit Checkbox
-        const editLabel = document.createElement("label");
-        editLabel.style.cssText = "font-size: 13px; color: #facc15; display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: bold;";
-        const editCb = document.createElement("input");
-        editCb.type = "checkbox";
-        editCb.onchange = (e) => {
-            isEditing = e.target.checked;
-            if (isEditing) {
-                jsonTextArea.style.pointerEvents = "auto";
-                jsonTextArea.style.caretColor = "white";
-                jsonTextArea.style.overflow = "auto";
-                jsonPre.style.pointerEvents = "none";
-                jsonPre.style.overflow = "hidden";
-                editorContainer.style.border = "1px solid #6366f1";
-                applyBtn.style.visibility = "visible";
-                filtersContainer.style.opacity = "0.5";
-                filtersContainer.style.pointerEvents = "none";
-            } else {
-                jsonTextArea.style.pointerEvents = "none";
-                jsonTextArea.style.caretColor = "transparent";
-                jsonTextArea.style.overflow = "hidden";
-                jsonPre.style.pointerEvents = "auto";
-                jsonPre.style.overflow = "auto";
-                editorContainer.style.border = "1px solid transparent";
-                applyBtn.style.visibility = "hidden";
-                filtersContainer.style.opacity = "1";
-                filtersContainer.style.pointerEvents = "auto";
-                updateJson();
-            }
-        };
-        editLabel.appendChild(editCb);
-        editLabel.appendChild(document.createTextNode("Habilitar Edición Manual"));
-
-        rightTitleRow.appendChild(rightTitle);
-        rightTitleRow.appendChild(editLabel);
-
-        const editorContainer = document.createElement("div");
-        editorContainer.style.cssText = `
-            position: relative;
-            flex: 1;
-            width: 100%;
-            min-height: 400px;
-            border: 1px solid transparent;
-            border-radius: 6px;
-            background: #111;
-        `;
-
-        const lineNumbersDiv = document.createElement("div");
-        lineNumbersDiv.style.cssText = `
-            position: absolute;
-            top: 0; left: 0; width: 45px; height: 100%;
-            background: #1a1a1a;
-            color: #666;
-            font-family: monospace;
-            font-size: 13px;
-            line-height: 1.5;
-            text-align: right;
-            padding: 12px 10px 12px 0;
-            box-sizing: border-box;
-            border-right: 1px solid #444;
-            border-radius: 6px 0 0 6px;
-            overflow: hidden;
-            user-select: none;
-            white-space: pre;
-        `;
-
-        const jsonPre = document.createElement("pre");
-        jsonPre.style.cssText = `
-            position: absolute;
-            top: 0; left: 45px; width: calc(100% - 45px); height: 100%;
-            background: transparent;
-            color: #d1d5db;
-            font-family: monospace;
-            font-size: 13px;
-            line-height: 1.5;
-            border: 1px solid #555;
-            border-left: none;
-            border-radius: 0 6px 6px 0;
-            padding: 12px;
-            overflow: auto;
-            margin: 0;
-            box-sizing: border-box;
-            white-space: pre;
-            pointer-events: auto;
-        `;
-
-        const jsonTextArea = document.createElement("textarea");
-        jsonTextArea.style.cssText = `
-            position: absolute;
-            top: 0; left: 45px; width: calc(100% - 45px); height: 100%;
-            background: transparent;
-            color: transparent;
-            caret-color: transparent;
-            font-family: monospace;
-            font-size: 13px;
-            line-height: 1.5;
-            border: 1px solid transparent;
-            border-left: none;
-            border-radius: 0 6px 6px 0;
-            padding: 12px;
-            resize: none;
-            overflow: hidden;
-            margin: 0;
-            box-sizing: border-box;
-            white-space: pre;
-            outline: none;
-            pointer-events: none;
-            z-index: 2;
-        `;
-        jsonTextArea.spellcheck = false;
-
-        const updateLineNumbers = (text) => {
-            if (!text) {
-                lineNumbersDiv.textContent = "1\n";
-                return;
-            }
-            const linesCount = text.split("\n").length;
-            let numbersStr = "";
-            for (let i = 1; i <= linesCount; i++) {
-                numbersStr += i + "\n";
-            }
-            lineNumbersDiv.textContent = numbersStr;
-        };
-
-        // Prevent typing from triggering global game inputs (like T for chat)
-        jsonTextArea.addEventListener("keydown", (e) => e.stopPropagation());
-        jsonTextArea.addEventListener("keyup", (e) => e.stopPropagation());
-        jsonTextArea.addEventListener("keypress", (e) => e.stopPropagation());
-
-        // Synchronize scroll and formatting while typing
-        jsonTextArea.addEventListener("scroll", () => {
-            if (isEditing) {
-                jsonPre.scrollTop = jsonTextArea.scrollTop;
-                jsonPre.scrollLeft = jsonTextArea.scrollLeft;
-                lineNumbersDiv.scrollTop = jsonTextArea.scrollTop;
-            }
-        });
-
-        jsonPre.addEventListener("scroll", () => {
-            if (!isEditing) {
-                jsonTextArea.scrollTop = jsonPre.scrollTop;
-                jsonTextArea.scrollLeft = jsonPre.scrollLeft;
-                lineNumbersDiv.scrollTop = jsonPre.scrollTop;
-            }
-        });
-
-        jsonTextArea.addEventListener("input", () => {
-            if (isEditing) {
-                jsonPre.innerHTML = syntaxHighlight(jsonTextArea.value);
-                updateLineNumbers(jsonTextArea.value);
-            }
-        });
-
-        editorContainer.appendChild(lineNumbersDiv);
-        editorContainer.appendChild(jsonPre);
-        editorContainer.appendChild(jsonTextArea);
-
-        const applyBtn = document.createElement("button");
-        applyBtn.textContent = "Aplicar Cambios del JSON";
-        applyBtn.style.cssText = `
-            background: #15803d;
-            color: white;
-            border: none;
-            padding: 10px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: bold;
-            visibility: hidden;
-        `;
-        applyBtn.onclick = () => {
-            try {
-                const newJson = JSON.parse(jsonTextArea.value);
-                if (this.game.loadMap) {
-                    this.game.loadMap(newJson, undefined, true);
-
-                    // Sincronizar en modo colaborativo
-                    if (this.game.networkManager && this.game.networkManager.collaborativeMode) {
-                        this.game.networkManager.broadcastMapSync(newJson);
-                    }
-
-                    editCb.checked = false;
-                    editCb.dispatchEvent(new Event("change"));
-                    alert("¡Cambios aplicados al mapa exitosamente!");
-                }
-            } catch (err) {
-                alert("Error de sintaxis JSON: " + err.message);
-            }
-        };
-
-        // Filters UI
-        const filtersContainer = document.createElement("div");
-        filtersContainer.style.cssText = "display: flex; gap: 15px; flex-wrap: wrap; margin-top: 5px;";
-
-        const createFilter = (key, label) => {
-            const lbl = document.createElement("label");
-            lbl.style.cssText = "font-size: 12px; color: #cbd5e1; display: flex; align-items: center; gap: 4px; cursor: pointer;";
-            const cb = document.createElement("input");
-            cb.type = "checkbox";
-            cb.checked = true;
-            cb.onchange = () => {
-                filters[key] = cb.checked;
-                if (!isEditing) updateJson();
-            };
-            lbl.appendChild(cb);
-            lbl.appendChild(document.createTextNode(label));
-            filtersContainer.appendChild(lbl);
-        };
-
-        createFilter("gameVersion", "Versión");
-        createFilter("timestamp", "Fecha/Hora");
-        createFilter("gameConfig", "Game Config");
-        createFilter("playerConfig", "Player Config");
-        createFilter("objects", "Objetos 3D");
-
-        // Función de Limpiar Sección
-        const deleteContainer = document.createElement("div");
-        deleteContainer.style.cssText = "display: flex; gap: 10px; align-items: center; margin-top: 15px; padding-top: 10px; border-top: 1px solid #444; width: 100%;";
-
-        const deleteSelect = document.createElement("select");
-        deleteSelect.style.cssText = "padding: 5px; background: #333; color: white; border: 1px solid #555; border-radius: 4px;";
-        deleteSelect.innerHTML = `
-            <option value="objects" selected>Objetos 3D</option>
-            <option value="gameConfig">Game Config</option>
-            <option value="playerConfig">Player Config</option>
-            <option value="all">Todo el Mapa (Limpiar)</option>
-        `;
-
-        const deleteBtn = document.createElement("button");
-        deleteBtn.textContent = "Borrar";
-        deleteBtn.style.cssText = "background: #dc2626; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold;";
-
-        deleteBtn.onclick = () => {
-            const section = deleteSelect.value;
-            if (confirm(`¿Estás seguro de que deseas borrar: ${section}?`)) {
-                if (this.game.saveMap && this.game.loadMap) {
-                    const currentMap = this.game.saveMap();
-
-                    if (section === "objects") {
-                        currentMap.objects = [];
-                    } else if (section === "gameConfig") {
-                        currentMap.gameConfig = null;
-                    } else if (section === "playerConfig") {
-                        currentMap.playerConfig = null;
-                    } else if (section === "all") {
-                        currentMap.objects = [];
-                        currentMap.gameConfig = null;
-                        currentMap.playerConfig = null;
-                    }
-
-                    this.game.loadMap(currentMap, undefined, true);
-
-                    if (this.game.networkManager && this.game.networkManager.collaborativeMode) {
-                        this.game.networkManager.broadcastMapSync(currentMap);
-                    }
-
-                    alert(`Sección ${section} borrada correctamente!`);
-                    updateJson();
-                }
-            }
-        };
-
-        deleteContainer.appendChild(document.createTextNode("Limpiar Sección:"));
-        deleteContainer.appendChild(deleteSelect);
-        deleteContainer.appendChild(deleteBtn);
-
-        rightColumn.appendChild(rightTitleRow);
-        rightColumn.appendChild(editorContainer);
-        rightColumn.appendChild(applyBtn);
-        rightColumn.appendChild(filtersContainer);
-        rightColumn.appendChild(deleteContainer);
-
-        const syntaxHighlight = (json) => {
-            if (!json) return "";
-            json = json.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            return json.replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, function (match) {
-                let cls = "color: #fca5a5;"; // number
-                if (/^"/.test(match)) {
-                    if (/:$/.test(match)) {
-                        cls = "color: #93c5fd; font-weight: bold; font-style: normal;"; // key
-                    } else {
-                        cls = "color: #86efac;"; // string
-                    }
-                } else if (/true|false/.test(match)) {
-                    cls = "color: #fcd34d; font-weight: bold;"; // boolean
-                } else if (/null/.test(match)) {
-                    cls = "color: #f87171; font-weight: bold;"; // null
-                }
-                return "<span style=\"" + cls + "\">" + match + "</span>";
-            });
-        };
-
-        const MAX_JSON_SHOWN = 200_000, LARGE_JSON_NOTE = "\n\n… El mapa sigue. Es muy grande para mostrarlo entero aquí; descárgalo para verlo completo.";
-        let lastJsonSnapshot = "";
-        const updateJson = () => {
-            if (!this.game || !this.game.saveMap || isEditing) return;
-            try {
-                const mapData = this.game.saveMap();
-                const filteredData = {};
-
-                if (filters.gameVersion && mapData.gameVersion !== undefined) filteredData.gameVersion = mapData.gameVersion;
-                if (filters.timestamp && mapData.timestamp !== undefined) filteredData.timestamp = mapData.timestamp;
-                if (filters.objects && mapData.objects !== undefined) filteredData.objects = mapData.objects;
-                if (filters.gameConfig && mapData.gameConfig !== undefined) filteredData.gameConfig = mapData.gameConfig;
-                if (filters.playerConfig && mapData.playerConfig !== undefined) filteredData.playerConfig = mapData.playerConfig;
-
-                for (let key in mapData) {
-                    if (!["gameVersion", "timestamp", "objects", "gameConfig", "playerConfig"].includes(key)) {
-                        filteredData[key] = mapData[key];
-                    }
-                }
-
-                // saveMap() regenerates the timestamp on every call. Avoid rebuilding
-                // thousands of highlighted DOM nodes when the map itself did not change.
-                const snapshot = JSON.stringify({ ...filteredData, timestamp: undefined });
-                if (snapshot === lastJsonSnapshot) return;
-                lastJsonSnapshot = snapshot;
-                const rawJson = JSON.stringify(filteredData, null, 2);
-                // Coloring a whole city (hundreds of thousands of words) hangs the editor and nobody could save it:
-                // show how it begins, and leave editing for texts that are complete.
-                const large = rawJson.length > MAX_JSON_SHOWN, shown = large ? rawJson.slice(0, rawJson.lastIndexOf("\n", MAX_JSON_SHOWN)) + LARGE_JSON_NOTE : rawJson;
-                editCb.disabled = large;
-                editLabel.title = large ? "El mapa es muy grande para editarlo aquí. Quita «objects» de los filtros o descárgalo." : "";
-                jsonPre.innerHTML = syntaxHighlight(shown);
-                jsonTextArea.value = shown;
-                updateLineNumbers(shown);
-            } catch (e) { }
-        };
-
-        // Auto update interval
         if (this._jsonUpdateInterval) clearInterval(this._jsonUpdateInterval);
+        this.refreshSaveLoad = mountMapSaveLoad(container, this.game);
         this._jsonUpdateInterval = setInterval(() => {
-            if (container.offsetWidth > 0 && !isEditing) {
-                updateJson();
-            }
+            if (container.offsetWidth > 0) this.refreshSaveLoad();
         }, 1000);
-
-        // Save Map Section
-        const saveSection = document.createElement("div");
-        saveSection.style.cssText = `
-            background: #222;
-            padding: 20px;
-            border-radius: 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            border: 1px solid #444;
-            box-sizing: border-box;
-        `;
-
-        const saveTitle = document.createElement("h3");
-        saveTitle.textContent = "Guardar Mapa";
-        saveTitle.style.margin = "0";
-        saveTitle.style.borderBottom = "1px solid #555";
-        saveTitle.style.paddingBottom = "10px";
-
-        const saveInfo = document.createElement("p");
-        saveInfo.textContent = "Revisa el mapa en el panel derecho o descarga el archivo JSON para guardarlo en tu computadora.";
-        saveInfo.style.color = "#aaa";
-        saveInfo.style.fontSize = "14px";
-        saveInfo.style.margin = "0";
-
-        const btnContainer = document.createElement("div");
-        btnContainer.style.cssText = "display: flex; flex-direction: column; gap: 10px;";
-
-        const baseBtnStyle = `
-            background: #545454ff;
-            color: white;
-            border: none;
-            padding: 12px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 16px;
-            font-weight: bold;
-            transition: background 0.2s;
-        `;
-
-        const saveBtn = document.createElement("button");
-        saveBtn.textContent = "Guardar Mapa (Descargar)";
-        saveBtn.style.cssText = baseBtnStyle;
-        saveBtn.onmouseover = () => saveBtn.style.background = "#656565ff";
-        saveBtn.onmouseout = () => saveBtn.style.background = "#545454ff";
-        saveBtn.onclick = () => {
-            if (this.game.saveMap) {
-                const mapData = this.game.saveMap();
-                const json = JSON.stringify(mapData, null, 2);
-
-                // Download
-                const blob = new Blob([json], { type: "application/json" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "mi_mapa.json";
-                a.click();
-                URL.revokeObjectURL(url);
-
-                alert("Mapa guardado! Archivo descargado.");
-            } else {
-                alert("Error: Función saveMap no encontrada en el juego.");
-            }
-        };
-
-        const platformStatus = document.createElement("div");
-        platformStatus.style.cssText = "min-height: 18px; color: #aaa; font-size: 13px;";
-        platformStatus.textContent = this.game.roomId
-            ? `Mapa activo: ${this.game.roomId}`
-            : "Abre un mapa desde Biblioteca para guardarlo en la plataforma.";
-
-        const platformSaveBtn = document.createElement("button");
-        platformSaveBtn.textContent = "Guardar en Plataforma";
-        platformSaveBtn.style.cssText = baseBtnStyle + "background:#7c3aed;";
-        platformSaveBtn.onmouseover = () => platformSaveBtn.style.background = "#8b5cf6";
-        platformSaveBtn.onmouseout = () => platformSaveBtn.style.background = "#7c3aed";
-        platformSaveBtn.onclick = async () => {
-            if (!this.game.saveMap) {
-                platformStatus.style.color = "#f87171";
-                platformStatus.textContent = "Error: Funcion saveMap no encontrada.";
-                return;
-            }
-
-            platformSaveBtn.disabled = true;
-            platformStatus.style.color = "#fbbf24";
-            platformStatus.textContent = "Guardando version...";
-
-            try {
-                const mapData = this.game.saveMap();
-                const saved = await savePlatformMapForRoom(this.game.roomId, mapData);
-                this.game.activePlatformMap = saved;
-                platformStatus.style.color = "#86efac";
-                platformStatus.textContent = `Guardado v${saved.version} · ${saved.objectCount} objetos`;
-            } catch (err) {
-                platformStatus.style.color = "#f87171";
-                platformStatus.textContent = err instanceof Error ? err.message : "No se pudo guardar en plataforma.";
-            } finally {
-                platformSaveBtn.disabled = false;
-            }
-        };
-
-        btnContainer.appendChild(saveBtn);
-        btnContainer.appendChild(platformSaveBtn);
-        btnContainer.appendChild(platformStatus);
-
-        saveSection.appendChild(saveTitle);
-        saveSection.appendChild(saveInfo);
-        saveSection.appendChild(btnContainer);
-
-        // Load Map Section
-        const loadSection = document.createElement("div");
-        loadSection.style.cssText = `
-            background: #222;
-            padding: 20px;
-            border-radius: 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            border: 1px solid #444;
-            box-sizing: border-box;
-        `;
-
-        const loadTitle = document.createElement("h3");
-        loadTitle.textContent = "Cargar Mapa";
-        loadTitle.style.margin = "0";
-        loadTitle.style.borderBottom = "1px solid #555";
-        loadTitle.style.paddingBottom = "10px";
-
-        const loadInfo = document.createElement("p");
-        loadInfo.textContent = "Selecciona un archivo JSON previamente guardado para cargarlo.";
-        loadInfo.style.color = "#aaa";
-        loadInfo.style.fontSize = "14px";
-        loadInfo.style.margin = "0";
-
-        const fileInput = document.createElement("input");
-        fileInput.type = "file";
-        fileInput.accept = ".json";
-        fileInput.style.color = "white";
-
-        const loadBtn = document.createElement("button");
-        loadBtn.textContent = "Cargar Mapa";
-        loadBtn.style.cssText = baseBtnStyle;
-        loadBtn.onmouseover = () => loadBtn.style.background = "#656565ff";
-        loadBtn.onmouseout = () => loadBtn.style.background = "#545454ff";
-        loadBtn.onclick = () => {
-            if (fileInput.files.length > 0) {
-                const file = fileInput.files[0];
-                const reader = new FileReader();
-                reader.onload = (e) => {
-                    try {
-                        const json = JSON.parse(e.target.result);
-                        if (this.game.loadMap) {
-                            this.game.loadMap(json, undefined, true);
-                            // Interval updates preview normally
-                            setTimeout(updateJson, 100);
-                            alert("Mapa cargado correctamente!");
-                        } else {
-                            alert("Error: Función loadMap no encontrada en el juego.");
-                        }
-                    } catch (err) {
-                        alert("Error al parsear el archivo JSON: " + err);
-                    }
-                };
-                reader.readAsText(file);
-            } else {
-                alert("Por favor selecciona un archivo primero.");
-            }
-        };
-
-        loadSection.appendChild(loadTitle);
-        loadSection.appendChild(loadInfo);
-        loadSection.appendChild(fileInput);
-        loadSection.appendChild(loadBtn);
-
-        // Collab Section
-        const collabSection = document.createElement("div");
-        collabSection.style.cssText = `
-            background: #222;
-            padding: 20px;
-            border-radius: 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 15px;
-            border: 1px solid #444;
-            box-sizing: border-box;
-        `;
-
-        const collabTitle = document.createElement("h3");
-        collabTitle.textContent = "Edición Colaborativa";
-        collabTitle.style.cssText = "margin: 0; border-bottom: 1px solid #555; padding-bottom: 10px;";
-        collabSection.appendChild(collabTitle);
-
-        // Indicador de estado
-        const statusRow = document.createElement("div");
-        statusRow.style.cssText = "display: flex; align-items: center; gap: 8px;";
-
-        const statusDot = document.createElement("span");
-        statusDot.style.cssText = `
-            width: 9px; height: 9px; border-radius: 50%;
-            background: #555; display: inline-block; flex-shrink: 0;
-            transition: background 0.3s;
-        `;
-        const statusText = document.createElement("span");
-        statusText.style.cssText = "font-size: 13px; color: #888; transition: color 0.3s;";
-        statusText.textContent = "Desactivado";
-
-        statusRow.appendChild(statusDot);
-        statusRow.appendChild(statusText);
-        collabSection.appendChild(statusRow);
-
-        // Botón toggle
-        const collabBtn = document.createElement("button");
-        collabBtn.textContent = "Abrir Colaborativo";
-        collabBtn.style.cssText = baseBtnStyle;
-        collabBtn.onmouseover = () => collabBtn.style.background = "#656565ff";
-        collabSection.appendChild(collabBtn);
-
-        // Bloque del link
-        const linkBlock = document.createElement("div");
-        linkBlock.style.cssText = "display: none; flex-direction: column; gap: 8px; border-top: 1px solid #555; padding-top: 12px;";
-
-        const linkLabel = document.createElement("label");
-        linkLabel.textContent = "Link para compartir con colaboradores:";
-        linkLabel.style.cssText = "font-size: 13px; color: #aaa;";
-
-        const linkInput = document.createElement("input");
-        linkInput.type = "text";
-        linkInput.readOnly = true;
-        linkInput.style.cssText = `
-            background: #1a1a1a; color: #ccc;
-            border: 1px solid #555; border-radius: 4px;
-            padding: 8px 10px; font-size: 12px; font-family: monospace;
-            cursor: pointer; outline: none; width: 100%; box-sizing: border-box;
-        `;
-        linkInput.onfocus = () => linkInput.select();
-
-        const copyBtn = document.createElement("button");
-        copyBtn.textContent = "Copiar Link";
-        copyBtn.style.cssText = `
-            background: #545454ff; color: white;
-            border: none; padding: 10px;
-            border-radius: 6px; cursor: pointer; font-size: 14px;
-            font-weight: bold; transition: background 0.2s;
-        `;
-        copyBtn.onmouseover = () => copyBtn.style.background = "#656565ff";
-        copyBtn.onmouseout = () => copyBtn.style.background = "#545454ff";
-        copyBtn.onclick = () => {
-            navigator.clipboard.writeText(linkInput.value).then(() => {
-                copyBtn.textContent = "¡Copiado!";
-                setTimeout(() => { copyBtn.textContent = "Copiar Link"; }, 2000);
-            }).catch(() => {
-                linkInput.select(); document.execCommand("copy");
-                copyBtn.textContent = "¡Copiado!";
-                setTimeout(() => { copyBtn.textContent = "Copiar Link"; }, 2000);
-            });
-        };
-
-        linkBlock.appendChild(linkLabel);
-        linkBlock.appendChild(linkInput);
-        linkBlock.appendChild(copyBtn);
-
-        collabSection.appendChild(linkBlock);
-
-        // Lógica del toggle
-        let collabActive = false;
-        const buildLink = () => {
-            const proto = window.location.protocol === "https:" ? "https:" : "http:";
-            return `${proto}//${window.location.host}/editor/#${this.game.roomId || ""}`;
-        };
-        const applyCollabState = (active) => {
-            statusDot.style.background = active ? "#22c55e" : "#555";
-            statusText.textContent = active ? "Colaborativo ACTIVO" : "Desactivado";
-            statusText.style.color = active ? "#22c55e" : "#888";
-            collabBtn.textContent = active ? "Cerrar Colaborativo" : "Abrir Colaborativo";
-            collabBtn.style.background = active ? "#1d4d1d" : "#545454ff";
-            collabBtn.onmouseout = () => collabBtn.style.background = active ? "#1d4d1d" : "#545454ff";
-            linkBlock.style.display = active ? "flex" : "none";
-        };
-
-        collabBtn.onclick = () => {
-            collabActive = !collabActive;
-            if (this.game.networkManager) this.game.networkManager.collaborativeMode = collabActive;
-            if (collabActive) linkInput.value = buildLink();
-            applyCollabState(collabActive);
-        };
-
-        // Restaurar estado si ya estaba activo al re-abrir el panel
-        if (this.game.networkManager && this.game.networkManager.collaborativeMode) {
-            collabActive = true;
-            linkInput.value = buildLink();
-            applyCollabState(true);
-        }
-
-        leftColumn.appendChild(saveSection);
-        leftColumn.appendChild(loadSection);
-        leftColumn.appendChild(collabSection);
-
-        container.appendChild(leftColumn);
-        container.appendChild(rightColumn);
-
-        // Initial setup
-        setTimeout(updateJson, 50);
     }
 
     renderLibraryGrid(container, items) {
-        // Populate Grid
+        // Populate Grid using the shared `.vp-item-card` primitive tinted by each item's `color`
         items.forEach(item => {
-            const card = document.createElement("div");
-            card.draggable = true;
-            card.style.cssText = `
-                background: #333;
-                border-radius: 8px;
-                padding: 10px;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                gap: 5px;
-                cursor: pointer;
-                transition: transform 0.1s;
-                user-select: none;
-            `;
-            card.onmouseover = () => {
-                if (this.selectedItem !== item) card.style.background = "#444";
-                else card.style.background = "#555";
-            };
-            card.onmouseout = () => {
-                if (this.selectedItem !== item) card.style.background = "#333";
-                else card.style.background = "#555";
-            };
-            card.onclick = () => {
-                // Update selection UI
-                Array.from(container.children).forEach(c => c.style.border = "none");
-                card.style.border = "2px solid #00FF00";
-                this.selectItem(item);
-            };
-
-            card.title = "Doble clic para equiparlo";
-            card.ondblclick = () => {
-                const draft = this.currentDraftItem && this.currentDraftItem._baseId === item.id ? this.currentDraftItem : item;
-                const slots = this.inventoryManager.slots;
-                const free = slots.findIndex((slot) => !slot);
-                const index = free >= 0 ? free : this.inventoryManager.currentSlotIndex;
-                this.inventoryManager.setItem(index, draft.clone ? draft.clone() : draft);
-                this.inventoryManager.selectSlot(index);
-            };
-
-            const img = document.createElement("img");
-            img.src = item.iconPath;
-            img.style.width = "64px";
-            img.style.height = "64px";
-            img.style.objectFit = "contain";
-            img.draggable = false;
-
-            const lbl = document.createElement("span");
-            lbl.textContent = item.name;
-            lbl.style.fontSize = "12px";
-            lbl.style.textAlign = "center";
-
-            card.appendChild(img);
-            card.appendChild(lbl);
+            const card = createVpItemCard({
+                label: item.name,
+                color: item.color,
+                imageSrc: item.iconPath,
+                selected: this.selectedItem === item,
+                draggable: true,
+                onClick: () => {
+                    this.container
+                        ?.querySelectorAll(".vp-item-card.is-selected")
+                        .forEach(c => c.classList.remove("is-selected"));
+                    card.classList.add("is-selected");
+                    this.selectItem(item);
+                },
+            });
 
             // Drag Events — Si el item seleccionado en el panel es este mismo, usamos el draft (con cambios del usuario).
             // Así se preservan las propiedades editadas en el panel derecho.
@@ -4238,30 +3212,14 @@ export class ConstructionMenu {
 
             const section = document.createElement("details");
             section.open = true;
-            section.style.cssText = `
-                background: #2a2a2a;
-                border: 1px solid #444;
-                border-radius: 8px;
-                padding: 10px;
-            `;
+            section.className = "vp-lib-section";
 
             const summary = document.createElement("summary");
+            summary.className = "vp-lib-summary";
             summary.textContent = group.title;
-            summary.style.cssText = `
-                cursor: pointer;
-                color: #fff;
-                font-weight: bold;
-                user-select: none;
-                padding-bottom: 8px;
-            `;
 
             const grid = document.createElement("div");
-            grid.style.cssText = `
-                display: grid;
-                grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-                grid-auto-rows: 120px;
-                gap: 10px;
-            `;
+            grid.className = "vp-lib-grid";
 
             this.renderLibraryGrid(grid, items);
             section.appendChild(summary);
@@ -4272,78 +3230,40 @@ export class ConstructionMenu {
         // Section: Calles o Pistas (Objeto especial con "Crear nuevo" y editor dedicado)
         const roadSection = document.createElement("details");
         roadSection.open = true;
-        roadSection.style.cssText = `
-            background: #2a2a2a;
-            border: 1px solid #444;
-            border-radius: 8px;
-            padding: 10px;
-        `;
+        roadSection.className = "vp-lib-section";
 
         const roadSummary = document.createElement("summary");
+        roadSummary.className = "vp-lib-summary";
         roadSummary.textContent = "Calles o Pistas";
-        roadSummary.style.cssText = `
-            cursor: pointer;
-            color: #fff;
-            font-weight: bold;
-            user-select: none;
-            padding-bottom: 8px;
-        `;
         roadSection.appendChild(roadSummary);
 
         const roadContainer = document.createElement("div");
         roadContainer.style.cssText = "display: flex; flex-direction: column; gap: 8px;";
 
         const roadCard = document.createElement("div");
-        roadCard.style.cssText = `
-            background: rgba(18, 22, 31, 0.85);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 8px;
-            padding: 12px 14px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            cursor: pointer;
-            transition: all 0.2s ease;
-        `;
-        roadCard.onmouseenter = () => {
-            roadCard.style.background = "rgba(30, 41, 59, 0.9)";
-            roadCard.style.borderColor = "#00f0ff";
-        };
-        roadCard.onmouseleave = () => {
-            roadCard.style.background = "rgba(18, 22, 31, 0.85)";
-            roadCard.style.borderColor = "rgba(255, 255, 255, 0.15)";
-        };
+        roadCard.className = "vp-lib-road-card";
 
         const roadInfo = document.createElement("div");
         roadInfo.style.cssText = "display: flex; align-items: center; gap: 12px;";
-        roadInfo.innerHTML = `
-            <span style="font-size: 26px; line-height: 1;">🛣️</span>
-            <div style="display: flex; flex-direction: column; gap: 2px;">
-                <span style="font-size: 13px; font-weight: bold; color: #fff;">Calles y Pistas 3D</span>
-                <span style="font-size: 11px; color: #94a3b8;">Trazados, circuitos de carreras y carreteras con texturas</span>
-            </div>
+        roadInfo.appendChild(createVpIcon("mapPin", { size: 24, color: "var(--vp-accent)" }));
+        const roadText = document.createElement("div");
+        roadText.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
+        roadText.innerHTML = `
+            <span style="font-size: var(--vp-text-lg); font-weight: 700; color: var(--vp-text);">Calles y Pistas 3D</span>
+            <span style="font-size: var(--vp-text-sm); color: var(--vp-muted);">Trazados, circuitos de carreras y carreteras con texturas</span>
         `;
+        roadInfo.appendChild(roadText);
 
-        const btnCreateNew = document.createElement("button");
-        btnCreateNew.innerHTML = "+ Crear nuevo";
-        btnCreateNew.style.cssText = `
-            background: linear-gradient(135deg, #0284c7, #00f0ff);
-            border: none;
-            color: #000;
-            font-weight: 700;
-            font-size: 11.5px;
-            padding: 7px 14px;
-            border-radius: 6px;
-            cursor: pointer;
-            white-space: nowrap;
-            transition: all 0.15s;
-            box-shadow: 0 2px 8px rgba(0, 240, 255, 0.3);
-        `;
-        btnCreateNew.onclick = (e) => {
-            e.stopPropagation();
-            this.createNewRoadTrack();
-        };
+        const btnCreateNew = createVpButton({
+            label: "Crear nuevo",
+            icon: "add",
+            variant: "accent",
+            size: "xs",
+            onClick: (e) => {
+                e.stopPropagation();
+                this.createNewRoadTrack();
+            },
+        });
 
         roadCard.onclick = () => {
             this.createNewRoadTrack();
@@ -4400,84 +3320,40 @@ export class ConstructionMenu {
         // Placeholder State
         this.panelPlaceholder = document.createElement("div");
         this.panelPlaceholder.textContent = "Selecciona un elemento para editar";
-        this.panelPlaceholder.style.cssText = `
-            flex: 1;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #666;
-            text-align: center;
-        `;
+        this.panelPlaceholder.className = "vp-lib-empty";
 
         // Editor State
         this.panelEditor = document.createElement("div");
-        this.panelEditor.style.cssText = `
-            display: none; /* Hidden init */
-            flex-direction: column;
-            gap: 15px;
-            align-items: center;
-            width: 100%;
-        `;
+        this.panelEditor.className = "vp-lib-editor";
 
         // 1. Title
         this.editorTitleContainer = document.createElement("div");
-        this.editorTitleContainer.style.cssText = `
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            width: 100%;
-            border-bottom: 1px solid #444;
-            padding-bottom: 10px;
-            gap: 10px;
-        `;
+        this.editorTitleContainer.className = "vp-lib-header";
 
         this.editorTitle = document.createElement("h3");
-        this.editorTitle.style.margin = "0";
-        this.editorTitle.style.flex = "1";
-        this.editorTitle.style.textAlign = "left";
+        this.editorTitle.className = "vp-lib-title";
 
-        this.advancedConfigBtn = document.createElement("button");
-        this.advancedConfigBtn.textContent = "Config. Avanzada";
-        this.advancedConfigBtn.style.cssText = `
-            background: #0078d7;
-            color: white;
-            border: none;
-            padding: 7px 10px;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 11px;
-            font-weight: bold;
-            display: none;
-        `;
-        this.advancedConfigBtn.onmouseover = () => this.advancedConfigBtn.style.background = "#005a9e";
-        this.advancedConfigBtn.onmouseout = () => this.advancedConfigBtn.style.background = "#0078d7";
-        this.advancedConfigBtn.onclick = () => {
-            if (!this.advancedWeaponConfigPanel) {
-                this.advancedWeaponConfigPanel = new AdvancedWeaponConfigPanel(this.game, this);
-            }
-            this.advancedWeaponConfigPanel.show(this.currentDraftItem);
-        };
+        this.advancedConfigBtn = createVpButton({
+            label: "Config. Avanzada",
+            icon: "sliders",
+            variant: "accent",
+            size: "xs",
+            onClick: () => {
+                if (!this.advancedWeaponConfigPanel) {
+                    this.advancedWeaponConfigPanel = new AdvancedWeaponConfigPanel(this.game, this);
+                }
+                this.advancedWeaponConfigPanel.show(this.currentDraftItem);
+            },
+        });
+        this.advancedConfigBtn.style.display = "none";
 
         this.editorTitleContainer.appendChild(this.editorTitle);
         this.editorTitleContainer.appendChild(this.advancedConfigBtn);
 
-        // 2. Large Preview (Draggable)
+        // 2. Large Preview (Draggable, tinted with selected item's `--vp-item-accent`)
         this.editorPreview = document.createElement("div");
+        this.editorPreview.className = "vp-lib-preview";
         this.editorPreview.draggable = true;
-        this.editorPreview.style.cssText = `
-            width: 128px;
-            height: 128px;
-            background: #111;
-            border: 2px dashed #444;
-            border-radius: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: grab;
-            transition: 0.2s;
-        `;
-        this.editorPreview.onmouseover = () => this.editorPreview.style.borderColor = "#fff";
-        this.editorPreview.onmouseout = () => this.editorPreview.style.borderColor = "#444";
 
         this.editorImg = document.createElement("img");
         this.editorImg.style.width = "100%";
@@ -4510,15 +3386,12 @@ export class ConstructionMenu {
         pickerRow.style.justifyContent = "space-between";
 
         const pickerLabel = document.createElement("span");
+        pickerLabel.className = "vp-field-label";
         pickerLabel.textContent = "Color:";
 
         this.colorPicker = document.createElement("input");
         this.colorPicker.type = "color";
-        this.colorPicker.style.border = "none";
-        this.colorPicker.style.width = "40px";
-        this.colorPicker.style.height = "40px";
-        this.colorPicker.style.cursor = "pointer";
-        this.colorPicker.style.backgroundColor = "transparent";
+        this.colorPicker.className = "vp-color";
         this.colorPicker.addEventListener("input", (e) => {
             this.updateDraftColor(e.target.value);
         });
@@ -4534,19 +3407,16 @@ export class ConstructionMenu {
         opacityRow.style.justifyContent = "space-between";
 
         const opacityLabel = document.createElement("span");
+        opacityLabel.className = "vp-field-label";
         opacityLabel.textContent = "Opacidad (%):";
 
         this.opacityInput = document.createElement("input");
+        this.opacityInput.className = "vp-input";
         this.opacityInput.type = "number";
         this.opacityInput.min = "0";
         this.opacityInput.max = "100";
         this.opacityInput.value = "100";
-        this.opacityInput.style.width = "50px";
-        this.opacityInput.style.background = "#333";
-        this.opacityInput.style.color = "white";
-        this.opacityInput.style.border = "1px solid #555";
-        this.opacityInput.style.borderRadius = "4px";
-        this.opacityInput.style.padding = "4px";
+        this.opacityInput.style.cssText = "width:78px;padding:5px 8px;font-size:var(--vp-text-md);text-align:center;";
 
         this.opacityInput.addEventListener("input", (e) => {
             let val = parseInt(e.target.value);
@@ -4579,14 +3449,8 @@ export class ConstructionMenu {
 
         colors.forEach(c => {
             const swatch = document.createElement("div");
-            swatch.style.cssText = `
-                width: 24px; 
-                height: 24px; 
-                background-color: ${c}; 
-                border-radius: 4px; 
-                cursor: pointer; 
-                border: 1px solid #555;
-            `;
+            swatch.className = "vp-lib-swatch";
+            swatch.style.backgroundColor = c;
             swatch.onclick = () => {
                 this.colorPicker.value = c; // Sync picker
                 this.updateDraftColor(c);
@@ -4600,12 +3464,7 @@ export class ConstructionMenu {
         this.panelEditor.appendChild(this.editorPreview);
 
         this.defaultEditorControlsSlot = document.createElement("div");
-        this.defaultEditorControlsSlot.style.cssText = `
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        `;
+        this.defaultEditorControlsSlot.className = "vp-lib-controls";
 
         this.sectionedEditor = new SectionedItemEditor();
         this.sectionedEditor.setDetached(true);
@@ -4627,11 +3486,12 @@ export class ConstructionMenu {
             flex-direction: column;
             gap: 10px;
             margin-top: 10px;
-            border-top: 1px solid #444;
-            padding-top: 10px;
+            border-top: 2px solid color-mix(in srgb, var(--vp-muted) 28%, transparent);
+            padding-top: 12px;
         `;
 
         const textureLabel = document.createElement("span");
+        textureLabel.className = "vp-field-label";
         textureLabel.textContent = "Textura:";
         textureContainer.appendChild(textureLabel);
 
@@ -4639,12 +3499,12 @@ export class ConstructionMenu {
         textureGrid.style.cssText = `
             display: grid;
             grid-template-columns: repeat(4, 1fr);
-            gap: 5px;
+            gap: 8px;
         `;
 
         // Texture Options
         const textures = [
-            { name: "Ninguna", path: null, color: "#333" },
+            { name: "Ninguna", path: null, color: "var(--vp-panel-3)" },
             { name: "Ladrillo", path: "/assets/textures/obj/brick.png", img: "/assets/textures/obj/brick.png" },
             { name: "Concreto", path: "/assets/textures/obj/concrete.png", img: "/assets/textures/obj/concrete.png" },
             { name: "Madera", path: "/assets/textures/obj/wood.png", img: "/assets/textures/obj/wood.png" },
@@ -4655,23 +3515,14 @@ export class ConstructionMenu {
             const btn = document.createElement("div");
             btn.className = "texture-btn";
             btn.title = tex.name;
-            btn.style.cssText = `
-                width: 100%;
-                aspect-ratio: 1;
-                border: 1px solid #555;
-                border-radius: 4px;
-                cursor: pointer;
-                background-color: ${tex.color || "transparent"};
-                background-image: ${tex.img ? `url(${tex.img})` : "none"};
-                background-size: cover;
-                background-position: center;
-            `;
+            btn.style.backgroundColor = tex.color || "transparent";
+            btn.style.backgroundImage = tex.img ? `url(${tex.img})` : "none";
             btn.onclick = () => {
                 this.updateDraftTexture(tex.path);
                 // Highlight selection
                 const allBtns = this.panelEditor.querySelectorAll(".texture-btn");
-                allBtns.forEach(c => c.style.borderColor = "#555");
-                btn.style.borderColor = "#00FF00";
+                allBtns.forEach(c => c.classList.remove("is-selected"));
+                btn.classList.add("is-selected");
             };
             textureGrid.appendChild(btn);
         });
@@ -4682,14 +3533,15 @@ export class ConstructionMenu {
 
         const customTextureTitle = document.createElement("span");
         customTextureTitle.textContent = "Tus texturas subidas:";
-        customTextureTitle.style.cssText = "font-size: 12px; color: #aaa;";
+        customTextureTitle.className = "vp-field-hint";
+        customTextureTitle.style.fontWeight = "700";
         textureContainer.appendChild(customTextureTitle);
 
         const customTextureGrid = document.createElement("div");
         customTextureGrid.style.cssText = `
             display: grid;
             grid-template-columns: repeat(4, 1fr);
-            gap: 5px;
+            gap: 8px;
             min-height: 32px;
         `;
         this.customTextureGrid = customTextureGrid;
@@ -4721,15 +3573,15 @@ export class ConstructionMenu {
                     this.customTextureAssets = [asset, ...(this.customTextureAssets || []).filter((item) => item.id !== asset.id)];
                     this.renderCustomTextureButtons();
                     uploadBtn.textContent = "Textura Cargada";
-                    uploadBtn.style.color = "#00FF00";
+                    uploadBtn.style.color = "var(--vp-success)";
 
                     const allBtns = this.panelEditor.querySelectorAll(".texture-btn");
-                    allBtns.forEach(c => c.style.borderColor = "#555");
+                    allBtns.forEach(c => c.classList.remove("is-selected"));
                 } catch (err) {
                     console.error("No se pudo subir la textura", err);
                     alert(err instanceof Error ? err.message : "No se pudo subir la textura");
                     uploadBtn.textContent = originalText;
-                    uploadBtn.style.color = "white";
+                    uploadBtn.style.color = "";
                 } finally {
                     uploadBtn.disabled = false;
                     fileInput.value = "";
@@ -4737,19 +3589,14 @@ export class ConstructionMenu {
             }
         });
 
-        const uploadBtn = document.createElement("button");
+        const uploadBtn = createVpButton({
+            label: "Subir Textura Personal",
+            icon: "upload",
+            variant: "secondary",
+            size: "sm",
+        });
         uploadBtn.id = "texture-upload-btn";
-        uploadBtn.textContent = "Subir Textura Personal";
-        uploadBtn.style.cssText = `
-            flex: 1;
-            background: #444;
-            color: white;
-            border: none;
-            padding: 8px;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 12px;
-        `;
+        uploadBtn.style.flex = "1";
         uploadBtn.onclick = () => fileInput.click();
 
         uploadRow.appendChild(fileInput);
@@ -4757,28 +3604,29 @@ export class ConstructionMenu {
         textureContainer.appendChild(uploadRow);
 
         const textureSettingsPanel = document.createElement("div");
+        textureSettingsPanel.className = "vp-card";
         textureSettingsPanel.style.cssText = `
             display: flex;
             flex-direction: column;
             gap: 8px;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid #333;
-            border-radius: 6px;
-            padding: 10px;
+            background: var(--vp-panel-3);
+            padding: 12px;
         `;
 
         const textureSettingsTitle = document.createElement("span");
         textureSettingsTitle.textContent = "Ajuste de textura";
-        textureSettingsTitle.style.cssText = "font-size: 12px; color: #ddd; font-weight: 700;";
+        textureSettingsTitle.className = "vp-field-label";
         textureSettingsPanel.appendChild(textureSettingsTitle);
 
         const modeRow = document.createElement("div");
         modeRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 8px;";
         const modeLabel = document.createElement("span");
         modeLabel.textContent = "Modo";
-        modeLabel.style.cssText = "font-size: 11px; color: #aaa;";
+        modeLabel.className = "vp-field-hint";
+        modeLabel.style.fontWeight = "700";
         const modeSelect = document.createElement("select");
-        modeSelect.style.cssText = "width: 135px; background:#333; color:white; border:1px solid #555; border-radius:4px; padding:4px;";
+        modeSelect.className = "vp-select";
+        modeSelect.style.cssText = "width: 165px; padding: 5px 32px 5px 10px; font-size: var(--vp-text-sm);";
         modeSelect.innerHTML = `
             <option value="auto">Repetir por tamaño</option>
             <option value="stretch">Estirar por cara</option>
@@ -4790,15 +3638,17 @@ export class ConstructionMenu {
         textureSettingsPanel.appendChild(modeRow);
 
         const textureSettingsGrid = document.createElement("div");
-        textureSettingsGrid.style.cssText = "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;";
+        textureSettingsGrid.style.cssText = "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;";
         const makeTextureInput = (key, label, step, min = null) => {
             const wrap = document.createElement("label");
-            wrap.style.cssText = "display:flex; flex-direction:column; gap:3px; font-size:10px; color:#aaa;";
+            wrap.className = "vp-field-hint";
+            wrap.style.cssText = "display:flex; flex-direction:column; gap:4px; font-size:11px; font-weight:700;";
             const input = document.createElement("input");
+            input.className = "vp-input";
             input.type = "number";
             input.step = String(step);
             if (min !== null) input.min = String(min);
-            input.style.cssText = "width:100%; box-sizing:border-box; background:#222; color:white; border:1px solid #444; border-radius:4px; padding:4px;";
+            input.style.cssText = "width:100%; padding:5px 8px; font-size:var(--vp-text-sm);";
             input.onchange = (e) => {
                 const value = parseFloat(e.target.value);
                 if (!isNaN(value)) this.updateDraftTextureSetting(key, value);
@@ -4834,41 +3684,28 @@ export class ConstructionMenu {
 
         // 5. Dimension Controls
         const dimContainer = document.createElement("div");
-        dimContainer.style.cssText = `
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            margin-top: 10px;
-            border-top: 1px solid #444;
-            padding-top: 10px;
-        `;
+        dimContainer.className = "vp-veh-dim-box";
         const dimLabel = document.createElement("span");
-        dimLabel.textContent = "Dimensiones (X, Y, Z):";
+        dimLabel.className = "vp-veh-dim-title";
+        dimLabel.textContent = "Dimensiones (X, Y, Z)";
         dimContainer.appendChild(dimLabel);
 
         const dimRow = document.createElement("div");
-        dimRow.style.cssText = "display: flex; gap: 5px;";
+        dimRow.className = "vp-veh-dim-grid";
 
         const createDimInput = (axis, label) => {
             const container = document.createElement("div");
-            container.style.cssText = "flex: 1; display: flex; flex-direction: column; gap: 2px;";
+            container.className = "vp-veh-dim-cell";
 
             const lbl = document.createElement("span");
+            lbl.className = "vp-field-label";
             lbl.textContent = label;
-            lbl.style.fontSize = "10px";
-            lbl.style.color = "#aaa";
 
             const input = document.createElement("input");
             input.type = "number";
+            input.className = "vp-input";
             input.step = "0.5";
             input.min = "0.1";
-            input.style.width = "100%";
-            input.style.backgroundColor = "#333";
-            input.style.color = "white";
-            input.style.border = "1px solid #555";
-            input.style.borderRadius = "4px";
-            input.style.padding = "4px";
             input.onchange = (e) => {
                 const val = parseFloat(e.target.value);
                 if (!isNaN(val) && val > 0) {
@@ -4891,16 +3728,15 @@ export class ConstructionMenu {
 
         // Radius row
         const radiusRow = document.createElement("div");
-        radiusRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        radiusRow.className = "vp-veh-dim-row";
         const radiusLbl = document.createElement("span");
+        radiusLbl.className = "vp-veh-dim-sublabel";
         radiusLbl.textContent = "Radio:";
-        radiusLbl.style.fontSize = "12px";
-        radiusLbl.style.color = "#aaa";
         const radiusInput = document.createElement("input");
         radiusInput.type = "number";
+        radiusInput.className = "vp-input";
         radiusInput.step = "0.5";
         radiusInput.min = "0.1";
-        radiusInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         radiusInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4928,16 +3764,15 @@ export class ConstructionMenu {
 
         // Length 1 (Height) row
         const length1Row = document.createElement("div");
-        length1Row.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        length1Row.className = "vp-veh-dim-row";
         const length1Lbl = document.createElement("span");
+        length1Lbl.className = "vp-veh-dim-sublabel";
         length1Lbl.textContent = "Largo 1 (Alto):";
-        length1Lbl.style.fontSize = "12px";
-        length1Lbl.style.color = "#aaa";
         const length1Input = document.createElement("input");
         length1Input.type = "number";
+        length1Input.className = "vp-input";
         length1Input.step = "0.5";
         length1Input.min = "0.1";
-        length1Input.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         length1Input.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4954,16 +3789,15 @@ export class ConstructionMenu {
 
         // Length 2 row
         const length2Row = document.createElement("div");
-        length2Row.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        length2Row.className = "vp-veh-dim-row";
         const length2Lbl = document.createElement("span");
+        length2Lbl.className = "vp-veh-dim-sublabel";
         length2Lbl.textContent = "Largo 2:";
-        length2Lbl.style.fontSize = "12px";
-        length2Lbl.style.color = "#aaa";
         const length2Input = document.createElement("input");
         length2Input.type = "number";
+        length2Input.className = "vp-input";
         length2Input.step = "0.5";
         length2Input.min = "0.1";
-        length2Input.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         length2Input.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -4980,15 +3814,14 @@ export class ConstructionMenu {
 
         // Bend Angle X row
         const bendXRow = document.createElement("div");
-        bendXRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        bendXRow.className = "vp-veh-dim-row";
         const bendXLbl = document.createElement("span");
+        bendXLbl.className = "vp-veh-dim-sublabel";
         bendXLbl.textContent = "Doblez Ángulo X (°):";
-        bendXLbl.style.fontSize = "12px";
-        bendXLbl.style.color = "#aaa";
         const bendXInput = document.createElement("input");
         bendXInput.type = "number";
+        bendXInput.className = "vp-input";
         bendXInput.step = "15";
-        bendXInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         bendXInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val)) {
@@ -5005,15 +3838,14 @@ export class ConstructionMenu {
 
         // Bend Angle Y row
         const bendYRow = document.createElement("div");
-        bendYRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        bendYRow.className = "vp-veh-dim-row";
         const bendYLbl = document.createElement("span");
+        bendYLbl.className = "vp-veh-dim-sublabel";
         bendYLbl.textContent = "Doblez Ángulo Y (°):";
-        bendYLbl.style.fontSize = "12px";
-        bendYLbl.style.color = "#aaa";
         const bendYInput = document.createElement("input");
         bendYInput.type = "number";
+        bendYInput.className = "vp-input";
         bendYInput.step = "15";
-        bendYInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         bendYInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val)) {
@@ -5030,16 +3862,15 @@ export class ConstructionMenu {
 
         // Spike Radius row
         const spikeRadiusRow = document.createElement("div");
-        spikeRadiusRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        spikeRadiusRow.className = "vp-veh-dim-row";
         const spikeRadiusLbl = document.createElement("span");
+        spikeRadiusLbl.className = "vp-veh-dim-sublabel";
         spikeRadiusLbl.textContent = "Radio Pinchos:";
-        spikeRadiusLbl.style.fontSize = "12px";
-        spikeRadiusLbl.style.color = "#aaa";
         const spikeRadiusInput = document.createElement("input");
         spikeRadiusInput.type = "number";
+        spikeRadiusInput.className = "vp-input";
         spikeRadiusInput.step = "0.05";
         spikeRadiusInput.min = "0.01";
-        spikeRadiusInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         spikeRadiusInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -5056,16 +3887,15 @@ export class ConstructionMenu {
 
         // Spike Height row
         const spikeHeightRow = document.createElement("div");
-        spikeHeightRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        spikeHeightRow.className = "vp-veh-dim-row";
         const spikeHeightLbl = document.createElement("span");
+        spikeHeightLbl.className = "vp-veh-dim-sublabel";
         spikeHeightLbl.textContent = "Alto Pinchos:";
-        spikeHeightLbl.style.fontSize = "12px";
-        spikeHeightLbl.style.color = "#aaa";
         const spikeHeightInput = document.createElement("input");
         spikeHeightInput.type = "number";
+        spikeHeightInput.className = "vp-input";
         spikeHeightInput.step = "0.05";
         spikeHeightInput.min = "0.01";
-        spikeHeightInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         spikeHeightInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -5082,16 +3912,15 @@ export class ConstructionMenu {
 
         // Spike Spacing row
         const spikeSpacingRow = document.createElement("div");
-        spikeSpacingRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; margin-top: 5px;";
+        spikeSpacingRow.className = "vp-veh-dim-row";
         const spikeSpacingLbl = document.createElement("span");
+        spikeSpacingLbl.className = "vp-veh-dim-sublabel";
         spikeSpacingLbl.textContent = "Separación Pinchos:";
-        spikeSpacingLbl.style.fontSize = "12px";
-        spikeSpacingLbl.style.color = "#aaa";
         const spikeSpacingInput = document.createElement("input");
         spikeSpacingInput.type = "number";
+        spikeSpacingInput.className = "vp-input";
         spikeSpacingInput.step = "0.05";
         spikeSpacingInput.min = "0.05";
-        spikeSpacingInput.style.cssText = "width: 80px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px;";
         spikeSpacingInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && val > 0) {
@@ -5108,36 +3937,28 @@ export class ConstructionMenu {
 
         this.defaultEditorControlsSlot.appendChild(dimContainer);
 
-        // --- NEW: Weapon Controls
-        const weaponControlsContainer = document.createElement("div");
-        weaponControlsContainer.style.cssText = `
-            width: 100%;
-            display: none;
-            flex-direction: column;
-            gap: 10px;
-            border-top: 1px solid #444;
-            padding-top: 10px;
-        `;
+        const equipmentGroup = (title, icon, tone, ...rows) => {
+            const section = document.createElement("section");
+            const heading = document.createElement("h3");
+            heading.textContent = title;
+            applyVpConfigGroup(section, heading, icon, "var(--vp-" + tone + ")");
+            section.append(heading, ...rows);
+            return section;
+        };
 
-        const damageRow = document.createElement("div");
-        damageRow.style.display = "flex";
-        damageRow.style.alignItems = "center";
-        damageRow.style.justifyContent = "space-between";
+        const weaponControlsContainer = document.createElement("div");
+        weaponControlsContainer.className = "vp-equipment";
+
+        const damageRow = document.createElement("label");
+        damageRow.className = "vp-equipment-row";
 
         const damageLabel = document.createElement("span");
         damageLabel.textContent = "Daño:";
 
         this.damageInput = document.createElement("input");
         this.damageInput.type = "number";
+        this.damageInput.className = "vp-input";
         this.damageInput.min = "0";
-        this.damageInput.style.cssText = `
-            width: 50px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 4px;
-            padding: 4px;
-        `;
 
         this.damageInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
@@ -5149,19 +3970,17 @@ export class ConstructionMenu {
         damageRow.appendChild(damageLabel);
         damageRow.appendChild(this.damageInput);
 
-        const cooldownRow = document.createElement("div");
-        cooldownRow.style.display = "flex";
-        cooldownRow.style.alignItems = "center";
-        cooldownRow.style.justifyContent = "space-between";
+        const cooldownRow = document.createElement("label");
+        cooldownRow.className = "vp-equipment-row";
 
         const cooldownLabel = document.createElement("span");
         cooldownLabel.textContent = "Tiempo de Recarga (s):";
 
         this.cooldownInput = document.createElement("input");
         this.cooldownInput.type = "number";
+        this.cooldownInput.className = "vp-input";
         this.cooldownInput.step = "0.1";
         this.cooldownInput.min = "0";
-        this.cooldownInput.style.cssText = this.damageInput.style.cssText;
 
         this.cooldownInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
@@ -5173,23 +3992,14 @@ export class ConstructionMenu {
         cooldownRow.appendChild(cooldownLabel);
         cooldownRow.appendChild(this.cooldownInput);
 
-        const handRow = document.createElement("div");
-        handRow.style.display = "flex";
-        handRow.style.alignItems = "center";
-        handRow.style.justifyContent = "space-between";
+        const handRow = document.createElement("label");
+        handRow.className = "vp-equipment-row";
 
         const handLabel = document.createElement("span");
         handLabel.textContent = "Mano Equipada:";
 
         this.handSelect = document.createElement("select");
-        this.handSelect.style.cssText = `
-            width: 100px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 4px;
-            padding: 4px;
-        `;
+        this.handSelect.className = "vp-select";
 
         const optionRight = document.createElement("option");
         optionRight.value = "right";
@@ -5211,16 +4021,14 @@ export class ConstructionMenu {
         handRow.appendChild(this.handSelect);
 
         // --- Max Scope Row ---
-        const maxScopeRow = document.createElement("div");
-        maxScopeRow.style.display = "flex";
-        maxScopeRow.style.alignItems = "center";
-        maxScopeRow.style.justifyContent = "space-between";
+        const maxScopeRow = document.createElement("label");
+        maxScopeRow.className = "vp-equipment-row";
 
         const maxScopeLabel = document.createElement("span");
         maxScopeLabel.textContent = "Nivel de Mira (Scope):";
 
         this.maxScopeSelect = document.createElement("select");
-        this.maxScopeSelect.style.cssText = this.handSelect.style.cssText;
+        this.maxScopeSelect.className = "vp-select";
 
         [
             { value: 1, text: "Ninguno (1x)" },
@@ -5248,26 +4056,17 @@ export class ConstructionMenu {
         maxScopeRow.appendChild(this.maxScopeSelect);
 
         // --- Recoil Row ---
-        const recoilRow = document.createElement("div");
-        recoilRow.style.display = "flex";
-        recoilRow.style.alignItems = "center";
-        recoilRow.style.justifyContent = "space-between";
+        const recoilRow = document.createElement("label");
+        recoilRow.className = "vp-equipment-row";
 
         const recoilLabel = document.createElement("span");
         recoilLabel.textContent = "Retroceso:";
 
         this.recoilInput = document.createElement("input");
         this.recoilInput.type = "number";
+        this.recoilInput.className = "vp-input";
         this.recoilInput.min = "0";
         this.recoilInput.step = "0.5";
-        this.recoilInput.style.cssText = `
-            width: 60px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 4px;
-            padding: 4px;
-        `;
         this.recoilInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem && this.currentDraftItem.type === "weapon") {
@@ -5279,23 +4078,14 @@ export class ConstructionMenu {
         recoilRow.appendChild(this.recoilInput);
 
         // --- Recoil Mode Row ---
-        const recoilModeRow = document.createElement("div");
-        recoilModeRow.style.display = "flex";
-        recoilModeRow.style.alignItems = "center";
-        recoilModeRow.style.justifyContent = "space-between";
+        const recoilModeRow = document.createElement("label");
+        recoilModeRow.className = "vp-equipment-row";
 
         const recoilModeLabel = document.createElement("span");
         recoilModeLabel.textContent = "Modo Retroceso:";
 
         this.recoilModeSelect = document.createElement("select");
-        this.recoilModeSelect.style.cssText = `
-            width: 100px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 4px;
-            padding: 4px;
-        `;
+        this.recoilModeSelect.className = "vp-select";
 
         const optionHybrid = document.createElement("option");
         optionHybrid.value = "hybrid";
@@ -5321,21 +4111,15 @@ export class ConstructionMenu {
         recoilModeRow.appendChild(this.recoilModeSelect);
 
         // --- Auto-Fire Row ---
-        const autoRow = document.createElement("div");
-        autoRow.style.display = "flex";
-        autoRow.style.alignItems = "center";
-        autoRow.style.justifyContent = "space-between";
+        const autoRow = document.createElement("label");
+        autoRow.className = "vp-equipment-row vp-check-row";
 
         const autoLabel = document.createElement("span");
         autoLabel.textContent = "Automático:";
 
         this.autoInput = document.createElement("input");
         this.autoInput.type = "checkbox";
-        this.autoInput.style.cssText = `
-            cursor: pointer;
-            width: 18px;
-            height: 18px;
-        `;
+        this.autoInput.className = "vp-check";
         this.autoInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.isAuto = e.target.checked;
@@ -5346,19 +4130,17 @@ export class ConstructionMenu {
         autoRow.appendChild(this.autoInput);
 
         // --- Shot Speed Row ---
-        const speedRow = document.createElement("div");
-        speedRow.style.display = "flex";
-        speedRow.style.alignItems = "center";
-        speedRow.style.justifyContent = "space-between";
+        const speedRow = document.createElement("label");
+        speedRow.className = "vp-equipment-row";
 
         const speedLabel = document.createElement("span");
         speedLabel.textContent = "Velocidad de Disparo:";
 
         this.speedInput = document.createElement("input");
         this.speedInput.type = "number";
+        this.speedInput.className = "vp-input";
         this.speedInput.min = "1";
         this.speedInput.step = "5";
-        this.speedInput.style.cssText = this.recoilInput.style.cssText;
         this.speedInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem && this.currentDraftItem.type === "weapon") {
@@ -5370,18 +4152,16 @@ export class ConstructionMenu {
         speedRow.appendChild(this.speedInput);
 
         // --- Bullet Drop Row ---
-        const dropRow = document.createElement("div");
-        dropRow.style.display = "flex";
-        dropRow.style.alignItems = "center";
-        dropRow.style.justifyContent = "space-between";
+        const dropRow = document.createElement("label");
+        dropRow.className = "vp-equipment-row";
 
         const dropLabel = document.createElement("span");
         dropLabel.textContent = "Gravedad (Caída):";
 
         this.dropInput = document.createElement("input");
         this.dropInput.type = "number";
+        this.dropInput.className = "vp-input";
         this.dropInput.step = "0.1";
-        this.dropInput.style.cssText = this.recoilInput.style.cssText;
         this.dropInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem && this.currentDraftItem.type === "weapon") {
@@ -5393,23 +4173,14 @@ export class ConstructionMenu {
         dropRow.appendChild(this.dropInput);
 
         // --- Projectile Type Row ---
-        const projectileTypeRow = document.createElement("div");
-        projectileTypeRow.style.display = "flex";
-        projectileTypeRow.style.alignItems = "center";
-        projectileTypeRow.style.justifyContent = "space-between";
+        const projectileTypeRow = document.createElement("label");
+        projectileTypeRow.className = "vp-equipment-row";
 
         const projectileTypeLabel = document.createElement("span");
         projectileTypeLabel.textContent = "Tipo de Proyectil:";
 
         this.projectileTypeSelect = document.createElement("select");
-        this.projectileTypeSelect.style.cssText = `
-            width: 100px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 4px;
-            padding: 4px;
-        `;
+        this.projectileTypeSelect.className = "vp-select";
 
         const optionBullet = document.createElement("option");
         optionBullet.value = "bullet";
@@ -5433,17 +4204,15 @@ export class ConstructionMenu {
         projectileTypeRow.appendChild(this.projectileTypeSelect);
 
         // --- Tracer Row ---
-        const tracerRow = document.createElement("div");
-        tracerRow.style.display = "flex";
-        tracerRow.style.alignItems = "center";
-        tracerRow.style.justifyContent = "space-between";
+        const tracerRow = document.createElement("label");
+        tracerRow.className = "vp-equipment-row vp-check-row";
 
         const tracerLabel = document.createElement("span");
         tracerLabel.textContent = "Estela de Humo:";
 
         this.tracerInput = document.createElement("input");
         this.tracerInput.type = "checkbox";
-        this.tracerInput.style.cssText = this.autoInput.style.cssText;
+        this.tracerInput.className = "vp-check";
         this.tracerInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.hasTracer = e.target.checked;
@@ -5454,17 +4223,15 @@ export class ConstructionMenu {
         tracerRow.appendChild(this.tracerInput);
 
         // --- Trajectory Line Row ---
-        const trajectoryRow = document.createElement("div");
-        trajectoryRow.style.display = "flex";
-        trajectoryRow.style.alignItems = "center";
-        trajectoryRow.style.justifyContent = "space-between";
+        const trajectoryRow = document.createElement("label");
+        trajectoryRow.className = "vp-equipment-row vp-check-row";
 
         const trajectoryLabel = document.createElement("span");
         trajectoryLabel.textContent = "Línea de trayectoria:";
 
         this.trajectoryInput = document.createElement("input");
         this.trajectoryInput.type = "checkbox";
-        this.trajectoryInput.style.cssText = this.autoInput.style.cssText;
+        this.trajectoryInput.className = "vp-check";
         this.trajectoryInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.hasTrajectoryLine = e.target.checked;
@@ -5475,17 +4242,15 @@ export class ConstructionMenu {
         trajectoryRow.appendChild(this.trajectoryInput);
 
         // --- Rebote Row ---
-        const reboteRow = document.createElement("div");
-        reboteRow.style.display = "flex";
-        reboteRow.style.alignItems = "center";
-        reboteRow.style.justifyContent = "space-between";
+        const reboteRow = document.createElement("label");
+        reboteRow.className = "vp-equipment-row vp-check-row";
 
         const reboteLabel = document.createElement("span");
         reboteLabel.textContent = "Rebote al chocar:";
 
         this.reboteInput = document.createElement("input");
         this.reboteInput.type = "checkbox";
-        this.reboteInput.style.cssText = this.autoInput.style.cssText;
+        this.reboteInput.className = "vp-check";
         this.reboteInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.rebote = e.target.checked;
@@ -5497,17 +4262,15 @@ export class ConstructionMenu {
         reboteRow.appendChild(this.reboteInput);
 
         // --- Impact Effect Row ---
-        const impactRow = document.createElement("div");
-        impactRow.style.display = "flex";
-        impactRow.style.alignItems = "center";
-        impactRow.style.justifyContent = "space-between";
+        const impactRow = document.createElement("label");
+        impactRow.className = "vp-equipment-row vp-check-row";
 
         const impactLabel = document.createElement("span");
         impactLabel.textContent = "Impacto (Humo):";
 
         this.impactInput = document.createElement("input");
         this.impactInput.type = "checkbox";
-        this.impactInput.style.cssText = this.autoInput.style.cssText;
+        this.impactInput.className = "vp-check";
         this.impactInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.hasImpactEffect = e.target.checked;
@@ -5518,16 +4281,14 @@ export class ConstructionMenu {
         impactRow.appendChild(this.impactInput);
 
         // --- Custom Tracer VFX Row ---
-        const customTracerRow = document.createElement("div");
-        customTracerRow.style.display = "flex";
-        customTracerRow.style.alignItems = "center";
-        customTracerRow.style.justifyContent = "space-between";
+        const customTracerRow = document.createElement("label");
+        customTracerRow.className = "vp-equipment-row";
 
         const customTracerLabel = document.createElement("span");
         customTracerLabel.textContent = "Estela Especial VFX:";
 
         this.customTracerSelect = document.createElement("select");
-        this.customTracerSelect.style.cssText = this.projectileTypeSelect.style.cssText;
+        this.customTracerSelect.className = "vp-select";
 
         ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Cartoon Blue Flamethrower", "Dollar Bill Shower", "Cartoon Lightning Ball", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul"].forEach(opt => {
             const el = document.createElement("option");
@@ -5546,16 +4307,15 @@ export class ConstructionMenu {
         customTracerRow.appendChild(this.customTracerSelect);
 
         // --- Tracer Destroy On Collision Row ---
-        const tracerDestroyRow = document.createElement("div");
-        tracerDestroyRow.style.display = "flex";
-        tracerDestroyRow.style.alignItems = "center";
-        tracerDestroyRow.style.justifyContent = "space-between";
+        const tracerDestroyRow = document.createElement("label");
+        tracerDestroyRow.className = "vp-equipment-row vp-check-row";
 
         const tracerDestroyLabel = document.createElement("span");
         tracerDestroyLabel.textContent = "Eliminar al colisionar:";
 
         this.tracerDestroyInput = document.createElement("input");
         this.tracerDestroyInput.type = "checkbox";
+        this.tracerDestroyInput.className = "vp-check";
         this.tracerDestroyInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.tracerDestroyOnCollision = e.target.checked;
@@ -5566,16 +4326,15 @@ export class ConstructionMenu {
         tracerDestroyRow.appendChild(this.tracerDestroyInput);
 
         // --- Tracer Stay Forever Row ---
-        const tracerStayForeverRow = document.createElement("div");
-        tracerStayForeverRow.style.display = "flex";
-        tracerStayForeverRow.style.alignItems = "center";
-        tracerStayForeverRow.style.justifyContent = "space-between";
+        const tracerStayForeverRow = document.createElement("label");
+        tracerStayForeverRow.className = "vp-equipment-row vp-check-row";
 
         const tracerStayForeverLabel = document.createElement("span");
         tracerStayForeverLabel.textContent = "Permanecer para siempre:";
 
         this.tracerStayForeverInput = document.createElement("input");
         this.tracerStayForeverInput.type = "checkbox";
+        this.tracerStayForeverInput.className = "vp-check";
         this.tracerStayForeverInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.tracerStayForever = e.target.checked;
@@ -5586,16 +4345,14 @@ export class ConstructionMenu {
         tracerStayForeverRow.appendChild(this.tracerStayForeverInput);
 
         // --- Tracer Collision VFX Row ---
-        const tracerCollisionRow = document.createElement("div");
-        tracerCollisionRow.style.display = "flex";
-        tracerCollisionRow.style.alignItems = "center";
-        tracerCollisionRow.style.justifyContent = "space-between";
+        const tracerCollisionRow = document.createElement("label");
+        tracerCollisionRow.className = "vp-equipment-row";
 
         const tracerCollisionLabel = document.createElement("span");
         tracerCollisionLabel.textContent = "Efecto VFX al colisionar:";
 
         this.tracerCollisionSelect = document.createElement("select");
-        this.tracerCollisionSelect.style.cssText = this.projectileTypeSelect.style.cssText;
+        this.tracerCollisionSelect.className = "vp-select";
 
         ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul", ...impactResources.keys()].forEach(opt => {
             const el = document.createElement("option");
@@ -5614,16 +4371,14 @@ export class ConstructionMenu {
         tracerCollisionRow.appendChild(this.tracerCollisionSelect);
 
         // --- Custom Impact VFX Row ---
-        const customImpactRow = document.createElement("div");
-        customImpactRow.style.display = "flex";
-        customImpactRow.style.alignItems = "center";
-        customImpactRow.style.justifyContent = "space-between";
+        const customImpactRow = document.createElement("label");
+        customImpactRow.className = "vp-equipment-row";
 
         const customImpactLabel = document.createElement("span");
         customImpactLabel.textContent = "Impacto Especial VFX:";
 
         this.customImpactSelect = document.createElement("select");
-        this.customImpactSelect.style.cssText = this.projectileTypeSelect.style.cssText;
+        this.customImpactSelect.className = "vp-select";
 
         ["Ninguno", "Bubble Explosion", "Cartoon Bang", "Dollar Bill Shower", "Cartoon Blood Splash", "Cartoon Fireball Explosion", "Cartoon Purple Lightning", "Explosión de Gas Azul", ...impactResources.keys()].forEach(opt => {
             const el = document.createElement("option");
@@ -5638,18 +4393,18 @@ export class ConstructionMenu {
             }
         });
 
+        customImpactRow.append(customImpactLabel, this.customImpactSelect);
+
         // --- Player Impulse Up Checkbox Row ---
-        const playerImpulseUpRow = document.createElement("div");
-        playerImpulseUpRow.style.display = "flex";
-        playerImpulseUpRow.style.alignItems = "center";
-        playerImpulseUpRow.style.justifyContent = "space-between";
+        const playerImpulseUpRow = document.createElement("label");
+        playerImpulseUpRow.className = "vp-equipment-row vp-check-row";
 
         const playerImpulseUpLabel = document.createElement("span");
         playerImpulseUpLabel.textContent = "Habilitar Salto Cohete (Abajo):";
 
         this.playerImpulseUpInput = document.createElement("input");
         this.playerImpulseUpInput.type = "checkbox";
-        this.playerImpulseUpInput.style.cssText = this.autoInput.style.cssText;
+        this.playerImpulseUpInput.className = "vp-check";
         this.playerImpulseUpInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.hasPlayerImpulseUp = e.target.checked;
@@ -5660,18 +4415,16 @@ export class ConstructionMenu {
         playerImpulseUpRow.appendChild(this.playerImpulseUpInput);
 
         // --- Player Impulse Up Force Row ---
-        const playerImpulseUpForceRow = document.createElement("div");
-        playerImpulseUpForceRow.style.display = "flex";
-        playerImpulseUpForceRow.style.alignItems = "center";
-        playerImpulseUpForceRow.style.justifyContent = "space-between";
+        const playerImpulseUpForceRow = document.createElement("label");
+        playerImpulseUpForceRow.className = "vp-equipment-row";
 
         const playerImpulseUpForceLabel = document.createElement("span");
         playerImpulseUpForceLabel.textContent = "Fuerza Salto Cohete:";
 
         this.playerImpulseUpForceInput = document.createElement("input");
         this.playerImpulseUpForceInput.type = "number";
+        this.playerImpulseUpForceInput.className = "vp-input";
         this.playerImpulseUpForceInput.step = "1.0";
-        this.playerImpulseUpForceInput.style.cssText = this.recoilInput.style.cssText;
         this.playerImpulseUpForceInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem && this.currentDraftItem.type === "weapon") {
@@ -5683,20 +4436,18 @@ export class ConstructionMenu {
         playerImpulseUpForceRow.appendChild(this.playerImpulseUpForceInput);
 
         // --- Player Impulse Up Air Reduction Row ---
-        const playerImpulseUpAirRedRow = document.createElement("div");
-        playerImpulseUpAirRedRow.style.display = "flex";
-        playerImpulseUpAirRedRow.style.alignItems = "center";
-        playerImpulseUpAirRedRow.style.justifyContent = "space-between";
+        const playerImpulseUpAirRedRow = document.createElement("label");
+        playerImpulseUpAirRedRow.className = "vp-equipment-row";
 
         const playerImpulseUpAirRedLabel = document.createElement("span");
         playerImpulseUpAirRedLabel.textContent = "Reducción en el Aire (%):";
 
         this.playerImpulseUpAirRedInput = document.createElement("input");
         this.playerImpulseUpAirRedInput.type = "number";
+        this.playerImpulseUpAirRedInput.className = "vp-input";
         this.playerImpulseUpAirRedInput.step = "1.0";
         this.playerImpulseUpAirRedInput.min = "0.0";
         this.playerImpulseUpAirRedInput.max = "100.0";
-        this.playerImpulseUpAirRedInput.style.cssText = this.recoilInput.style.cssText;
         this.playerImpulseUpAirRedInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem && this.currentDraftItem.type === "weapon") {
@@ -5708,17 +4459,15 @@ export class ConstructionMenu {
         playerImpulseUpAirRedRow.appendChild(this.playerImpulseUpAirRedInput);
 
         // --- Player Impulse Back Checkbox Row ---
-        const playerImpulseBackRow = document.createElement("div");
-        playerImpulseBackRow.style.display = "flex";
-        playerImpulseBackRow.style.alignItems = "center";
-        playerImpulseBackRow.style.justifyContent = "space-between";
+        const playerImpulseBackRow = document.createElement("label");
+        playerImpulseBackRow.className = "vp-equipment-row vp-check-row";
 
         const playerImpulseBackLabel = document.createElement("span");
         playerImpulseBackLabel.textContent = "Habilitar Empuje Atrás (Frente):";
 
         this.playerImpulseBackInput = document.createElement("input");
         this.playerImpulseBackInput.type = "checkbox";
-        this.playerImpulseBackInput.style.cssText = this.autoInput.style.cssText;
+        this.playerImpulseBackInput.className = "vp-check";
         this.playerImpulseBackInput.addEventListener("change", (e) => {
             if (this.currentDraftItem && this.currentDraftItem.type === "weapon") {
                 this.currentDraftItem.hasPlayerImpulseBack = e.target.checked;
@@ -5729,18 +4478,16 @@ export class ConstructionMenu {
         playerImpulseBackRow.appendChild(this.playerImpulseBackInput);
 
         // --- Player Impulse Back Force Row ---
-        const playerImpulseBackForceRow = document.createElement("div");
-        playerImpulseBackForceRow.style.display = "flex";
-        playerImpulseBackForceRow.style.alignItems = "center";
-        playerImpulseBackForceRow.style.justifyContent = "space-between";
+        const playerImpulseBackForceRow = document.createElement("label");
+        playerImpulseBackForceRow.className = "vp-equipment-row";
 
         const playerImpulseBackForceLabel = document.createElement("span");
         playerImpulseBackForceLabel.textContent = "Fuerza Empuje Atrás:";
 
         this.playerImpulseBackForceInput = document.createElement("input");
         this.playerImpulseBackForceInput.type = "number";
+        this.playerImpulseBackForceInput.className = "vp-input";
         this.playerImpulseBackForceInput.step = "1.0";
-        this.playerImpulseBackForceInput.style.cssText = this.recoilInput.style.cssText;
         this.playerImpulseBackForceInput.addEventListener("input", (e) => {
             let val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem && this.currentDraftItem.type === "weapon") {
@@ -5751,107 +4498,70 @@ export class ConstructionMenu {
         playerImpulseBackForceRow.appendChild(playerImpulseBackForceLabel);
         playerImpulseBackForceRow.appendChild(this.playerImpulseBackForceInput);
 
-        weaponControlsContainer.appendChild(damageRow);
-        weaponControlsContainer.appendChild(cooldownRow);
-        weaponControlsContainer.appendChild(handRow);
-        weaponControlsContainer.appendChild(maxScopeRow);
-        weaponControlsContainer.appendChild(recoilRow);
-        weaponControlsContainer.appendChild(recoilModeRow);
-        weaponControlsContainer.appendChild(autoRow);
-        weaponControlsContainer.appendChild(speedRow);
-        weaponControlsContainer.appendChild(dropRow);
-        weaponControlsContainer.appendChild(projectileTypeRow);
-        weaponControlsContainer.appendChild(tracerRow);
-        weaponControlsContainer.appendChild(trajectoryRow);
         this.shotSettings = document.createElement("div");
-        weaponControlsContainer.appendChild(this.shotSettings);
-        weaponControlsContainer.appendChild(reboteRow);
         this.blastSettings = document.createElement("div");
-        weaponControlsContainer.appendChild(this.blastSettings);
-        weaponControlsContainer.appendChild(impactRow);
-        weaponControlsContainer.appendChild(customTracerRow);
-        weaponControlsContainer.appendChild(tracerStayForeverRow);
-        weaponControlsContainer.appendChild(tracerDestroyRow);
-        weaponControlsContainer.appendChild(tracerCollisionRow);
-        weaponControlsContainer.appendChild(customImpactRow);
         this.effectScales = document.createElement("div");
-        weaponControlsContainer.appendChild(this.effectScales);
-        weaponControlsContainer.appendChild(playerImpulseUpRow);
-        weaponControlsContainer.appendChild(playerImpulseUpForceRow);
-        weaponControlsContainer.appendChild(playerImpulseUpAirRedRow);
-        weaponControlsContainer.appendChild(playerImpulseBackRow);
-        weaponControlsContainer.appendChild(playerImpulseBackForceRow);
+        weaponControlsContainer.append(
+            equipmentGroup("Manejo y disparo", "target", "cyan", damageRow, cooldownRow,
+                handRow, maxScopeRow, recoilRow, recoilModeRow, autoRow),
+            equipmentGroup("Proyectil y trayectoria", "bolt", "amber", speedRow, dropRow,
+                projectileTypeRow, tracerRow, trajectoryRow, this.shotSettings, reboteRow, this.blastSettings),
+            equipmentGroup("Efectos", "sparkles", "magenta", impactRow, customTracerRow,
+                tracerStayForeverRow, tracerDestroyRow, tracerCollisionRow, customImpactRow, this.effectScales),
+            equipmentGroup("Impulso", "sliders", "green", playerImpulseUpRow, playerImpulseUpForceRow,
+                playerImpulseUpAirRedRow, playerImpulseBackRow, playerImpulseBackForceRow),
+        );
 
         this.defaultEditorControlsSlot.appendChild(weaponControlsContainer);
 
         // --- NEW: Consumable Controls ---
         const consumableControlsContainer = document.createElement("div");
-        consumableControlsContainer.style.cssText = `
-            width: 100%;
-            display: none;
-            flex-direction: column;
-            gap: 14px;
-            border-top: 1px solid #444;
-            padding-top: 10px;
-        `;
+        consumableControlsContainer.className = "vp-equipment";
 
         const createConsumableInputMix = (labelText, min, max, step, initialVal, onChange) => {
             const row = document.createElement("div");
-            row.style.cssText = "display: flex; flex-direction: column; gap: 6px; text-align: left;";
+            row.className = "vp-equipment-mix";
 
             const header = document.createElement("div");
-            header.style.cssText = "display: flex; align-items: center; gap: 8px; margin-bottom: 2px;";
 
             let mode = "standard";
 
-            const toggleBtn = document.createElement("button");
-            toggleBtn.innerHTML = "&#9881;"; // Gear character ⚙
-            toggleBtn.style.cssText = "background: none; border: 1px solid #555; color: #aaa; cursor: pointer; padding: 0; font-size: 11px; border-radius: 4px; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; outline: none; transition: all 0.2s ease;";
-            toggleBtn.title = "Alternar entre barra deslizadora y entrada numérica directa";
-
+            const toggleBtn = createVpButton({ variant: "icon", size: "xs", icon: "edit" });
             const label = document.createElement("span");
             label.textContent = labelText;
-            label.style.cssText = "font-size: 13px; color: #ccc;";
 
             header.appendChild(toggleBtn);
             header.appendChild(label);
             row.appendChild(header);
 
             const flexContainer = document.createElement("div");
-            flexContainer.style.cssText = "display: flex; align-items: center; gap: 10px;";
 
             const slider = document.createElement("input");
             slider.type = "range";
+            slider.className = "vp-range";
             slider.min = String(min);
             slider.max = String(max);
             slider.step = String(step);
             slider.value = String(initialVal);
-            slider.style.cssText = "flex: 1; cursor: pointer;";
 
             const numBox = document.createElement("input");
             numBox.type = "number";
+            numBox.className = "vp-input";
             numBox.min = String(min);
             numBox.max = String(max);
             numBox.step = String(step);
             numBox.value = String(initialVal);
-            numBox.style.cssText = "width: 70px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px 6px; font-size: 13px; text-align: center;";
 
+            slider.setAttribute("aria-label", labelText);
+            numBox.setAttribute("aria-label", labelText);
             const updateView = () => {
-                if (mode === "standard") {
-                    slider.style.display = "block";
-                    numBox.style.width = "70px";
-                    toggleBtn.style.borderColor = "#555";
-                    toggleBtn.style.color = "#aaa";
-                    toggleBtn.innerHTML = "&#9881;"; // Gear
-                } else {
-                    slider.style.display = "none";
-                    numBox.style.width = "100%"; // Take full width of the row when slider is hidden
-                    toggleBtn.style.borderColor = "#44f";
-                    toggleBtn.style.color = "#0ff";
-                    toggleBtn.innerHTML = "&infin;"; // Infinity (Free text mode)
-                }
+                const free = mode === "free";
+                slider.hidden = free;
+                toggleBtn.title = free ? "Mostrar barra deslizante" : "Editar valor libre";
+                toggleBtn.setAttribute("aria-label", toggleBtn.title + " · " + labelText);
+                toggleBtn.replaceChildren(createVpIcon(free ? "sliders" : "edit"));
+                syncVpRange(slider);
             };
-
             toggleBtn.addEventListener("click", () => {
                 mode = mode === "standard" ? "free" : "standard";
                 updateView();
@@ -5859,6 +4569,7 @@ export class ConstructionMenu {
 
             slider.addEventListener("input", (e: any) => {
                 const val = parseFloat(e.target.value);
+                syncVpRange(slider);
                 numBox.value = String(val);
                 onChange(val);
             });
@@ -5872,6 +4583,7 @@ export class ConstructionMenu {
                     if (val > max) val = max;
                     slider.value = String(val);
                 }
+                syncVpRange(slider);
                 numBox.value = String(val);
                 onChange(val);
             });
@@ -5885,13 +4597,13 @@ export class ConstructionMenu {
             return { row, slider, numBox };
         };
 
-        const airLimitMix = createConsumableInputMix("Uso en el Aire (segundos consecutivos):", 1, 30, 0.5, 5, (val) => {
+        const airLimitMix = createConsumableInputMix("Vuelo continuo (s)", 1, 30, 0.5, 5, (val) => {
             if (this.currentDraftItem) this.currentDraftItem.airLimit = val;
         });
         this.airLimitSlider = airLimitMix.slider;
         this.airLimitNumBox = airLimitMix.numBox;
 
-        const consumableUseMix = createConsumableInputMix("Uso Consumible (segundos totales):", 5, 300, 1, 30, (val) => {
+        const consumableUseMix = createConsumableInputMix("Autonomía total (s)", 5, 300, 1, 30, (val) => {
             if (this.currentDraftItem) {
                 this.currentDraftItem.consumableUse = val;
                 this.currentDraftItem.maxConsumableUse = val;
@@ -5900,20 +4612,19 @@ export class ConstructionMenu {
         this.consumableUseSlider = consumableUseMix.slider;
         this.consumableUseNumBox = consumableUseMix.numBox;
 
-        const thrustMix = createConsumableInputMix("Fuerza de Impulso:", 5, 50, 0.5, 25, (val) => {
+        const thrustMix = createConsumableInputMix("Fuerza de impulso", 5, 50, 0.5, 25, (val) => {
             if (this.currentDraftItem) this.currentDraftItem.thrust = val;
         });
         this.thrustSlider = thrustMix.slider;
         this.thrustNumBox = thrustMix.numBox;
 
-        const vfxRow = document.createElement("div");
-        vfxRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; text-align: left;";
+        const vfxRow = document.createElement("label");
+        vfxRow.className = "vp-equipment-row";
         const vfxLabel = document.createElement("span");
         vfxLabel.textContent = "Efecto VFX:";
-        vfxLabel.style.color = "#ccc";
 
         const vfxSelect = document.createElement("select");
-        vfxSelect.style.cssText = "padding: 6px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; font-size: 12px; cursor: pointer; flex: 1;";
+        vfxSelect.className = "vp-select";
         const vfxOptions = ["Humo y Fuego", "Sólo Humo", "Sólo Fuego", "Chispas", "Ninguno"];
         vfxOptions.forEach(opt => {
             const el = document.createElement("option");
@@ -5929,13 +4640,13 @@ export class ConstructionMenu {
         vfxRow.appendChild(vfxLabel);
         vfxRow.appendChild(vfxSelect);
 
-        const heightLimitRow = document.createElement("div");
-        heightLimitRow.style.cssText = "display: flex; align-items: center; gap: 10px; font-size: 13px; text-align: left; margin-top: 5px; cursor: pointer; user-select: none;";
+        const heightLimitRow = document.createElement("label");
+        heightLimitRow.className = "vp-equipment-row vp-check-row";
 
         const heightLimitCheck = document.createElement("input");
         heightLimitCheck.type = "checkbox";
+        heightLimitCheck.className = "vp-check";
         heightLimitCheck.checked = true;
-        heightLimitCheck.style.cssText = "width: 16px; height: 16px; cursor: pointer; flex-shrink: 0;";
         heightLimitCheck.addEventListener("change", (e: any) => {
             if (this.currentDraftItem) {
                 this.currentDraftItem.limitHeightEnabled = e.target.checked;
@@ -5946,30 +4657,22 @@ export class ConstructionMenu {
 
         const heightLimitLabel = document.createElement("span");
         heightLimitLabel.textContent = "Limitar altura de vuelo";
-        heightLimitLabel.style.color = "#ccc";
 
         heightLimitRow.appendChild(heightLimitCheck);
         heightLimitRow.appendChild(heightLimitLabel);
 
-        heightLimitRow.addEventListener("click", (e) => {
-            if (e.target !== heightLimitCheck) {
-                heightLimitCheck.checked = !heightLimitCheck.checked;
-                heightLimitCheck.dispatchEvent(new Event("change"));
-            }
-        });
 
-        const heightValueRow = document.createElement("div");
-        heightValueRow.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; text-align: left; margin-left: 26px; margin-top: 2px;";
+        const heightValueRow = document.createElement("label");
+        heightValueRow.className = "vp-equipment-row";
         const heightValueLabel = document.createElement("span");
-        heightValueLabel.textContent = "Altura Máxima (metros):";
-        heightValueLabel.style.color = "#aaa";
+        heightValueLabel.textContent = "Altura máxima (m)";
         const heightValueInput = document.createElement("input");
         heightValueInput.type = "number";
+        heightValueInput.className = "vp-input";
         heightValueInput.min = "1";
         heightValueInput.max = "500";
         heightValueInput.step = "1";
         heightValueInput.value = "20";
-        heightValueInput.style.cssText = "width: 70px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px 6px; font-size: 13px; text-align: center;";
         heightValueInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem) {
@@ -5981,13 +4684,13 @@ export class ConstructionMenu {
         heightValueRow.appendChild(heightValueInput);
 
         // Cooldown checkbox
-        const jetpackCooldownRow = document.createElement("div");
-        jetpackCooldownRow.style.cssText = "display: flex; align-items: center; gap: 10px; font-size: 13px; text-align: left; margin-top: 5px; cursor: pointer; user-select: none;";
+        const jetpackCooldownRow = document.createElement("label");
+        jetpackCooldownRow.className = "vp-equipment-row vp-check-row";
 
         const cooldownCheck = document.createElement("input");
         cooldownCheck.type = "checkbox";
+        cooldownCheck.className = "vp-check";
         cooldownCheck.checked = false; // Desactivado por defecto
-        cooldownCheck.style.cssText = "width: 16px; height: 16px; cursor: pointer; flex-shrink: 0;";
         cooldownCheck.addEventListener("change", (e: any) => {
             if (this.currentDraftItem) {
                 this.currentDraftItem.cooldownEnabled = e.target.checked;
@@ -5998,31 +4701,23 @@ export class ConstructionMenu {
 
         const jetpackCooldownLabel = document.createElement("span");
         jetpackCooldownLabel.textContent = "Tiempo de recarga";
-        jetpackCooldownLabel.style.color = "#ccc";
 
         jetpackCooldownRow.appendChild(cooldownCheck);
         jetpackCooldownRow.appendChild(jetpackCooldownLabel);
 
-        jetpackCooldownRow.addEventListener("click", (e) => {
-            if (e.target !== cooldownCheck) {
-                cooldownCheck.checked = !cooldownCheck.checked;
-                cooldownCheck.dispatchEvent(new Event("change"));
-            }
-        });
 
         // Cooldown value row
-        const cooldownValueRow = document.createElement("div");
-        cooldownValueRow.style.cssText = "display: none; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; text-align: left; margin-left: 26px; margin-top: 2px;";
+        const cooldownValueRow = document.createElement("label");
+        cooldownValueRow.className = "vp-equipment-row";
         const cooldownValueLabel = document.createElement("span");
-        cooldownValueLabel.textContent = "Tiempo de Recarga (segundos):";
-        cooldownValueLabel.style.color = "#aaa";
+        cooldownValueLabel.textContent = "Recarga (s)";
         const cooldownValueInput = document.createElement("input");
         cooldownValueInput.type = "number";
+        cooldownValueInput.className = "vp-input";
         cooldownValueInput.min = "0.5";
         cooldownValueInput.max = "60";
         cooldownValueInput.step = "0.5";
         cooldownValueInput.value = "3";
-        cooldownValueInput.style.cssText = "width: 70px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; padding: 4px 6px; font-size: 13px; text-align: center;";
         cooldownValueInput.addEventListener("input", (e: any) => {
             const val = parseFloat(e.target.value);
             if (!isNaN(val) && this.currentDraftItem) {
@@ -6034,13 +4729,13 @@ export class ConstructionMenu {
         cooldownValueRow.appendChild(cooldownValueInput);
 
         // Pointer follow checkbox
-        const jetpackPointerFollowRow = document.createElement("div");
-        jetpackPointerFollowRow.style.cssText = "display: flex; align-items: center; gap: 10px; font-size: 13px; text-align: left; margin-top: 5px; cursor: pointer; user-select: none;";
+        const jetpackPointerFollowRow = document.createElement("label");
+        jetpackPointerFollowRow.className = "vp-equipment-row vp-check-row";
 
         const pointerFollowCheck = document.createElement("input");
         pointerFollowCheck.type = "checkbox";
+        pointerFollowCheck.className = "vp-check";
         pointerFollowCheck.checked = true; // Activado por defecto
-        pointerFollowCheck.style.cssText = "width: 16px; height: 16px; cursor: pointer; flex-shrink: 0;";
         pointerFollowCheck.addEventListener("change", (e: any) => {
             if (this.currentDraftItem) {
                 this.currentDraftItem.pointerFollowEnabled = e.target.checked;
@@ -6049,27 +4744,20 @@ export class ConstructionMenu {
         this.pointerFollowCheck = pointerFollowCheck;
 
         const jetpackPointerFollowLabel = document.createElement("span");
-        jetpackPointerFollowLabel.textContent = "Seguimiento del punto al volar estricto";
-        jetpackPointerFollowLabel.style.color = "#ccc";
+        jetpackPointerFollowLabel.textContent = "Seguir puntero en vuelo estricto";
 
         jetpackPointerFollowRow.appendChild(pointerFollowCheck);
         jetpackPointerFollowRow.appendChild(jetpackPointerFollowLabel);
 
-        jetpackPointerFollowRow.addEventListener("click", (e) => {
-            if (e.target !== pointerFollowCheck) {
-                pointerFollowCheck.checked = !pointerFollowCheck.checked;
-                pointerFollowCheck.dispatchEvent(new Event("change"));
-            }
-        });
 
         // Shift flight checkbox
-        const jetpackShiftFlightRow = document.createElement("div");
-        jetpackShiftFlightRow.style.cssText = "display: flex; align-items: center; gap: 10px; font-size: 13px; text-align: left; margin-top: 5px; cursor: pointer; user-select: none;";
+        const jetpackShiftFlightRow = document.createElement("label");
+        jetpackShiftFlightRow.className = "vp-equipment-row vp-check-row";
 
         const shiftFlightCheck = document.createElement("input");
         shiftFlightCheck.type = "checkbox";
+        shiftFlightCheck.className = "vp-check";
         shiftFlightCheck.checked = false; // Desactivado por defecto
-        shiftFlightCheck.style.cssText = "width: 16px; height: 16px; cursor: pointer; flex-shrink: 0;";
         shiftFlightCheck.addEventListener("change", (e: any) => {
             if (this.currentDraftItem) {
                 this.currentDraftItem.shiftFlightEnabled = e.target.checked;
@@ -6078,43 +4766,25 @@ export class ConstructionMenu {
         this.shiftFlightCheck = shiftFlightCheck;
 
         const jetpackShiftFlightLabel = document.createElement("span");
-        jetpackShiftFlightLabel.textContent = "Seguimiento del punto al volar libre";
-        jetpackShiftFlightLabel.style.color = "#ccc";
+        jetpackShiftFlightLabel.textContent = "Seguir puntero en vuelo libre";
 
         jetpackShiftFlightRow.appendChild(shiftFlightCheck);
         jetpackShiftFlightRow.appendChild(jetpackShiftFlightLabel);
 
-        jetpackShiftFlightRow.addEventListener("click", (e) => {
-            if (e.target !== shiftFlightCheck) {
-                shiftFlightCheck.checked = !shiftFlightCheck.checked;
-                shiftFlightCheck.dispatchEvent(new Event("change"));
-            }
-        });
 
-        consumableControlsContainer.appendChild(airLimitMix.row);
-        consumableControlsContainer.appendChild(consumableUseMix.row);
-        consumableControlsContainer.appendChild(thrustMix.row);
-        consumableControlsContainer.appendChild(vfxRow);
-        consumableControlsContainer.appendChild(heightLimitRow);
-        consumableControlsContainer.appendChild(heightValueRow);
-        consumableControlsContainer.appendChild(jetpackCooldownRow);
-        consumableControlsContainer.appendChild(cooldownValueRow);
-        consumableControlsContainer.appendChild(jetpackPointerFollowRow);
-        consumableControlsContainer.appendChild(jetpackShiftFlightRow);
-
+        consumableControlsContainer.append(
+            equipmentGroup("Propulsión", "fire", "amber", airLimitMix.row, consumableUseMix.row, thrustMix.row, vfxRow),
+            equipmentGroup("Límites y recarga", "clock", "cyan", heightLimitRow, heightValueRow,
+                jetpackCooldownRow, cooldownValueRow),
+            equipmentGroup("Dirección de vuelo", "target", "green", jetpackPointerFollowRow, jetpackShiftFlightRow),
+        );
         this.defaultEditorControlsSlot.appendChild(consumableControlsContainer);
         this.editorConsumableControlsContainer = consumableControlsContainer;
 
-        // --- NEW: Logic Controls ---
+        // --- Logic / Material Draft Controls ---
         const logicControlsContainer = document.createElement("div");
-        logicControlsContainer.style.cssText = `
-            width: 100%;
-            display: none;
-            flex-direction: column;
-            gap: 10px;
-            border-top: 1px solid #444;
-            padding-top: 10px;
-        `;
+        logicControlsContainer.className = "vp-config-group vp-lib-logic-group";
+        logicControlsContainer.style.display = "none";
         this.defaultEditorControlsSlot.appendChild(logicControlsContainer);
         this.editorLogicControlsContainer = logicControlsContainer;
 
@@ -6127,10 +4797,7 @@ export class ConstructionMenu {
 
         const dragHint = document.createElement("div");
         dragHint.textContent = "Arrastra la imagen superior a tu inventario";
-        dragHint.style.fontSize = "12px";
-        dragHint.style.color = "#888";
-        dragHint.style.marginTop = "auto";
-        dragHint.style.textAlign = "center";
+        dragHint.className = "vp-lib-hint";
         this.panelEditor.appendChild(dragHint);
 
         container.appendChild(this.panelPlaceholder);
@@ -6168,13 +4835,16 @@ export class ConstructionMenu {
         this.panelEditor.style.display = "flex";
 
         this.editorTitle.textContent = baseItem.name;
+        if (this.editorPreview) {
+            applyVpItemAccent(this.editorPreview, baseItem.color);
+        }
 
         // Init Draft - CRITICAL: Copy scale object to avoid mutation
         const scaleCopy = { ...baseItem.scale };
         this.createDraft(baseItem.id, baseItem.name, baseItem.type, baseItem.color, scaleCopy, baseItem.texturePath, baseItem);
 
         if (baseItem.type === "weapon") {
-            if (this.advancedConfigBtn) this.advancedConfigBtn.style.display = "block";
+            if (this.advancedConfigBtn) this.advancedConfigBtn.style.display = "inline-flex";
             this.editorConstructionControls.style.display = "none";
             this.editorTextureContainer.style.display = "none";
             this.editorDimContainer.style.display = "none";
@@ -6239,6 +4909,7 @@ export class ConstructionMenu {
 
             this.thrustSlider.value = String(thr);
             this.thrustNumBox.value = String(thr);
+            this.editorConsumableControlsContainer.querySelectorAll(".vp-range").forEach(syncVpRange);
 
             this.vfxSelect.value = vfx;
             this.heightLimitCheck.checked = limHeight;
@@ -6286,23 +4957,23 @@ export class ConstructionMenu {
 
         // Reset Texture UI
         const allBtns = this.panelEditor.querySelectorAll(".texture-btn");
-        allBtns.forEach(c => c.style.borderColor = "#555");
+        allBtns.forEach(c => c.classList.remove("is-selected"));
         const selectedTexturePath = baseItem.texturePath || null;
         let matchedTexture = false;
         allBtns.forEach(btn => {
             const bg = btn.style.backgroundImage || "";
             if (selectedTexturePath && bg.includes(selectedTexturePath)) {
-                btn.style.borderColor = "#00FF00";
+                btn.classList.add("is-selected");
                 matchedTexture = true;
             }
         });
-        if (!matchedTexture && allBtns.length > 0) allBtns[0].style.borderColor = "#00FF00";
+        if (!matchedTexture && allBtns.length > 0) allBtns[0].classList.add("is-selected");
         this.syncTextureSettingsInputs(baseItem.textureSettings);
 
         const uploadBtn = this.panelEditor.querySelector("#texture-upload-btn");
         if (uploadBtn) {
             uploadBtn.textContent = "Subir Textura Personal";
-            uploadBtn.style.color = "white";
+            uploadBtn.style.color = "";
         }
 
         // Reset Inputs
@@ -6435,31 +5106,20 @@ export class ConstructionMenu {
             this.editorPreview.style.height = "128px";
         }
 
-        // Safely re-attach all control groups to defaultEditorControlsSlot in deterministic order
-        if (this.editorConstructionControls) {
-            this.defaultEditorControlsSlot.appendChild(this.editorConstructionControls);
+        // Reconnecting hidden Iconify elements can leave their visibility observers stale.
+        const slot = this.defaultEditorControlsSlot;
+        slot.style.display = "flex";
+        const groups = [this.editorConstructionControls, this.editorTextureContainer,
+            this.editorDimContainer, this.editorWeaponControlsContainer,
+            this.editorConsumableControlsContainer, this.editorLogicControlsContainer];
+        groups.filter(Boolean).forEach((group, index) => {
+            if (slot.children[index] !== group) slot.insertBefore(group, slot.children[index] ?? null);
+        });
+        for (const group of [this.editorTextureContainer, this.editorDimContainer]) {
+            if (!group) continue;
+            group.style.borderTop = "1px solid var(--vp-border)";
+            group.style.marginTop = "10px";
         }
-        if (this.editorTextureContainer) {
-            this.defaultEditorControlsSlot.appendChild(this.editorTextureContainer);
-            this.editorTextureContainer.style.borderTop = "1px solid #444";
-            this.editorTextureContainer.style.marginTop = "10px";
-        }
-        if (this.editorDimContainer) {
-            this.defaultEditorControlsSlot.appendChild(this.editorDimContainer);
-            this.editorDimContainer.style.borderTop = "1px solid #444";
-            this.editorDimContainer.style.marginTop = "10px";
-        }
-        if (this.editorWeaponControlsContainer) {
-            this.defaultEditorControlsSlot.appendChild(this.editorWeaponControlsContainer);
-        }
-        if (this.editorConsumableControlsContainer) {
-            this.defaultEditorControlsSlot.appendChild(this.editorConsumableControlsContainer);
-        }
-        if (this.editorLogicControlsContainer) {
-            this.defaultEditorControlsSlot.appendChild(this.editorLogicControlsContainer);
-        }
-
-        this.defaultEditorControlsSlot.style.display = "flex";
     }
 
     setupVehicleSectionedEditor(baseItem) {
@@ -6616,18 +5276,28 @@ export class ConstructionMenu {
         this.restoreDefaultEditorControls();
         this.editorLogicControlsContainer.style.display = "flex";
 
-        const header = document.createElement("div");
-        header.textContent = "Propiedades Lógicas";
-        header.style.cssText = "font-weight: bold; color: #ffaa00; border-bottom: 1px dashed #555; padding-bottom: 5px; margin-bottom: 10px; font-size: 14px; text-align: left; width: 100%;";
+        const header = document.createElement("h4");
+        header.className = "vp-config-group-head";
+        const isMaterial = isShaderProp(type);
+        const isGrass = type === "grass";
+        header.textContent = isMaterial
+            ? "Material del objeto"
+            : isGrass
+                ? "Propiedades de la Grama"
+                : "Propiedades Lógicas";
         this.editorLogicControlsContainer.appendChild(header);
+        applyVpConfigGroup(
+            this.editorLogicControlsContainer,
+            header,
+            isMaterial ? "palette" : isGrass ? "sparkles" : "sliders",
+            isMaterial ? "var(--vp-cyan)" : isGrass ? "var(--vp-green)" : "var(--vp-amber)",
+        );
 
-        if (isShaderProp(type)) {
-            header.textContent = "Material del objeto";
+        if (isMaterial) {
             for (const { key, label, min, max, initial } of shaderControls(type)) {
                 this.createLogicDraftInput(this.editorLogicControlsContainer, label, key, "number", initial, max, min);
             }
-        } else if (type === "grass") {
-            header.textContent = "Propiedades de la Grama";
+        } else if (isGrass) {
             for (const ctrl of GRASS_CONTROLS) {
                 this.createLogicDraftInput(this.editorLogicControlsContainer, ctrl.label, ctrl.key, ctrl.type, ctrl.initial, ctrl.max, ctrl.min ?? 0);
             }
@@ -6704,6 +5374,7 @@ export class ConstructionMenu {
                 { value: "touch", label: "Al tocar" }, { value: "center", label: "Al entrar el centro" }
             ], "touch");
             const hint = document.createElement("small");
+            hint.className = "vp-field-hint";
             hint.textContent = "Coloca los puntos en orden. Abre la lógica de cualquier punto para editar todo el circuito.";
             this.editorLogicControlsContainer.appendChild(hint);
         } else if (type === "interactive_collision") {
@@ -6760,14 +5431,6 @@ export class ConstructionMenu {
     }
 
     createLogicDraftInput(container, labelText, key, type, defaultValue, max = undefined, min = 0) {
-        const row = document.createElement("div");
-        row.style.cssText = "display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom:5px; width: 100%;";
-
-        const label = document.createElement("span");
-        label.textContent = labelText;
-        label.style.color = "#aaa";
-        label.style.fontSize = "13px";
-
         if (!this.currentDraftItem.logicProperties) {
             this.currentDraftItem.logicProperties = {};
         }
@@ -6778,11 +5441,39 @@ export class ConstructionMenu {
 
         const currentVal = this.currentDraftItem.logicProperties[key];
 
+        if (type === "boolean") {
+            const row = document.createElement("label");
+            row.className = "vp-check-row vp-lib-draft-check";
+
+            const label = document.createElement("span");
+            label.textContent = labelText;
+
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.className = "vp-check";
+            input.checked = Boolean(currentVal);
+            input.addEventListener("change", (e) => {
+                this.currentDraftItem.logicProperties[key] = e.target.checked;
+            });
+
+            row.appendChild(label);
+            row.appendChild(input);
+            container.appendChild(row);
+            return;
+        }
+
+        const row = document.createElement("div");
+        row.className = "vp-lib-draft-row";
+
+        const label = document.createElement("span");
+        label.className = "vp-field-label";
+        label.textContent = labelText;
+
         const input = document.createElement("input");
-        input.style.cssText = "background: #333; border: 1px solid #555; color: white; padding: 4px; border-radius: 4px; width: 100px; text-align: right;";
 
         if (type === "number") {
             input.type = "number";
+            input.className = "vp-input vp-lib-draft-input";
             input.step = "0.1";
             input.value = currentVal;
             if (max !== undefined) {
@@ -6799,30 +5490,17 @@ export class ConstructionMenu {
                     this.currentDraftItem.logicProperties[key] = val;
                 }
             });
-        } else if (type === "boolean") {
-            input.type = "checkbox";
-            input.checked = currentVal;
-            input.style.width = "18px";
-            input.style.height = "18px";
-            input.style.cursor = "pointer";
-            input.addEventListener("change", (e) => {
-                this.currentDraftItem.logicProperties[key] = e.target.checked;
-            });
         } else if (type === "color") {
             input.type = "color";
+            input.className = "vp-color";
             input.value = String(currentVal).startsWith("#") ? String(currentVal) : "#44aa00";
-            input.style.width = "50px";
-            input.style.height = "26px";
-            input.style.padding = "0";
-            input.style.cursor = "pointer";
             input.addEventListener("input", (e) => {
                 this.currentDraftItem.logicProperties[key] = e.target.value;
             });
         } else {
             input.type = "text";
+            input.className = "vp-input vp-lib-draft-input";
             input.value = currentVal;
-            input.style.textAlign = "left";
-            input.style.width = "120px";
             input.addEventListener("input", (e) => {
                 this.currentDraftItem.logicProperties[key] = e.target.value;
             });
@@ -6835,12 +5513,11 @@ export class ConstructionMenu {
 
     createLogicDraftSelect(container, labelText, key, options, defaultValue) {
         const row = document.createElement("div");
-        row.style.cssText = "display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom:5px; width: 100%;";
+        row.className = "vp-lib-draft-row";
 
         const label = document.createElement("span");
+        label.className = "vp-field-label";
         label.textContent = labelText;
-        label.style.color = "#aaa";
-        label.style.fontSize = "13px";
 
         if (!this.currentDraftItem.logicProperties) {
             this.currentDraftItem.logicProperties = {};
@@ -6851,7 +5528,7 @@ export class ConstructionMenu {
         }
 
         const select = document.createElement("select");
-        select.style.cssText = "background: #333; border: 1px solid #555; color: white; padding: 4px; border-radius: 4px; width: 120px;";
+        select.className = "vp-select vp-lib-draft-select";
         options.forEach((option) => {
             const opt = document.createElement("option");
             opt.value = option.value;
@@ -7112,8 +5789,8 @@ export class ConstructionMenu {
             this.editorImg.src = this.currentDraftItem.iconPath;
         }
 
-        // Also update preview border to match?
-        this.editorPreview.style.borderColor = hexColor;
+        // Also update preview accent border to match the edited color
+        applyVpItemAccent(this.editorPreview, hexColor);
     }
 
     updateDraftOpacity(opacity) {
@@ -7176,7 +5853,7 @@ export class ConstructionMenu {
         if (assets.length === 0) {
             const empty = document.createElement("div");
             empty.textContent = "Aun no has subido texturas.";
-            empty.style.cssText = "grid-column: 1 / -1; color: #777; font-size: 11px; padding: 6px 0;";
+            empty.style.cssText = "grid-column: 1 / -1; color: var(--vp-muted); font-size: 11px; padding: 6px 0;";
             this.customTextureGrid.appendChild(empty);
             return;
         }
@@ -7186,22 +5863,15 @@ export class ConstructionMenu {
             btn.className = "texture-btn custom-texture-btn";
             btn.title = asset.name;
             btn.style.cssText = `
-                width: 100%;
-                aspect-ratio: 1;
-                border: 1px solid #555;
-                border-radius: 4px;
-                cursor: pointer;
                 background-image: url(${asset.fileUrl});
-                background-size: cover;
-                background-position: center;
                 image-rendering: pixelated;
                 position: relative;
             `;
             btn.onclick = () => {
                 this.updateDraftTexture(asset.fileUrl, asset.id);
                 const allBtns = this.panelEditor.querySelectorAll(".texture-btn");
-                allBtns.forEach((candidate) => candidate.style.borderColor = "#555");
-                btn.style.borderColor = "#00FF00";
+                allBtns.forEach((candidate) => candidate.classList.remove("is-selected"));
+                btn.classList.add("is-selected");
             };
             this.customTextureGrid.appendChild(btn);
         });
@@ -7234,25 +5904,63 @@ export class ConstructionMenu {
         this.game.updateEditorInteractionMode?.();
     }
 
+    setupLogicPanel() {
+        this.contentLogic.className = "vp-logic";
+
+        const library = document.createElement("section");
+        const libraryTitle = document.createElement("h3");
+        libraryTitle.textContent = "Nuevo objeto";
+        applyVpConfigGroup(library, libraryTitle, "widget", "var(--vp-cyan)");
+        this.logicGrid = document.createElement("div");
+        this.logicGrid.className = "vp-logic-scroll";
+        this.renderLogicLibraryGrid(this.logicGrid);
+        library.append(libraryTitle, this.logicGrid);
+
+        const scene = document.createElement("section");
+        const sceneTitle = document.createElement("h3");
+        sceneTitle.textContent = "Objetos en escena";
+        applyVpConfigGroup(scene, sceneTitle, "layers", "var(--vp-amber)");
+        this.logicTreePanel = document.createElement("div");
+        this.logicTreePanel.className = "vp-logic-scroll vp-logic-tree";
+        this.logicPropertiesPanel = document.createElement("div");
+        this.logicPropertiesPanel.className = "vp-logic-scroll vp-logic-inspector";
+        this.showLogicPlaceholder();
+        scene.append(sceneTitle, this.logicTreePanel, this.logicPropertiesPanel);
+        this.contentLogic.append(library, scene);
+    }
+
+    showLogicPlaceholder() {
+        const placeholder = document.createElement("div");
+        placeholder.className = "vp-logic-empty";
+        placeholder.append(createVpIcon("sliders", { size: 24 }), "Selecciona un objeto para editar sus propiedades.");
+        this.logicPropertiesPanel.replaceChildren(placeholder);
+    }
+
     refreshLogicList() {
         if (!this.logicTreePanel) return;
 
-        this.logicTreePanel.innerHTML = "";
+        const collapsed = new Set(Array.from(
+            this.logicTreePanel.querySelectorAll("details:not([open])"), group => group.dataset.logicType
+        ));
+        this.logicTreePanel.replaceChildren();
 
         // Use LogicSystem to scan
         const logicObjects = this.logicSystem.scanScene(this.game.sceneManager.scene);
 
-        if (logicObjects.length === 0) {
-            this.logicTreePanel.innerHTML = "<div style=\"color:#666; text-align:center; padding:10px;\">No hay objetos lógicos en la escena.</div>";
-            const info = document.createElement("div");
-            info.style.cssText = "color:#888; font-size:12px; text-align:center; margin-top:10px; padding:10px;";
-            info.innerHTML = "Aplica lógica con herramientas<br>(ej. Control de Movimiento)";
-            this.logicTreePanel.appendChild(info);
+        if (!this.selectedLogicObject || !logicObjects.includes(this.selectedLogicObject)) {
+            this.selectedLogicObject = null;
+            this.showLogicPlaceholder();
+        }
+        if (!logicObjects.length) {
+            const empty = document.createElement("div");
+            empty.className = "vp-logic-empty";
+            empty.append(createVpIcon("layers", { size: 26 }), "No hay objetos lógicos en la escena.");
+            this.logicTreePanel.append(empty);
             return;
         }
 
         // Group by Logic Type
-        const groups = {};
+        const groups = Object.create(null);
         logicObjects.forEach(obj => {
             let type = "other";
 
@@ -7284,20 +5992,21 @@ export class ConstructionMenu {
         for (const [type, objs] of Object.entries(groups)) {
             // Group Header
             const groupDetails = document.createElement("details");
-            groupDetails.open = true;
-            groupDetails.style.cssText = "background: #333; border-radius: 4px; margin-bottom: 5px;";
+            groupDetails.dataset.logicType = type;
+            groupDetails.open = !collapsed.has(type);
+            groupDetails.className = "vp-lib-section";
 
             const summary = document.createElement("summary");
-            summary.textContent = `${this.logicSystem.getHumanReadableName(type)} (${objs.length})`;
-            summary.style.cssText = "padding: 8px; cursor: pointer; font-weight: bold; user-select: none;";
-
+            summary.className = "vp-lib-summary";
+            summary.append(createVpIcon("arrowRight"), this.logicSystem.getHumanReadableName(type),
+                createVpBadge({ text: String(objs.length), size: "compact", tone: "warning" }));
             groupDetails.appendChild(summary);
 
             const list = document.createElement("div");
-            list.style.cssText = "display: flex; flex-direction: column; padding: 5px; gap: 2px;";
-
+            list.className = "vp-logic-list";
             objs.forEach((obj, index) => {
                 const itemRow = document.createElement("div");
+                itemRow.className = "vp-logic-item";
 
                 // Determine Name: Use signalName if available, otherwise name, otherwise customName, otherwise type-based default
                 let displayName = "";
@@ -7314,74 +6023,36 @@ export class ConstructionMenu {
                     displayName = `${baseName} #${index + 1}`;
                 }
 
-                const mainSpawn=type==="spawn_point" && this.game.roomMaps.stage==="game";
-                if(mainSpawn)displayName=spawnName(obj.userData,index+1);
-                itemRow.textContent = type === CHECKPOINT ? `${obj.userData.logicProperties.circuitName} · ${displayName}` : displayName;
-                itemRow.style.cssText = "padding: 6px; background: #2a2a2a; cursor: pointer; border-radius: 4px; font-size: 14px; user-select: none;";
-
-                if(mainSpawn){
-                    const p=obj.userData.logicProperties;
+                const mainSpawn = type === "spawn_point" && this.game.roomMaps.stage === "game";
+                if (mainSpawn) displayName = spawnName(obj.userData, index + 1);
+                const pick = document.createElement("button");
+                pick.type = "button";
+                pick.className = "vp-logic-pick";
+                pick.textContent = type === CHECKPOINT ? `${obj.userData.logicProperties.circuitName} · ${displayName}` : displayName;
+                if (mainSpawn) {
+                    const props = obj.userData.logicProperties;
                     itemRow.classList.add("rs-logic-spawn");
-                    itemRow.append(groupBadge(this.logicSystem.gameConfig.serverSettings,groupId(p)),baseBadge(this.game.playerConfigManager,p));
+                    pick.append(groupBadge(this.logicSystem.gameConfig.serverSettings, groupId(props)),
+                        baseBadge(this.game.playerConfigManager, props));
                 }
-
-                // Pre-highlight if selected
-                if (this.selectedLogicObject === obj) {
-                    itemRow.style.background = "#555";
-                }
-
-                itemRow.onmouseover = () => {
-                    // Don't change if currently editing (input exists)
-                    if (itemRow.querySelector("input")) return;
-                    itemRow.style.background = "#444";
-                };
-                itemRow.onmouseout = () => {
-                    if (itemRow.querySelector("input")) return;
-                    if (this.selectedLogicObject !== obj) itemRow.style.background = "#2a2a2a";
-                    else itemRow.style.background = "#555";
-                };
-
-                // Single Click: Select
-                itemRow.onclick = () => {
-                    if (itemRow.querySelector("input")) return;
-
-                    // Visual Selection
-                    const allRows = this.logicTreePanel.querySelectorAll("div div");
-                    allRows.forEach(r => r.style.background = "#2a2a2a");
-                    itemRow.style.background = "#555";
-
+                pick.setAttribute("aria-pressed", String(this.selectedLogicObject === obj));
+                pick.onclick = () => {
+                    this.logicTreePanel.querySelectorAll(".vp-logic-pick").forEach(button => {
+                        button.setAttribute("aria-pressed", String(button === pick));
+                    });
                     this.selectedLogicObject = obj;
                     this.renderLogicProperties(obj);
                 };
 
-                // Double Click: Rename
-                itemRow.ondblclick = (e) => {
-                    e.stopPropagation();
-
-                    // Create Input
+                const rename = () => {
                     const input = document.createElement("input");
                     input.type = "text";
                     input.value = displayName;
-                    input.style.cssText = `
-                        width: 100%; 
-                        background: #111; 
-                        color: white; 
-                        border: 1px solid #00FF00; 
-                        padding: 2px 4px; 
-                        font-size: 14px; 
-                        border-radius: 2px;
-                        outline: none;
-                    `;
-
-                    // Replace content
-                    itemRow.textContent = "";
-                    itemRow.appendChild(input);
+                    input.className = "vp-input";
+                    input.setAttribute("aria-label", "Nombre del objeto");
+                    itemRow.replaceChildren(input);
                     input.focus();
-                    // Select all text
                     input.select();
-
-                    // Prevent click propagation from input so it doesn't trigger row onClick
-                    input.onclick = (ev) => ev.stopPropagation();
 
                     const confirm = () => {
                         let newName = input.value.trim();
@@ -7418,11 +6089,20 @@ export class ConstructionMenu {
                     input.onkeydown = (ev) => {
                         ev.stopPropagation();
                         if (ev.key === "Enter") {
-                            confirm();
+                            input.blur();
+                        } else if (ev.key === "Escape") {
+                            input.onblur = null;
+                            itemRow.replaceChildren(pick, edit);
+                            pick.focus();
                         }
                     };
                 };
 
+                pick.ondblclick = rename;
+                const edit = createVpButton({
+                    icon: "edit", variant: "icon", size: "xs", ariaLabel: "Renombrar " + displayName, onClick: rename,
+                });
+                itemRow.append(pick, edit);
                 list.appendChild(itemRow);
             });
 
@@ -7437,19 +6117,31 @@ export class ConstructionMenu {
 
     renderLogicProperties(object) {
         if (!this.logicPropertiesPanel) return;
+        this.logicPropertiesPanel.scrollTop = 0;
         if (object.userData.mapObjectType === "viper_actor") {
+            const card = document.createElement("div");
+            card.className = "vp-config-group";
+            card.style.marginTop = "4px";
+            const head = document.createElement("h3");
+            head.textContent = "Personaje";
+            applyVpConfigGroup(card, head, "users", "var(--vp-cyan)");
             const note = document.createElement("p");
+            note.className = "vp-field-hint";
+            note.style.cssText = "margin: 0; font-size: var(--vp-text-md); line-height: 1.5; text-align: left;";
             note.textContent = "La apariencia, la rutina y las conversaciones se editan en el panel del personaje, con la escena a la vista.";
-            note.style.cssText = "margin: 0 0 12px; font-size: 14px; line-height: 1.45; text-align: left;";
-            const open = document.createElement("button");
-            open.type = "button";
-            open.textContent = "Editar personaje";
-            open.style.cssText = "padding: 10px 16px; border: 0; border-radius: 8px; background: #22d3ee; color: #06202a; font-weight: 700; cursor: pointer;";
-            open.onclick = () => {
-                if (this.isVisible) this.toggle();
-                this.game.editorSelection?.selectSingle(object.userData.groupId || object.userData.uuid, "scene");
-            };
-            this.logicPropertiesPanel.replaceChildren(note, open);
+            const open = createVpButton({
+                label: "Editar personaje",
+                icon: "edit",
+                variant: "accent",
+                size: "md",
+                onClick: () => {
+                    if (this.isVisible) this.toggle();
+                    this.game.editorSelection?.selectSingle(object.userData.groupId || object.userData.uuid, "scene");
+                },
+            });
+            open.style.alignSelf = "flex-start";
+            card.append(head, note, open);
+            this.logicPropertiesPanel.replaceChildren(card);
             return;
         }
         // Delegate to Logic System

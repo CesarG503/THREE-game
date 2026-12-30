@@ -16,10 +16,40 @@ export interface EditorSectionDef {
   title: string;
   subtitle: string;
   iconSvg: string;
+  accent?: string;
   tooltip?: string;
   badge?: string;
   content: HTMLElement;
   onSelect?: () => void;
+}
+
+const SECTION_ACCENT_BY_ID: Record<string, string> = {
+  appearance: "var(--vp-magenta, #ff82c1)",
+  dimensions: "var(--vp-amber, #ffda57)",
+  driving: "var(--vp-cyan, #42dcff)",
+  seats: "var(--vp-purple, #b592ff)",
+  physics: "var(--vp-green, #45f0a6)",
+  durability: "var(--vp-danger, #ff7084)",
+  jetpack: "var(--vp-indigo, #8aa6ff)",
+  fx: "var(--vp-warning, #ffda57)",
+  effects: "var(--vp-warning, #ffda57)",
+  stunts: "var(--vp-success, #45f0a6)",
+  score: "var(--vp-success, #45f0a6)",
+  rewards: "var(--vp-amber, #ffda57)",
+};
+
+const SECTION_ACCENT_CYCLE = [
+  "var(--vp-magenta, #ff82c1)",
+  "var(--vp-amber, #ffda57)",
+  "var(--vp-cyan, #42dcff)",
+  "var(--vp-purple, #b592ff)",
+  "var(--vp-green, #45f0a6)",
+  "var(--vp-danger, #ff7084)",
+  "var(--vp-indigo, #8aa6ff)",
+];
+
+function resolveSectionAccent(sec: EditorSectionDef, index: number): string {
+  return sec.accent || SECTION_ACCENT_BY_ID[sec.id] || SECTION_ACCENT_CYCLE[index % SECTION_ACCENT_CYCLE.length];
 }
 
 export class SectionedItemEditor {
@@ -49,114 +79,38 @@ export class SectionedItemEditor {
       position: relative;
     `;
 
-    // Left Navigation Rail (Icon-Only buttons)
+    // Left Navigation Rail (Icon-Only chunky TOON dock)
     this.railContainer = document.createElement('nav');
     this.railContainer.className = 'sectioned-editor-rail';
     this.railContainer.setAttribute('aria-label', 'Secciones de configuración');
-    this.railContainer.style.cssText = `
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      width: 44px;
-      flex-shrink: 0;
-      background: rgba(18, 18, 24, 0.85);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 6px 3px;
-      box-sizing: border-box;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-      backdrop-filter: blur(8px);
-      align-items: center;
-      height: fit-content;
-      max-height: 100%;
-      overflow-y: auto;
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    `;
 
-    // Right Content Pane (Renders directly into panel space without boxed card container)
+    // Right Content Pane
     this.contentContainer = document.createElement('div');
     this.contentContainer.className = 'sectioned-editor-content';
-    this.contentContainer.style.cssText = `
-      display: flex;
-      flex-direction: column;
-      width: 100%;
-      min-width: 0;
-      background: transparent;
-      border: none;
-      border-radius: 0;
-      padding: 0;
-      box-sizing: border-box;
-      box-shadow: none;
-      backdrop-filter: none;
-    `;
 
     // Header Area
     const headerWrapper = document.createElement('div');
-    headerWrapper.style.cssText = `
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-      padding-bottom: 8px;
-      margin-bottom: 12px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-      flex-shrink: 0;
-      width: 100%;
-    `;
+    headerWrapper.className = 'sectioned-editor-header';
 
     const titleRow = document.createElement('div');
-    titleRow.style.cssText = `
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      width: 100%;
-    `;
+    titleRow.className = 'sectioned-editor-title-row';
 
     this.headerIconBadge = document.createElement('span');
-    this.headerIconBadge.style.cssText = `
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 24px;
-      height: 24px;
-      border-radius: 6px;
-      background: rgba(0, 240, 255, 0.12);
-      color: #00f0ff;
-      border: 1px solid rgba(0, 240, 255, 0.25);
-      flex-shrink: 0;
-    `;
+    this.headerIconBadge.className = 'sectioned-editor-icon-badge';
 
     this.headerTitle = document.createElement('h4');
-    this.headerTitle.style.cssText = `
-      margin: 0;
-      font-size: 13.5px;
-      font-weight: 700;
-      color: #f1f5f9;
-      letter-spacing: 0.2px;
-    `;
+    this.headerTitle.className = 'sectioned-editor-title';
 
     titleRow.append(this.headerIconBadge, this.headerTitle);
 
     this.headerSubtitle = document.createElement('p');
-    this.headerSubtitle.style.cssText = `
-      margin: 0;
-      font-size: 11px;
-      color: #94a3b8;
-      line-height: 1.35;
-      padding-left: 32px;
-    `;
+    this.headerSubtitle.className = 'sectioned-editor-subtitle';
 
     headerWrapper.append(titleRow, this.headerSubtitle);
 
-    // Body Area (seamlessly blends into the panel)
+    // Body Area
     this.bodyContainer = document.createElement('div');
     this.bodyContainer.className = 'sectioned-editor-body';
-    this.bodyContainer.style.cssText = `
-      width: 100%;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    `;
 
     this.contentContainer.append(headerWrapper, this.bodyContainer);
     this.container.append(this.railContainer, this.contentContainer);
@@ -165,11 +119,146 @@ export class SectionedItemEditor {
       const style = document.createElement('style');
       style.id = 'sectioned-item-editor-style';
       style.textContent = `
+        .sectioned-editor-rail {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+          width: 48px;
+          flex-shrink: 0;
+          background: var(--vp-panel, #283059);
+          border: 2.5px solid var(--vp-ink, #101429);
+          border-radius: var(--vp-radius-md, 18px);
+          padding: 7px 4px;
+          box-sizing: border-box;
+          box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 4px 0 var(--vp-ink, #101429);
+          align-items: center;
+          height: fit-content;
+          max-height: 100%;
+          overflow-y: auto;
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
         .sectioned-editor-rail::-webkit-scrollbar,
         .construction-section-rail-wrapper::-webkit-scrollbar {
           display: none !important;
           width: 0 !important;
           height: 0 !important;
+        }
+        .section-rail-btn {
+          position: relative;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 36px;
+          height: 36px;
+          border-radius: var(--vp-radius-sm, 10px);
+          background: var(--vp-panel-3, #1f2648);
+          border: 2px solid var(--vp-ink, #101429);
+          color: color-mix(in srgb, var(--vp-item-accent, var(--vp-muted)) 85%, #fffdf5);
+          box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.12), 0 2.5px 0 var(--vp-ink, #101429);
+          cursor: pointer;
+          padding: 0;
+          outline: none;
+          user-select: none;
+          flex-shrink: 0;
+          transition: transform var(--vp-dur-fast, 140ms) var(--vp-ease, cubic-bezier(0.34, 1.56, 0.64, 1)),
+                      background var(--vp-dur-fast, 140ms) var(--vp-ease, ease),
+                      border-color var(--vp-dur-fast, 140ms) var(--vp-ease, ease),
+                      box-shadow var(--vp-dur-fast, 140ms) var(--vp-ease, ease);
+        }
+        .section-rail-btn svg {
+          width: 18px;
+          height: 18px;
+          display: block;
+          pointer-events: none;
+        }
+        .section-rail-btn:hover:not(.active) {
+          transform: translateY(-2px) scale(1.05);
+          background: color-mix(in srgb, var(--vp-item-accent, var(--vp-accent)) 28%, var(--vp-panel-2));
+          color: #fffdf5;
+          box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), 0 4px 0 var(--vp-ink, #101429);
+        }
+        .section-rail-btn:active {
+          transform: translateY(1px) scale(0.96);
+          box-shadow: 0 1px 0 var(--vp-ink, #101429);
+        }
+        .section-rail-btn.active {
+          background: var(--vp-item-accent, var(--vp-accent));
+          border: 2.5px solid var(--vp-ink, #101429);
+          color: var(--vp-ink, #101429);
+          transform: scale(1.06);
+          box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45), 0 3.5px 0 var(--vp-ink, #101429);
+        }
+        .section-rail-btn:focus-visible {
+          outline: 3px solid var(--vp-amber, #ffda57);
+          outline-offset: 2px;
+        }
+        .sectioned-editor-content {
+          --vp-item-accent: var(--vp-accent, #42dcff);
+          display: flex;
+          flex-direction: column;
+          width: 100%;
+          min-width: 0;
+          background: transparent;
+          border: none;
+          padding: 0;
+          box-sizing: border-box;
+        }
+        .sectioned-editor-header {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          padding-bottom: 10px;
+          margin-bottom: 12px;
+          border-bottom: 2.5px solid color-mix(in srgb, var(--vp-item-accent) 72%, rgba(255, 255, 255, 0.25));
+          flex-shrink: 0;
+          width: 100%;
+        }
+        .sectioned-editor-title-row {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          width: 100%;
+        }
+        .sectioned-editor-icon-badge {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 28px;
+          height: 28px;
+          border-radius: var(--vp-radius-sm, 10px);
+          background: var(--vp-item-accent);
+          color: var(--vp-ink, #101429);
+          border: 2px solid var(--vp-ink, #101429);
+          box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45), 0 2.5px 0 var(--vp-ink, #101429);
+          flex-shrink: 0;
+        }
+        .sectioned-editor-icon-badge svg {
+          width: 16px;
+          height: 16px;
+        }
+        .sectioned-editor-title {
+          margin: 0;
+          font-family: var(--vp-font-display, system-ui, sans-serif);
+          font-size: 14.5px;
+          font-weight: 900;
+          color: color-mix(in srgb, var(--vp-item-accent) 74%, #fffdf5);
+          text-shadow: 0 1.5px 0 var(--vp-ink, #101429);
+          letter-spacing: 0.02em;
+        }
+        .sectioned-editor-subtitle {
+          margin: 0;
+          font-size: 11.5px;
+          font-weight: 600;
+          color: var(--vp-muted, #c9d2f5);
+          line-height: 1.35;
+          padding-left: 37px;
+        }
+        .sectioned-editor-body {
+          width: 100%;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
         }
         @keyframes sectionFadeIn {
           from {
@@ -230,69 +319,9 @@ export class SectionedItemEditor {
       btn.setAttribute('title', `${titleText} — ${sec.subtitle}`);
       btn.setAttribute('aria-label', titleText);
 
-      btn.style.cssText = `
-        position: relative;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 36px;
-        height: 36px;
-        border-radius: 8px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        color: #94a3b8;
-        cursor: pointer;
-        transition: all 0.18s ease;
-        padding: 0;
-        outline: none;
-        user-select: none;
-        flex-shrink: 0;
-      `;
-
+      const accent = resolveSectionAccent(sec, index);
+      btn.style.setProperty('--vp-item-accent', accent);
       btn.innerHTML = sec.iconSvg;
-      const svg = btn.querySelector('svg');
-      if (svg) {
-        svg.style.width = '18px';
-        svg.style.height = '18px';
-        svg.style.display = 'block';
-        svg.style.pointerEvents = 'none';
-      }
-
-      // Indicator bar for active state
-      const indicator = document.createElement('div');
-      indicator.className = 'rail-active-indicator';
-      indicator.style.cssText = `
-        position: absolute;
-        right: -2px;
-        top: 6px;
-        bottom: 6px;
-        width: 3px;
-        border-radius: 2px;
-        background: #00f0ff;
-        opacity: 0;
-        transition: opacity 0.18s ease;
-        box-shadow: 0 0 6px #00f0ff;
-      `;
-      btn.appendChild(indicator);
-
-      // Hover effects
-      btn.onmouseenter = () => {
-        if (this.activeSectionId !== sec.id) {
-          btn.style.background = 'rgba(255, 255, 255, 0.1)';
-          btn.style.color = '#ffffff';
-          btn.style.borderColor = 'rgba(255, 255, 255, 0.2)';
-          btn.style.transform = 'translateY(-1px) scale(1.04)';
-        }
-      };
-
-      btn.onmouseleave = () => {
-        if (this.activeSectionId !== sec.id) {
-          btn.style.background = 'rgba(255, 255, 255, 0.04)';
-          btn.style.color = '#94a3b8';
-          btn.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-          btn.style.transform = 'none';
-        }
-      };
 
       btn.onclick = (e) => {
         e.preventDefault();
@@ -322,25 +351,18 @@ export class SectionedItemEditor {
 
     this.activeSectionId = id;
 
-    // Update buttons
+    // Update buttons & active section accent
+    const targetIndex = this.sections.indexOf(targetSection);
+    const activeAccent = resolveSectionAccent(targetSection, Math.max(0, targetIndex));
+    this.contentContainer.style.setProperty('--vp-item-accent', activeAccent);
+
     this.navButtons.forEach((btn, secId) => {
-      const indicator = btn.querySelector('.rail-active-indicator') as HTMLElement;
       if (secId === id) {
         btn.classList.add('active');
-        btn.style.background = 'linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(59, 130, 246, 0.15))';
-        btn.style.borderColor = 'rgba(0, 240, 255, 0.55)';
-        btn.style.color = '#00f0ff';
-        btn.style.boxShadow = '0 0 12px rgba(0, 240, 255, 0.3)';
-        btn.style.transform = 'none';
-        if (indicator) indicator.style.opacity = '1';
+        btn.setAttribute('aria-current', 'true');
       } else {
         btn.classList.remove('active');
-        btn.style.background = 'rgba(255, 255, 255, 0.04)';
-        btn.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-        btn.style.color = '#94a3b8';
-        btn.style.boxShadow = 'none';
-        btn.style.transform = 'none';
-        if (indicator) indicator.style.opacity = '0';
+        btn.removeAttribute('aria-current');
       }
     });
 

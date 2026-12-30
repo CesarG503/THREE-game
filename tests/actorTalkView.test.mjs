@@ -20,7 +20,7 @@ const listeners = new Set();
 globalThis.window = { innerWidth: 800, innerHeight: 600, addEventListener(type, fn, capture) { assert.equal(type, 'keydown'); assert.equal(capture, true); listeners.add(fn); }, removeEventListener(type, fn, capture) { assert.equal(type, 'keydown'); assert.equal(capture, true); listeners.delete(fn); } };
 function key(key, shiftKey = false) { const e = { key, shiftKey, prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } }; for (const fn of listeners) fn(e); return e; }
 function find(node, predicate) { if (predicate(node)) return node; for (const child of node.children) { const result = find(child, predicate); if (result) return result; } return null; }
-const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 const { ActorTalkView } = await server.ssrLoadModule('/src/client/ui/actors/ActorTalkView.ts');
 test.after(async () => { await server.close(); });
 const view = { actorName: 'Lucía', style: 'dialogue', text: 'Hola', choices: [{ id: 'a', label: 'Sí' }, { id: 'b', label: 'No' }] };

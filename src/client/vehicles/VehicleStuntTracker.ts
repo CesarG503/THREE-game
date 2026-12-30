@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { normalizeMotorbikeSettings, type MotorbikeSettings } from './MotorbikeSettings';
 import { vehicleUp } from './VehicleGravity';
-import { applyResponsivePosition } from '../ui/modules/HUDResponsiveUtils';
+import type { StuntBannerState } from '../ui/bridgeTypes';
 
 export interface StuntTrick {
   name: string;
@@ -48,216 +48,22 @@ export class VehicleStuntTracker {
   // Landing feedback state
   private landingFeedbackTimer = 0;
   private currentFeedback: StuntLandingFeedback | null = null;
-  private crashAnimFrame: number | null = null;
-  private crashAnimTimeout: any = null;
   private landingDebounce = 0;
+  private bannerVisible = false;
+  private showStuntHUD = true;
 
-  // HUD DOM Elements
-  private hudContainer: HTMLDivElement | null = null;
-  private hudTopRow: HTMLDivElement | null = null;
-  private hudAirTimer: HTMLSpanElement | null = null;
-  private hudComboBadge: HTMLSpanElement | null = null;
-  private hudLandingBadge: HTMLSpanElement | null = null;
-  private hudScoreNumber: HTMLDivElement | null = null;
-  private hudTricksContainer: HTMLDivElement | null = null;
-  private hudTotalSessionScore: HTMLDivElement | null = null;
+  constructor(private game?: any) {}
 
-  constructor(private game?: any) {
-    this.initHUD();
+  private hideBanner() {
+    if (!this.bannerVisible) return;
+    this.bannerVisible = false;
+    this.game?.hud?.updateStuntBanner({ visible: false, score: 0 });
   }
 
-  private applyCustomPosition() {
-    if (!this.hudContainer) return;
-    const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
-    const hudSettings = profile?.hudSettings || this.game?.hud?.settings;
-    if (!hudSettings) return;
-
-    const pos = hudSettings.vehicleStuntsPos || { left: '50%', top: '15%', transform: 'translateX(-50%)' };
-    applyResponsivePosition(this.hudContainer, pos);
-
-    if (hudSettings.vehicleStuntsWidth) {
-      const w = hudSettings.vehicleStuntsWidth;
-      this.hudContainer.style.width = typeof w === 'number' ? `${w}px` : w;
-    }
-
-    if (this.hudTotalSessionScore) {
-      this.hudTotalSessionScore.style.display = hudSettings.vehicleStuntsShowTotal ? 'block' : 'none';
-    }
-  }
-
-  private initHUD() {
-    if (typeof document === 'undefined') return;
-
-    this.hudContainer = document.createElement('div');
-    this.hudContainer.id = 'vehicle-stunt-hud';
-    this.hudContainer.style.cssText = `
-      display: none;
-      position: fixed;
-      top: 15%;
-      left: 50%;
-      transform: translateX(-50%);
-      flex-direction: column;
-      align-items: center;
-      gap: 5px;
-      pointer-events: none;
-      z-index: 120;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      user-select: none;
-      box-sizing: border-box;
-      transition: opacity 0.2s ease;
-    `;
-
-    // Top status badges (Air time + Combo + Landing feedback badge)
-    this.hudTopRow = document.createElement('div');
-    this.hudTopRow.style.cssText = `
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      justify-content: center;
-    `;
-
-    this.hudAirTimer = document.createElement('span');
-    this.hudAirTimer.style.cssText = `
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      color: #38bdf8;
-      padding: 3px 8px;
-      border-radius: 9999px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-      box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
-      backdrop-filter: blur(6px);
-    `;
-
-    this.hudComboBadge = document.createElement('span');
-    this.hudComboBadge.style.cssText = `
-      display: none;
-      background: linear-gradient(135deg, rgba(245, 158, 11, 0.9), rgba(239, 68, 68, 0.9));
-      color: #ffffff;
-      padding: 3px 8px;
-      border-radius: 9999px;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      box-shadow: 0 0 14px rgba(245, 158, 11, 0.5);
-      animation: comboPulse 0.6s infinite alternate ease-in-out;
-    `;
-
-    // Small sleek landing badge (e.g. ✨ +150 Aterrizaje perfecto)
-    this.hudLandingBadge = document.createElement('span');
-    this.hudLandingBadge.style.cssText = `
-      display: none;
-      padding: 3px 10px;
-      border-radius: 9999px;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      backdrop-filter: blur(6px);
-      box-shadow: 0 2px 10px rgba(0,0,0,0.5);
-      animation: badgePop 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
-    `;
-
-    this.hudTopRow.append(this.hudAirTimer, this.hudComboBadge, this.hudLandingBadge);
-
-    // Main Score Display (clean, no "ACROBACIA EN CURSO")
-    const scoreBox = document.createElement('div');
-    scoreBox.style.cssText = `
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-    `;
-
-    this.hudScoreNumber = document.createElement('div');
-    this.hudScoreNumber.style.cssText = `
-      font-size: 34px;
-      font-weight: 900;
-      color: #00f0ff;
-      letter-spacing: 1px;
-      text-shadow: 0 0 20px rgba(0, 240, 255, 0.8), 0 2px 6px rgba(0, 0, 0, 0.9);
-      line-height: 1.1;
-      transition: color 0.15s ease, text-shadow 0.15s ease, transform 0.1s cubic-bezier(0.34, 1.56, 0.64, 1);
-    `;
-    this.hudScoreNumber.textContent = '+0 PTS';
-
-    scoreBox.append(this.hudScoreNumber);
-
-    // Tricks Chips Container (Disappearing swiftly)
-    this.hudTricksContainer = document.createElement('div');
-    this.hudTricksContainer.style.cssText = `
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      margin-top: 2px;
-      max-width: 320px;
-    `;
-
-    // Total Session Score (tiny subtle readout, configurable)
-    this.hudTotalSessionScore = document.createElement('div');
-    this.hudTotalSessionScore.style.cssText = `
-      display: none;
-      font-size: 11px;
-      color: #cbd5e1;
-      margin-top: 3px;
-      font-weight: 600;
-    `;
-
-    this.hudContainer.append(this.hudTopRow, scoreBox, this.hudTricksContainer, this.hudTotalSessionScore);
-    document.body.appendChild(this.hudContainer);
-
-    this.injectStyles();
-  }
-
-  private injectStyles() {
-    if (typeof document === 'undefined' || document.getElementById('vehicle-stunt-style')) return;
-    const style = document.createElement('style');
-    style.id = 'vehicle-stunt-style';
-    style.textContent = `
-      @keyframes comboPulse {
-        from { transform: scale(1); filter: brightness(1); }
-        to { transform: scale(1.08); filter: brightness(1.2); }
-      }
-      @keyframes badgePop {
-        from { opacity: 0; transform: scale(0.85); }
-        to { opacity: 1; transform: scale(1); }
-      }
-      @keyframes trickChipIn {
-        from { opacity: 0; transform: translateY(-6px) scale(0.92); }
-        to { opacity: 1; transform: translateY(0) scale(1); }
-      }
-      .trick-chip {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        background: rgba(18, 24, 38, 0.92);
-        border: 1px solid rgba(0, 240, 255, 0.4);
-        border-radius: 8px;
-        padding: 4px 10px;
-        color: #f8fafc;
-        font-size: 12px;
-        font-weight: 700;
-        box-shadow: 0 2px 10px rgba(0, 240, 255, 0.2);
-        animation: trickChipIn 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
-      }
-      .trick-chip-pts {
-        color: #38bdf8;
-        font-weight: 800;
-      }
-    `;
-    document.head.appendChild(style);
-  }
-
-  private cancelCrashAnimation() {
-    if (this.crashAnimFrame !== null) {
-      cancelAnimationFrame(this.crashAnimFrame);
-      this.crashAnimFrame = null;
-    }
-    if (this.crashAnimTimeout !== null) {
-      clearTimeout(this.crashAnimTimeout);
-      this.crashAnimTimeout = null;
-    }
+  private displayBanner(state: StuntBannerState) {
+    if (!this.showStuntHUD) return;
+    this.bannerVisible = true;
+    this.game?.hud?.updateStuntBanner(state);
   }
 
   public handleDismount(crashed = false) {
@@ -275,9 +81,7 @@ export class VehicleStuntTracker {
     this.currentJumpScore = 0;
 
     if (!hadStunt && lostPoints <= 0) {
-      if (this.landingFeedbackTimer <= 0 && this.hudContainer) {
-        this.hudContainer.style.display = 'none';
-      }
+      if (this.landingFeedbackTimer <= 0) this.hideBanner();
       return;
     }
 
@@ -304,13 +108,11 @@ export class VehicleStuntTracker {
     // 1. Process landing feedback countdown if active (always ticks down, even if unmounted / dismounted)
     if (this.landingFeedbackTimer > 0) {
       this.landingFeedbackTimer -= dt;
-      if (this.landingFeedbackTimer <= 0.25 && this.hudContainer && !this.isAirborne) {
-        this.hudContainer.style.opacity = '0';
-      }
       if (this.landingFeedbackTimer <= 0) {
-        if (this.hudContainer && !this.isAirborne) {
-          this.hudContainer.style.display = 'none';
-        }
+        this.hideBanner();
+        this.currentFeedback = null;
+      } else if (this.currentFeedback?.status === 'crash' && this.bannerVisible) {
+        this.renderLanding(this.currentFeedback);
       }
     }
 
@@ -324,9 +126,12 @@ export class VehicleStuntTracker {
 
     const props: MotorbikeSettings = normalizeMotorbikeSettings(bike.userData.logicProperties);
 
+    this.showStuntHUD = props.showStuntHUD;
+    if (!this.showStuntHUD) this.hideBanner();
+
     // If disabled via vehicle configuration, hide HUD and skip
     if (props.scoreSystemEnabled === false) {
-      if (this.hudContainer) this.hudContainer.style.display = 'none';
+      this.hideBanner();
       this.isAirborne = false;
       return;
     }
@@ -335,7 +140,7 @@ export class VehicleStuntTracker {
     const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
     const hudSettings = profile?.hudSettings || this.game?.hud?.settings;
     if (hudSettings && hudSettings.showVehicleStunts === false) {
-      if (this.hudContainer) this.hudContainer.style.display = 'none';
+      this.hideBanner();
       this.isAirborne = false;
       return;
     }
@@ -375,7 +180,8 @@ export class VehicleStuntTracker {
   }
 
   private startAirborne(bike: THREE.Object3D) {
-    this.cancelCrashAnimation();
+    this.hideBanner();
+    this.currentFeedback = null;
     this.landingDebounce = 0;
     this.isAirborne = true;
     this.airTime = 0;
@@ -398,14 +204,6 @@ export class VehicleStuntTracker {
 
     this.tricksLog = [];
 
-    // Reset styles back to active stunts mode
-    if (this.hudLandingBadge) this.hudLandingBadge.style.display = 'none';
-    if (this.hudScoreNumber) {
-      this.hudScoreNumber.style.color = '#00f0ff';
-      this.hudScoreNumber.style.textShadow = '0 0 20px rgba(0, 240, 255, 0.8), 0 2px 6px rgba(0, 0, 0, 0.9)';
-      this.hudScoreNumber.textContent = '+0 PTS';
-    }
-    if (this.hudTricksContainer) this.hudTricksContainer.innerHTML = '';
   }
 
   private stepAirborne(bike: THREE.Object3D, dt: number, props: MotorbikeSettings) {
@@ -444,10 +242,10 @@ export class VehicleStuntTracker {
       const title = this.completedFrontflips === 1 ? 'Frontflip' : this.completedFrontflips === 2 ? 'Double Frontflip' : `${this.completedFrontflips}x Frontflip`;
       this.registerTrick({
         name: title,
-        icon: '🔄',
+        icon: 'refresh',
         points: props.frontflipPoints,
         time: this.airTime
-      }, props);
+      });
     }
 
     // 2. BACKFLIP: Nose pitch up (positive pitch delta)
@@ -457,10 +255,10 @@ export class VehicleStuntTracker {
       const title = this.completedBackflips === 1 ? 'Backflip' : this.completedBackflips === 2 ? 'Double Backflip' : `${this.completedBackflips}x Backflip`;
       this.registerTrick({
         name: title,
-        icon: '🔄',
+        icon: 'refresh',
         points: props.backflipPoints,
         time: this.airTime
-      }, props);
+      });
     }
 
     // 3. BARREL ROLL: Lateral roll around Z axis
@@ -471,10 +269,10 @@ export class VehicleStuntTracker {
       const title = this.completedBarrelRolls === 1 ? 'Barrel Roll' : this.completedBarrelRolls === 2 ? 'Double Barrel Roll' : `${this.completedBarrelRolls}x Barrel Roll`;
       this.registerTrick({
         name: title,
-        icon: '🌀',
+        icon: 'restart',
         points: props.barrelRollPoints,
         time: this.airTime
-      }, props);
+      });
     }
 
     // 4. SPIN 360: Horizontal turn around Y axis
@@ -485,10 +283,10 @@ export class VehicleStuntTracker {
       const deg = this.completedSpins * 360;
       this.registerTrick({
         name: `Giro ${deg}°`,
-        icon: '🌪️',
+        icon: 'refresh',
         points: props.spin360Points,
         time: this.airTime
-      }, props);
+      });
     }
 
     // 5. BIG AIR BONUS: Air time exceeding 2.5s
@@ -496,10 +294,10 @@ export class VehicleStuntTracker {
       this.hasTriggeredBigAir = true;
       this.registerTrick({
         name: '¡Gran Salto! (Big Air)',
-        icon: '🚀',
+        icon: 'bolt',
         points: 100,
         time: this.airTime
-      }, props);
+      });
     }
 
     // Compute combo multiplier if enabled
@@ -516,91 +314,17 @@ export class VehicleStuntTracker {
     // Update Live HUD
     const shouldShowHUD = props.showStuntHUD && (this.airTime >= props.minAirTimeToScore || this.tricksLog.length > 0);
     if (shouldShowHUD) {
-      this.renderLiveHUD();
+      this.displayBanner({
+        visible: true, status: 'air', score: this.currentJumpScore,
+        airTime: this.airTime, combo: this.comboMultiplier, totalScore: this.totalSessionScore,
+        tricks: this.tricksLog.slice(-3).filter(t => this.airTime - t.time < 1.1),
+      });
     }
   }
 
-  private registerTrick(trick: StuntTrick, props: MotorbikeSettings) {
+  private registerTrick(trick: StuntTrick) {
     this.trickPoints += trick.points;
     this.tricksLog.push(trick);
-
-    // Pop animation on score text
-    if (this.hudScoreNumber) {
-      this.hudScoreNumber.style.transform = 'scale(1.3)';
-      setTimeout(() => {
-        if (this.hudScoreNumber) this.hudScoreNumber.style.transform = 'scale(1)';
-      }, 120);
-    }
-
-    // Add chip to HUD and make it disappear quickly!
-    if (this.hudTricksContainer) {
-      const chip = document.createElement('div');
-      chip.className = 'trick-chip';
-      chip.innerHTML = `<span>${trick.icon}</span> <span>${trick.name}</span> <span class="trick-chip-pts">+${trick.points}</span>`;
-      this.hudTricksContainer.appendChild(chip);
-
-      // Fast auto-dismiss: stays visible for only 0.9s, then fades out in 0.2s and gets removed
-      setTimeout(() => {
-        chip.style.transition = 'opacity 0.2s ease, transform 0.2s ease';
-        chip.style.opacity = '0';
-        chip.style.transform = 'translateY(-8px) scale(0.9)';
-        setTimeout(() => {
-          chip.remove();
-        }, 210);
-      }, 900);
-
-      // Keep maximum 3 chips visible simultaneously
-      while (this.hudTricksContainer.children.length > 3) {
-        this.hudTricksContainer.removeChild(this.hudTricksContainer.firstChild!);
-      }
-    }
-  }
-
-  private renderLiveHUD() {
-    if (!this.hudContainer) return;
-    this.applyCustomPosition();
-    this.hudContainer.style.display = 'flex';
-    this.hudContainer.style.opacity = '1';
-
-    const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
-    const hudSettings = profile?.hudSettings || this.game?.hud?.settings;
-    const showDetails = hudSettings ? hudSettings.vehicleStuntsShowText !== false : true;
-
-    if (this.hudAirTimer) {
-      if (showDetails) {
-        this.hudAirTimer.style.display = 'inline-block';
-        this.hudAirTimer.textContent = `⏱️ ${this.airTime.toFixed(1)}s AIRE`;
-      } else {
-        this.hudAirTimer.style.display = 'none';
-      }
-    }
-
-    if (this.hudComboBadge) {
-      if (showDetails && this.comboMultiplier > 1.0) {
-        this.hudComboBadge.textContent = `🔥 x${this.comboMultiplier.toFixed(1)} COMBO`;
-        this.hudComboBadge.style.display = 'inline-block';
-      } else {
-        this.hudComboBadge.style.display = 'none';
-      }
-    }
-
-    if (this.hudLandingBadge) {
-      this.hudLandingBadge.style.display = 'none';
-    }
-
-    if (this.hudScoreNumber) {
-      this.hudScoreNumber.textContent = `+${this.currentJumpScore.toLocaleString()} PTS`;
-    }
-
-    if (this.hudTotalSessionScore) {
-      const showTotal = hudSettings ? hudSettings.vehicleStuntsShowTotal === true : false;
-      if (showTotal) {
-        this.hudTotalSessionScore.style.display = 'block';
-        this.hudTotalSessionScore.textContent = `🏆 Total acumulado: ${this.totalSessionScore.toLocaleString()}`;
-      } else {
-        this.hudTotalSessionScore.style.display = 'none';
-      }
-    }
   }
 
   private handleLanding(
@@ -629,7 +353,7 @@ export class VehicleStuntTracker {
     if (!minTimeMet && !hasTricks && !isCrash && !isSaved) {
       this.isAirborne = false;
       this.landingDebounce = 0.2;
-      if (this.hudContainer) this.hudContainer.style.display = 'none';
+      this.hideBanner();
       return;
     }
 
@@ -671,156 +395,39 @@ export class VehicleStuntTracker {
   }
 
   private showLandingFeedback(feedback: StuntLandingFeedback) {
-    this.cancelCrashAnimation();
     this.currentFeedback = feedback;
-    // Feedback duration: 1.8s for crash (allows player to see score drain to 0 and settle), 1.2s for clean landing
     this.landingFeedbackTimer = feedback.status === 'crash' ? 1.8 : 1.2;
+    this.renderLanding(feedback);
+  }
 
-    const profile = this.game?.playerConfigManager?.getCurrentProfile?.();
-    const hudSettings = profile?.hudSettings || this.game?.hud?.settings;
-    if (hudSettings && hudSettings.showVehicleStunts === false) {
-      if (this.hudContainer) this.hudContainer.style.display = 'none';
-      return;
-    }
-
-    if (!this.hudContainer) return;
-    this.applyCustomPosition();
-    this.hudContainer.style.display = 'flex';
-    this.hudContainer.style.opacity = '1';
-
-    if (this.hudTricksContainer) this.hudTricksContainer.innerHTML = '';
-    if (this.hudAirTimer) this.hudAirTimer.style.display = 'none';
-    if (this.hudComboBadge) this.hudComboBadge.style.display = 'none';
-
-    // Show small sleek landing badge
-    if (this.hudLandingBadge) {
-      let badgeText = '';
-      let badgeBg = '';
-      let badgeBorder = '';
-      let badgeColor = '';
-      let badgeShadow = '';
-
-      if (feedback.status === 'perfect') {
-        const bonus = feedback.bonusPoints ? `+${feedback.bonusPoints} ` : '';
-        badgeText = `✨ ${bonus}Aterrizaje perfecto`;
-        badgeBg = 'rgba(16, 185, 129, 0.25)';
-        badgeBorder = '1px solid #34d399';
-        badgeColor = '#6ee7b7';
-        badgeShadow = '0 0 10px rgba(52, 211, 153, 0.4)';
-      } else if (feedback.status === 'clean') {
-        badgeText = '👍 Aterrizaje limpio';
-        badgeBg = 'rgba(14, 165, 233, 0.25)';
-        badgeBorder = '1px solid #38bdf8';
-        badgeColor = '#7dd3fc';
-        badgeShadow = '0 0 10px rgba(56, 189, 248, 0.4)';
-      } else if (feedback.status === 'rough') {
-        badgeText = feedback.stabilized ? '🛡️ Estabilizado' : '⚠️ Aterrizaje forzoso';
-        badgeBg = feedback.stabilized ? 'rgba(56, 189, 248, 0.25)' : 'rgba(245, 158, 11, 0.25)';
-        badgeBorder = feedback.stabilized ? '1px solid #38bdf8' : '1px solid #f59e0b';
-        badgeColor = feedback.stabilized ? '#7dd3fc' : '#fde68a';
-        badgeShadow = feedback.stabilized ? '0 0 10px rgba(56, 189, 248, 0.4)' : '0 0 10px rgba(245, 158, 11, 0.4)';
-      } else {
-        badgeText = '💥 Acrobacia fallida';
-        badgeBg = 'rgba(239, 68, 68, 0.25)';
-        badgeBorder = '1px solid #ef4444';
-        badgeColor = '#fca5a5';
-        badgeShadow = '0 0 10px rgba(239, 68, 68, 0.4)';
-      }
-
-      this.hudLandingBadge.textContent = badgeText;
-      this.hudLandingBadge.style.background = badgeBg;
-      this.hudLandingBadge.style.border = badgeBorder;
-      this.hudLandingBadge.style.color = badgeColor;
-      this.hudLandingBadge.style.boxShadow = badgeShadow;
-      this.hudLandingBadge.style.display = 'inline-block';
-    }
-
-    // Set original counter color and points according to landing quality
-    if (this.hudScoreNumber) {
-      if (feedback.status === 'crash') {
-        this.hudScoreNumber.style.color = '#ef4444';
-        this.hudScoreNumber.style.textShadow = '0 0 24px rgba(239, 68, 68, 0.95), 0 2px 8px rgba(0, 0, 0, 0.9)';
-
-        const lost = feedback.lostPoints || 0;
-        if (lost > 0) {
-          // Display the score the player had in RED with an initial punch
-          this.hudScoreNumber.textContent = `+${lost.toLocaleString()} PTS`;
-          this.hudScoreNumber.style.transform = 'scale(1.25)';
-
-          // After a short 300ms pause, visibly drain / convert the score into 0 PTS
-          this.crashAnimTimeout = setTimeout(() => {
-            const startVal = lost;
-            const startTime = performance.now();
-            const duration = 400; // ms countdown
-            const step = (now: number) => {
-              const elapsed = now - startTime;
-              const progress = Math.min(1, elapsed / duration);
-              const ease = 1 - (1 - progress) * (1 - progress);
-              const val = Math.round(startVal * (1 - ease));
-              if (this.hudScoreNumber) {
-                if (val > 0) {
-                  this.hudScoreNumber.textContent = `+${val.toLocaleString()} PTS`;
-                  this.crashAnimFrame = requestAnimationFrame(step);
-                } else {
-                  this.hudScoreNumber.textContent = '0 PTS';
-                  this.hudScoreNumber.style.transform = 'scale(1.15)';
-                  setTimeout(() => {
-                    if (this.hudScoreNumber) this.hudScoreNumber.style.transform = 'scale(1)';
-                  }, 120);
-                }
-              }
-            };
-            this.crashAnimFrame = requestAnimationFrame(step);
-          }, 300);
-        } else {
-          this.hudScoreNumber.textContent = '0 PTS';
-          this.hudScoreNumber.style.transform = 'scale(1.15)';
-          setTimeout(() => {
-            if (this.hudScoreNumber) this.hudScoreNumber.style.transform = 'scale(1)';
-          }, 120);
-        }
-      } else {
-        if (feedback.status === 'perfect') {
-          this.hudScoreNumber.style.color = '#34d399';
-          this.hudScoreNumber.style.textShadow = '0 0 24px rgba(52, 211, 153, 0.9), 0 2px 8px rgba(0, 0, 0, 0.9)';
-        } else if (feedback.status === 'clean') {
-          this.hudScoreNumber.style.color = '#38bdf8';
-          this.hudScoreNumber.style.textShadow = '0 0 20px rgba(56, 189, 248, 0.9), 0 2px 8px rgba(0, 0, 0, 0.9)';
-        } else if (feedback.stabilized) {
-          this.hudScoreNumber.style.color = '#38bdf8';
-          this.hudScoreNumber.style.textShadow = '0 0 22px rgba(56, 189, 248, 0.95), 0 2px 8px rgba(0, 0, 0, 0.9)';
-        } else {
-          this.hudScoreNumber.style.color = '#f59e0b';
-          this.hudScoreNumber.style.textShadow = '0 0 20px rgba(245, 158, 11, 0.9), 0 2px 8px rgba(0, 0, 0, 0.9)';
-        }
-
-        this.hudScoreNumber.textContent = feedback.points > 0 ? `+${feedback.points.toLocaleString()} PTS` : '0 PTS';
-        this.hudScoreNumber.style.transform = 'scale(1.2)';
-        setTimeout(() => {
-          if (this.hudScoreNumber) this.hudScoreNumber.style.transform = 'scale(1)';
-        }, 140);
-      }
-    }
-
-    if (this.hudTotalSessionScore && feedback.totalSessionScore !== undefined) {
-      const showTotal = hudSettings ? hudSettings.vehicleStuntsShowTotal === true : false;
-      if (showTotal) {
-        this.hudTotalSessionScore.style.display = 'block';
-        this.hudTotalSessionScore.textContent = `🏆 Total acumulado: ${feedback.totalSessionScore.toLocaleString()}`;
-      } else {
-        this.hudTotalSessionScore.style.display = 'none';
-      }
-    }
+  private renderLanding(feedback: StuntLandingFeedback) {
+    const bonus = feedback.bonusPoints ? `+${feedback.bonusPoints} ` : '';
+    const labels = {
+      perfect: `${bonus}Aterrizaje perfecto`,
+      clean: 'Aterrizaje limpio',
+      rough: feedback.stabilized ? 'Estabilizado' : 'Aterrizaje forzoso',
+      crash: 'Acrobacia fallida',
+    };
+    // Hold lost points for 300 ms, then drain them over 400 ms.
+    const remaining = Math.max(0, Math.min(1, (this.landingFeedbackTimer - 1.1) / 0.4));
+    this.displayBanner({
+      visible: true, status: feedback.status, badgeText: labels[feedback.status],
+      stabilized: feedback.stabilized,
+      score: feedback.status === 'crash'
+        ? Math.round((feedback.lostPoints ?? 0) * remaining ** 2)
+        : feedback.points,
+      airTime: this.airTime, combo: this.comboMultiplier, totalScore: feedback.totalSessionScore,
+    });
   }
 
   public resetSession() {
-    this.cancelCrashAnimation();
+    this.hideBanner();
+    this.currentFeedback = null;
     this.isAirborne = false;
     this.landingDebounce = 0;
     this.totalSessionScore = 0;
     this.currentJumpScore = 0;
     this.landingFeedbackTimer = 0;
-    if (this.hudContainer) this.hudContainer.style.display = 'none';
   }
 
   public getTotalSessionScore(): number {
@@ -828,8 +435,7 @@ export class VehicleStuntTracker {
   }
 
   public dispose() {
-    this.cancelCrashAnimation();
-    this.hudContainer?.remove();
-    this.hudContainer = null;
+    this.hideBanner();
+    this.currentFeedback = null;
   }
 }

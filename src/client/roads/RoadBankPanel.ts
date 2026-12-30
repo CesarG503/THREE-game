@@ -1,10 +1,10 @@
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 import { MathUtils } from "three";
 import { bankAt, bankProfile, checkBanks, type BankSection } from "./RoadBanking";
 import { RoadSectionBrush } from "./RoadSectionBrush";
 import type { RoadTrackSettings } from "./RoadTrackData";
 
 type Point = { x: number; z: number };
-const style = "border-radius:6px;border:1px solid #465562;background:#24303b;color:#e3eef6;padding:6px;min-width:0;font:12px system-ui";
 const color = (angle: number) => Math.abs(angle) >= 360 ? "#fbbf67" : angle < 0 ? "#c4a0ff" : "#5eead4";
 const degrees = (a: number) => (Math.round(a * 10) / 10) + "°";
 const sorted = (banks: BankSection[]) => [...banks].sort((a, b) => a.start - b.start);
@@ -98,15 +98,15 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
 
     render(panel: HTMLElement) {
         const box = document.createElement("div");
-        box.style.cssText = "display:grid;gap:9px;color:#d4e1eb;font:12px/1.4 system-ui;border-top:1px solid #47505a;padding-top:12px";
+        box.className = "road-stack";
         panel.append(box);
         const title = document.createElement("strong");
         title.textContent = "Peralte por tramos";
         box.append(title);
         const button = (label: string, run: () => void, parent = box) => {
-            const el = document.createElement("button"); el.type = "button";
-            el.style.cssText = style + ";cursor:pointer"; el.textContent = label;
-            el.onclick = run; parent.append(el); return el;
+            const el = createVpButton({ label, size: "xs", onClick: run });
+            parent.append(el);
+            return el;
         };
         const brush = button("Pincel de peralte", () => {
             this.brush = !this.brush;
@@ -117,7 +117,7 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
         const paintBrush = () => {
             brush.setAttribute("aria-pressed", String(this.brush));
             brush.textContent = this.brush ? "Pincel activo · Desactivar" : "Pincel de peralte";
-            brush.style.background = this.brush ? "#126852" : "#24303b";
+
         };
         paintBrush();
         box.append("Arrastra sobre la pista con el pincel o dibuja en la banda bajo el perfil. Mueve un tramo por el centro o ajusta sus extremos.");
@@ -126,16 +126,16 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
         if (!item) return;
         this.selected = item.id;
         const list = document.createElement("div");
-        list.style.cssText = "display:grid;gap:4px;max-height:132px;overflow:auto"; box.append(list);
+        list.className = "road-scroll"; box.append(list);
         items.forEach((b,i) => {
             const label = "Tramo " + (i+1) + " · " + (b.start * this.length).toFixed(1) + "–" + (b.end * this.length).toFixed(1) + " m · " + degrees(b.angle);
             const btn = button(label, () => this.select(b.id), list);
             btn.style.borderLeft = "4px solid " + color(b.angle);
-            if (item.id === b.id) btn.style.background = "#395268";
+            btn.setAttribute("aria-pressed", String(item.id === b.id));
         });
         const sketch = document.createElement("canvas");
         sketch.width = 540; sketch.height = 180;
-        sketch.style.cssText = "width:100%;background:#111a22;border-radius:8px"; box.append(sketch);
+        sketch.className = "road-sketch"; box.append(sketch);
         const details = document.createElement("div"); box.append(details);
         const preview = (b: BankSection) => {
             const profile = bankProfile(b, this.settings);
@@ -155,7 +155,7 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
                 ctx.restore();
             }
             const error = checkBanks(settings, this.length);
-            details.style.color = error ? "#ffbe82" : "#bacfdb";
+            details.classList.toggle("road-error", !!error);
             details.textContent = error || ((b.end - b.start) * this.length).toFixed(1) + " m · " +
                 (Math.abs(b.angle) >= 360 ? Math.trunc(Math.abs(b.angle)/360) + (Math.abs(b.angle) < 720 ? " vuelta · " : " vueltas · ") : "") +
                 "Elevación adicional " + profile.lift.toFixed(1) + " m";
@@ -164,15 +164,15 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
         preview(item);
         const save = (patch: Partial<BankSection>) => this.save({ ...item, ...patch });
         const presets = document.createElement("div");
-        presets.style.cssText = "display:grid;grid-template-columns:repeat(3,1fr);gap:4px"; box.append(presets);
+        presets.className = "road-three"; box.append(presets);
         for (const [label, angle] of [["Izq. −90°",-90],["Der. 90°",90],["Techo 180°",180],["Plano 0°",0],["Giro 360°",360],["Doble 720°",720]] as const)
             button(label, () => save({ angle }), presets);
         const number = (key: "start" | "end" | "angle" | "hold", name: string, min: number, max: number, factor = 1) => {
             const row = document.createElement("div");
-            row.style.cssText = "display:grid;grid-template-columns:1fr 82px;gap:4px;align-items:center";
+            row.className = "road-field";
             const field = document.createElement("input"), slider = document.createElement("input");
-            field.type = "number"; field.style.cssText = style;
-            slider.type = "range"; slider.style.cssText = "grid-column:1/-1;width:100%;accent-color:#62e8c8";
+            field.type = "number"; field.className = "vp-input";
+            slider.type = "range"; slider.className = "vp-range";
             for (const el of [field,slider]) {
                 el.setAttribute("aria-label", (el === field ? "" : "Ajustar ") + name);
                 el.step = key === "start" || key === "end" ? "0.1" : "1";
@@ -183,10 +183,12 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
                 el.oninput = () => {
                     if (!Number.isFinite(el.valueAsNumber)) return;
                     (el === field ? slider : field).value = el.value;
+                    syncVpRange(slider);
                     preview({ ...item, [key]: el.valueAsNumber / factor });
                 };
                 el.onchange = () => save({ [key]: el.valueAsNumber / factor });
             }
+            syncVpRange(slider);
             row.append(name, field);
             if (key === "angle" || key === "hold") row.append(slider);
             box.append(row);
@@ -199,9 +201,9 @@ export class RoadBankPanel extends RoadSectionBrush<BankSection> {
         number("end","Hasta (m)",0,this.length,this.length);
         for (const [key,label] of [["lift","Elevar para dejar espacio al girar"],["assist","Asistencia con W · A/D para cambiar de carril"]] as const) {
             const row = document.createElement("label"), check = document.createElement("input");
-            check.type = "checkbox"; check.checked = item[key]; check.onchange = () => save({ [key]: check.checked });
+            check.type = "checkbox"; check.className = "vp-check"; check.checked = item[key]; check.onchange = () => save({ [key]: check.checked });
             row.append(check," " + label); box.append(row);
         }
-        button("Eliminar peralte", () => this.commit(items.filter(b => b.id !== item.id))).style.color = "#ffaaa7";
+        button("Eliminar peralte", () => this.commit(items.filter(b => b.id !== item.id))).classList.add("road-error");
     }
 }

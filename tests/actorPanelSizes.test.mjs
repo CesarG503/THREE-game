@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 
-const server = await createServer({ configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 const { ActorPanel } = await server.ssrLoadModule('/src/client/ui/actors/ActorPanel.ts');
 test.after(() => server.close());
 

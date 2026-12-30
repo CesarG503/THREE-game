@@ -1,5 +1,4 @@
 import { artFields, type ArtOptions } from '../../../server/shared/bladeArts';
-import { skills } from '../combat/BladeHUD';
 import { skillTabs, skillRange, skillReset } from './SkillPanel';
 
 const sections = {
@@ -23,7 +22,7 @@ export function artSettings(name: keyof typeof sections, all: ArtOptions) {
         ? `Cortes  ${f.damage}  ›  ${f.damage}  ›  ${f.finisher}     ·     ${f.cooldown} s de recarga`
         : `Caída  ${w.damage}   +   Onda  ${w.echo}     ·     ${w.blades} hojas   ·   ${w.cooldown} s`;
   };
-  caption.style.color = skills[name][1];
+  caption.className = 'blade-kit-hint';
   summary();
   root.append(caption);
   skillTabs(

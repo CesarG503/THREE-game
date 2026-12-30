@@ -215,7 +215,7 @@ export function renderPhaseList(store: DeathExperienceStore, host: PhaseListHost
 		grip.style.cssText = `cursor:grab;color:${StudioTokens.colors.textMuted};font-size:11px;`;
 		const num = document.createElement("span");
 		num.textContent = String(index + 1);
-		num.style.cssText = `min-width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;background:${StudioTokens.colors.accent};color:#06090f;`;
+		num.style.cssText = `min-width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;background:${StudioTokens.colors.accent};color:var(--vp-ink);`;
 		const name = document.createElement("input");
 		name.type = "text";
 		name.maxLength = 32;

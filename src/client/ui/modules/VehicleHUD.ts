@@ -48,6 +48,7 @@ export class VehicleHUDWidget {
     const uid = `moto-gauge-${nextId++}`;
     this.element.id = `hud-${id}`;
     this.element.dataset.hudId = id;
+    this.element.dataset.hudSuppressible = 'true';
     this.element.style.cssText = 'position:absolute;pointer-events:none;visibility:hidden;';
     this.inner.style.cssText = `width:${fitLength(s[id + 'Width'] ?? item.width, container, 'x', 32)}px;height:${fitLength(s[id + 'Height'] ?? item.height, container, 'y', 24)}px;filter:drop-shadow(0 5px 12px #0009);`;
     this.element.appendChild(this.inner);

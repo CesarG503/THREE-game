@@ -1,12 +1,14 @@
+import { createVpRadio, injectVpSystemStyles } from "@viper/ui-components";
+import { createVpIcon } from "@viper/ui-engine/core";
 import type { Friend, PlatformSettings, PublicUser, UserSearchResult } from "../../../../server/shared/platformContract";
 import { createUserSearch, social } from "../../platform/social";
 import { createAvatar } from "../platform/avatar";
 import { dialogHeader, openDialog, stateBlock } from "../platform/dialog";
 import { createButton, createElement } from "../platform/dom";
 import { openReportDialog } from "./ReportDialog";
-import "./social.css";
 
 export function openSocialPanel(options: { openAuth: () => void; play: (slug: string) => void; currentRoom?: string | null }): void {
+	injectVpSystemStyles();
 	let unsubscribe = () => {};
 	const dialog = openDialog({ label: "Amigos", placement: "side", onClose: () => { unsubscribe(); searcher.stop(); } });
 	const body = createElement("div", "pf-dialog-body social-panel");
@@ -64,7 +66,9 @@ export function openSocialPanel(options: { openAuth: () => void; play: (slug: st
 				text.append(createElement("span", "pf-muted", presence.game ? `Jugando ${presence.game.name}` : presence.status === "playing" ? "Jugando" : presence.status === "dnd" ? "No molestar" : presence.status === "online" ? "En línea" : "Desconectado"));
 				if (presence.joinable) row.append(button("Unirme", () => run(async () => { const result = await social.joinFriend(friend.id); options.play(result.slug); })));
 				else if (options.currentRoom) { const isSent = (sent.get(friend.id) || 0) > Date.now(); const invite = button(isSent ? "Enviada" : "Invitar", () => run(async () => { await social.invite(friend.id); const until = Date.now() + 60000; sent.set(friend.id, until); render(); setTimeout(() => { if (sent.get(friend.id) === until) { sent.delete(friend.id); if (body.isConnected) render(); } }, 60000); })); invite.disabled = isSent; row.append(invite); }
-				const menu = details("⋯", `menu-${friend.id}`); menu.classList.add("social-menu"); menu.firstElementChild!.setAttribute("aria-label", `Más opciones para ${friend.displayName}`);
+				const menu = details("", `menu-${friend.id}`); menu.classList.add("social-menu");
+				menu.firstElementChild!.appendChild(createVpIcon("more", { size: 18 }));
+				menu.firstElementChild!.setAttribute("aria-label", `Más opciones para ${friend.displayName}`);
 				const closeMenu = () => expanded.delete(`menu-${friend.id}`);
 				const choices = createElement("div", "social-menu-list"); menu.append(choices);
 				choices.append(button("Quitar", () => { closeMenu(); confirmation = `remove-${friend.id}`; render(); }), button("Bloquear", () => { closeMenu(); confirmation = `block-${friend.id}`; render(); }), button("Reportar", () => { closeMenu(); menu.open = false; openReportDialog({ type: "user", id: friend.id, label: friend.displayName }); }));
@@ -74,9 +78,31 @@ export function openSocialPanel(options: { openAuth: () => void; play: (slug: st
 		}
 		if (snapshot.outgoing.length) { const fold = details("Solicitudes enviadas", "outgoing"); const list = createElement("div", "pf-stack"); for (const item of snapshot.outgoing) { const { row } = person(item.user); row.append(button("Cancelar", () => run(() => social.cancel(item.id)))); list.append(row); } fold.append(list); body.append(fold); }
 		const settings = section("Tu estado"); const states = createElement("div", "social-states"); settings.append(createElement("p", "pf-muted", "Elegí cómo aparecés ante tus amigos."));
-		for (const [value, label] of [["ONLINE", "En línea"], ["DND", "No molestar"], ["INVISIBLE", "Invisible"]] as const) { const wrapper = createElement("label", "social-choice"); const radio = createElement("input"); radio.type = "radio"; radio.name = "social-presence"; radio.value = value; radio.checked = snapshot.settings.presence === value; radio.dataset.focus = `presence-${value}`; radio.onchange = () => run(() => social.updateSettings({ presence: value })); wrapper.append(radio, document.createTextNode(label)); states.append(wrapper); } settings.append(states); body.append(settings);
+		for (const [value, label, accent] of [["ONLINE", "En línea", "var(--vp-green)"], ["DND", "No molestar", "var(--vp-amber)"], ["INVISIBLE", "Invisible", "var(--vp-cyan)"]] as const) {
+			const wrapper = createElement("label", "vp-radio-row");
+			wrapper.style.setProperty("--vp-item-accent", accent);
+			const radio = createVpRadio({
+				name: "social-presence",
+				value,
+				checked: snapshot.settings.presence === value,
+				onChange: () => run(() => social.updateSettings({ presence: value })),
+			});
+			radio.dataset.focus = `presence-${value}`;
+			wrapper.append(radio, createElement("span", "", label));
+			states.append(wrapper);
+		}
+		settings.append(states); body.append(settings);
 		const privacy = details("Privacidad", "privacy"); const privacyContent = createElement("div", "pf-stack");
-		for (const [key, label] of [["showGame", "Mostrar a qué juego estoy jugando"], ["allowRequests", "Recibir solicitudes"], ["allowInvites", "Recibir invitaciones"]] as Array<[keyof Pick<PlatformSettings, "showGame" | "allowRequests" | "allowInvites">, string]>) { const wrapper = createElement("label", "pf-switch"); const check = createElement("input"); check.type = "checkbox"; check.checked = snapshot.settings[key]; check.dataset.focus = `setting-${key}`; check.onchange = () => run(() => social.updateSettings({ [key]: check.checked })); wrapper.append(createElement("span", "", label), check); privacyContent.append(wrapper); }
+		for (const [key, label] of [["showGame", "Mostrar a qué juego estoy jugando"], ["allowRequests", "Recibir solicitudes"], ["allowInvites", "Recibir invitaciones"]] as Array<[keyof Pick<PlatformSettings, "showGame" | "allowRequests" | "allowInvites">, string]>) {
+			const wrapper = createElement("label", "vp-check-row");
+			const check = createElement("input", "vp-check");
+			check.type = "checkbox";
+			check.checked = snapshot.settings[key];
+			check.dataset.focus = `setting-${key}`;
+			check.onchange = () => run(() => social.updateSettings({ [key]: check.checked }));
+			wrapper.append(createElement("span", "", label), check);
+			privacyContent.append(wrapper);
+		}
 		privacyContent.append(createElement("h4", "pf-subtitle", "Personas bloqueadas")); if (!snapshot.blocked.length) privacyContent.append(createElement("p", "pf-muted", "No bloqueaste a nadie."));
 		for (const user of snapshot.blocked) { const { row } = person(user); row.append(button("Desbloquear", () => run(() => social.unblock(user.id)))); privacyContent.append(row); } privacy.append(privacyContent); body.append(privacy);
 		const focusCounts = new Map<string, number>();

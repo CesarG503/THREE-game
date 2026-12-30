@@ -1,3 +1,4 @@
+import { StudioTokens } from "../studio/StudioTokens";
 /**
  * ScreenPresetEditor — focused, intuitive editor for VIPER.IO loading and
  * transition screens (`ScreenExperience` v1).
@@ -34,8 +35,8 @@ import { renderPhaseList } from "../deathEditor/PhaseList";
 import { loadDeathModuleCatalog } from "../deathEditor/ProPanel";
 import { renderTrackTimeline, type DeathModuleCatalogEntry } from "../deathEditor/TrackTimeline";
 import { StudioGraphEditor, type BezierCurveTuple } from "../studio/StudioGraphEditor";
-import { StudioTokens } from "../studio/StudioTokens";
-import { renderStudioIcon } from "../studio/StudioIcons";
+import { createVpIcon } from "@viper/ui-engine/core";
+import { syncVpRange } from "@viper/ui-components";
 import { renderMotionCodePanel } from "../studio/MotionCodePanel";
 import { DEATH_ONLY_LAYER_TYPES, type MotionComposition } from "../studio/ViperMotion";
 import { DeathScreenEditor } from "../DeathScreenEditor";
@@ -233,20 +234,10 @@ export class ScreenPresetEditor {
 		overlay.setAttribute("role", "dialog");
 		overlay.setAttribute("aria-modal", "true");
 		overlay.setAttribute("aria-label", "Editor de pantallas de carga y transición");
-		overlay.style.cssText = `
-			position:fixed;inset:0;z-index:10020;
-			background:rgba(4,7,12,0.84);backdrop-filter:blur(6px);
-			display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;
-		`;
+		overlay.classList.add("vp-spe-overlay");
 
 		const shell = document.createElement("div");
-		shell.style.cssText = `
-			width:min(1240px, 100%);height:min(820px, 100%);
-			background:${StudioTokens.colors.surfaceBase};
-			border:1px solid ${StudioTokens.colors.borderNormal};
-			border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,0.72);
-			overflow:hidden;display:flex;flex-direction:column;
-		`;
+		shell.classList.add("vp-surface", "vp-spe-shell");
 		overlay.appendChild(shell);
 		const active = document.activeElement;
 		this.returnFocusEl = active instanceof HTMLElement && active !== document.body ? active : null;
@@ -275,24 +266,16 @@ export class ScreenPresetEditor {
 
 		const root = document.createElement("div");
 		root.className = "viper-screen-preset-editor";
-		root.style.cssText = `
-			display:flex;flex-direction:column;width:100%;height:100%;min-height:0;
-			background:${StudioTokens.colors.surfaceBase};color:${StudioTokens.colors.textPrimary};
-			font-family:${StudioTokens.typography.fontFamily};font-size:12px;
-		`;
+		root.classList.add("vp-spe-root");
 
 		this.topbarEl = document.createElement("header");
-		this.topbarEl.style.cssText = `
-			display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
-			padding:10px 14px;background:${StudioTokens.colors.surface1};
-			border-bottom:1px solid ${StudioTokens.colors.borderSubtle};flex-shrink:0;
-		`;
+		this.topbarEl.classList.add("vp-spe-topbar");
 
 		this.errorBannerEl = document.createElement("div");
 		this.errorBannerEl.style.display = "none";
 
 		this.bodyEl = document.createElement("div");
-		this.bodyEl.style.cssText = "display:flex;flex:1;min-height:0;overflow:hidden;";
+		this.bodyEl.classList.add("vp-spe-body");
 
 		root.append(this.topbarEl, this.errorBannerEl, this.bodyEl);
 		container.appendChild(root);
@@ -545,13 +528,14 @@ export class ScreenPresetEditor {
 
 		// Left: Navigation & Title
 		const left = document.createElement("div");
-		left.style.cssText = "display:flex;align-items:center;gap:8px;min-width:0;";
+		left.classList.add("vp-spe-left");
 
 		const galleryBtn = document.createElement("button");
 		galleryBtn.type = "button";
 		galleryBtn.className = "screen-editor-gallery-btn";
-		galleryBtn.innerHTML = `${renderStudioIcon("grid", 13)} <span>Galería</span>`;
-		galleryBtn.style.cssText = this.navBtnCss(this.activeView === "gallery");
+		galleryBtn.replaceChildren(createVpIcon("widget", { size: 13 }), "Galería");
+		galleryBtn.classList.add("vp-btn", "vp-btn--xs");
+		galleryBtn.setAttribute("aria-pressed", String(this.activeView === "gallery"));
 		galleryBtn.onclick = () => {
 			this.activeView = "gallery";
 			this.renderAll();
@@ -559,23 +543,23 @@ export class ScreenPresetEditor {
 		left.appendChild(galleryBtn);
 
 		const titleWrap = document.createElement("div");
-		titleWrap.style.cssText = "display:flex;align-items:center;gap:6px;min-width:0;";
+		titleWrap.classList.add("vp-spe-title-wrap");
 		const titleEl = document.createElement("strong");
 		titleEl.textContent = this.activeView === "gallery" ? "Editor de Pantallas" : (this.store.name || "Pantalla sin nombre");
 		titleEl.title = titleEl.textContent;
-		titleEl.style.cssText = "font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;";
+		titleEl.classList.add("vp-spe-title");
 		titleWrap.appendChild(titleEl);
 
 		if (this.activeView === "editor") {
 			const kindBadge = document.createElement("span");
 			kindBadge.textContent = this.store.kind === "LOADING" ? "CARGA" : "TRANSICIÓN";
-			kindBadge.style.cssText = `font-size:9.5px;font-weight:800;letter-spacing:0.7px;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};border:1px solid ${StudioTokens.colors.accentBorder};`;
+			kindBadge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--accent");
 			titleWrap.appendChild(kindBadge);
 
 			if (this.store.readOnly) {
 				const roBadge = document.createElement("span");
 				roBadge.textContent = this.store.isTemplate ? "PLANTILLA · SOLO LECTURA" : "SOLO LECTURA";
-				roBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.warningBg};color:${StudioTokens.colors.warning};border:1px solid ${StudioTokens.colors.warning}55;`;
+				roBadge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--warning");
 				titleWrap.appendChild(roBadge);
 			}
 		}
@@ -583,7 +567,7 @@ export class ScreenPresetEditor {
 
 		// Right: Undo/Redo, Save / Duplicate, Select, Close
 		const right = document.createElement("div");
-		right.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+		right.classList.add("vp-spe-right");
 
 		if (this.activeView === "editor" && !this.store.readOnly) {
 			const undoBtn = document.createElement("button");
@@ -591,8 +575,8 @@ export class ScreenPresetEditor {
 			undoBtn.title = "Deshacer (Ctrl+Z)";
 			undoBtn.setAttribute("aria-label", "Deshacer");
 			undoBtn.disabled = !this.store.canUndo;
-			undoBtn.innerHTML = renderStudioIcon("undo", 13);
-			undoBtn.style.cssText = this.iconBtnCss(undoBtn.disabled);
+			undoBtn.replaceChildren(createVpIcon("undo", { size: 13 }));
+			undoBtn.classList.add("vp-btn", "vp-btn--xs");
 			undoBtn.onclick = () => {
 				if (this.store.undo()) this.renderEditorPanelOnly();
 			};
@@ -602,8 +586,8 @@ export class ScreenPresetEditor {
 			redoBtn.title = "Rehacer (Ctrl+Y)";
 			redoBtn.setAttribute("aria-label", "Rehacer");
 			redoBtn.disabled = !this.store.canRedo;
-			redoBtn.innerHTML = renderStudioIcon("redo", 13);
-			redoBtn.style.cssText = this.iconBtnCss(redoBtn.disabled);
+			redoBtn.replaceChildren(createVpIcon("redo", { size: 13 }));
+			redoBtn.classList.add("vp-btn", "vp-btn--xs");
 			redoBtn.onclick = () => {
 				if (this.store.redo()) this.renderEditorPanelOnly();
 			};
@@ -613,8 +597,8 @@ export class ScreenPresetEditor {
 			studioBtn.type = "button";
 			studioBtn.className = "screen-editor-advanced-studio-btn";
 			studioBtn.title = "Abrir el Studio visual completo de Viper Motion";
-			studioBtn.innerHTML = `${renderStudioIcon("sparkles", 13, StudioTokens.colors.accent)} <span>Studio avanzado</span>`;
-			studioBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:11.5px;font-weight:700;cursor:pointer;`;
+			studioBtn.replaceChildren(createVpIcon("sparkles", { size: 13 }), "Studio avanzado");
+			studioBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 			studioBtn.onclick = () => this.openAdvancedStudio();
 			right.appendChild(studioBtn);
 		}
@@ -623,9 +607,9 @@ export class ScreenPresetEditor {
 			const dupBtn = document.createElement("button");
 			dupBtn.type = "button";
 			dupBtn.className = "screen-editor-duplicate-btn";
-			dupBtn.innerHTML = `${renderStudioIcon("copy", 13, "#06090f")} <span>Personalizar</span>`;
+			dupBtn.replaceChildren(createVpIcon("copy", { size: 13 }), "Personalizar");
 			dupBtn.title = "Crea tu propia copia editable; la plantilla original no cambia.";
-			dupBtn.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-size:11.5px;font-weight:800;cursor:pointer;`;
+			dupBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 			dupBtn.onclick = () => this.duplicateCurrentAsPreset();
 			right.appendChild(dupBtn);
 			// One step: copy the official template and open it in the Studio (no manual copy first).
@@ -633,8 +617,8 @@ export class ScreenPresetEditor {
 			studioCopyBtn.type = "button";
 			studioCopyBtn.className = "screen-editor-advanced-studio-btn";
 			studioCopyBtn.title = "Crea tu copia y ábrela en el Studio avanzado; la plantilla original no cambia.";
-			studioCopyBtn.innerHTML = `${renderStudioIcon("sparkles", 13, StudioTokens.colors.accent)} <span>Abrir en el Studio</span>`;
-			studioCopyBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:11px;font-weight:700;cursor:pointer;`;
+			studioCopyBtn.replaceChildren(createVpIcon("sparkles", { size: 13 }), "Abrir en el Studio");
+			studioCopyBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 			studioCopyBtn.onclick = () => this.openTemplateCopyInStudio();
 			// Only Viper Motion templates open in the Studio; classic ones are edited in this editor.
 			if (this.store.motion?.schemaVersion === 2) right.appendChild(studioCopyBtn);
@@ -646,23 +630,20 @@ export class ScreenPresetEditor {
 			const ver = this.store.savedVersion;
 			if (st === "saving") {
 				statusPill.textContent = "Guardando…";
-				statusPill.style.color = StudioTokens.colors.accent;
+				statusPill.dataset.tone = "accent";
 			} else if (st === "error") {
 				statusPill.textContent = "Error al guardar";
-				statusPill.style.color = StudioTokens.colors.danger;
+				statusPill.dataset.tone = "danger";
 			} else if (this.store.dirty) {
 				statusPill.textContent = "Sin guardar";
-				statusPill.style.color = StudioTokens.colors.warning;
+				statusPill.dataset.tone = "warning";
 			} else if (ver !== null) {
 				statusPill.textContent = `Guardado v${ver}`;
-				statusPill.style.color = StudioTokens.colors.success;
+				statusPill.dataset.tone = "success";
 			} else {
 				statusPill.textContent = "Borrador";
-				statusPill.style.color = StudioTokens.colors.textMuted;
+				statusPill.dataset.tone = "textMuted";
 			}
-			statusPill.style.fontSize = "11px";
-			statusPill.style.fontWeight = "600";
-			statusPill.style.marginRight = "4px";
 			right.appendChild(statusPill);
 
 			const saveBtn = document.createElement("button");
@@ -670,11 +651,10 @@ export class ScreenPresetEditor {
 			saveBtn.className = "screen-editor-save-btn";
 			saveBtn.disabled = this.store.isSaving;
 			const applies = Boolean(this.options.onSaveAndApply);
-			saveBtn.innerHTML = applies
-				? `${renderStudioIcon("check", 13, "#06090f")} <span>Guardar y aplicar</span>`
-				: `${renderStudioIcon("save", 13, "#06090f")} <span>${this.store.presetId ? "Guardar nueva versión" : "Guardar preset"}</span>`;
+			saveBtn.replaceChildren(createVpIcon(applies ? "check" : "cloudUpload", { size: 14 }),
+				applies ? "Guardar y aplicar" : this.store.presetId ? "Guardar nueva versión" : "Guardar preset");
 			if (applies) saveBtn.title = "Guarda la pantalla y la usa en este mapa (Ctrl+S)";
-			saveBtn.style.cssText = `display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-size:11.5px;font-weight:800;cursor:${saveBtn.disabled ? "wait" : "pointer"};opacity:${saveBtn.disabled ? "0.65" : "1"};`;
+			saveBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 			saveBtn.onclick = () => {
 				if (applies) void this.saveAndApply();
 				else void this.store.save();
@@ -686,7 +666,7 @@ export class ScreenPresetEditor {
 				saveOnly.disabled = this.store.isSaving;
 				saveOnly.textContent = "Solo guardar";
 				saveOnly.title = "Guarda una versión sin cambiar lo que usa el mapa";
-				saveOnly.style.cssText = `padding:6px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.borderStrong};background:transparent;color:${StudioTokens.colors.textSecondary};font-size:11.5px;font-weight:600;cursor:pointer;`;
+				saveOnly.classList.add("vp-btn", "vp-btn--xs");
 				saveOnly.onclick = () => { void this.store.save(); };
 				right.appendChild(saveOnly);
 			}
@@ -696,7 +676,8 @@ export class ScreenPresetEditor {
 				applyPill.className = "screen-editor-apply-status";
 				applyPill.setAttribute("role", "status");
 				applyPill.textContent = this.applyStatus.text;
-				applyPill.style.cssText = `font-size:11px;font-weight:600;max-width:260px;color:${this.applyStatus.tone === "error" ? StudioTokens.colors.danger : this.applyStatus.tone === "busy" ? StudioTokens.colors.accent : StudioTokens.colors.success};`;
+				applyPill.classList.add("vp-spe-apply-pill");
+				applyPill.dataset.tone = this.applyStatus.tone;
 				right.appendChild(applyPill);
 			}
 		}
@@ -706,8 +687,8 @@ export class ScreenPresetEditor {
 			const useBtn = document.createElement("button");
 			useBtn.type = "button";
 			useBtn.className = "screen-editor-use-btn";
-			useBtn.innerHTML = `${renderStudioIcon("check", 13)} <span>Usar en el mapa</span>`;
-			useBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.success}88;background:${StudioTokens.colors.successBg};color:${StudioTokens.colors.success};font-size:11.5px;font-weight:700;cursor:pointer;`;
+			useBtn.replaceChildren(createVpIcon("check", { size: 13 }), "Usar en el mapa");
+			useBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 			useBtn.onclick = () => {
 				if (this.store.presetId) {
 					this.options.onSelect?.(this.store.presetId);
@@ -721,8 +702,8 @@ export class ScreenPresetEditor {
 		closeBtn.type = "button";
 		closeBtn.title = "Cerrar (Esc)";
 		closeBtn.setAttribute("aria-label", "Cerrar editor");
-		closeBtn.innerHTML = renderStudioIcon("x", 15);
-		closeBtn.style.cssText = this.iconBtnCss(false);
+		closeBtn.replaceChildren(createVpIcon("close", { size: 15 }));
+		closeBtn.classList.add("vp-btn", "vp-btn--xs");
 		closeBtn.onclick = () => this.close();
 		right.appendChild(closeBtn);
 
@@ -737,22 +718,17 @@ export class ScreenPresetEditor {
 			return;
 		}
 
-		this.errorBannerEl.style.cssText = `
-			display:flex;align-items:center;justify-content:space-between;gap:10px;
-			padding:8px 14px;background:${StudioTokens.colors.dangerBg};
-			border-bottom:1px solid ${StudioTokens.colors.danger}66;
-			color:${StudioTokens.colors.danger};font-size:11.5px;flex-shrink:0;
-		`;
+		this.errorBannerEl.style.removeProperty("display");
+		this.errorBannerEl.classList.add("vp-spe-error-banner");
 		this.errorBannerEl.replaceChildren();
 
 		const msg = document.createElement("span");
 		msg.textContent = `No se pudo guardar (tus cambios siguen aquí): ${this.store.saveError}`;
-		msg.style.fontWeight = "600";
 
 		const retry = document.createElement("button");
 		retry.type = "button";
 		retry.textContent = "Reintentar";
-		retry.style.cssText = `padding:4px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.danger};background:transparent;color:${StudioTokens.colors.danger};font-size:11px;font-weight:700;cursor:pointer;`;
+		retry.classList.add("vp-btn", "vp-btn--xs");
 		retry.onclick = () => {
 			void this.store.save();
 		};
@@ -768,13 +744,8 @@ export class ScreenPresetEditor {
 		this.bodyEl.replaceChildren();
 
 		const leftPane = document.createElement("div");
-		leftPane.style.cssText = `
-			width:${this.activeView === "gallery" ? "440px" : this.editorMode === "advanced" ? "480px" : "420px"};
-			max-width:48%;min-width:300px;
-			display:flex;flex-direction:column;min-height:0;
-			background:${StudioTokens.colors.surface1};
-			border-right:1px solid ${StudioTokens.colors.borderSubtle};
-		`;
+		leftPane.classList.add("vp-spe-left-pane");
+		leftPane.dataset.view = this.activeView === "gallery" ? "gallery" : this.editorMode;
 
 		if (this.activeView === "gallery") {
 			this.renderGalleryPane(leftPane);
@@ -791,21 +762,21 @@ export class ScreenPresetEditor {
 
 	private renderGalleryPane(container: HTMLElement): void {
 		const head = document.createElement("div");
-		head.style.cssText = `padding:12px;border-bottom:1px solid ${StudioTokens.colors.borderSubtle};display:flex;flex-direction:column;gap:10px;`;
+		head.classList.add("vp-spe-head");
 
 		const createRow = document.createElement("div");
-		createRow.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		createRow.classList.add("vp-spe-create-row");
 
 		const newLoadBtn = document.createElement("button");
 		newLoadBtn.type = "button";
-		newLoadBtn.innerHTML = `${renderStudioIcon("plus", 13)} <span>Nueva carga</span>`;
-		newLoadBtn.style.cssText = `display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;border-radius:6px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:11.5px;font-weight:700;cursor:pointer;`;
+		newLoadBtn.replaceChildren(createVpIcon("add", { size: 13 }), "Nueva carga");
+		newLoadBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 		newLoadBtn.onclick = () => this.createBlankPreset("LOADING");
 
 		const newTransBtn = document.createElement("button");
 		newTransBtn.type = "button";
-		newTransBtn.innerHTML = `${renderStudioIcon("sparkles", 13)} <span>Nueva transición</span>`;
-		newTransBtn.style.cssText = `display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};font-size:11.5px;font-weight:700;cursor:pointer;`;
+		newTransBtn.replaceChildren(createVpIcon("sparkles", { size: 13 }), "Nueva transición");
+		newTransBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
 		newTransBtn.onclick = () => this.createBlankPreset("TRANSITION");
 
 		createRow.append(newLoadBtn, newTransBtn);
@@ -813,7 +784,7 @@ export class ScreenPresetEditor {
 
 		// Filter pills
 		const filtersRow = document.createElement("div");
-		filtersRow.style.cssText = "display:flex;gap:6px;";
+		filtersRow.classList.add("vp-spe-filters-row");
 		const filters: Array<[GalleryFilter, string]> = [
 			["ALL", "Todas"],
 			["LOADING", "Carga"],
@@ -824,12 +795,8 @@ export class ScreenPresetEditor {
 			const pill = document.createElement("button");
 			pill.type = "button";
 			pill.textContent = label;
-			pill.style.cssText = `
-				padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;
-				border:1px solid ${active ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal};
-				background:${active ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface2};
-				color:${active ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			`;
+			pill.classList.add("vp-btn", "vp-btn--xs");
+			pill.setAttribute("aria-pressed", String(active));
 			pill.onclick = () => {
 				this.galleryFilter = key;
 				this.renderBody();
@@ -842,7 +809,7 @@ export class ScreenPresetEditor {
 		// Scrollable gallery content
 		const scroll = document.createElement("div");
 		scroll.className = "custom-scrollbar";
-		scroll.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:14px;";
+		scroll.classList.add("vp-spe-scroll");
 
 		if (this.options.allowClearSelection && this.options.onSelect) {
 			const isNoneApplied = !this.options.initialPresetId;
@@ -851,42 +818,27 @@ export class ScreenPresetEditor {
 			noneCard.className = "screen-gallery-card screen-gallery-none-card";
 			noneCard.dataset.presetId = "";
 			noneCard.setAttribute("aria-label", "Ninguna · usar la del juego");
-			noneCard.style.cssText = `
-				display:flex;align-items:center;gap:10px;width:100%;text-align:left;
-				padding:10px;border-radius:8px;cursor:pointer;color:${StudioTokens.colors.textPrimary};
-				background:${isNoneApplied ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};
-				border:1px dashed ${isNoneApplied ? StudioTokens.colors.accent : StudioTokens.colors.borderStrong};
-				font-family:inherit;
-			`;
+			noneCard.classList.add("vp-card", "vp-spe-none-card");
+			noneCard.classList.toggle("is-selected", isNoneApplied);
 
 			const thumb = document.createElement("div");
-			thumb.style.cssText = `
-				width:68px;height:42px;border-radius:5px;flex-shrink:0;
-				display:flex;align-items:center;justify-content:center;
-				background:radial-gradient(circle at 50% 35%, rgba(148,163,184,0.12), #090b0e 78%);
-				border:1px solid ${StudioTokens.colors.borderNormal};
-				color:${StudioTokens.colors.textMuted};font-size:10px;font-weight:700;
-			`;
+			thumb.classList.add("vp-spe-thumb");
 			thumb.textContent = "Ninguna";
 
 			const meta = document.createElement("div");
-			meta.style.cssText = "display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;";
+			meta.classList.add("vp-spe-meta");
 			const name = document.createElement("strong");
 			name.textContent = "Ninguna · usar la del juego";
-			name.style.cssText = "font-size:12px;";
+			name.classList.add("vp-spe-name");
 			const desc = document.createElement("span");
 			desc.textContent = "Quita la pantalla asignada y usa el comportamiento por defecto del juego.";
-			desc.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};line-height:1.3;`;
+			desc.classList.add("vp-spe-desc");
 			meta.append(name, desc);
 
 			const badge = document.createElement("span");
 			badge.textContent = isNoneApplied ? "Actual" : "Por defecto";
-			badge.style.cssText = `
-				font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;flex-shrink:0;
-				background:${isNoneApplied ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface1};
-				color:${isNoneApplied ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-				border:1px solid ${isNoneApplied ? StudioTokens.colors.accentBorder : StudioTokens.colors.borderNormal};
-			`;
+			badge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--muted");
+			badge.classList.toggle("is-selected", isNoneApplied);
 
 			noneCard.append(thumb, meta, badge);
 			noneCard.onclick = () => {
@@ -899,11 +851,11 @@ export class ScreenPresetEditor {
 		// Section 1: Built-in templates
 		const tplTitle = document.createElement("div");
 		tplTitle.textContent = "PLANTILLAS INTEGRADAS (SOLO LECTURA)";
-		tplTitle.style.cssText = `font-size:10px;font-weight:800;letter-spacing:1px;color:${StudioTokens.colors.accent};`;
+		tplTitle.classList.add("vp-spe-tpl-title");
 		scroll.appendChild(tplTitle);
 
 		const tplGrid = document.createElement("div");
-		tplGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;";
+		tplGrid.classList.add("vp-spe-tpl-grid");
 		const matchingTpls = SCREEN_TEMPLATES.filter((t) => this.galleryFilter === "ALL" || t.kind === this.galleryFilter);
 
 		for (const tpl of matchingTpls) {
@@ -911,43 +863,40 @@ export class ScreenPresetEditor {
 			const card = document.createElement("div");
 			card.className = "screen-gallery-card";
 			card.dataset.presetId = tpl.presetId;
-			card.style.cssText = `
-				display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:8px;cursor:pointer;
-				background:${selected ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};
-				border:1px solid ${selected ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-			`;
+			card.classList.add("vp-card", "vp-spe-card");
+			card.classList.toggle("is-selected", selected);
 			card.onclick = (e) => {
 				if ((e.target as HTMLElement).closest("button")) return;
 				this.selectTemplateInGallery(tpl, false);
 			};
 
 			const topRow = document.createElement("div");
-			topRow.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+			topRow.classList.add("vp-spe-top-row");
 
-			// The real composition as its poster, playing while the card is hovered or focused.
-			const thumb = this.galleryThumbnail(createScreenTemplate(tpl.presetId)?.motion ?? null, tpl.kind, tpl.name, tpl.thumbnail, card);
+			const thumb = document.createElement("div");
+			thumb.classList.add("vp-spe-template-thumb");
+			thumb.style.background = tpl.thumbnail;
 
 			const meta = document.createElement("div");
-			meta.style.cssText = "display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;";
+			meta.classList.add("vp-spe-meta");
 			const name = document.createElement("strong");
 			name.textContent = tpl.name;
-			name.style.cssText = "font-size:12px;";
+			name.classList.add("vp-spe-name");
 			const desc = document.createElement("span");
 			desc.textContent = tpl.description;
-			desc.title = tpl.description;
-			desc.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;`;
+			desc.classList.add("vp-spe-desc");
 			meta.append(name, desc);
 
 			const badges = document.createElement("div");
-			badges.style.cssText = "display:flex;align-items:center;gap:4px;flex-wrap:wrap;";
+			badges.classList.add("vp-spe-badges");
 			const badge = document.createElement("span");
 			badge.textContent = tpl.kind === "LOADING" ? "Carga" : "Transición";
-			badge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};border:1px solid ${StudioTokens.colors.borderNormal};`;
+			badge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--muted");
 			badges.appendChild(badge);
 			if (createScreenTemplate(tpl.presetId)?.motion) {
 				const motionBadge = document.createElement("span");
 				motionBadge.textContent = "Viper Motion";
-				motionBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};border:1px solid ${StudioTokens.colors.accentBorder};`;
+				motionBadge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--accent");
 				badges.appendChild(motionBadge);
 			}
 
@@ -963,21 +912,37 @@ export class ScreenPresetEditor {
 			};
 
 			const actions = document.createElement("div");
-			actions.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
+			actions.classList.add("vp-spe-actions");
+
+			const inspectBtn = document.createElement("button");
+			inspectBtn.type = "button";
+			inspectBtn.textContent = "Ver ajustes";
+			inspectBtn.classList.add("vp-btn", "vp-btn--xs");
+			inspectBtn.onclick = () => this.selectTemplateInGallery(tpl, true);
 
 			const dupBtn = document.createElement("button");
 			dupBtn.type = "button";
 			dupBtn.textContent = "Personalizar";
 			dupBtn.title = "Crea tu propia copia editable; la plantilla original no cambia.";
-			dupBtn.style.cssText = `padding:4px 9px;border-radius:5px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:10.5px;font-weight:700;cursor:pointer;`;
+			dupBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 			dupBtn.onclick = () => {
 				this.selectTemplateInGallery(tpl, false);
 				this.duplicateCurrentAsPreset();
 			};
 
-			// Clicking the card selects it and the top bar offers Usar / Personalizar / Studio for the selection:
-			// only "Personalizar" is repeated per card (fewer identical buttons in the first screen).
-			actions.append(dupBtn);
+			const studioBtn = document.createElement("button");
+			studioBtn.type = "button";
+			studioBtn.textContent = "Abrir en el Studio";
+			studioBtn.title = "Crea tu copia y ábrela directamente en el Studio avanzado.";
+			studioBtn.setAttribute("aria-label", `Abrir una copia de «${tpl.name}» en el Studio avanzado`);
+			studioBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--accent");
+			studioBtn.onclick = () => {
+				this.selectTemplateInGallery(tpl, false);
+				this.openTemplateCopyInStudio();
+			};
+
+			actions.append(inspectBtn, dupBtn);
+			if (tpl.id.startsWith("motion_")) actions.appendChild(studioBtn);
 			card.append(topRow, actions);
 			tplGrid.appendChild(card);
 		}
@@ -985,14 +950,14 @@ export class ScreenPresetEditor {
 
 		// Section 2: Saved presets
 		const savedHeader = document.createElement("div");
-		savedHeader.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-top:4px;";
+		savedHeader.classList.add("vp-spe-saved-header");
 		const savedTitle = document.createElement("div");
 		savedTitle.textContent = "PRESETS GUARDADOS";
-		savedTitle.style.cssText = `font-size:10px;font-weight:800;letter-spacing:1px;color:${StudioTokens.colors.accent};`;
+		savedTitle.classList.add("vp-spe-saved-title");
 		const refreshBtn = document.createElement("button");
 		refreshBtn.type = "button";
 		refreshBtn.textContent = "Actualizar";
-		refreshBtn.style.cssText = `background:none;border:none;color:${StudioTokens.colors.textSecondary};font-size:10.5px;cursor:pointer;text-decoration:underline;`;
+		refreshBtn.classList.add("vp-btn", "vp-btn--xs");
 		refreshBtn.onclick = () => {
 			void this.refreshSavedPresets().then(() => {
 				if (!this.disposed && this.activeView === "gallery") this.renderBody();
@@ -1004,12 +969,12 @@ export class ScreenPresetEditor {
 		if (this.presetsLoading) {
 			const loading = document.createElement("div");
 			loading.textContent = "Cargando presets guardados…";
-			loading.style.cssText = `font-size:11px;color:${StudioTokens.colors.textMuted};padding:8px 0;`;
+			loading.classList.add("vp-spe-loading");
 			scroll.appendChild(loading);
 		} else if (this.presetsError) {
 			const errBox = document.createElement("div");
 			errBox.textContent = `No se pudieron cargar presets: ${this.presetsError}`;
-			errBox.style.cssText = `font-size:11px;color:${StudioTokens.colors.warning};background:${StudioTokens.colors.warningBg};border:1px solid ${StudioTokens.colors.warning}44;padding:8px;border-radius:6px;`;
+			errBox.classList.add("vp-spe-err-box");
 			scroll.appendChild(errBox);
 		} else {
 			const matchingSaved = this.savedPresets.filter(
@@ -1018,11 +983,11 @@ export class ScreenPresetEditor {
 			if (matchingSaved.length === 0) {
 				const empty = document.createElement("div");
 				empty.textContent = "Aún no tienes presets guardados. Duplica una plantilla o crea uno nuevo.";
-				empty.style.cssText = `font-size:11px;color:${StudioTokens.colors.textMuted};padding:8px;background:${StudioTokens.colors.surface2};border-radius:6px;`;
+				empty.classList.add("vp-spe-empty");
 				scroll.appendChild(empty);
 			} else {
 				const list = document.createElement("div");
-				list.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;";
+				list.classList.add("vp-spe-list");
 				const currentUserId = getStoredAuth()?.user?.id ?? null;
 
 				for (const preset of matchingSaved) {
@@ -1031,45 +996,42 @@ export class ScreenPresetEditor {
 					const card = document.createElement("div");
 					card.className = "screen-gallery-card";
 					card.dataset.presetId = preset.id;
-					card.style.cssText = `
-						display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:8px;cursor:pointer;
-						background:${selected ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};
-						border:1px solid ${selected ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-					`;
+					card.classList.add("vp-card", "vp-spe-saved-card");
+					card.classList.toggle("is-selected", selected);
 					card.onclick = (e) => {
 						if ((e.target as HTMLElement).closest("button")) return;
 						void this.loadPresetById(preset.id, false);
 					};
 
 					const row = document.createElement("div");
-					row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+					row.classList.add("vp-spe-row");
 					const name = document.createElement("strong");
 					name.textContent = preset.name;
-					name.style.cssText = "font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+					name.classList.add("vp-spe-saved-name");
 					const badges = document.createElement("div");
-					badges.style.cssText = "display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;";
+					badges.classList.add("vp-spe-badges");
 					const metaBadge = document.createElement("span");
 					metaBadge.textContent = `${preset.kind === "LOADING" ? "Carga" : "Transición"} · v${preset.version || 1}`;
-					metaBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textSecondary};border:1px solid ${StudioTokens.colors.borderNormal};flex-shrink:0;`;
+					metaBadge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--muted");
 					badges.appendChild(metaBadge);
 					if (extractPresetData(preset)?.motion) {
 						const motionBadge = document.createElement("span");
 						motionBadge.textContent = "Viper Motion";
-						motionBadge.style.cssText = `font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:999px;background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};border:1px solid ${StudioTokens.colors.accentBorder};flex-shrink:0;`;
+						motionBadge.classList.add("vp-badge", "vp-badge--compact", "vp-badge--accent");
 						badges.appendChild(motionBadge);
 					}
 					row.append(name, badges);
 
 					const info = document.createElement("span");
 					info.textContent = preset.description || `${preset.phaseCount ?? 1} fase(s)${preset.isPublished ? " · Público" : " · Privado"}`;
-					info.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textMuted};`;
+					info.classList.add("vp-spe-info");
 
 					const actions = document.createElement("div");
-					actions.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
+					actions.classList.add("vp-spe-actions");
 					const editBtn = document.createElement("button");
 					editBtn.type = "button";
 					editBtn.textContent = isMine ? "Editar" : "Abrir (solo lectura)";
-					editBtn.style.cssText = `padding:4px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:10.5px;font-weight:700;cursor:pointer;`;
+					editBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--primary");
 					editBtn.onclick = () => {
 						void this.loadPresetById(preset.id, true);
 					};
@@ -1108,21 +1070,16 @@ export class ScreenPresetEditor {
 	private renderEditorPane(container: HTMLElement): void {
 		// Mode switcher tabs
 		const modeBar = document.createElement("div");
-		modeBar.style.cssText = `display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:8px 12px;border-bottom:1px solid ${StudioTokens.colors.borderSubtle};background:${StudioTokens.colors.surface1};flex-shrink:0;`;
+		modeBar.classList.add("vp-spe-mode-bar");
 
 		const makeTab = (mode: EditorMode, label: string, icon: "sliders" | "timeline") => {
 			const active = this.editorMode === mode;
 			const btn = document.createElement("button");
 			btn.type = "button";
 			btn.dataset.editorMode = mode;
-			btn.innerHTML = `${renderStudioIcon(icon, 13, active ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary)} <span>${label}</span>`;
-			btn.style.cssText = `
-				display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 10px;border-radius:6px;cursor:pointer;
-				font-size:11.5px;font-weight:700;
-				border:1px solid ${active ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-				background:${active ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface2};
-				color:${active ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-			`;
+			btn.replaceChildren(createVpIcon(icon === "timeline" ? "clock" : "sliders", { size: 13 }), "${label}");
+			btn.classList.add("vp-btn", "vp-btn--xs");
+			btn.setAttribute("aria-pressed", String(active));
 			btn.onclick = () => {
 				if (this.editorMode === mode) return;
 				this.editorMode = mode;
@@ -1138,23 +1095,23 @@ export class ScreenPresetEditor {
 		// Read-only template banner
 		if (this.store.readOnly) {
 			const roBox = document.createElement("div");
-			roBox.style.cssText = `margin:10px 12px 0;padding:10px;border-radius:7px;background:${StudioTokens.colors.warningBg};border:1px solid ${StudioTokens.colors.warning}66;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;`;
+			roBox.classList.add("vp-spe-ro-box");
 			const txt = document.createElement("span");
 			txt.textContent = this.store.isTemplate
 				? "Plantilla integrada de solo lectura. Duplícala para personalizar y guardar."
 				: "Este preset pertenece a otro creador. Duplícalo para crear tu propia versión.";
-			txt.style.cssText = `font-size:11px;color:${StudioTokens.colors.textPrimary};line-height:1.35;`;
+			txt.classList.add("vp-spe-txt");
 			const dup = document.createElement("button");
 			dup.type = "button";
 			dup.textContent = "Duplicar";
-			dup.style.cssText = `flex-shrink:0;padding:5px 10px;border-radius:5px;border:none;background:${StudioTokens.colors.accent};color:#06090f;font-size:11px;font-weight:800;cursor:pointer;`;
+			dup.classList.add("vp-btn", "vp-btn--xs", "vp-spe-dup");
 			dup.onclick = () => this.duplicateCurrentAsPreset();
 			roBox.append(txt, dup);
 			container.appendChild(roBox);
 		}
 
 		this.editorPanelHostEl = document.createElement("div");
-		this.editorPanelHostEl.style.cssText = "display:flex;flex-direction:column;flex:1;min-height:0;";
+		this.editorPanelHostEl.classList.add("vp-spe-editor-panel-host");
 		container.appendChild(this.editorPanelHostEl);
 
 		this.renderEditorPanelOnly();
@@ -1181,7 +1138,7 @@ export class ScreenPresetEditor {
 		// Advanced Mode: PhaseList + TrackTimeline (with ParamInspector) + StudioGraphEditor
 		const scroll = document.createElement("div");
 		scroll.className = "screen-advanced-panel custom-scrollbar";
-		scroll.style.cssText = "flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px;";
+		scroll.classList.add("vp-spe-advanced-scroll");
 
 		const phases = this.store.phases;
 		if (!phases.some((p) => p.id === this.selectedPhaseId)) {
@@ -1193,11 +1150,12 @@ export class ScreenPresetEditor {
 		}
 
 		const wrapper = document.createElement("div");
-		wrapper.style.cssText = `display:flex;flex-direction:column;gap:12px;${this.store.readOnly ? "pointer-events:none;opacity:0.65;" : ""}`;
+		wrapper.classList.add("vp-spe-wrapper");
+		wrapper.classList.toggle("is-readonly", this.store.readOnly);
 
 		const phaseHeader = document.createElement("strong");
 		phaseHeader.textContent = "FASES";
-		phaseHeader.style.cssText = `font-size:10px;letter-spacing:1.1px;color:${StudioTokens.colors.accent};`;
+		phaseHeader.classList.add("vp-spe-phase-header");
 		wrapper.appendChild(phaseHeader);
 
 		wrapper.appendChild(
@@ -1216,13 +1174,13 @@ export class ScreenPresetEditor {
 			const phase = this.store.phase(this.selectedPhaseId);
 			const tracksHeader = document.createElement("strong");
 			tracksHeader.textContent = `LÍNEA DE TIEMPO · ${phase?.name ?? ""}`;
-			tracksHeader.style.cssText = `font-size:10px;letter-spacing:1.1px;color:${StudioTokens.colors.accent};margin-top:4px;`;
+			tracksHeader.classList.add("vp-spe-tracks-header");
 			wrapper.appendChild(tracksHeader);
 
 			if (!this.catalogLoaded) {
 				const loading = document.createElement("span");
 				loading.textContent = "Cargando biblioteca de módulos…";
-				loading.style.cssText = `font-size:10px;color:${StudioTokens.colors.textMuted};`;
+				loading.classList.add("vp-spe-catalog-loading");
 				wrapper.appendChild(loading);
 				void this.ensureCatalogLoaded();
 			}
@@ -1248,7 +1206,7 @@ export class ScreenPresetEditor {
 
 				const curveHeading = document.createElement("strong");
 				curveHeading.textContent = `CURVA DE ACELERACIÓN · ${activeTrack.name}`;
-				curveHeading.style.cssText = `font-size:10px;letter-spacing:1.1px;color:${StudioTokens.colors.accent};margin-top:4px;`;
+				curveHeading.classList.add("vp-spe-curve-heading");
 				wrapper.appendChild(curveHeading);
 
 				const phaseId = this.selectedPhaseId;
@@ -1415,31 +1373,27 @@ export class ScreenPresetEditor {
 
 	private buildPreviewPane(): HTMLElement {
 		const pane = document.createElement("div");
-		pane.style.cssText = `
-			flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;
-			padding:16px;background:${StudioTokens.colors.surfaceBase};
-			overflow:hidden;
-		`;
+		pane.classList.add("vp-spe-pane");
 
 		const header = document.createElement("div");
-		header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+		header.classList.add("vp-spe-header");
 		const label = document.createElement("div");
-		label.innerHTML = `${renderStudioIcon("monitor", 14, StudioTokens.colors.accent)} <strong style="font-size:11.5px;letter-spacing:0.6px;">VISTA PREVIA EN VIVO</strong>`;
-		label.style.cssText = "display:flex;align-items:center;gap:6px;";
+		label.replaceChildren(createVpIcon("gamepad", { size: 14 }), "VISTA PREVIA EN VIVO");
+		label.classList.add("vp-spe-label");
 
 		const actions = document.createElement("div");
-		actions.style.cssText = "display:flex;align-items:center;gap:6px;";
+		actions.classList.add("vp-spe-preview-actions");
 
 		const replayBtn = document.createElement("button");
 		replayBtn.type = "button";
-		replayBtn.innerHTML = `${renderStudioIcon("play", 12, StudioTokens.colors.accent)} <span>Reproducir</span>`;
-		replayBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:11px;font-weight:700;cursor:pointer;`;
+		replayBtn.replaceChildren(createVpIcon("play", { size: 12 }), "Reproducir");
+		replayBtn.classList.add("vp-btn", "vp-btn--xs");
 		replayBtn.onclick = () => this.schedulePreviewRefresh(true);
 
 		const fsBtn = document.createElement("button");
 		fsBtn.type = "button";
-		fsBtn.innerHTML = `${renderStudioIcon("maximize", 12)} <span>Pantalla completa</span>`;
-		fsBtn.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};font-size:11px;font-weight:600;cursor:pointer;`;
+		fsBtn.replaceChildren(createVpIcon("maximize", { size: 12 }), "Pantalla completa");
+		fsBtn.classList.add("vp-btn", "vp-btn--xs");
 		fsBtn.onclick = () => {
 			void this.playFullscreenPreview();
 		};
@@ -1449,22 +1403,16 @@ export class ScreenPresetEditor {
 
 		// Stage frame (16:9 responsive viewport with checkerboard backdrop for transparent transitions)
 		const stageWrap = document.createElement("div");
-		stageWrap.style.cssText = "flex:1;min-height:0;display:flex;align-items:center;justify-content:center;";
+		stageWrap.classList.add("vp-spe-stage-wrap");
 
 		const stage = document.createElement("div");
 		stage.className = "screen-live-preview-stage";
-		stage.style.cssText = `
-			position:relative;width:100%;max-height:100%;aspect-ratio:16 / 9;
-			border-radius:10px;overflow:hidden;
-			border:1px solid ${StudioTokens.colors.borderNormal};
-			background:repeating-conic-gradient(#121824 0% 25%, #0b0f17 0% 50%) 50% / 18px 18px;
-			box-shadow:0 12px 32px rgba(0,0,0,0.55);
-		`;
+		stage.classList.add("vp-spe-stage");
 		this.previewStageEl = stage;
 		stageWrap.appendChild(stage);
 
 		const controls = document.createElement("div");
-		controls.style.cssText = `display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:8px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};`;
+		controls.classList.add("vp-spe-controls");
 		this.previewControlsEl = controls;
 		this.renderPreviewControls();
 
@@ -1480,7 +1428,7 @@ export class ScreenPresetEditor {
 		if (kind === "LOADING") {
 			const lbl = document.createElement("span");
 			lbl.textContent = "Progreso simulado:";
-			lbl.style.cssText = `font-size:11px;color:${StudioTokens.colors.textSecondary};font-weight:600;`;
+			lbl.classList.add("vp-spe-lbl");
 
 			const slider = document.createElement("input");
 			slider.type = "range";
@@ -1488,12 +1436,14 @@ export class ScreenPresetEditor {
 			slider.max = "100";
 			slider.step = "1";
 			slider.value = String(Math.round(this.previewProgress * 100));
+			syncVpRange(slider);
 			slider.disabled = this.previewIndeterminate;
-			slider.style.cssText = "flex:1;min-width:120px;cursor:pointer;";
+			slider.classList.add("vp-range", "vp-spe-slider");
+			slider.addEventListener("input", () => syncVpRange(slider));
 
 			const pct = document.createElement("span");
 			pct.textContent = this.previewIndeterminate ? "Indet." : `${Math.round(this.previewProgress * 100)}%`;
-			pct.style.cssText = `font-size:11px;font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.accent};min-width:44px;text-align:right;`;
+			pct.classList.add("vp-spe-pct");
 
 			slider.oninput = () => {
 				this.previewProgress = Number(slider.value) / 100;
@@ -1502,9 +1452,10 @@ export class ScreenPresetEditor {
 			};
 
 			const indLbl = document.createElement("label");
-			indLbl.style.cssText = `display:flex;align-items:center;gap:5px;font-size:11px;color:${StudioTokens.colors.textSecondary};cursor:pointer;`;
+			indLbl.classList.add("vp-spe-ind-lbl");
 			const indCb = document.createElement("input");
 			indCb.type = "checkbox";
+			indCb.classList.add("vp-check");
 			indCb.checked = this.previewIndeterminate;
 			indCb.onchange = () => {
 				this.previewIndeterminate = indCb.checked;
@@ -1518,10 +1469,10 @@ export class ScreenPresetEditor {
 		} else {
 			const lbl = document.createElement("span");
 			lbl.textContent = "Dirección de transición:";
-			lbl.style.cssText = `font-size:11px;color:${StudioTokens.colors.textSecondary};font-weight:600;`;
+			lbl.classList.add("vp-spe-lbl");
 
 			const roleSelect = document.createElement("select");
-			roleSelect.style.cssText = `background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};border-radius:5px;padding:4px 8px;font-size:11px;`;
+			roleSelect.classList.add("vp-select", "vp-spe-role-select");
 			const roles: Array<[ScreenPlaybackRole, string]> = [
 				["transition_out", "Transición de salida"],
 				["transition_in", "Transición de entrada"],
@@ -1540,7 +1491,7 @@ export class ScreenPresetEditor {
 
 			const hint = document.createElement("span");
 			hint.textContent = `Duración mínima: ${this.store.minDurationMs} ms · ${this.store.phases.length} fase(s)`;
-			hint.style.cssText = `margin-left:auto;font-size:10.5px;color:${StudioTokens.colors.textMuted};`;
+			hint.classList.add("vp-spe-hint");
 
 			this.previewControlsEl.append(lbl, roleSelect, hint);
 		}
@@ -1636,12 +1587,8 @@ export class ScreenPresetEditor {
 			// Floating close button above the fullscreen overlay
 			const closeBtn = document.createElement("button");
 			closeBtn.type = "button";
-			closeBtn.textContent = "✕ Cerrar vista previa";
-			closeBtn.style.cssText = `
-				position:fixed;top:18px;right:18px;z-index:10060;
-				padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);
-				background:rgba(9,11,14,0.88);color:#fff;font-size:12px;font-weight:700;cursor:pointer;
-			`;
+			closeBtn.append(createVpIcon("close", { size: 15 }), "Cerrar vista previa");
+			closeBtn.classList.add("vp-btn", "vp-btn--xs", "vp-spe-close-btn");
 			closeBtn.onclick = () => this.stopFullscreenPreview();
 			document.body.appendChild(closeBtn);
 			this.fullscreenCloseBtn = closeBtn;
@@ -1745,13 +1692,6 @@ export class ScreenPresetEditor {
 		window.addEventListener("keydown", this.keyHandler, true);
 	}
 
-	private navBtnCss(active: boolean): string {
-		return `display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:6px;cursor:pointer;font-size:11.5px;font-weight:700;border:1px solid ${active ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal};background:${active ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface2};color:${active ? StudioTokens.colors.accent : StudioTokens.colors.textPrimary};`;
-	}
-
-	private iconBtnCss(disabled: boolean): string {
-		return `display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};cursor:${disabled ? "not-allowed" : "pointer"};opacity:${disabled ? "0.4" : "1"};`;
-	}
 }
 
 /** Convenience helper to dynamically open ScreenPresetEditor as a modal overlay. */

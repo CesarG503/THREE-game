@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { createVpButton, createVpModal, createVpTabs } from "@viper/ui-components";
 import { normalizeTextureSettings } from "../utils/TextureMapping";
 import { listAssets } from "../platform/api";
 
@@ -44,55 +45,14 @@ export class MapShapeEditor {
     }
 
     initUI() {
-        this.container = document.createElement('div');
-        this.container.id = 'map-shape-editor';
-        this.container.style.cssText = `
-            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-            background: rgba(0,0,0,0.85); display: none; flex-direction: column;
-            z-index: 10000; align-items: center; justify-content: center;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        `;
-
-        const panel = document.createElement('div');
-        panel.className = 'map-shape-editor-panel';
-        panel.style.cssText = `
-            width: 80%; height: 85%; background: #222; border: 1px solid #444;
-            border-radius: 8px; display: flex; flex-direction: column; overflow: hidden;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-        `;
-
-        // Top Bar
-        const topBar = document.createElement('div');
-        topBar.style.cssText = `
-            padding: 15px; background: #1a1a1a; border-bottom: 1px solid #333;
-            display: flex; justify-content: space-between; align-items: center;
-        `;
-        const title = document.createElement('h2');
-        title.textContent = "Editor de Forma del Mapa";
-        title.style.cssText = `color: white; margin: 0; font-size: 20px;`;
-        
-        const closeBtn = document.createElement('button');
-        closeBtn.textContent = "✖";
-        closeBtn.style.cssText = `
-            background: none; border: none; color: white; font-size: 20px; cursor: pointer;
-        `;
-        closeBtn.onclick = () => this.close();
-
-        topBar.appendChild(title);
-        topBar.appendChild(closeBtn);
-        panel.appendChild(topBar);
-
-        // Main Area
+        this.observer = new ResizeObserver(() => this.resizeCanvas());
         const mainArea = document.createElement('div');
         mainArea.className = 'map-shape-editor-main';
-        mainArea.style.cssText = `display: flex; flex: 1; overflow: hidden;`;
 
         // Canvas Area
         const canvasContainer = document.createElement('div');
         canvasContainer.className = 'map-shape-editor-canvas';
-        canvasContainer.style.cssText = `
-            flex: 1; background: #111; position: relative; overflow: hidden; cursor: crosshair;
-        `;
+
         this.canvas = document.createElement('canvas');
         this.ctx = this.canvas.getContext('2d');
         canvasContainer.appendChild(this.canvas);
@@ -100,94 +60,51 @@ export class MapShapeEditor {
         // Sidebar
         const sidebar = document.createElement('div');
         sidebar.className = 'map-shape-editor-sidebar';
-        sidebar.style.cssText = `
-            width: 300px; background: #1a1a1a; border-left: 1px solid #333; padding: 20px;
-            display: flex; flex-direction: column; gap: 20px; overflow-y: auto; color: white;
-        `;
 
         this.buildSidebar(sidebar);
-
-        mainArea.appendChild(canvasContainer);
-        mainArea.appendChild(sidebar);
-        panel.appendChild(mainArea);
-        this.container.appendChild(panel);
-        document.body.appendChild(this.container);
+        mainArea.append(canvasContainer, sidebar);
+        this.container = mainArea;
 
         this.setupCanvasEvents(canvasContainer);
     }
 
     buildSidebar(sidebar) {
-        // Tab Header
-        const tabContainer = document.createElement('div');
-        tabContainer.style.cssText = `
-            display: flex; background: #111; border-radius: 6px; padding: 3px; margin-bottom: 5px;
-        `;
-        
-        const tabFloor = document.createElement('button');
-        tabFloor.textContent = "Suelo";
-        tabFloor.style.cssText = `
-            flex: 1; padding: 8px; border: none; border-radius: 4px; font-weight: bold; font-size: 13px; cursor: pointer; transition: all 0.2s;
-        `;
-        
-        const tabWalls = document.createElement('button');
-        tabWalls.textContent = "Paredes";
-        tabWalls.style.cssText = `
-            flex: 1; padding: 8px; border: none; border-radius: 4px; font-weight: bold; font-size: 13px; cursor: pointer; transition: all 0.2s;
-        `;
-
-        const tabCeiling = document.createElement('button');
-        tabCeiling.textContent = "Techo";
-        tabCeiling.style.cssText = `
-            flex: 1; padding: 8px; border: none; border-radius: 4px; font-weight: bold; font-size: 13px; cursor: pointer; transition: all 0.2s;
-        `;
-        
-        tabFloor.onclick = () => {
-            this.activeTab = "floor";
-            this.syncTabs();
-            this.draw();
-        };
-        tabWalls.onclick = () => {
-            this.activeTab = "walls";
-            this.syncTabs();
-            this.draw();
-        };
-        tabCeiling.onclick = () => {
-            this.activeTab = "ceiling";
-            this.syncTabs();
-            this.draw();
-        };
-        
-        tabContainer.appendChild(tabFloor);
-        tabContainer.appendChild(tabWalls);
-        tabContainer.appendChild(tabCeiling);
-        sidebar.appendChild(tabContainer);
-        
-        this.tabFloorBtn = tabFloor;
-        this.tabWallsBtn = tabWalls;
-        this.tabCeilingBtn = tabCeiling;
-
+        this.tabs = createVpTabs({
+            items: [
+                { id: "floor", label: "Suelo" },
+                { id: "walls", label: "Paredes" },
+                { id: "ceiling", label: "Techo" },
+            ],
+            activeId: "floor",
+            onChange: id => {
+                this.activeTab = id;
+                this.syncTabs();
+                this.draw();
+            },
+        });
+        sidebar.append(this.tabs.element);
         // Container for Floor Editor
         const floorEditorContent = document.createElement('div');
         this.floorEditorContent = floorEditorContent;
-        floorEditorContent.style.cssText = "display: flex; flex-direction: column; gap: 20px; flex: 1;";
+        floorEditorContent.classList.add("mse-stack");
 
         // Container for Walls Editor
         const wallsEditorContent = document.createElement('div');
         this.wallsEditorContent = wallsEditorContent;
-        wallsEditorContent.style.cssText = "display: none; flex-direction: column; gap: 20px; flex: 1;";
+        wallsEditorContent.classList.add("mse-stack");
 
         // Container for Ceiling Editor
         const ceilingEditorContent = document.createElement('div');
         this.ceilingEditorContent = ceilingEditorContent;
-        ceilingEditorContent.style.cssText = "display: none; flex-direction: column; gap: 20px; flex: 1;";
+        ceilingEditorContent.classList.add("mse-stack");
 
         // Shape Type
         const shapeGroup = document.createElement('div');
-        shapeGroup.style.cssText = `display: flex; flex-direction: column; gap: 10px;`;
-        shapeGroup.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Forma Base</label>`;
+        shapeGroup.classList.add("mse-stack");
+        shapeGroup.innerHTML = `<label>Forma Base</label>`;
         
         const shapeSelect = document.createElement('select');
-        shapeSelect.style.cssText = `padding: 10px; background: #333; color: white; border: 1px solid #555; border-radius: 4px;`;
+        shapeSelect.classList.add("vp-select");
         shapeSelect.innerHTML = `
             <option value="rect">Rectángulo Clásico</option>
             <option value="circle">Círculo</option>
@@ -204,13 +121,13 @@ export class MapShapeEditor {
         // Dimensions Group
         const dimGroup = document.createElement('div');
         this.dimGroup = dimGroup;
-        dimGroup.style.cssText = `display: flex; flex-direction: column; gap: 10px;`;
-        dimGroup.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Dimensiones Globales</label>`;
+        dimGroup.classList.add("mse-stack");
+        dimGroup.innerHTML = `<label>Dimensiones Globales</label>`;
         
         const createInput = (label, id) => {
             const row = document.createElement('div');
-            row.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-            row.innerHTML = `<span>${label}</span> <input id="${id}" type="number" step="10" min="10" style="width: 80px; padding: 5px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; text-align: center;">`;
+            row.classList.add("mse-row");
+            row.innerHTML = `<span>${label}</span> <input class="vp-input" id="${id}" type="number" step="10" min="10">`;
             return row;
         };
 
@@ -220,25 +137,24 @@ export class MapShapeEditor {
         // Instructions for Custom Mode
         const customInfo = document.createElement('div');
         this.customInfo = customInfo;
-        customInfo.style.cssText = `background: #2a2a2a; padding: 15px; border-radius: 8px; font-size: 13px; color: #ccc; display: none; flex-direction: column; gap: 10px;`;
+        customInfo.classList.add("mse-section");
         
         const rowCell = document.createElement('div');
-        rowCell.style.cssText = `display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 10px;`;
-        rowCell.innerHTML = `<span>Tamaño de Bloque:</span> <input id="mse-cell-size" type="number" step="1" min="1" max="100" style="width: 60px; padding: 5px; background: #333; color: white; border: 1px solid #555; border-radius: 4px; text-align: center;">`;
+        rowCell.classList.add("mse-row");
+        rowCell.innerHTML = `<span>Tamaño de Bloque:</span> <input class="vp-input" id="mse-cell-size" type="number" step="1" min="1" max="100">`;
         customInfo.appendChild(rowCell);
 
         const rowSel = document.createElement('div');
-        rowSel.style.cssText = `display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 10px; cursor: pointer;`;
+        rowSel.classList.add("mse-row");
         const checkSel = document.createElement('input');
         checkSel.type = 'checkbox';
+        checkSel.className = "vp-check";
         checkSel.id = 'mse-area-select';
-        checkSel.style.transform = 'scale(1.3)';
         checkSel.onchange = (e) => { this.useAreaSelection = e.target.checked; };
         
         const labelSel = document.createElement('label');
         labelSel.textContent = "Selección por Área (Arrastrar)";
         labelSel.htmlFor = 'mse-area-select';
-        labelSel.style.cursor = 'pointer';
         
         rowSel.appendChild(labelSel);
         rowSel.appendChild(checkSel);
@@ -257,27 +173,21 @@ export class MapShapeEditor {
         // Ground Groups list section (only visible in custom mode)
         const groupsSection = document.createElement('div');
         this.groupsSection = groupsSection;
-        groupsSection.style.cssText = `display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #333; padding-top: 15px;`;
+        groupsSection.classList.add("mse-section");
         
         const groupsHeader = document.createElement('div');
-        groupsHeader.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-        groupsHeader.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Grupos de Suelo</label>`;
+        groupsHeader.classList.add("mse-row");
+        groupsHeader.innerHTML = `<label>Grupos de Suelo</label>`;
         
-        const addGroupBtn = document.createElement('button');
+        const addGroupBtn = createVpButton({ variant: "secondary", size: "sm" });
         addGroupBtn.textContent = "+ Añadir";
-        addGroupBtn.style.cssText = `
-            padding: 3px 8px; background: #008CBA; color: white; border: none; border-radius: 4px;
-            font-size: 11px; cursor: pointer; font-weight: bold;
-        `;
+
         addGroupBtn.onclick = () => this.addNewGroundGroup();
         groupsHeader.appendChild(addGroupBtn);
         groupsSection.appendChild(groupsHeader);
 
         const groupsContainer = document.createElement('div');
-        groupsContainer.style.cssText = `
-            display: flex; flex-direction: column; gap: 6px; max-height: 120px; overflow-y: auto;
-            background: #111; padding: 6px; border-radius: 4px; border: 1px solid #333;
-        `;
+        groupsContainer.classList.add("mse-stack");
         this.groupsContainer = groupsContainer;
         groupsSection.appendChild(groupsContainer);
         floorEditorContent.appendChild(groupsSection);
@@ -285,11 +195,11 @@ export class MapShapeEditor {
         // Block Shape Selection Section (only visible in custom mode)
         const shapesSection = document.createElement('div');
         this.shapesSection = shapesSection;
-        shapesSection.style.cssText = `display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #333; padding-top: 15px;`;
-        shapesSection.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Forma del Suelo</label>`;
+        shapesSection.classList.add("mse-section");
+        shapesSection.innerHTML = `<label>Forma del Suelo</label>`;
 
         const shapesGrid = document.createElement('div');
-        shapesGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;`;
+        shapesGrid.classList.add("mse-choices");
         
         const shapes = [
             { id: "full", char: "█", title: "Completo" },
@@ -300,17 +210,13 @@ export class MapShapeEditor {
         ];
 
         shapes.forEach((sh) => {
-            const btn = document.createElement('button');
+            const btn = createVpButton({ variant: "secondary", size: "sm" });
             btn.type = "button";
-            btn.className = "mse-shape-select-btn";
+            btn.className += " mse-shape-select-btn";
             btn.title = sh.title;
             btn.dataset.shapeId = sh.id;
             btn.textContent = sh.char;
-            btn.style.cssText = `
-                aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                background-color: #333; color: white; font-size: 16px; font-weight: bold;
-                display: flex; align-items: center; justify-content: center; transition: all 0.2s;
-            `;
+
             btn.onclick = () => {
                 this.activeCellShape = sh.id;
                 this.syncShapeButtons();
@@ -323,7 +229,7 @@ export class MapShapeEditor {
         // Group Properties Panel (Visible for currently selected group)
         const groupPropertiesSection = document.createElement('div');
         this.groupPropertiesSection = groupPropertiesSection;
-        groupPropertiesSection.style.cssText = `display: flex; flex-direction: column; gap: 12px; border-top: 1px solid #333; padding-top: 15px;`;
+        groupPropertiesSection.classList.add("mse-section");
         floorEditorContent.appendChild(groupPropertiesSection);
 
         // Copy Groups Panel (Floor)
@@ -332,34 +238,28 @@ export class MapShapeEditor {
         // Walls Advanced Editor controls
         const wallGroupsSection = document.createElement('div');
         this.wallGroupsSection = wallGroupsSection;
-        wallGroupsSection.style.cssText = `display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #333; padding-top: 15px;`;
+        wallGroupsSection.classList.add("mse-section");
         
         const wallGroupsHeader = document.createElement('div');
-        wallGroupsHeader.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-        wallGroupsHeader.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Grupos de Pared</label>`;
+        wallGroupsHeader.classList.add("mse-row");
+        wallGroupsHeader.innerHTML = `<label>Grupos de Pared</label>`;
         
-        const addWallGroupBtn = document.createElement('button');
+        const addWallGroupBtn = createVpButton({ variant: "secondary", size: "sm" });
         addWallGroupBtn.textContent = "+ Añadir";
-        addWallGroupBtn.style.cssText = `
-            padding: 3px 8px; background: #008CBA; color: white; border: none; border-radius: 4px;
-            font-size: 11px; cursor: pointer; font-weight: bold;
-        `;
+
         addWallGroupBtn.onclick = () => this.addNewWallGroup();
         wallGroupsHeader.appendChild(addWallGroupBtn);
         wallGroupsSection.appendChild(wallGroupsHeader);
 
         const wallGroupsContainer = document.createElement('div');
-        wallGroupsContainer.style.cssText = `
-            display: flex; flex-direction: column; gap: 6px; max-height: 120px; overflow-y: auto;
-            background: #111; padding: 6px; border-radius: 4px; border: 1px solid #333;
-        `;
+        wallGroupsContainer.classList.add("mse-stack");
         this.wallGroupsContainer = wallGroupsContainer;
         wallGroupsSection.appendChild(wallGroupsContainer);
         wallsEditorContent.appendChild(wallGroupsSection);
 
         const wallPropertiesSection = document.createElement('div');
         this.wallPropertiesSection = wallPropertiesSection;
-        wallPropertiesSection.style.cssText = `display: flex; flex-direction: column; gap: 12px; border-top: 1px solid #333; padding-top: 15px;`;
+        wallPropertiesSection.classList.add("mse-section");
         wallsEditorContent.appendChild(wallPropertiesSection);
 
         // Copy Groups Panel (Walls)
@@ -368,11 +268,11 @@ export class MapShapeEditor {
         // Ceilings Editor Controls
         const ceilingShapesSection = document.createElement('div');
         this.ceilingShapesSection = ceilingShapesSection;
-        ceilingShapesSection.style.cssText = `display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #333; padding-top: 15px;`;
-        ceilingShapesSection.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Forma del Techo</label>`;
+        ceilingShapesSection.classList.add("mse-section");
+        ceilingShapesSection.innerHTML = `<label>Forma del Techo</label>`;
 
         const ceilingShapesGrid = document.createElement('div');
-        ceilingShapesGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;`;
+        ceilingShapesGrid.classList.add("mse-choices");
         
         const ceilingShapesList = [
             { id: "full", char: "█", title: "Completo" },
@@ -383,17 +283,13 @@ export class MapShapeEditor {
         ];
 
         ceilingShapesList.forEach((sh) => {
-            const btn = document.createElement('button');
+            const btn = createVpButton({ variant: "secondary", size: "sm" });
             btn.type = "button";
-            btn.className = "mse-ceiling-shape-select-btn";
+            btn.className += " mse-ceiling-shape-select-btn";
             btn.title = sh.title;
             btn.dataset.shapeId = sh.id;
             btn.textContent = sh.char;
-            btn.style.cssText = `
-                aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                background-color: #333; color: white; font-size: 16px; font-weight: bold;
-                display: flex; align-items: center; justify-content: center; transition: all 0.2s;
-            `;
+
             btn.onclick = () => {
                 this.activeCeilingShape = sh.id;
                 this.syncCeilingShapeButtons();
@@ -405,34 +301,28 @@ export class MapShapeEditor {
 
         const ceilingGroupsSection = document.createElement('div');
         this.ceilingGroupsSection = ceilingGroupsSection;
-        ceilingGroupsSection.style.cssText = `display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #333; padding-top: 15px;`;
+        ceilingGroupsSection.classList.add("mse-section");
         
         const ceilingGroupsHeader = document.createElement('div');
-        ceilingGroupsHeader.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-        ceilingGroupsHeader.innerHTML = `<label style="color:#aaa; font-size:14px; text-transform:uppercase;">Grupos de Techo</label>`;
+        ceilingGroupsHeader.classList.add("mse-row");
+        ceilingGroupsHeader.innerHTML = `<label>Grupos de Techo</label>`;
         
-        const addCeilingGroupBtn = document.createElement('button');
+        const addCeilingGroupBtn = createVpButton({ variant: "secondary", size: "sm" });
         addCeilingGroupBtn.textContent = "+ Añadir";
-        addCeilingGroupBtn.style.cssText = `
-            padding: 3px 8px; background: #008CBA; color: white; border: none; border-radius: 4px;
-            font-size: 11px; cursor: pointer; font-weight: bold;
-        `;
+
         addCeilingGroupBtn.onclick = () => this.addNewCeilingGroup();
         ceilingGroupsHeader.appendChild(addCeilingGroupBtn);
         ceilingGroupsSection.appendChild(ceilingGroupsHeader);
 
         const ceilingGroupsContainer = document.createElement('div');
-        ceilingGroupsContainer.style.cssText = `
-            display: flex; flex-direction: column; gap: 6px; max-height: 120px; overflow-y: auto;
-            background: #111; padding: 6px; border-radius: 4px; border: 1px solid #333;
-        `;
+        ceilingGroupsContainer.classList.add("mse-stack");
         this.ceilingGroupsContainer = ceilingGroupsContainer;
         ceilingGroupsSection.appendChild(ceilingGroupsContainer);
         ceilingEditorContent.appendChild(ceilingGroupsSection);
 
         const ceilingPropertiesSection = document.createElement('div');
         this.ceilingPropertiesSection = ceilingPropertiesSection;
-        ceilingPropertiesSection.style.cssText = `display: flex; flex-direction: column; gap: 12px; border-top: 1px solid #333; padding-top: 15px;`;
+        ceilingPropertiesSection.classList.add("mse-section");
         ceilingEditorContent.appendChild(ceilingPropertiesSection);
 
         // Copy Groups Panel (Ceiling)
@@ -448,27 +338,10 @@ export class MapShapeEditor {
         sidebar.appendChild(wallsEditorContent);
         sidebar.appendChild(ceilingEditorContent);
 
-        // Apply Button
-        const spacer = document.createElement('div');
-        spacer.style.flex = "1";
-        sidebar.appendChild(spacer);
-
-        const applyBtn = document.createElement('button');
-        applyBtn.textContent = "Aplicar Cambios";
-        applyBtn.style.cssText = `
-            padding: 12px; background: #4CAF50; color: white; border: none; border-radius: 4px;
-            font-size: 16px; font-weight: bold; cursor: pointer; transition: background 0.2s;
-        `;
-        applyBtn.onmouseover = () => applyBtn.style.background = "#45a049";
-        applyBtn.onmouseout = () => applyBtn.style.background = "#4CAF50";
-        applyBtn.onclick = () => this.applyAndClose();
-        sidebar.appendChild(applyBtn);
     }
 
     setupCanvasEvents(container) {
-        window.addEventListener('resize', () => {
-            if (this.isVisible) this.resizeCanvas();
-        });
+        this.themeObserver = new MutationObserver(() => this.draw());
 
         this.canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
@@ -708,8 +581,32 @@ export class MapShapeEditor {
     }
 
     open(tab = "floor") {
+        if (this.isVisible) return;
         this.isVisible = true;
-        this.container.style.display = "flex";
+        const previousFocus = document.activeElement;
+        this.modal = createVpModal({
+            title: "Editor de forma del mapa",
+            className: "vp-map-shape",
+            zIndex: 10000,
+            closeOnBackdrop: false,
+            content: this.container,
+            footer: [
+                createVpButton({ label: "Cancelar", variant: "secondary", onClick: () => this.close() }),
+                createVpButton({ label: "Aplicar cambios", variant: "success", onClick: () => this.applyAndClose() }),
+            ],
+            onClose: () => {
+                this.isVisible = this.isDrawing = this.isDragging = false;
+                this.observer.disconnect();
+                this.themeObserver.disconnect();
+                this.modal = null;
+                previousFocus?.focus();
+            },
+        });
+        this.modal.overlay.id = "map-shape-editor";
+        document.body.append(this.modal.overlay);
+        this.observer.observe(this.canvas.parentElement);
+        this.themeObserver.observe(document.documentElement, { attributeFilter: ["data-vp-system-theme"] });
+        this.shapeSelect.focus();
         
         // Sync config from game
         const env = this.game.environmentConfig || {};
@@ -846,8 +743,7 @@ export class MapShapeEditor {
     }
 
     close() {
-        this.isVisible = false;
-        this.container.style.display = "none";
+        this.modal?.close();
     }
 
     applyAndClose() {
@@ -884,7 +780,7 @@ export class MapShapeEditor {
             this.config.invisibleWallsAdvanced = true;
             this.config.invisibleWalls = true;
         }
-        if (this.activeTab === "ceilings") {
+        if (this.activeTab === "ceiling") {
             this.config.ceilingsAdvanced = true;
             this.config.ceilingsEnabled = true;
         }
@@ -978,77 +874,38 @@ export class MapShapeEditor {
         this.draw();
     }
 
-    renderGroups() {
-        if (!this.groupsContainer) return;
-        this.groupsContainer.innerHTML = "";
-
-        const groups = this.config.groundGroups || [];
-        groups.forEach((group) => {
-            const card = document.createElement('div');
-            card.style.cssText = `
-                display: flex; align-items: center; justify-content: space-between;
-                padding: 6px 10px; background: ${this.activeGroupId === group.id ? '#2a2a2a' : '#1e1e1e'};
-                border: 1px solid ${this.activeGroupId === group.id ? '#FF9800' : '#333'};
-                border-radius: 4px; cursor: pointer; transition: background 0.2s;
-            `;
-            
-            card.onclick = (e) => {
-                if (e.target.classList.contains('mse-delete-group-btn')) return;
-                this.activeGroupId = group.id;
-                this.selectedGroupIdForEditing = group.id;
-                this.renderGroups();
-                this.renderSelectedGroupSettings();
-            };
-
-            const left = document.createElement('div');
-            left.style.cssText = `display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;`;
-
-            const colorIndicator = document.createElement('span');
-            colorIndicator.style.cssText = `
-                display: inline-block; width: 14px; height: 14px; border-radius: 3px;
-                background-color: ${group.color}; flex-shrink: 0; border: 1px solid #555;
-            `;
-            left.appendChild(colorIndicator);
-
-            const nameSpan = document.createElement('span');
-            nameSpan.textContent = group.name;
-            nameSpan.style.cssText = `
-                color: #fff; font-size: 13px; font-weight: ${this.activeGroupId === group.id ? 'bold' : 'normal'};
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-            `;
-            left.appendChild(nameSpan);
-            card.appendChild(left);
-
-            const right = document.createElement('div');
-            right.style.cssText = `display: flex; align-items: center; gap: 6px;`;
-
-            if (this.activeGroupId === group.id) {
-                const check = document.createElement('span');
-                check.textContent = "✓";
-                check.style.cssText = `color: #4CAF50; font-weight: bold; font-size: 13px;`;
-                right.appendChild(check);
-            }
-
+    renderGroupList(container, groups, activeId, select, remove) {
+        container.replaceChildren();
+        for (const group of groups || []) {
+            const row = document.createElement("div");
+            row.className = "mse-row";
+            const choice = createVpButton({
+                label: group.name, size: "sm", variant: "secondary", className: "mse-group",
+                onClick: () => select(group.id),
+            });
+            choice.setAttribute("aria-pressed", String(activeId === group.id));
+            const swatch = document.createElement("span");
+            swatch.className = "mse-swatch";
+            swatch.style.backgroundColor = group.color;
+            choice.prepend(swatch);
+            row.append(choice);
             if (group.id !== "default") {
-                const delBtn = document.createElement('button');
-                delBtn.textContent = "✖";
-                delBtn.className = "mse-delete-group-btn";
-                delBtn.style.cssText = `
-                    background: none; border: none; color: #f44336; cursor: pointer;
-                    font-size: 12px; padding: 2px 4px; border-radius: 3px; transition: background 0.2s;
-                `;
-                delBtn.onmouseover = () => delBtn.style.background = "rgba(244,67,54,0.15)";
-                delBtn.onmouseout = () => delBtn.style.background = "none";
-                delBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    this.deleteGroundGroup(group.id);
-                };
-                right.appendChild(delBtn);
+                row.append(createVpButton({
+                    variant: "danger", size: "sm", icon: "close",
+                    ariaLabel: `Eliminar grupo ${group.name}`, onClick: () => remove(group.id),
+                }));
             }
+            container.append(row);
+        }
+    }
 
-            card.appendChild(right);
-            this.groupsContainer.appendChild(card);
-        });
+    renderGroups() {
+        this.renderGroupList(this.groupsContainer, this.config.groundGroups, this.activeGroupId, id => {
+            this.activeGroupId = id;
+            this.selectedGroupIdForEditing = id;
+            this.renderGroups();
+            this.renderSelectedGroupSettings();
+        }, id => this.deleteGroundGroup(id));
     }
 
     renderSelectedGroupSettings() {
@@ -1059,19 +916,20 @@ export class MapShapeEditor {
         if (!group) return;
 
         const sectionTitle = document.createElement('label');
-        sectionTitle.style.cssText = `color:#aaa; font-size:14px; text-transform:uppercase; margin-bottom: 4px;`;
+        sectionTitle.classList.add("mse-heading");
         sectionTitle.textContent = this.config.shapeType === 'custom' ? `Propiedades: ${group.name}` : "Suelo predeterminado";
         this.groupPropertiesSection.appendChild(sectionTitle);
 
         if (this.config.shapeType === 'custom') {
             const nameRow = document.createElement('div');
-            nameRow.style.cssText = `display: flex; flex-direction: column; gap: 4px;`;
-            nameRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Nombre:</span>`;
+            nameRow.classList.add("mse-stack");
+            nameRow.innerHTML = `<span>Nombre:</span>`;
             
             const nameInput = document.createElement('input');
             nameInput.type = "text";
+            nameInput.className = "vp-input";
             nameInput.value = group.name;
-            nameInput.style.cssText = `padding: 6px; background: #333; color: white; border: 1px solid #555; border-radius: 4px;`;
+
             nameInput.oninput = (e) => {
                 group.name = e.target.value || "Suelo";
                 this.renderGroups();
@@ -1081,16 +939,14 @@ export class MapShapeEditor {
             this.groupPropertiesSection.appendChild(nameRow);
 
             const colorRow = document.createElement('div');
-            colorRow.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-            colorRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Color en Editor:</span>`;
+            colorRow.classList.add("mse-row");
+            colorRow.innerHTML = `<span>Color en Editor:</span>`;
             
             const colorInput = document.createElement('input');
             colorInput.type = "color";
+            colorInput.className = "vp-color";
             colorInput.value = group.color || "#FF9800";
-            colorInput.style.cssText = `
-                width: 40px; height: 26px; border: 1px solid #555; border-radius: 4px;
-                background: none; cursor: pointer; padding: 0;
-            `;
+
             colorInput.oninput = (e) => {
                 group.color = e.target.value;
                 this.renderGroups();
@@ -1100,16 +956,14 @@ export class MapShapeEditor {
             this.groupPropertiesSection.appendChild(colorRow);
 
             const color3DRow = document.createElement('div');
-            color3DRow.style.cssText = `display: flex; justify-content: space-between; align-items: center; margin-top: 5px;`;
-            color3DRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Color 3D (suelo):</span>`;
+            color3DRow.classList.add("mse-row");
+            color3DRow.innerHTML = `<span>Color 3D (suelo):</span>`;
             
             const color3DInput = document.createElement('input');
             color3DInput.type = "color";
+            color3DInput.className = "vp-color";
             color3DInput.value = group.color3D || group.color || "#FF9800";
-            color3DInput.style.cssText = `
-                width: 40px; height: 26px; border: 1px solid #555; border-radius: 4px;
-                background: none; cursor: pointer; padding: 0;
-            `;
+
             color3DInput.oninput = (e) => {
                 group.color3D = e.target.value;
                 this.draw();
@@ -1119,15 +973,15 @@ export class MapShapeEditor {
         }
 
         const textureSubGroup = document.createElement('div');
-        textureSubGroup.style.cssText = `display: flex; flex-direction: column; gap: 8px; margin-top: 5px;`;
+        textureSubGroup.classList.add("mse-stack");
         
         const textureHeader = document.createElement('span');
         textureHeader.textContent = "Texturas Predeterminadas";
-        textureHeader.style.cssText = `font-size:12px; color:#ccc;`;
+        textureHeader.classList.add("mse-heading");
         textureSubGroup.appendChild(textureHeader);
 
         const groundTextureGrid = document.createElement('div');
-        groundTextureGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;`;
+        groundTextureGrid.classList.add("mse-choices");
         
         const groundTextures = [
             { name: "Ninguna", path: null, color: "#333" },
@@ -1138,17 +992,13 @@ export class MapShapeEditor {
         ];
 
         groundTextures.forEach((tex) => {
-            const btn = document.createElement('button');
+            const btn = createVpButton({ variant: "secondary", size: "sm" });
             btn.type = "button";
-            btn.className = "mse-ground-texture-btn";
+            btn.className += " mse-ground-texture-btn";
             btn.title = tex.name;
             btn.dataset.texturePath = tex.path || "";
-            btn.style.cssText = `
-                aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                background-color: ${tex.color || "transparent"};
-                background-image: ${tex.path ? `url(${tex.path})` : "none"};
-                background-size: cover; background-position: center;
-            `;
+            btn.style.backgroundColor = tex.color || "transparent";
+            if (tex.path) btn.style.backgroundImage = `url("${tex.path}")`;
             btn.onclick = () => {
                 group.texturePath = tex.path;
                 group.textureAssetId = null;
@@ -1160,30 +1010,26 @@ export class MapShapeEditor {
 
         const customTextureHeader = document.createElement('span');
         customTextureHeader.textContent = "Tus Texturas Subidas";
-        customTextureHeader.style.cssText = `font-size:12px; color:#ccc; margin-top: 8px;`;
+        customTextureHeader.classList.add("mse-heading");
         textureSubGroup.appendChild(customTextureHeader);
 
         const customTextureGrid = document.createElement('div');
-        customTextureGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; min-height: 35px;`;
+        customTextureGrid.classList.add("mse-choices");
         this.customTextureGrid = customTextureGrid;
 
         const assets = this.customTextureAssets || [];
         if (assets.length === 0) {
             const empty = document.createElement("div");
             empty.textContent = "Sin texturas subidas.";
-            empty.style.cssText = "grid-column: 1 / -1; color: #777; font-size: 11px; padding: 4px 0;";
+            empty.classList.add("mse-empty");
             customTextureGrid.appendChild(empty);
         } else {
             assets.forEach((asset) => {
-                const btn = document.createElement("div");
-                btn.className = "mse-ground-texture-btn mse-custom-texture-btn";
+                const btn = createVpButton({ variant: "secondary", size: "sm" });
+                btn.className += " mse-ground-texture-btn mse-custom-texture-btn";
                 btn.title = asset.name;
                 btn.dataset.texturePath = asset.fileUrl || "";
-                btn.style.cssText = `
-                    aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                    background-image: url(${asset.fileUrl});
-                    background-size: cover; background-position: center; image-rendering: pixelated;
-                `;
+                btn.style.backgroundImage = `url("${asset.fileUrl}")`;
                 btn.onclick = () => {
                     group.texturePath = asset.fileUrl;
                     group.textureAssetId = asset.id;
@@ -1196,12 +1042,12 @@ export class MapShapeEditor {
         this.groupPropertiesSection.appendChild(textureSubGroup);
 
         const groundModeRow = document.createElement('div');
-        groundModeRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top: 5px;`;
+        groundModeRow.classList.add("mse-row");
         const groundModeLabel = document.createElement('span');
         groundModeLabel.textContent = "Modo";
-        groundModeLabel.style.cssText = `font-size:12px; color:#ccc;`;
+        groundModeLabel.classList.add("mse-row");
         this.groupFitModeSelect = document.createElement('select');
-        this.groupFitModeSelect.style.cssText = `width: 135px; padding: 6px; background:#333; color:white; border:1px solid #555; border-radius:4px; font-size:12px;`;
+        this.groupFitModeSelect.classList.add("vp-select");
         this.groupFitModeSelect.innerHTML = `
             <option value="auto">Repetir por tamaño</option>
             <option value="stretch">Estirar por pieza</option>
@@ -1212,16 +1058,17 @@ export class MapShapeEditor {
         this.groupPropertiesSection.appendChild(groundModeRow);
 
         const groundSettingsGrid = document.createElement('div');
-        groundSettingsGrid.style.cssText = `display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 5px;`;
+        groundSettingsGrid.classList.add("mse-settings");
         
         const makeGroundInput = (key, label, step, min = null) => {
             const wrap = document.createElement('label');
-            wrap.style.cssText = `display:flex; flex-direction:column; gap:3px; font-size:11px; color:#aaa;`;
+            wrap.classList.add("mse-stack");
             const input = document.createElement('input');
             input.type = "number";
+            input.className = "vp-input";
             input.step = String(step);
             if (min !== null) input.min = String(min);
-            input.style.cssText = `width:100%; box-sizing:border-box; padding:5px; background:#333; color:white; border:1px solid #555; border-radius:4px; font-size:11px;`;
+
             input.onchange = (e) => {
                 const value = parseFloat(e.target.value);
                 if (!isNaN(value)) this.updateSelectedGroupTextureSetting(key, value);
@@ -1241,11 +1088,12 @@ export class MapShapeEditor {
         this.groupPropertiesSection.appendChild(groundSettingsGrid);
 
         const groundPatternRow = document.createElement('label');
-        groundPatternRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#ddd; cursor:pointer; margin-top: 5px;`;
+        groundPatternRow.classList.add("mse-row");
         const groundPatternText = document.createElement('span');
         groundPatternText.textContent = "Variar patrón por bloque";
         const groundPatternInput = document.createElement('input');
         groundPatternInput.type = "checkbox";
+        groundPatternInput.className = "vp-check";
         groundPatternInput.onchange = (e) => this.updateSelectedGroupTextureSetting("patternVariation", e.target.checked);
         this.groupTextureInput_patternVariation = groundPatternInput;
         groundPatternRow.appendChild(groundPatternText);
@@ -1261,8 +1109,7 @@ export class MapShapeEditor {
         buttons.forEach((btn) => {
             const path = btn.dataset.texturePath || "";
             const selected = (group.texturePath || "") === path;
-            btn.style.borderColor = selected ? "#00FF00" : "#555";
-            btn.style.borderWidth = selected ? "2px" : "1px";
+            btn.setAttribute("aria-pressed", String(selected));
         });
     }
 
@@ -1350,76 +1197,12 @@ export class MapShapeEditor {
     }
 
     renderWallGroups() {
-        if (!this.wallGroupsContainer) return;
-        this.wallGroupsContainer.innerHTML = "";
-
-        const groups = this.config.invisibleWallsGroups || [];
-        groups.forEach((group) => {
-            const card = document.createElement('div');
-            card.style.cssText = `
-                display: flex; align-items: center; justify-content: space-between;
-                padding: 6px 10px; background: ${this.activeWallGroupId === group.id ? '#2a2a2a' : '#1e1e1e'};
-                border: 1px solid ${this.activeWallGroupId === group.id ? '#FF9800' : '#333'};
-                border-radius: 4px; cursor: pointer; transition: background 0.2s;
-            `;
-            
-            card.onclick = (e) => {
-                if (e.target.classList.contains('mse-delete-wall-group-btn')) return;
-                this.activeWallGroupId = group.id;
-                this.selectedWallGroupIdForEditing = group.id;
-                this.renderWallGroups();
-                this.renderSelectedWallGroupSettings();
-            };
-
-            const left = document.createElement('div');
-            left.style.cssText = `display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;`;
-
-            const colorIndicator = document.createElement('span');
-            colorIndicator.style.cssText = `
-                display: inline-block; width: 14px; height: 14px; border-radius: 3px;
-                background-color: ${group.color}; flex-shrink: 0; border: 1px solid #555;
-            `;
-            left.appendChild(colorIndicator);
-
-            const nameSpan = document.createElement('span');
-            nameSpan.textContent = group.name;
-            nameSpan.style.cssText = `
-                color: #fff; font-size: 13px; font-weight: ${this.activeWallGroupId === group.id ? 'bold' : 'normal'};
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-            `;
-            left.appendChild(nameSpan);
-            card.appendChild(left);
-
-            const right = document.createElement('div');
-            right.style.cssText = `display: flex; align-items: center; gap: 6px;`;
-
-            if (this.activeWallGroupId === group.id) {
-                const check = document.createElement('span');
-                check.textContent = "✓";
-                check.style.cssText = `color: #4CAF50; font-weight: bold; font-size: 13px;`;
-                right.appendChild(check);
-            }
-
-            if (group.id !== "default") {
-                const delBtn = document.createElement('button');
-                delBtn.textContent = "✖";
-                delBtn.className = "mse-delete-wall-group-btn";
-                delBtn.style.cssText = `
-                    background: none; border: none; color: #f44336; cursor: pointer;
-                    font-size: 12px; padding: 2px 4px; border-radius: 3px; transition: background 0.2s;
-                `;
-                delBtn.onmouseover = () => delBtn.style.background = "rgba(244,67,54,0.15)";
-                delBtn.onmouseout = () => delBtn.style.background = "none";
-                delBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    this.deleteWallGroup(group.id);
-                };
-                right.appendChild(delBtn);
-            }
-
-            card.appendChild(right);
-            this.wallGroupsContainer.appendChild(card);
-        });
+        this.renderGroupList(this.wallGroupsContainer, this.config.invisibleWallsGroups, this.activeWallGroupId, id => {
+            this.activeWallGroupId = id;
+            this.selectedWallGroupIdForEditing = id;
+            this.renderWallGroups();
+            this.renderSelectedWallGroupSettings();
+        }, id => this.deleteWallGroup(id));
     }
 
     renderSelectedWallGroupSettings() {
@@ -1430,18 +1213,19 @@ export class MapShapeEditor {
         if (!group) return;
 
         const sectionTitle = document.createElement('label');
-        sectionTitle.style.cssText = `color:#aaa; font-size:14px; text-transform:uppercase; margin-bottom: 4px;`;
+        sectionTitle.classList.add("mse-heading");
         sectionTitle.textContent = `Propiedades: ${group.name}`;
         this.wallPropertiesSection.appendChild(sectionTitle);
 
         // Name
         const nameRow = document.createElement('div');
-        nameRow.style.cssText = `display: flex; flex-direction: column; gap: 4px;`;
-        nameRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Nombre:</span>`;
+        nameRow.classList.add("mse-stack");
+        nameRow.innerHTML = `<span>Nombre:</span>`;
         const nameInput = document.createElement('input');
         nameInput.type = "text";
+        nameInput.className = "vp-input";
         nameInput.value = group.name;
-        nameInput.style.cssText = `padding: 6px; background: #333; color: white; border: 1px solid #555; border-radius: 4px;`;
+
         nameInput.oninput = (e) => {
             group.name = e.target.value || "Pared";
             this.renderWallGroups();
@@ -1452,12 +1236,13 @@ export class MapShapeEditor {
 
         // Color Picker (Editor)
         const colorRow = document.createElement('div');
-        colorRow.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-        colorRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Color en Editor:</span>`;
+        colorRow.classList.add("mse-row");
+        colorRow.innerHTML = `<span>Color en Editor:</span>`;
         const colorInput = document.createElement('input');
         colorInput.type = "color";
+        colorInput.className = "vp-color";
         colorInput.value = group.color || "#FF5722";
-        colorInput.style.cssText = `width: 40px; height: 26px; border: 1px solid #555; border-radius: 4px; background: none; cursor: pointer; padding: 0;`;
+
         colorInput.oninput = (e) => {
             group.color = e.target.value;
             this.renderWallGroups();
@@ -1468,12 +1253,13 @@ export class MapShapeEditor {
 
         // Color Picker (3D)
         const color3DRow = document.createElement('div');
-        color3DRow.style.cssText = `display: flex; justify-content: space-between; align-items: center; margin-top: 5px;`;
-        color3DRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Color 3D (pared):</span>`;
+        color3DRow.classList.add("mse-row");
+        color3DRow.innerHTML = `<span>Color 3D (pared):</span>`;
         const color3DInput = document.createElement('input');
         color3DInput.type = "color";
+        color3DInput.className = "vp-color";
         color3DInput.value = group.color3D || group.color || "#FF5722";
-        color3DInput.style.cssText = `width: 40px; height: 26px; border: 1px solid #555; border-radius: 4px; background: none; cursor: pointer; padding: 0;`;
+
         color3DInput.oninput = (e) => {
             group.color3D = e.target.value;
             this.draw();
@@ -1483,14 +1269,15 @@ export class MapShapeEditor {
 
         // Height Input / Slider
         const heightRow = document.createElement('div');
-        heightRow.style.cssText = `display: flex; flex-direction: column; gap: 4px;`;
-        heightRow.innerHTML = `<div style="display:flex; justify-content:space-between;"><span style="font-size:12px; color:#ccc;">Altura (metros):</span><span id="mse-wall-height-val" style="font-size:12px; color:#FF9800; font-weight:bold;">${group.height}</span></div>`;
+        heightRow.classList.add("mse-stack");
+        heightRow.innerHTML = `<div><span>Altura (metros):</span><span id="mse-wall-height-val">${group.height}</span></div>`;
         const heightSlider = document.createElement('input');
         heightSlider.type = "range";
+        heightSlider.className = "vp-range";
         heightSlider.min = "1";
         heightSlider.max = "100";
         heightSlider.value = group.height || 10;
-        heightSlider.style.cssText = `width: 100%; cursor: pointer;`;
+
         heightSlider.oninput = (e) => {
             const val = parseInt(e.target.value);
             group.height = val;
@@ -1501,15 +1288,16 @@ export class MapShapeEditor {
 
         // Opacity Slider and Transparent checkbox
         const opacityRow = document.createElement('div');
-        opacityRow.style.cssText = `display: flex; flex-direction: column; gap: 4px;`;
-        opacityRow.innerHTML = `<div style="display:flex; justify-content:space-between;"><span style="font-size:12px; color:#ccc;">Opacidad (0 a 1):</span><span id="mse-wall-opacity-val" style="font-size:12px; color:#FF9800; font-weight:bold;">${group.opacity.toFixed(1)}</span></div>`;
+        opacityRow.classList.add("mse-stack");
+        opacityRow.innerHTML = `<div><span>Opacidad (0 a 1):</span><span id="mse-wall-opacity-val">${group.opacity.toFixed(1)}</span></div>`;
         const opacitySlider = document.createElement('input');
         opacitySlider.type = "range";
+        opacitySlider.className = "vp-range";
         opacitySlider.min = "0";
         opacitySlider.max = "1";
         opacitySlider.step = "0.1";
         opacitySlider.value = String(group.opacity === undefined ? 1 : group.opacity);
-        opacitySlider.style.cssText = `width: 100%; cursor: pointer;`;
+
         opacitySlider.oninput = (e) => {
             const val = parseFloat(e.target.value);
             group.opacity = val;
@@ -1521,10 +1309,11 @@ export class MapShapeEditor {
         this.wallPropertiesSection.appendChild(opacityRow);
 
         const transRow = document.createElement('label');
-        transRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#ddd; cursor:pointer;`;
+        transRow.classList.add("mse-row");
         transRow.innerHTML = `<span>Completamente Transparente (Invis.)</span>`;
         const transCheck = document.createElement('input');
         transCheck.type = "checkbox";
+        transCheck.className = "vp-check";
         transCheck.checked = group.opacity === 0;
         transCheck.onchange = (e) => {
             const checked = e.target.checked;
@@ -1538,15 +1327,15 @@ export class MapShapeEditor {
 
         // Texture Manager for Walls
         const textureSubGroup = document.createElement('div');
-        textureSubGroup.style.cssText = `display: flex; flex-direction: column; gap: 8px; margin-top: 5px;`;
+        textureSubGroup.classList.add("mse-stack");
         
         const textureHeader = document.createElement('span');
         textureHeader.textContent = "Texturas Predeterminadas";
-        textureHeader.style.cssText = `font-size:12px; color:#ccc;`;
+        textureHeader.classList.add("mse-heading");
         textureSubGroup.appendChild(textureHeader);
 
         const groundTextureGrid = document.createElement('div');
-        groundTextureGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;`;
+        groundTextureGrid.classList.add("mse-choices");
         
         const groundTextures = [
             { name: "Ninguna", path: null, color: "#333" },
@@ -1557,17 +1346,13 @@ export class MapShapeEditor {
         ];
 
         groundTextures.forEach((tex) => {
-            const btn = document.createElement('button');
+            const btn = createVpButton({ variant: "secondary", size: "sm" });
             btn.type = "button";
-            btn.className = "mse-wall-texture-btn";
+            btn.className += " mse-wall-texture-btn";
             btn.title = tex.name;
             btn.dataset.texturePath = tex.path || "";
-            btn.style.cssText = `
-                aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                background-color: ${tex.color || "transparent"};
-                background-image: ${tex.path ? `url(${tex.path})` : "none"};
-                background-size: cover; background-position: center;
-            `;
+            btn.style.backgroundColor = tex.color || "transparent";
+            if (tex.path) btn.style.backgroundImage = `url("${tex.path}")`;
             btn.onclick = () => {
                 group.texturePath = tex.path;
                 group.textureAssetId = null;
@@ -1579,29 +1364,25 @@ export class MapShapeEditor {
 
         const customTextureHeader = document.createElement('span');
         customTextureHeader.textContent = "Tus Texturas Subidas";
-        customTextureHeader.style.cssText = `font-size:12px; color:#ccc; margin-top: 8px;`;
+        customTextureHeader.classList.add("mse-heading");
         textureSubGroup.appendChild(customTextureHeader);
 
         const customTextureGrid = document.createElement('div');
-        customTextureGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; min-height: 35px;`;
+        customTextureGrid.classList.add("mse-choices");
 
         const assets = this.customTextureAssets || [];
         if (assets.length === 0) {
             const empty = document.createElement("div");
             empty.textContent = "Sin texturas subidas.";
-            empty.style.cssText = "grid-column: 1 / -1; color: #777; font-size: 11px; padding: 4px 0;";
+            empty.classList.add("mse-empty");
             customTextureGrid.appendChild(empty);
         } else {
             assets.forEach((asset) => {
-                const btn = document.createElement("div");
-                btn.className = "mse-wall-texture-btn mse-wall-custom-texture-btn";
+                const btn = createVpButton({ variant: "secondary", size: "sm" });
+                btn.className += " mse-wall-texture-btn mse-wall-custom-texture-btn";
                 btn.title = asset.name;
                 btn.dataset.texturePath = asset.fileUrl || "";
-                btn.style.cssText = `
-                    aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                    background-image: url(${asset.fileUrl});
-                    background-size: cover; background-position: center; image-rendering: pixelated;
-                `;
+                btn.style.backgroundImage = `url("${asset.fileUrl}")`;
                 btn.onclick = () => {
                     group.texturePath = asset.fileUrl;
                     group.textureAssetId = asset.id;
@@ -1615,12 +1396,12 @@ export class MapShapeEditor {
 
         // Wall Texture fit settings
         const groundModeRow = document.createElement('div');
-        groundModeRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top: 5px;`;
+        groundModeRow.classList.add("mse-row");
         const groundModeLabel = document.createElement('span');
         groundModeLabel.textContent = "Modo Textura";
-        groundModeLabel.style.cssText = `font-size:12px; color:#ccc;`;
+        groundModeLabel.classList.add("mse-row");
         this.wallFitModeSelect = document.createElement('select');
-        this.wallFitModeSelect.style.cssText = `width: 135px; padding: 6px; background:#333; color:white; border:1px solid #555; border-radius:4px; font-size:12px;`;
+        this.wallFitModeSelect.classList.add("vp-select");
         this.wallFitModeSelect.innerHTML = `
             <option value="auto">Repetir por tamaño</option>
             <option value="stretch">Estirar por pieza</option>
@@ -1631,16 +1412,17 @@ export class MapShapeEditor {
         this.wallPropertiesSection.appendChild(groundModeRow);
 
         const groundSettingsGrid = document.createElement('div');
-        groundSettingsGrid.style.cssText = `display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 5px;`;
+        groundSettingsGrid.classList.add("mse-settings");
         
         const makeGroundInput = (key, label, step, min = null) => {
             const wrap = document.createElement('label');
-            wrap.style.cssText = `display:flex; flex-direction:column; gap:3px; font-size:11px; color:#aaa;`;
+            wrap.classList.add("mse-stack");
             const input = document.createElement('input');
             input.type = "number";
+            input.className = "vp-input";
             input.step = String(step);
             if (min !== null) input.min = String(min);
-            input.style.cssText = `width:100%; box-sizing:border-box; padding:5px; background:#333; color:white; border:1px solid #555; border-radius:4px; font-size:11px;`;
+
             input.onchange = (e) => {
                 const value = parseFloat(e.target.value);
                 if (!isNaN(value)) this.updateSelectedWallGroupTextureSetting(key, value);
@@ -1660,11 +1442,12 @@ export class MapShapeEditor {
         this.wallPropertiesSection.appendChild(groundSettingsGrid);
 
         const groundPatternRow = document.createElement('label');
-        groundPatternRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#ddd; cursor:pointer; margin-top: 5px;`;
+        groundPatternRow.classList.add("mse-row");
         const groundPatternText = document.createElement('span');
         groundPatternText.textContent = "Variar patrón por bloque";
         const groundPatternInput = document.createElement('input');
         groundPatternInput.type = "checkbox";
+        groundPatternInput.className = "vp-check";
         groundPatternInput.onchange = (e) => this.updateSelectedWallGroupTextureSetting("patternVariation", e.target.checked);
         this.wallTextureInput_patternVariation = groundPatternInput;
         groundPatternRow.appendChild(groundPatternText);
@@ -1680,8 +1463,7 @@ export class MapShapeEditor {
         buttons.forEach((btn) => {
             const path = btn.dataset.texturePath || "";
             const selected = (group.texturePath || "") === path;
-            btn.style.borderColor = selected ? "#00FF00" : "#555";
-            btn.style.borderWidth = selected ? "2px" : "1px";
+            btn.setAttribute("aria-pressed", String(selected));
         });
     }
 
@@ -1719,13 +1501,7 @@ export class MapShapeEditor {
         const isWalls = this.activeTab === "walls";
         const isCeiling = this.activeTab === "ceiling";
         
-        // Highlight active tab button
-        this.tabFloorBtn.style.background = isFloor ? "#FF9800" : "transparent";
-        this.tabFloorBtn.style.color = isFloor ? "#000" : "#aaa";
-        this.tabWallsBtn.style.background = isWalls ? "#FF9800" : "transparent";
-        this.tabWallsBtn.style.color = isWalls ? "#000" : "#aaa";
-        this.tabCeilingBtn.style.background = isCeiling ? "#FF9800" : "transparent";
-        this.tabCeilingBtn.style.color = isCeiling ? "#000" : "#aaa";
+        this.tabs.setActive(this.activeTab);
 
         // Show/hide sections
         this.floorEditorContent.style.display = isFloor ? "flex" : "none";
@@ -1775,11 +1551,8 @@ export class MapShapeEditor {
 
         const isPaint = this.selectedTool === "paint";
         
-        paintBtn.style.background = isPaint ? "#FF9800" : "transparent";
-        paintBtn.style.color = isPaint ? "#000" : "#aaa";
-
-        eraseBtn.style.background = !isPaint ? "#f44336" : "transparent";
-        eraseBtn.style.color = !isPaint ? "#fff" : "#aaa";
+        paintBtn.setAttribute("aria-pressed", String(isPaint));
+        eraseBtn.setAttribute("aria-pressed", String(!isPaint));
     }
 
     updateVisibility() {
@@ -1820,8 +1593,10 @@ export class MapShapeEditor {
         const w = this.canvas.width;
         const h = this.canvas.height;
         
-        this.ctx.fillStyle = "#111";
-        this.ctx.fillRect(0, 0, w, h);
+        const styles = getComputedStyle(this.canvas);
+        const color = name => styles.getPropertyValue("--vp-" + name).trim();
+        const tint = (name, percent) => `color-mix(in srgb, ${color(name)} ${percent}%, transparent)`;
+        this.ctx.clearRect(0, 0, w, h);
 
         this.ctx.save();
         this.ctx.translate(w/2 + this.offsetX, h/2 + this.offsetZ);
@@ -1829,7 +1604,7 @@ export class MapShapeEditor {
 
         // Draw Origin Crosshair
         this.ctx.beginPath();
-        this.ctx.strokeStyle = "#444";
+        this.ctx.strokeStyle = tint("muted", 40);
         this.ctx.lineWidth = 2 / this.zoom;
         this.ctx.moveTo(-1000, 0); this.ctx.lineTo(1000, 0);
         this.ctx.moveTo(0, -1000); this.ctx.lineTo(0, 1000);
@@ -1840,14 +1615,14 @@ export class MapShapeEditor {
             const sx = parseFloat(document.getElementById("mse-size-x")?.value || this.config.mapSizeX);
             const sz = parseFloat(document.getElementById("mse-size-z")?.value || this.config.mapSizeZ);
             
-            this.ctx.fillStyle = "rgba(76, 175, 80, 0.4)";
-            this.ctx.strokeStyle = "#4CAF50";
+            this.ctx.fillStyle = tint("success", 40);
+            this.ctx.strokeStyle = color("success");
             this.ctx.lineWidth = 2 / this.zoom;
             this.ctx.fillRect(-sx/2, -sz/2, sx, sz);
             this.ctx.strokeRect(-sx/2, -sz/2, sx, sz);
 
             // Draw grid lines inside
-            this.ctx.strokeStyle = "rgba(255,255,255,0.1)";
+            this.ctx.strokeStyle = tint("text", 10);
             this.ctx.lineWidth = 1 / this.zoom;
             this.ctx.beginPath();
             for (let x = -sx/2; x <= sx/2; x+=this.config.customCellSize) {
@@ -1865,8 +1640,8 @@ export class MapShapeEditor {
             
             const radius = diam / 2;
             
-            this.ctx.fillStyle = "rgba(33, 150, 243, 0.4)";
-            this.ctx.strokeStyle = "#2196F3";
+            this.ctx.fillStyle = tint("accent", 40);
+            this.ctx.strokeStyle = color("accent");
             this.ctx.lineWidth = 2 / this.zoom;
             
             this.ctx.beginPath();
@@ -1884,7 +1659,7 @@ export class MapShapeEditor {
             const startX = Math.floor((-vW/2 - this.offsetX/this.zoom) / cs) * cs;
             const startZ = Math.floor((-vH/2 - this.offsetZ/this.zoom) / cs) * cs;
             
-            this.ctx.strokeStyle = "rgba(255,255,255,0.05)";
+            this.ctx.strokeStyle = tint("text", 6);
             this.ctx.lineWidth = 1 / this.zoom;
             this.ctx.beginPath();
             for (let x = startX; x < startX + vW + cs; x += cs) {
@@ -2104,11 +1879,11 @@ export class MapShapeEditor {
                 const sH = (maxZ - minZ + 1) * cs;
 
                 if (this.selectionBox.mode) {
-                    this.ctx.fillStyle = "rgba(76, 175, 80, 0.5)"; // Green for build
-                    this.ctx.strokeStyle = "#4CAF50";
+                    this.ctx.fillStyle = tint("success", 50); // Green for build
+                    this.ctx.strokeStyle = color("success");
                 } else {
-                    this.ctx.fillStyle = "rgba(244, 67, 54, 0.5)"; // Red for erase
-                    this.ctx.strokeStyle = "#F44336";
+                    this.ctx.fillStyle = tint("danger", 50); // Red for erase
+                    this.ctx.strokeStyle = color("danger");
                 }
                 
                 this.ctx.fillRect(sX, sZ, sW, sH);
@@ -2124,9 +1899,7 @@ export class MapShapeEditor {
         const buttons = this.container.querySelectorAll(".mse-shape-select-btn");
         buttons.forEach((btn) => {
             const selected = btn.dataset.shapeId === this.activeCellShape;
-            btn.style.borderColor = selected ? "#FF9800" : "#555";
-            btn.style.backgroundColor = selected ? "#444" : "#333";
-            btn.style.color = selected ? "#FF9800" : "white";
+            btn.setAttribute("aria-pressed", String(selected));
         });
     }
 
@@ -2182,76 +1955,12 @@ export class MapShapeEditor {
     }
 
     renderCeilingGroups() {
-        if (!this.ceilingGroupsContainer) return;
-        this.ceilingGroupsContainer.innerHTML = "";
-
-        const groups = this.config.ceilingGroups || [];
-        groups.forEach((group: any) => {
-            const card = document.createElement('div');
-            card.style.cssText = `
-                display: flex; align-items: center; justify-content: space-between;
-                padding: 6px 10px; background: ${this.activeCeilingGroupId === group.id ? '#2a2a2a' : '#1e1e1e'};
-                border: 1px solid ${this.activeCeilingGroupId === group.id ? '#FF9800' : '#333'};
-                border-radius: 4px; cursor: pointer; transition: background 0.2s;
-            `;
-            
-            card.onclick = (e: any) => {
-                if (e.target.classList.contains('mse-delete-ceiling-group-btn')) return;
-                this.activeCeilingGroupId = group.id;
-                this.selectedCeilingGroupIdForEditing = group.id;
-                this.renderCeilingGroups();
-                this.renderSelectedCeilingGroupSettings();
-            };
-
-            const left = document.createElement('div');
-            left.style.cssText = `display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;`;
-
-            const colorIndicator = document.createElement('span');
-            colorIndicator.style.cssText = `
-                display: inline-block; width: 14px; height: 14px; border-radius: 3px;
-                background-color: ${group.color}; flex-shrink: 0; border: 1px solid #555;
-            `;
-            left.appendChild(colorIndicator);
-
-            const nameSpan = document.createElement('span');
-            nameSpan.textContent = group.name;
-            nameSpan.style.cssText = `
-                color: #fff; font-size: 13px; font-weight: ${this.activeCeilingGroupId === group.id ? 'bold' : 'normal'};
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-            `;
-            left.appendChild(nameSpan);
-            card.appendChild(left);
-
-            const right = document.createElement('div');
-            right.style.cssText = `display: flex; align-items: center; gap: 6px;`;
-
-            if (this.activeCeilingGroupId === group.id) {
-                const check = document.createElement('span');
-                check.textContent = "✓";
-                check.style.cssText = `color: #4CAF50; font-weight: bold; font-size: 13px;`;
-                right.appendChild(check);
-            }
-
-            if (group.id !== "default") {
-                const delBtn = document.createElement('button');
-                delBtn.textContent = "✖";
-                delBtn.className = "mse-delete-ceiling-group-btn";
-                delBtn.style.cssText = `
-                    background: none; border: none; color: #f44336; cursor: pointer;
-                    font-size: 12px; padding: 2px 4px; border-radius: 3px; transition: background 0.2s;
-                `;
-                delBtn.onmouseover = () => delBtn.style.background = "rgba(244,67,54,0.15)";
-                delBtn.onmouseout = () => delBtn.style.background = "none";
-                delBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    this.deleteCeilingGroup(group.id);
-                };
-                right.appendChild(delBtn);
-            }
-
-            card.appendChild(right);
-            this.ceilingGroupsContainer.appendChild(card);
-        });
+        this.renderGroupList(this.ceilingGroupsContainer, this.config.ceilingGroups, this.activeCeilingGroupId, id => {
+            this.activeCeilingGroupId = id;
+            this.selectedCeilingGroupIdForEditing = id;
+            this.renderCeilingGroups();
+            this.renderSelectedCeilingGroupSettings();
+        }, id => this.deleteCeilingGroup(id));
     }
 
     renderSelectedCeilingGroupSettings() {
@@ -2262,19 +1971,20 @@ export class MapShapeEditor {
         if (!group) return;
 
         const sectionTitle = document.createElement('label');
-        sectionTitle.style.cssText = `color:#aaa; font-size:14px; text-transform:uppercase; margin-bottom: 4px;`;
+        sectionTitle.classList.add("mse-heading");
         sectionTitle.textContent = this.config.shapeType === 'custom' ? `Propiedades: ${group.name}` : "Techo predeterminado";
         this.ceilingPropertiesSection.appendChild(sectionTitle);
 
         if (this.config.shapeType === 'custom') {
             const nameRow = document.createElement('div');
-            nameRow.style.cssText = `display: flex; flex-direction: column; gap: 4px;`;
-            nameRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Nombre:</span>`;
+            nameRow.classList.add("mse-stack");
+            nameRow.innerHTML = `<span>Nombre:</span>`;
             
             const nameInput = document.createElement('input');
             nameInput.type = "text";
+            nameInput.className = "vp-input";
             nameInput.value = group.name;
-            nameInput.style.cssText = `padding: 6px; background: #333; color: white; border: 1px solid #555; border-radius: 4px;`;
+
             nameInput.oninput = (e: any) => {
                 group.name = e.target.value || "Techo";
                 this.renderCeilingGroups();
@@ -2284,16 +1994,14 @@ export class MapShapeEditor {
             this.ceilingPropertiesSection.appendChild(nameRow);
 
             const colorRow = document.createElement('div');
-            colorRow.style.cssText = `display: flex; justify-content: space-between; align-items: center;`;
-            colorRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Color en Editor:</span>`;
+            colorRow.classList.add("mse-row");
+            colorRow.innerHTML = `<span>Color en Editor:</span>`;
             
             const colorInput = document.createElement('input');
             colorInput.type = "color";
+            colorInput.className = "vp-color";
             colorInput.value = group.color || "#E040FB";
-            colorInput.style.cssText = `
-                width: 40px; height: 26px; border: 1px solid #555; border-radius: 4px;
-                background: none; cursor: pointer; padding: 0;
-            `;
+
             colorInput.oninput = (e: any) => {
                 group.color = e.target.value;
                 this.renderCeilingGroups();
@@ -2303,16 +2011,14 @@ export class MapShapeEditor {
             this.ceilingPropertiesSection.appendChild(colorRow);
 
             const color3DRow = document.createElement('div');
-            color3DRow.style.cssText = `display: flex; justify-content: space-between; align-items: center; margin-top: 5px;`;
-            color3DRow.innerHTML = `<span style="font-size:12px; color:#ccc;">Color 3D (techo):</span>`;
+            color3DRow.classList.add("mse-row");
+            color3DRow.innerHTML = `<span>Color 3D (techo):</span>`;
             
             const color3DInput = document.createElement('input');
             color3DInput.type = "color";
+            color3DInput.className = "vp-color";
             color3DInput.value = group.color3D || group.color || "#E040FB";
-            color3DInput.style.cssText = `
-                width: 40px; height: 26px; border: 1px solid #555; border-radius: 4px;
-                background: none; cursor: pointer; padding: 0;
-            `;
+
             color3DInput.oninput = (e: any) => {
                 group.color3D = e.target.value;
                 this.draw();
@@ -2322,15 +2028,15 @@ export class MapShapeEditor {
         }
 
         const textureSubGroup = document.createElement('div');
-        textureSubGroup.style.cssText = `display: flex; flex-direction: column; gap: 8px; margin-top: 5px;`;
+        textureSubGroup.classList.add("mse-stack");
         
         const textureHeader = document.createElement('span');
         textureHeader.textContent = "Texturas Predeterminadas";
-        textureHeader.style.cssText = `font-size:12px; color:#ccc;`;
+        textureHeader.classList.add("mse-heading");
         textureSubGroup.appendChild(textureHeader);
 
         const ceilingTextureGrid = document.createElement('div');
-        ceilingTextureGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;`;
+        ceilingTextureGrid.classList.add("mse-choices");
         
         const defaultTextures = [
             { name: "Ninguna", path: null, color: "#333" },
@@ -2341,17 +2047,13 @@ export class MapShapeEditor {
         ];
 
         defaultTextures.forEach((tex) => {
-            const btn = document.createElement('button');
+            const btn = createVpButton({ variant: "secondary", size: "sm" });
             btn.type = "button";
-            btn.className = "mse-ceiling-texture-btn";
+            btn.className += " mse-ceiling-texture-btn";
             btn.title = tex.name;
             btn.dataset.texturePath = tex.path || "";
-            btn.style.cssText = `
-                aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                background-color: ${tex.color || "transparent"};
-                background-image: ${tex.path ? `url(${tex.path})` : "none"};
-                background-size: cover; background-position: center;
-            `;
+            btn.style.backgroundColor = tex.color || "transparent";
+            if (tex.path) btn.style.backgroundImage = `url("${tex.path}")`;
             btn.onclick = () => {
                 group.texturePath = tex.path;
                 group.textureAssetId = null;
@@ -2363,30 +2065,26 @@ export class MapShapeEditor {
 
         const customTextureHeader = document.createElement('span');
         customTextureHeader.textContent = "Tus Texturas Subidas";
-        customTextureHeader.style.cssText = `font-size:12px; color:#ccc; margin-top: 8px;`;
+        customTextureHeader.classList.add("mse-heading");
         textureSubGroup.appendChild(customTextureHeader);
 
         const customTextureGrid = document.createElement('div');
-        customTextureGrid.style.cssText = `display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; min-height: 35px;`;
+        customTextureGrid.classList.add("mse-choices");
         this.ceilingCustomTextureGrid = customTextureGrid;
 
         const assets = this.customTextureAssets || [];
         if (assets.length === 0) {
             const empty = document.createElement("div");
             empty.textContent = "Sin texturas subidas.";
-            empty.style.cssText = "grid-column: 1 / -1; color: #777; font-size: 11px; padding: 4px 0;";
+            empty.classList.add("mse-empty");
             customTextureGrid.appendChild(empty);
         } else {
             assets.forEach((asset: any) => {
-                const btn = document.createElement("div");
-                btn.className = "mse-ceiling-texture-btn mse-ceiling-custom-texture-btn";
+                const btn = createVpButton({ variant: "secondary", size: "sm" });
+                btn.className += " mse-ceiling-texture-btn mse-ceiling-custom-texture-btn";
                 btn.title = asset.name;
                 btn.dataset.texturePath = asset.fileUrl || "";
-                btn.style.cssText = `
-                    aspect-ratio: 1; border: 1px solid #555; border-radius: 4px; cursor: pointer;
-                    background-image: url(${asset.fileUrl});
-                    background-size: cover; background-position: center; image-rendering: pixelated;
-                `;
+                btn.style.backgroundImage = `url("${asset.fileUrl}")`;
                 btn.onclick = () => {
                     group.texturePath = asset.fileUrl;
                     group.textureAssetId = asset.id;
@@ -2399,12 +2097,12 @@ export class MapShapeEditor {
         this.ceilingPropertiesSection.appendChild(textureSubGroup);
 
         const fitModeRow = document.createElement('div');
-        fitModeRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top: 5px;`;
+        fitModeRow.classList.add("mse-row");
         const fitModeLabel = document.createElement('span');
         fitModeLabel.textContent = "Modo Textura";
-        fitModeLabel.style.cssText = `font-size:12px; color:#ccc;`;
+        fitModeLabel.classList.add("mse-row");
         this.ceilingFitModeSelect = document.createElement('select');
-        this.ceilingFitModeSelect.style.cssText = `width: 135px; padding: 6px; background:#333; color:white; border:1px solid #555; border-radius:4px; font-size:12px;`;
+        this.ceilingFitModeSelect.classList.add("vp-select");
         this.ceilingFitModeSelect.innerHTML = `
             <option value="auto">Repetir por tamaño</option>
             <option value="stretch">Estirar por pieza</option>
@@ -2415,16 +2113,17 @@ export class MapShapeEditor {
         this.ceilingPropertiesSection.appendChild(fitModeRow);
 
         const settingsGrid = document.createElement('div');
-        settingsGrid.style.cssText = `display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 5px;`;
+        settingsGrid.classList.add("mse-settings");
         
         const makeInput = (key: string, label: string, step: number, min: number | null = null) => {
             const wrap = document.createElement('label');
-            wrap.style.cssText = `display:flex; flex-direction:column; gap:3px; font-size:11px; color:#aaa;`;
+            wrap.classList.add("mse-stack");
             const input = document.createElement('input');
             input.type = "number";
+            input.className = "vp-input";
             input.step = String(step);
             if (min !== null) input.min = String(min);
-            input.style.cssText = `width:100%; box-sizing:border-box; padding:5px; background:#333; color:white; border:1px solid #555; border-radius:4px; font-size:11px;`;
+
             input.onchange = (e: any) => {
                 const value = parseFloat(e.target.value);
                 if (!isNaN(value)) this.updateSelectedCeilingGroupTextureSetting(key, value);
@@ -2444,11 +2143,12 @@ export class MapShapeEditor {
         this.ceilingPropertiesSection.appendChild(settingsGrid);
 
         const patternRow = document.createElement('label');
-        patternRow.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:#ddd; cursor:pointer; margin-top: 5px;`;
+        patternRow.classList.add("mse-row");
         const patternText = document.createElement('span');
         patternText.textContent = "Variar patrón por bloque";
         const patternInput = document.createElement('input');
         patternInput.type = "checkbox";
+        patternInput.className = "vp-check";
         patternInput.onchange = (e: any) => this.updateSelectedCeilingGroupTextureSetting("patternVariation", e.target.checked);
         this.ceilingTextureInput_patternVariation = patternInput;
         patternRow.appendChild(patternText);
@@ -2464,8 +2164,7 @@ export class MapShapeEditor {
         buttons.forEach((btn: any) => {
             const path = btn.dataset.texturePath || "";
             const selected = (group.texturePath || "") === path;
-            btn.style.borderColor = selected ? "#00FF00" : "#555";
-            btn.style.borderWidth = selected ? "2px" : "1px";
+            btn.setAttribute("aria-pressed", String(selected));
         });
     }
 
@@ -2503,23 +2202,21 @@ export class MapShapeEditor {
         const buttons = this.container.querySelectorAll(".mse-ceiling-shape-select-btn");
         buttons.forEach((btn: any) => {
             const selected = btn.dataset.shapeId === this.activeCeilingShape;
-            btn.style.borderColor = selected ? "#FF9800" : "#555";
-            btn.style.backgroundColor = selected ? "#444" : "#333";
-            btn.style.color = selected ? "#FF9800" : "white";
+            btn.setAttribute("aria-pressed", String(selected));
         });
     }
 
     createCopyPanel(parentEl: HTMLElement, currentTab: string) {
         const copySection = document.createElement('div');
-        copySection.style.cssText = `display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #333; padding-top: 12px; margin-top: 10px;`;
+        copySection.classList.add("mse-section");
         
         const title = document.createElement('span');
         title.textContent = "Copiar Grupos de:";
-        title.style.cssText = `color: #aaa; font-size: 11px; text-transform: uppercase; font-weight: bold;`;
+        title.classList.add("mse-heading");
         copySection.appendChild(title);
 
         const btnContainer = document.createElement('div');
-        btnContainer.style.cssText = `display: flex; gap: 6px;`;
+        btnContainer.classList.add("mse-row");
 
         const tabs = [
             { id: "floor", name: "Suelo" },
@@ -2530,15 +2227,10 @@ export class MapShapeEditor {
         tabs.forEach((t) => {
             if (t.id === currentTab) return; // don't copy to itself
             
-            const btn = document.createElement('button');
+            const btn = createVpButton({ variant: "secondary", size: "sm" });
             btn.type = "button";
             btn.textContent = t.name;
-            btn.style.cssText = `
-                flex: 1; padding: 4px 8px; background: #333; color: #ccc; border: 1px solid #555;
-                border-radius: 4px; font-size: 11px; cursor: pointer; transition: all 0.2s;
-            `;
-            btn.onmouseover = () => { btn.style.background = "#444"; btn.style.color = "#fff"; };
-            btn.onmouseout = () => { btn.style.background = "#333"; btn.style.color = "#ccc"; };
+
             btn.onclick = () => {
                 if (confirm(`¿Copiar todos los grupos de '${t.name}' a esta pestaña?`)) {
                     this.copyGroupsFrom(t.id);
@@ -2550,15 +2242,10 @@ export class MapShapeEditor {
         copySection.appendChild(btnContainer);
 
         // Auto-assign groups logically
-        const applyLogicBtn = document.createElement('button');
+        const applyLogicBtn = createVpButton({ variant: "secondary", size: "sm" });
         applyLogicBtn.type = "button";
         applyLogicBtn.textContent = "⚡ Mapear Grupos Lógicamente";
-        applyLogicBtn.style.cssText = `
-            width: 100%; padding: 6px; background: #008CBA; color: white; border: none;
-            border-radius: 4px; font-size: 11px; cursor: pointer; font-weight: bold; margin-top: 8px; transition: background 0.2s;
-        `;
-        applyLogicBtn.onmouseover = () => { applyLogicBtn.style.background = "#007ea7"; };
-        applyLogicBtn.onmouseout = () => { applyLogicBtn.style.background = "#008CBA"; };
+
         applyLogicBtn.onclick = () => {
             if (confirm("¿Sincronizar automáticamente grupos y formas del techo y paredes según los grupos del suelo?")) {
                 this.applyGroupsLogically();

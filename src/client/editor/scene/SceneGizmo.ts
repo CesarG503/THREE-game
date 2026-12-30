@@ -32,12 +32,7 @@ export class SceneGizmo {
 	private outside = (event: Event) => { if (!this.root.contains(event.target as Node)) this.close(); };
 
 	constructor(private onPick: (view: SceneViewName) => void) {
-		if (!document.getElementById("viper-scene-gizmo-style")) {
-			const style = document.createElement("style"); style.id = "viper-scene-gizmo-style";
-			style.textContent = `.vsg{position:relative;width:100px;padding:5px;border-radius:10px;background:rgba(12,18,29,.8);color:white;font:12px system-ui;text-align:center;box-shadow:0 2px 8px #0008}.vsg svg{display:block;width:88px;height:88px;margin:auto;overflow:visible}.vsg [role=button]{cursor:pointer;outline:none}.vsg [role=button]:focus-visible circle{stroke:white;stroke-width:2}.vsg button{color:white;background:#253348;border:1px solid #718096;border-radius:5px;cursor:pointer;padding:4px;width:100%;font:inherit}.vsg [role=menu]{position:absolute;right:0;top:100%;z-index:2;min-width:145px;padding:4px;background:#182232;border:1px solid #718096;border-radius:6px}.vsg [role=menu][hidden]{display:none}.vsg [role=menuitemradio]{text-align:left;border:0;background:transparent}.vsg [role=menuitemradio]:focus,.vsg [role=menuitemradio]:hover{background:#40516b}`;
-			document.head.appendChild(style);
-		}
-		this.root = document.createElement("div"); this.root.className = "vsg";
+		this.root = document.createElement("div"); this.root.className = "vsg vp-surface";
 		this.root.addEventListener("pointerdown", event => { event.stopPropagation(); if (event.pointerType === "mouse") event.preventDefault(); });
 		const svg = <K extends keyof SVGElementTagNameMap>(tag: K) => document.createElementNS("http://www.w3.org/2000/svg", tag);
 		this.svg = svg("svg"); this.svg.setAttribute("viewBox", "0 0 88 88"); this.svg.setAttribute("aria-label", "Orientación de la escena");
@@ -52,10 +47,10 @@ export class SceneGizmo {
 			group.addEventListener("click", pick); group.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
 			group.append(line, circle, text, hit, title); this.svg.appendChild(group); this.nodes.set(end.key, { group, line, circle, text });
 		}
-		this.viewButton = document.createElement("button"); this.viewButton.type = "button"; this.viewButton.setAttribute("aria-haspopup", "menu"); this.viewButton.setAttribute("aria-expanded", "false"); this.viewButton.title = "Elegí una vista";
-		this.menu = document.createElement("div"); this.menu.setAttribute("role", "menu"); this.menu.setAttribute("aria-label", "Vistas de escena"); this.menu.hidden = true;
+		this.viewButton = document.createElement("button"); this.viewButton.className = "vp-btn vp-btn--secondary vp-btn--xs"; this.viewButton.type = "button"; this.viewButton.setAttribute("aria-haspopup", "menu"); this.viewButton.setAttribute("aria-expanded", "false"); this.viewButton.title = "Elegí una vista";
+		this.menu = document.createElement("div"); this.menu.className = "vp-surface"; this.menu.setAttribute("role", "menu"); this.menu.setAttribute("aria-label", "Vistas de escena"); this.menu.hidden = true;
 		for (const view of menuViews) {
-			const item = document.createElement("button"); item.type = "button"; item.setAttribute("role", "menuitemradio"); item.dataset.view = view; item.textContent = names[view]; item.addEventListener("click", () => { this.onPick(view); this.close(); }); this.menu.appendChild(item);
+			const item = document.createElement("button"); item.className = "vp-btn vp-btn--ghost vp-btn--xs"; item.type = "button"; item.setAttribute("role", "menuitemradio"); item.dataset.view = view; item.textContent = names[view]; item.addEventListener("click", () => { this.onPick(view); this.close(); }); this.menu.appendChild(item);
 		}
 		this.viewButton.addEventListener("click", () => { if (!this.menu.hidden) this.close(); else { this.menu.hidden = false; this.viewButton.setAttribute("aria-expanded", "true"); (this.menu.querySelector('[aria-checked="true"]') as HTMLElement || this.menu.firstElementChild as HTMLElement)?.focus(); } });
 		this.menu.addEventListener("keydown", event => { const items = Array.from(this.menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')); const index = items.indexOf(document.activeElement as HTMLElement); if (event.key === "Escape") { event.preventDefault(); this.close(); this.viewButton.focus(); } else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus(); } });

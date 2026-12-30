@@ -1,3 +1,5 @@
+import { createVpButton, createVpRadio, syncVpRange } from "@viper/ui-components";
+import { environmentGroup } from "./environmentMenu";
 import { CHECKPOINT, selectedCheckpoints, type Point } from "../checkpoints/CheckpointCircuit";
 import { MathUtils, type Object3D } from "three";
 import type { Game } from "../Game";
@@ -12,16 +14,13 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", cls =
 }
 
 function button(title: string, click: () => void) {
-  const node = element("button", title);
-  node.type = "button";
-  node.onclick = click;
-  return node;
+  return createVpButton({ label: title, size: "sm", onClick: click });
 }
 
 function check(title: string, checked: boolean, change: (v: boolean) => void) {
   const label = element("label","","rim-check");
   const input = element("input");
-  input.type = "checkbox";
+  input.type = "checkbox"; input.classList.add("vp-check");
   input.checked = checked;
   input.onchange = () => change(input.checked);
   label.append(input,title);
@@ -29,7 +28,7 @@ function check(title: string, checked: boolean, change: (v: boolean) => void) {
 }
 
 function select(title: string, options: Record<string,string>, value: string, change: (v: string) => void) {
-  const field = element("select");
+  const field = element("select", "", "vp-select");
   field.setAttribute("aria-label",title);
   for (const [id,name] of Object.entries(options)) field.add(new Option(name,id));
   field.value = value;
@@ -40,8 +39,8 @@ function select(title: string, options: Record<string,string>, value: string, ch
 function range([title,min,max,step]: readonly [string,number,number,number], value: number, change: (v: number) => void) {
   const row = element("div","","rim-range");
   const slider = element("input"), number = element("input");
-  slider.type = "range";
-  number.type = "number";
+  slider.type = "range"; slider.classList.add("vp-range");
+  number.type = "number"; number.classList.add("vp-input");
   for (const field of [slider,number]) {
     field.setAttribute("aria-label",title);
     field.min = String(min);
@@ -49,7 +48,8 @@ function range([title,min,max,step]: readonly [string,number,number,number], val
     field.step = String(step);
     field.value = String(value);
   }
-  slider.oninput = () => { number.value = slider.value; change(slider.valueAsNumber); };
+  syncVpRange(slider);
+  slider.oninput = () => { number.value = slider.value; syncVpRange(slider); change(slider.valueAsNumber); };
   number.onchange = () => {
     if (Number.isFinite(number.valueAsNumber)) slider.value = number.value;
     slider.oninput!(new Event("input"));
@@ -116,7 +116,9 @@ export class RimPanel {
     details.open = this.open || this.config.enabled;
     details.ontoggle = () => { if (details.isConnected) this.open = details.open; };
     details.append(element("summary","Rayos X · Rim y Fresnel"),this.body);
-    this.element.replaceChildren(element("h3","Shaders de jugabilidad"),details);
+    const heading = element("h3","Shaders de jugabilidad");
+    environmentGroup(this.element, heading, "eye", "var(--vp-magenta)");
+    this.element.replaceChildren(heading, details);
     this.draw();
   }
 
@@ -156,16 +158,14 @@ export class RimPanel {
       const title = focused ? "Con X · Enfoque" : "Sin X · Normal";
       field.append(element("legend",title + (field.disabled ? " · Inactivo" : "")));
       for (const [value,label] of Object.entries(rimVisibility)) {
-        const option = element("label","","rim-check");
-        const input = element("input");
-        input.type = "radio";
-        input.name = "rim-" + key;
-        input.value = value;
-        input.checked = group[key] === value;
-        input.onchange = () => {
-          group[key] = value as keyof typeof rimVisibility;
-          this.save();
-        };
+        const option = element("label", "", "vp-radio-row");
+        const input = createVpRadio({
+          name: "rim-" + key, value, checked: group[key] === value,
+          onChange: () => {
+            group[key] = value as keyof typeof rimVisibility;
+            this.save();
+          },
+        });
         option.append(input,label);
         field.append(option);
       }
@@ -246,7 +246,7 @@ export class RimPanel {
     };
     tabs.append(button("+ Grupo",()=>create(false)),button("Duplicar",()=>create(true)));
     const head = element("div","","shader-actions");
-    const name = element("input","","rim-name");
+    const name = element("input","","vp-input rim-name");
     name.setAttribute("aria-label","Nombre del grupo");
     name.maxLength = 60;
     name.value = group.name;
@@ -275,7 +275,7 @@ export class RimPanel {
       v=>{group.players=v as RimGroup["players"];this.save(true);}));
     if (group.players==="selected") rules.append(this.roleList("Roles a resaltar",group.roles));
     const color = element("input");
-    color.type = "color";
+    color.type = "color"; color.classList.add("vp-color");
     color.value = group.color;
     color.setAttribute("aria-label","Color del rim");
     color.oninput = ()=>{group.color=color.value;tabs.querySelector<HTMLElement>('[aria-pressed="true"]')!.style.setProperty("--rim-color",group.color);this.save();};

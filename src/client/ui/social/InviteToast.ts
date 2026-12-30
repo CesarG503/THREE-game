@@ -3,7 +3,6 @@ import { createAvatar } from "../platform/avatar";
 import { showNotice } from "../platform/dialog";
 import { createButton, createElement } from "../platform/dom";
 import { injectPlatformStyles } from "../platform/styles";
-import "./social.css";
 
 export function mountInvites({ play }: { play: (slug: string) => void }): () => void {
 	injectPlatformStyles();

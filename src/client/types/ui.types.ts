@@ -30,6 +30,8 @@ export type UIPosition = UIPresetPosition | UIPositionObject;
 export type RaceArrowState = "next" | "wrong" | "missing";
 
 export interface HUDConfig {
+    /** Active UIThemePack id for `@viper/ui-engine` (defaults to `"vanilla"`). */
+    themeId?: string;
     showPaintScore?: boolean;
     paintScoreOwn?: boolean;
     paintScoreHidden?: string[];
@@ -115,6 +117,7 @@ export interface HUDConfig {
     inventoryPos?: UIPosition;
     inventorySlots?: number;
     inventorySlotSize?: number;
+    inventoryFixedSlotSize?: boolean;
     inventoryPadding?: number;
     inventoryContainerWidth?: number;
     inventoryContainerHeight?: number;

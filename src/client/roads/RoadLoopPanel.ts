@@ -1,10 +1,11 @@
+import { drawVpCanvasIcon } from "@viper/ui-engine/core";
+import { createVpButton, syncVpRange } from "@viper/ui-components";
 import * as THREE from "three";
 import { checkLoops, loopPath, newRoadLoop, type RoadLoop } from "./RoadLoops";
 import { createRoadCurve, evaluateRoadHeight } from "./RoadPathPlanner";
 import type { RoadTrackSettings } from "./RoadTrackData";
 
 type Project = (x: number, z: number) => { x: number; y: number };
-const style = "color:#e4edf4;background:#26323c;border:1px solid #43505a;border-radius:6px;padding:7px;font:inherit";
 const accent = "#ffb155";
 
 export class RoadLoopPanel {
@@ -31,9 +32,9 @@ export class RoadLoopPanel {
 
     render(panel: HTMLElement) {
         const button = (text: string, run: () => void, active = false) => {
-            const b = document.createElement("button");
+            const b = createVpButton({ variant: "secondary", size: "xs" });
             b.type = "button";
-            b.style.cssText = style + ";cursor:pointer;" + (active ? "color:#ffe0aa;border-color:#f3a444;background:#47331d" : "");
+            b.setAttribute("aria-pressed", String(active));
             b.textContent = text;
             b.onclick = run;
             panel.append(b);
@@ -42,7 +43,7 @@ export class RoadLoopPanel {
         if (!this.length) { panel.append("Dibuja una pista antes de añadir un loop."); return; }
         button(this.moving ? "Cancelar traslado" : "Pincel de loop 360°", () => this.refresh(this.selected), !this.moving);
         const help = document.createElement("span");
-        help.style.cssText = "color:#bac6d3;font:12px/1.45 system-ui";
+        help.className = "road-help";
         const run = newRoadLoop(this.settings.width, 0).entry;
         help.textContent = this.moving ? "Toca otra recta para mover el loop seleccionado." :
             "Toca una recta para crear un loop. Deja unos " + run + " m libres a cada lado. Toca su número para editarlo.";
@@ -51,7 +52,7 @@ export class RoadLoopPanel {
         const l = ordered.find(item => item.id === this.selected);
         if (!l) return;
         const list = document.createElement("div");
-        list.style.cssText = "display:grid;gap:5px;max-height:136px;overflow:auto;font:12px system-ui";
+        list.className = "road-scroll";
         panel.append(list);
         ordered.forEach((item, i) => {
             const b = button("Loop " + (i + 1) + "  ·  " + (item.u * this.length).toFixed(1) + " m  ·  R " + item.radius + " m",
@@ -60,10 +61,10 @@ export class RoadLoopPanel {
         });
         const canvas = document.createElement("canvas");
         canvas.width = 540; canvas.height = 280;
-        canvas.style.cssText = "width:100%;background:#121b22;border-radius:9px";
+        canvas.className = "road-sketch";
         panel.append(canvas);
         const summary = document.createElement("div");
-        summary.style.cssText = "font:12px/1.5 system-ui;color:#b9d4df";
+        summary.className = "road-help";
         panel.append(summary);
         const replace = (next: RoadLoop) => ordered.map(item => item.id === l.id ? next : item);
         const preview = (next: RoadLoop) => {
@@ -98,12 +99,12 @@ export class RoadLoopPanel {
         preview(l);
         const field = (key: "u" | "radius" | "entry" | "exit" | "gap" | "rise", title: string, min: number, max: number) => {
             const row = document.createElement("div");
-            row.style.cssText = "display:grid;grid-template-columns:1fr 75px;align-items:center;gap:3px;color:#d3dee8;font:12px system-ui";
+            row.className = "road-field";
             const factor = key === "u" ? this.length : 1;
             const input = document.createElement("input"), range = document.createElement("input");
-            input.type = "number"; range.type = "range";
-            input.style.cssText = style + ";width:100%;box-sizing:border-box";
-            range.style.cssText = "width:100%;grid-column:1 / -1;accent-color:#ffa846";
+            input.type = "number"; input.className = "vp-input"; range.type = "range";
+
+            range.className = "vp-range";
             input.setAttribute("aria-label", title);
             range.setAttribute("aria-label", "Ajustar " + title);
             for (const el of [input, range]) {
@@ -113,17 +114,19 @@ export class RoadLoopPanel {
                 el.oninput = () => {
                     if (!Number.isFinite(el.valueAsNumber)) return;
                     (el === input ? range : input).value = el.value;
+                    syncVpRange(range);
                     preview(draft());
                 };
                 el.onchange = () => this.save(replace(draft()), l.id);
             }
+            syncVpRange(range);
             row.append(title, input, range);
             panel.append(row);
         };
         const assist = document.createElement("label");
-        assist.style.cssText = "font:12px system-ui;color:#d3dee8";
+        assist.className = "vp-check-row";
         const enabled = document.createElement("input");
-        enabled.type = "checkbox"; enabled.checked = l.assist === true;
+        enabled.type = "checkbox"; enabled.className = "vp-check"; enabled.checked = l.assist === true;
         enabled.onchange = () => this.save(replace({ ...l, assist: enabled.checked }), l.id);
         assist.append(enabled, " Asistir con W · A/D para cambiar de carril");
         panel.append(assist);
@@ -135,7 +138,7 @@ export class RoadLoopPanel {
         field("u", "Posición en el trazado (m)", 0, this.length);
         button("Salida a la " + (l.side > 0 ? "derecha" : "izquierda") + " · Invertir", () => this.save(replace({ ...l, side: l.side === 1 ? -1 : 1 }), l.id));
         button("Mover con el pincel", () => { this.moving = true; help.textContent = "Toca otra recta para mover el loop seleccionado."; });
-        button("Eliminar este loop", () => this.save(this.loops.filter(item => item.id !== l.id))).style.color = "#ffa7a7";
+        button("Eliminar este loop", () => this.save(this.loops.filter(item => item.id !== l.id))).classList.add("road-error");
     }
 
     pointer(x: number, z: number, zoom: number, down: boolean) {
@@ -173,10 +176,12 @@ export class RoadLoopPanel {
             const p = this.curve.getPointAt(u), pt = this.project(p.x, p.z);
             ctx.beginPath(); ctx.arc(pt.x, pt.y, 13, 0, Math.PI * 2);
             ctx.fillStyle = "#14212c"; ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-            ctx.fillStyle = color; ctx.fillText(label, pt.x, pt.y);
+            ctx.fillStyle = color;
+            if (label) ctx.fillText(label, pt.x, pt.y);
+            else drawVpCanvasIcon(ctx, this.moving ? "moveHorizontal" : "add", pt.x, pt.y, 16);
         };
         [...this.loops].sort((a,b) => a.u - b.u).forEach((l,i) => dot(l.u, String(i + 1), l.id === this.selected ? accent : "#fff"));
-        if (this.hover) dot(this.hover.u, this.moving ? "↔" : "+", this.hover.valid ? "#64e9b2" : "#ff7777");
+        if (this.hover) dot(this.hover.u, "", this.hover.valid ? "#64e9b2" : "#ff7777");
         ctx.restore();
     }
 }

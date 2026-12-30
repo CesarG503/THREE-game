@@ -1,18 +1,24 @@
-import { renderStudioIcon, type StudioIconName } from "../../ui/studio/StudioIcons";
+import { createVpButton } from "@viper/ui-components";
+import type { VpIconName } from "@viper/ui-engine/core";
 
 export class FlightPad {
 	readonly root = document.createElement("div");
 	private buttons = new Map<string, HTMLButtonElement>();
 	constructor(private press: (code: string, down: boolean) => void) {
-		if (!document.getElementById("viper-flight-pad-style")) {
-			const style = document.createElement("style"); style.id = "viper-flight-pad-style";
-			style.textContent = `.viper-flight-pad{display:grid;grid-template-columns:repeat(3,40px) auto;gap:4px;pointer-events:auto}.viper-flight-pad[hidden]{display:none}.viper-flight-pad button{min-width:40px;min-height:40px;background:#0e1622;color:#e5eef9;border:1px solid rgba(148,163,184,.3);border-radius:6px;display:flex;align-items:center;justify-content:center;gap:3px;padding:0 6px!important;white-space:nowrap}.viper-flight-pad button[data-down="true"]{background:var(--viper-accent);color:#07111a}.viper-flight-pad button:first-child{grid-column:2}.viper-flight-pad button:nth-child(2){grid-column:1;grid-row:2}.viper-flight-pad button:nth-child(3){grid-column:2;grid-row:2}.viper-flight-pad button:nth-child(4){grid-column:3;grid-row:2}.viper-flight-pad button:nth-child(5){grid-column:4;grid-row:1}.viper-flight-pad button:nth-child(6){grid-column:4;grid-row:2}`;
-			document.head.append(style);
-		}
-		this.root.className = "viper-flight-pad";
-		const keys: [string, string, StudioIconName][] = [["W", "Avanzar", "arrow-up"], ["A", "Izquierda", "arrow-left"], ["S", "Retroceder", "arrow-down"], ["D", "Derecha", "arrow-right"], ["E", "Subir", "arrow-up"], ["Q", "Bajar", "arrow-down"]];
+		this.root.className = "viper-flight-pad vp-surface";
+		this.root.setAttribute("role", "group");
+		this.root.setAttribute("aria-label", "Vuelo");
+		const keys: [string, string, VpIconName][] = [
+			["W", "Avanzar", "arrowUp"], ["A", "Izquierda", "arrowLeft"],
+			["S", "Retroceder", "arrowDown"], ["D", "Derecha", "arrowRight"],
+			["E", "Subir", "ascent"], ["Q", "Bajar", "descent"],
+		];
 		for (const [letter, label, icon] of keys) {
-			const code = `Key${letter}`, button = document.createElement("button"); button.type = "button"; button.setAttribute("aria-label", `${label} (${letter})`); button.title = `${label} (${letter})`; button.innerHTML = `${renderStudioIcon(icon, 14)}<span>${letter}${letter === "E" || letter === "Q" ? ` ${label}` : ""}</span>`;
+			const code = `Key${letter}`, title = `${label} (${letter})`;
+			const button = createVpButton({
+				label: letter === "E" || letter === "Q" ? `${letter} ${label}` : letter,
+				size: "xs", icon, title, ariaLabel: title,
+			});
 			let held = false; const set = (down: boolean) => { if (held === down) return; held = down; this.press(code, down); };
 			button.addEventListener("pointerdown", event => { event.preventDefault(); set(true); button.setPointerCapture?.(event.pointerId); });
 			for (const type of ["pointerup", "pointercancel", "pointerleave", "lostpointercapture"]) button.addEventListener(type, () => set(false));

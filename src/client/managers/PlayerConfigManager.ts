@@ -1,3 +1,4 @@
+import { paintDefaults } from "../paint/PaintHUD";
 import { refreshSpawnColors } from "../platform/spawnAppearance";
 import { ensureRaceHUDDefaults } from "../ui/modules/RaceHUD";
 import { trackEngine } from "../platform/telemetry";
@@ -15,10 +16,61 @@ const DEFAULT_VISUAL_RULE = {
     aura: "soft"
 };
 
+function isLegacyInventoryAnchor(anchor: any, left: string, top: string): boolean {
+    return (
+        anchor?.parentId === "inventory" &&
+        anchor?.pos?.left === left &&
+        anchor?.pos?.top === top
+    );
+}
+
+function isLegacyCoordPos(pos: any, left: string, top: string): boolean {
+    return (
+        Boolean(pos) &&
+        typeof pos === "object" &&
+        pos.left === left &&
+        pos.top === top &&
+        pos.bottom === undefined
+    );
+}
+
+function isCenteredBottomDefault(pos: any, bottom: string): boolean {
+    return (
+        Boolean(pos) &&
+        typeof pos === "object" &&
+        pos.left === "50%" &&
+        pos.bottom === bottom &&
+        pos.transform === "translateX(-50%)"
+    );
+}
+
+const DEFAULT_HUD_POS = {
+    inventory: { left: "50%", bottom: "16px", transform: "translateX(-50%)" },
+    health: { left: "calc(50% - 278px)", bottom: "106px" },
+    jump: { left: "calc(50% - 278px)", bottom: "132px" },
+    stamina: { left: "calc(50% - 278px)", bottom: "154px" },
+};
+
+const DEFAULT_BAR_ANCHORS = {
+    health: { parentId: "inventory", pos: { left: "0px", top: "-28px" } },
+    jump: { parentId: "inventory", pos: { left: "0px", top: "-50px" } },
+    stamina: { parentId: "inventory", pos: { left: "0px", top: "-72px" } },
+};
+
+function createDefaultBarAnchors() {
+    return {
+        health: { parentId: DEFAULT_BAR_ANCHORS.health.parentId, pos: { ...DEFAULT_BAR_ANCHORS.health.pos } },
+        jump: { parentId: DEFAULT_BAR_ANCHORS.jump.parentId, pos: { ...DEFAULT_BAR_ANCHORS.jump.pos } },
+        stamina: { parentId: DEFAULT_BAR_ANCHORS.stamina.parentId, pos: { ...DEFAULT_BAR_ANCHORS.stamina.pos } },
+    };
+}
+
 export function ensureStaminaHUDDefaults(hudSettings: any) {
     if (!hudSettings) return;
+    hudSettings.themeId ??= "vanilla";
     ensureVehicleHUDDefaults(hudSettings);
     ensureRaceHUDDefaults(hudSettings);
+    paintDefaults(hudSettings);
 
     if (hudSettings.showStamina === undefined) {
         hudSettings.showStamina = true;
@@ -27,10 +79,7 @@ export function ensureStaminaHUDDefaults(hudSettings: any) {
         hudSettings.staminaStyle = 'bar';
     }
     if (!hudSettings.staminaPos) {
-        hudSettings.staminaPos = {
-            left: "33.69%",
-            top: "94.77%"
-        };
+        hudSettings.staminaPos = { ...DEFAULT_HUD_POS.stamina };
     }
     if (hudSettings.staminaShowText === undefined) {
         hudSettings.staminaShowText = false;
@@ -39,10 +88,36 @@ export function ensureStaminaHUDDefaults(hudSettings: any) {
         hudSettings.staminaOrientation = "horizontal";
     }
     if (hudSettings.staminaWidth === undefined) {
-        hudSettings.staminaWidth = 277;
+        hudSettings.staminaWidth = 260;
     }
     if (hudSettings.staminaHeight === undefined) {
-        hudSettings.staminaHeight = 5;
+        hudSettings.staminaHeight = 10;
+    }
+    if (hudSettings.staminaWidth === 277 && hudSettings.staminaHeight === 5) {
+        hudSettings.staminaWidth = 260;
+        hudSettings.staminaHeight = 10;
+    }
+
+    if (hudSettings.jumpWidth === 277 && hudSettings.jumpHeight === 5) {
+        hudSettings.jumpWidth = 260;
+        hudSettings.jumpHeight = 10;
+    }
+
+    if (hudSettings.healthWidth === 515 && hudSettings.healthHeight === 5) {
+        hudSettings.healthWidth = 460;
+        hudSettings.healthHeight = 14;
+    }
+
+    if (isLegacyCoordPos(hudSettings.inventoryPos, "31.50%", "88.17%")) {
+        hudSettings.inventoryPos = { ...DEFAULT_HUD_POS.inventory };
+    }
+    if (
+        !hudSettings.inventoryFreeLayout &&
+        hudSettings.inventoryContainerWidth === 592 &&
+        hudSettings.inventoryContainerHeight === 94
+    ) {
+        delete hudSettings.inventoryContainerWidth;
+        delete hudSettings.inventoryContainerHeight;
     }
 
     if (hudSettings.layerOrder && !hudSettings.layerOrder.includes('stamina')) {
@@ -57,15 +132,47 @@ export function ensureStaminaHUDDefaults(hudSettings: any) {
     if (!hudSettings.hudAnchors) {
         hudSettings.hudAnchors = {};
     }
-    if (!hudSettings.hudAnchors.stamina) {
-        hudSettings.hudAnchors.stamina = {
-            parentId: "inventory",
-            pos: {
-                left: "5.912%",
-                top: "63.000%"
+
+    const migrateBar = (
+        id: "health" | "jump" | "stamina",
+        legacyPos: [string, string],
+        legacyAnchor: [string, string],
+        centeredBottom: string,
+    ) => {
+        const posKey = `${id}Pos`;
+        const hadLegacyAnchor = isLegacyInventoryAnchor(
+            hudSettings.hudAnchors[id],
+            legacyAnchor[0],
+            legacyAnchor[1],
+        );
+        const hadLegacyPos = isLegacyCoordPos(hudSettings[posKey], legacyPos[0], legacyPos[1]);
+        const hadCenteredDefault =
+            !hudSettings.hudAnchors[id] && isCenteredBottomDefault(hudSettings[posKey], centeredBottom);
+
+        if (hadLegacyAnchor || hadLegacyPos || hadCenteredDefault) {
+            hudSettings[posKey] = { ...DEFAULT_HUD_POS[id] };
+            if (!hudSettings.hudAnchors[id] || hadLegacyAnchor) {
+                hudSettings.hudAnchors[id] = {
+                    parentId: DEFAULT_BAR_ANCHORS[id].parentId,
+                    pos: { ...DEFAULT_BAR_ANCHORS[id].pos },
+                };
             }
-        };
+        }
+    };
+
+    if (!hudSettings.staminaPos) {
+        hudSettings.staminaPos = { ...DEFAULT_HUD_POS.stamina };
+        if (!hudSettings.hudAnchors.stamina) {
+            hudSettings.hudAnchors.stamina = {
+                parentId: DEFAULT_BAR_ANCHORS.stamina.parentId,
+                pos: { ...DEFAULT_BAR_ANCHORS.stamina.pos },
+            };
+        }
     }
+
+    migrateBar("health", ["33.63%", "96.99%"], ["5.743%", "84.259%"], "106px");
+    migrateBar("jump", ["33.69%", "95.88%"], ["5.912%", "73.620%"], "132px");
+    migrateBar("stamina", ["33.69%", "94.77%"], ["5.912%", "63.000%"], "154px");
 }
 
 export class PlayerConfigManager {
@@ -123,40 +230,28 @@ export class PlayerConfigManager {
                 hudSettings: {
                     showHealth: true,
                     healthStyle: "bar",
-                    healthPos: {
-                        left: "33.63%",
-                        top: "96.99%"
-                    },
+                    healthPos: { ...DEFAULT_HUD_POS.health },
                     healthShowText: false,
                     healthOrientation: "horizontal",
-                    healthWidth: 515,
-                    healthHeight: 5,
+                    healthWidth: 460,
+                    healthHeight: 14,
                     showJump: true,
                     jumpStyle: "bar",
-                    jumpPos: {
-                        left: "33.69%",
-                        top: "95.88%"
-                    },
+                    jumpPos: { ...DEFAULT_HUD_POS.jump },
                     jumpShowText: false,
                     jumpOrientation: "horizontal",
-                    jumpWidth: 277,
-                    jumpHeight: 5,
+                    jumpWidth: 260,
+                    jumpHeight: 10,
                     showStamina: true,
                     staminaStyle: "bar",
-                    staminaPos: {
-                        left: "33.69%",
-                        top: "94.77%"
-                    },
+                    staminaPos: { ...DEFAULT_HUD_POS.stamina },
                     staminaShowText: false,
                     staminaOrientation: "horizontal",
-                    staminaWidth: 277,
-                    staminaHeight: 5,
+                    staminaWidth: 260,
+                    staminaHeight: 10,
                     showInventory: true,
                     inventorySlots: 9,
-                    inventoryPos: {
-                        left: "31.50%",
-                        top: "88.17%"
-                    },
+                    inventoryPos: { ...DEFAULT_HUD_POS.inventory },
                     inventorySlotSize: 50,
                     inventoryPadding: 10,
                     inventoryFreeLayout: false,
@@ -168,31 +263,7 @@ export class PlayerConfigManager {
                         "stamina",
                         "inventory"
                     ],
-                    inventoryContainerWidth: 592,
-                    inventoryContainerHeight: 94,
-                    hudAnchors: {
-                        jump: {
-                            parentId: "inventory",
-                            pos: {
-                                left: "5.912%",
-                                top: "73.620%"
-                            }
-                        },
-                        stamina: {
-                            parentId: "inventory",
-                            pos: {
-                                left: "5.912%",
-                                top: "63.000%"
-                            }
-                        },
-                        health: {
-                            parentId: "inventory",
-                            pos: {
-                                left: "5.743%",
-                                top: "84.259%"
-                            }
-                        }
-                    },
+                    hudAnchors: createDefaultBarAnchors(),
                     hudConstraints: {
                         inventory: {
                             horizontal: "center",
@@ -235,40 +306,28 @@ export class PlayerConfigManager {
                 hudSettings: {
                     showHealth: true,
                     healthStyle: "bar",
-                    healthPos: {
-                        left: "33.63%",
-                        top: "96.99%"
-                    },
+                    healthPos: { ...DEFAULT_HUD_POS.health },
                     healthShowText: false,
                     healthOrientation: "horizontal",
-                    healthWidth: 515,
-                    healthHeight: 5,
+                    healthWidth: 460,
+                    healthHeight: 14,
                     showJump: true,
                     jumpStyle: "bar",
-                    jumpPos: {
-                        left: "33.69%",
-                        top: "95.88%"
-                    },
+                    jumpPos: { ...DEFAULT_HUD_POS.jump },
                     jumpShowText: false,
                     jumpOrientation: "horizontal",
-                    jumpWidth: 277,
-                    jumpHeight: 5,
+                    jumpWidth: 260,
+                    jumpHeight: 10,
                     showStamina: true,
                     staminaStyle: "bar",
-                    staminaPos: {
-                        left: "33.69%",
-                        top: "94.77%"
-                    },
+                    staminaPos: { ...DEFAULT_HUD_POS.stamina },
                     staminaShowText: false,
                     staminaOrientation: "horizontal",
-                    staminaWidth: 277,
-                    staminaHeight: 5,
+                    staminaWidth: 260,
+                    staminaHeight: 10,
                     showInventory: true,
                     inventorySlots: 9,
-                    inventoryPos: {
-                        left: "31.50%",
-                        top: "88.17%"
-                    },
+                    inventoryPos: { ...DEFAULT_HUD_POS.inventory },
                     inventorySlotSize: 50,
                     inventoryPadding: 10,
                     inventoryFreeLayout: false,
@@ -280,31 +339,7 @@ export class PlayerConfigManager {
                         "stamina",
                         "inventory"
                     ],
-                    inventoryContainerWidth: 592,
-                    inventoryContainerHeight: 94,
-                    hudAnchors: {
-                        jump: {
-                            parentId: "inventory",
-                            pos: {
-                                left: "5.912%",
-                                top: "73.620%"
-                            }
-                        },
-                        stamina: {
-                            parentId: "inventory",
-                            pos: {
-                                left: "5.912%",
-                                top: "63.000%"
-                            }
-                        },
-                        health: {
-                            parentId: "inventory",
-                            pos: {
-                                left: "5.743%",
-                                top: "84.259%"
-                            }
-                        }
-                    },
+                    hudAnchors: createDefaultBarAnchors(),
                     hudConstraints: {
                         inventory: {
                             horizontal: "center",
@@ -316,6 +351,7 @@ export class PlayerConfigManager {
                 }
             }
         ];
+        for (const profile of this.profiles) this.restoreHud(profile);
         this.currentProfileId = "admin_tester";
         this.assignments = {
             mode: "all",
@@ -374,40 +410,28 @@ export class PlayerConfigManager {
             hudSettings: {
                 showHealth: true,
                 healthStyle: "bar",
-                healthPos: {
-                    left: "33.63%",
-                    top: "96.99%"
-                },
+                healthPos: { ...DEFAULT_HUD_POS.health },
                 healthShowText: false,
                 healthOrientation: "horizontal",
-                healthWidth: 515,
-                healthHeight: 5,
+                healthWidth: 460,
+                healthHeight: 14,
                 showJump: true,
                 jumpStyle: "bar",
-                jumpPos: {
-                    left: "33.69%",
-                    top: "95.88%"
-                },
+                jumpPos: { ...DEFAULT_HUD_POS.jump },
                 jumpShowText: false,
                 jumpOrientation: "horizontal",
-                jumpWidth: 277,
-                jumpHeight: 5,
+                jumpWidth: 260,
+                jumpHeight: 10,
                 showStamina: true,
                 staminaStyle: "bar",
-                staminaPos: {
-                    left: "33.69%",
-                    top: "94.77%"
-                },
+                staminaPos: { ...DEFAULT_HUD_POS.stamina },
                 staminaShowText: false,
                 staminaOrientation: "horizontal",
-                staminaWidth: 277,
-                staminaHeight: 5,
+                staminaWidth: 260,
+                staminaHeight: 10,
                 showInventory: true,
                 inventorySlots: 9,
-                inventoryPos: {
-                    left: "31.50%",
-                    top: "88.17%"
-                },
+                inventoryPos: { ...DEFAULT_HUD_POS.inventory },
                 inventorySlotSize: 50,
                 inventoryPadding: 10,
                 inventoryFreeLayout: false,
@@ -419,31 +443,7 @@ export class PlayerConfigManager {
                     "stamina",
                     "inventory"
                 ],
-                inventoryContainerWidth: 592,
-                inventoryContainerHeight: 94,
-                hudAnchors: {
-                    jump: {
-                        parentId: "inventory",
-                        pos: {
-                            left: "5.912%",
-                            top: "73.620%"
-                        }
-                    },
-                    stamina: {
-                        parentId: "inventory",
-                        pos: {
-                            left: "5.912%",
-                            top: "63.000%"
-                        }
-                    },
-                    health: {
-                        parentId: "inventory",
-                        pos: {
-                            left: "5.743%",
-                            top: "84.259%"
-                        }
-                    }
-                },
+                hudAnchors: createDefaultBarAnchors(),
                 hudConstraints: {
                     inventory: {
                         horizontal: "center",
@@ -459,11 +459,34 @@ export class PlayerConfigManager {
         return newProfile;
     }
 
+    private hudKey(id: string) {
+        return "veta.hud.v1:" + JSON.stringify([
+            getStoredAuth()?.user.id ?? "guest", this.game?.roomId ?? null, id
+        ]);
+    }
+
+    private restoreHud(profile: any) {
+        try {
+            const saved = JSON.parse(localStorage.getItem(this.hudKey(profile.id)) ?? "null");
+            if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+            const settings = { ...profile.hudSettings, ...saved };
+            ensureStaminaHUDDefaults(settings);
+            profile.hudSettings = settings;
+        } catch (error) {
+            console.warn("No se pudo restaurar el HUD local", error);
+        }
+    }
+
     removeProfile(id: string) {
         if (id === "default" || id === "admin_tester") return false;
         const idx = this.profiles.findIndex(p => p.id === id);
         if (idx !== -1) {
             this.profiles.splice(idx, 1);
+            try {
+                localStorage.removeItem(this.hudKey(id));
+            } catch (error) {
+                console.warn("No se pudo borrar el HUD local", error);
+            }
             refreshSpawnColors(this);
             if (this.assignments.defaultProfileId === id) {
                 this.assignments.defaultProfileId = "admin_tester";
@@ -478,6 +501,13 @@ export class PlayerConfigManager {
         const profile = this.getProfile(id);
         if (profile) {
             Object.assign(profile, data);
+            if (data.hudSettings) {
+                try {
+                    localStorage.setItem(this.hudKey(id), JSON.stringify(profile.hudSettings));
+                } catch (error) {
+                    console.warn("No se pudo guardar el HUD local", error);
+                }
+            }
             if ("teamColor" in data || "color" in data) refreshSpawnColors(this);
 
             // Only apply configuration if the modified profile is the currently active one
@@ -765,7 +795,7 @@ export class PlayerConfigManager {
         };
     }
 
-    loadData(data: any) {
+    loadData(data: any, { restoreLocalHud = true } = {}) {
         if (!data) return;
         if (data.profiles) {
             this.profiles = data.profiles.map((profile: any) => {
@@ -787,6 +817,7 @@ export class PlayerConfigManager {
                     merged.hudSettings = {};
                 }
                 ensureStaminaHUDDefaults(merged.hudSettings);
+                if (restoreLocalHud) this.restoreHud(merged);
 
                 if (merged.runSpeed === undefined) {
                     merged.runSpeed = (merged.speed || 10) * 1.5;

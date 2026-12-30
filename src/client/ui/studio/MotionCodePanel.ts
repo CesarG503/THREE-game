@@ -1,5 +1,4 @@
 import { downloadBlob } from "./MotionFrameExport";
-import { StudioTokens } from "./StudioTokens";
 import {
 	validateMotionCss,
 	validateMotionJson,
@@ -37,22 +36,21 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 
 	const details = document.createElement("details");
 	if (options.open) details.open = true;
-	details.style.cssText = `border:1px solid ${StudioTokens.colors.borderNormal};border-radius:${StudioTokens.radii.md};padding:9px;background:${StudioTokens.colors.surface2};`;
+	details.classList.add("vp-card", "vp-motion-code");
 
 	const summary = document.createElement("summary");
 	summary.textContent = options.title ?? "Viper Motion · CSS y Anime.js";
-	summary.style.cssText = `cursor:pointer;color:${StudioTokens.colors.accent};font-weight:${StudioTokens.typography.weightBold};font-size:${StudioTokens.typography.sizeMd};`;
+	summary.classList.add("vp-motion-summary");
 	details.appendChild(summary);
 
 	const helpText = options.help ?? DEFAULT_HELP;
 	if (helpText) {
 		const help = document.createElement("p");
 		help.textContent = helpText;
-		help.style.cssText = `font-size:${StudioTokens.typography.sizeSm};color:${StudioTokens.colors.textSecondary};line-height:1.5;margin:8px 0;`;
+		help.classList.add("vp-motion-help");
 		details.appendChild(help);
 	}
 
-	const textareaBaseCss = `width:100%;box-sizing:border-box;background:${StudioTokens.colors.surfaceBase};color:${StudioTokens.colors.textPrimary};font:11px/1.5 ${StudioTokens.typography.fontMono};border:1px solid ${StudioTokens.colors.borderNormal};border-radius:${StudioTokens.radii.sm};padding:6px 8px;resize:vertical;`;
 
 	const css = document.createElement("textarea");
 	css.setAttribute("aria-label", "CSS personalizado");
@@ -62,7 +60,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 		options.context === "death"
 			? '[data-element-id="death-title"] { color: #38bdf8 !important; }'
 			: '[data-element-id="title"] { color: #38bdf8 !important; }';
-	css.style.cssText = `${textareaBaseCss}height:130px;margin-bottom:6px;`;
+	css.classList.add("vp-input", "vp-motion-css");
 	details.appendChild(css);
 
 	const json = document.createElement("textarea");
@@ -70,23 +68,23 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 	json.value = initial.composition ? JSON.stringify(initial.composition, null, 2) : "";
 	json.readOnly = readOnly;
 	json.placeholder = `{ "schemaVersion": 1, "name": "Mi composición", "compatibleTypes": ["${options.context}"], "durationMs": 1500, "layers": [], "timeline": [] }`;
-	json.style.cssText = `${textareaBaseCss}height:170px;`;
+	json.classList.add("vp-input", "vp-motion-json");
 	details.appendChild(json);
 
 	const status = document.createElement("p");
 	status.setAttribute("role", "status");
-	status.style.cssText = `font-size:${StudioTokens.typography.sizeSm};white-space:pre-wrap;color:${StudioTokens.colors.textSecondary};margin:6px 0;`;
+	status.classList.add("vp-motion-result");
 	details.appendChild(status);
 
 	const row = document.createElement("div");
-	row.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;";
+	row.classList.add("vp-motion-actions");
 
 	const addButton = (label: string, action: () => void, disabled = false): HTMLButtonElement => {
 		const btn = document.createElement("button");
 		btn.type = "button";
 		btn.textContent = label;
 		btn.disabled = disabled;
-		btn.style.cssText = `background:${StudioTokens.colors.surface3};color:${disabled ? StudioTokens.colors.textDisabled : StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderStrong};border-radius:${StudioTokens.radii.sm};padding:5px 8px;cursor:${disabled ? "not-allowed" : "pointer"};font-size:${StudioTokens.typography.sizeSm};opacity:${disabled ? "0.6" : "1"};`;
+		btn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--secondary");
 		btn.onclick = action;
 		row.appendChild(btn);
 		return btn;
@@ -101,7 +99,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 		// Legacy compositions play adapted (see adaptLegacyMotionComposition); the creator is told what changed.
 		const notes = "notes" in parsed && Array.isArray(parsed.notes) ? parsed.notes : [];
 		status.textContent = errors.length ? errors.join("\n") : [VALID_MESSAGE_BY_CONTEXT[options.context], ...notes].join("\n");
-		status.style.color = errors.length ? StudioTokens.colors.danger : notes.length ? StudioTokens.colors.warning : StudioTokens.colors.success;
+		status.dataset.tone = errors.length ? "danger" : notes.length ? "warning" : "success";
 		return { errors, composition: parsed.composition };
 	};
 
@@ -117,7 +115,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 			if (errors.length) return;
 			if (!composition && !allowCssWithoutComposition && css.value.trim()) {
 				status.textContent = "El CSS necesita una composición.";
-				status.style.color = StudioTokens.colors.danger;
+				status.dataset.tone = "danger";
 				return;
 			}
 			if (composition) {
@@ -131,7 +129,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 			const extraErrors = options.apply(composition, css.value);
 			if (Array.isArray(extraErrors) && extraErrors.length > 0) {
 				status.textContent = extraErrors.join("\n");
-				status.style.color = StudioTokens.colors.danger;
+				status.dataset.tone = "danger";
 			}
 		},
 		readOnly,
@@ -141,13 +139,13 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 		const payload = options.exportPayload ? options.exportPayload() : options.read().composition;
 		if (!payload) {
 			status.textContent = "No hay ninguna composición para exportar.";
-			status.style.color = StudioTokens.colors.danger;
+			status.dataset.tone = "danger";
 			return;
 		}
 		const checked = validateMotionJson(payload, { context: options.context });
 		if (checked.errors.length) {
 			status.textContent = checked.errors.join("\n");
-			status.style.color = StudioTokens.colors.danger;
+			status.dataset.tone = "danger";
 			return;
 		}
 		downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), options.exportFileName ?? "viper-motion.json");
@@ -187,7 +185,7 @@ export function renderMotionCodePanel(options: MotionCodePanelOptions): HTMLElem
 		css.value = current.css || "";
 		json.value = current.composition ? JSON.stringify(current.composition, null, 2) : "";
 		status.textContent = "Última versión aplicada restaurada.";
-		status.style.color = StudioTokens.colors.textSecondary;
+		status.dataset.tone = "textSecondary";
 	});
 
 	details.appendChild(row);

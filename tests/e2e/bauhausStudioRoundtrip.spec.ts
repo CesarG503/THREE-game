@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 test("Studio importa, edita, exporta y recarga Bauhaus conservando formas y coreografía", async ({ page }) => {
 	const source = await readFile("src/client/ui/studio/presets/bauhaus.json", "utf8");
 	await page.route("**/bauhaus-studio-roundtrip", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><section id="code-panel"></section><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { renderMotionCodePanel } from "/src/client/ui/studio/MotionCodePanel.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";

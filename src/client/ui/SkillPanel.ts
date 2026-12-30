@@ -1,3 +1,5 @@
+import { syncVpRange } from '@viper/ui-components';
+
 // Shared controls for sword slots. Mount only the selected section, even
 // when the climate and debris editors contain many nested controls.
 export function skillTabs(
@@ -7,8 +9,8 @@ export function skillTabs(
 ) {
   const bar = document.createElement('div'),
     panel = document.createElement('div');
-  bar.style.cssText =
-    'display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 10px;border-top:1px solid #475571;padding-top:12px';
+  bar.className = 'vp-tabs vortex-tuning-tabs';
+  panel.className = 'vortex-tuning-fields';
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', 'Ajustes de la habilidad');
   host.append(bar, panel);
@@ -16,7 +18,7 @@ export function skillTabs(
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = title;
-    b.style.cssText = 'flex:1;padding:5px 6px;font-size:12px;white-space:nowrap';
+    b.className = 'vp-tab';
     b.onclick = () => show(title);
     bar.append(b);
     return b;
@@ -25,8 +27,7 @@ export function skillTabs(
     buttons.forEach((b, i) => {
       const active = titles[i] === title;
       b.setAttribute('aria-pressed', String(active));
-      b.style.background = active ? '#ffcf8a' : '#1d2940';
-      b.style.color = active ? '#37230c' : '#dce6fa';
+      b.classList.toggle('is-active', active);
     });
     panel.replaceChildren();
     draw(title, panel, () => show(title));
@@ -41,11 +42,12 @@ export function skillCheck(
 ) {
   const label = document.createElement('label'),
     input = document.createElement('input');
-  label.style.gridTemplateColumns = '1fr 20px';
+  label.className = 'vp-check-row';
+  input.className = 'vp-check';
   input.type = 'checkbox';
   input.checked = checked;
   input.onchange = () => write(input.checked);
-  label.append(name, input);
+  label.append(input, name);
   host.append(label);
   return input;
 }
@@ -55,17 +57,17 @@ export function skillRange(host: HTMLElement, field: SkillRange, n: number, writ
   const label = document.createElement('label'),
     input = document.createElement('input'),
     output = document.createElement('b');
-  label.style.gridTemplateColumns = 'minmax(94px,1.3fr) minmax(44px,1fr) 68px';
+  label.className = 'blade-kit-slider-row';
+  input.className = 'vp-range';
   input.type = 'range';
   input.setAttribute('aria-label', name);
   Object.assign(input, { min, max, step, value: n });
-  output.style.cssText = 'text-align:right;font-variant-numeric:tabular-nums;color:#ffdcaa';
   const refresh = (value: number, limit = max, locked = false) => {
     input.disabled = locked;
     input.max = String(limit);
     input.value = String(value);
     output.textContent = locked ? '∞' : input.value + ' ' + unit;
-    label.style.opacity = locked ? '.6' : '1';
+    syncVpRange(input);
   };
   input.oninput = () => {
     refresh(input.valueAsNumber, Number(input.max));
@@ -79,7 +81,7 @@ export function skillRange(host: HTMLElement, field: SkillRange, n: number, writ
 export function skillReset(host: HTMLElement, title: string, reset: () => void) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.style.fontSize = '11px';
+  button.className = 'vp-btn vp-btn--secondary vp-btn--xs';
   button.textContent = 'Restablecer ' + title.toLowerCase();
   button.onclick = reset;
   host.append(button);

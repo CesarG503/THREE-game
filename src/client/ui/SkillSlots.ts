@@ -1,3 +1,4 @@
+import { injectVpSystemStyles, syncVpRange } from '@viper/ui-components';
 import { isArt } from '../../../server/shared/bladeArts';
 import { artSettings } from './ArtSettings';
 import { riftPanel } from './RiftPanel';
@@ -17,40 +18,32 @@ import { skillButton, skills, timingBar } from '../combat/BladeHUD';
 import { SwordItem } from '../items/SwordItem';
 
 export function skillSlots(menu: any, item: SwordItem) {
+  injectVpSystemStyles();
   const kit = item.blade;
   const root = document.createElement('div');
-  root.innerHTML = `<style>
- .blade-kit {color:#d6e4ff;font:13px/1.4 system-ui;background:#0b1326bb;border-radius:12px;padding:12px;min-width:0}
- .blade-kit header{display:flex;align-items:center;justify-content:space-between;color:#f5d6a1;letter-spacing:1px;font-size:11px;font-weight:800}
- .blade-kit button:not([aria-label]),.blade-kit select{font:inherit;background:#1d2940;color:#e0edff;border:1px solid #4b5b78;border-radius:6px;padding:5px 8px;cursor:pointer;min-width:0}
- .blade-kit button:hover{filter:brightness(1.35)}
- .blade-kit label{display:grid;grid-template-columns:33% minmax(0,1fr);gap:5px;align-items:center;margin-top:7px}
- .blade-kit input{width:100%;accent-color:#83dfed;min-width:0}
- .blade-kit small{display:block;color:#a8bbd5;font-size:12px;margin:8px 0}
- .blade-kit [data-row]{display:flex;gap:22px 13px;flex-wrap:wrap;padding:16px 0 20px;justify-content:center}
- .blade-kit [data-row] [aria-pressed=true]{outline:2px solid #8bffed;outline-offset:4px}
- .blade-kit summary{color:#8de4f0;cursor:pointer;font-weight:600;padding:6px 0}
- .blade-kit footer{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
- </style>
- <header>HABILIDADES <div><button data-less type="button" title="Quitar última ranura">−</button> <span data-count></span> <button data-more type="button" title="Añadir ranura">+</button></div> <button type="button" data-reset>Restablecer</button></header>
- <div data-row></div>
- <button type="button" data-echo style="width:100%;color:#9eeaff;margin-bottom:6px">+ Eco del reloj</button>
- <button type="button" data-descent style="width:100%;color:#ffbd83;margin-bottom:6px">+ Fire God Sword Descent</button>
- <button type="button" data-arts style="width:100%;color:#9ce8ff;margin-bottom:6px">+ Añadir las 3 técnicas de espada</button>
- <label>Activar con<button type="button" data-key></button></label>
- <label>Habilidad<select aria-label="Habilidad de la ranura"></select></label>
- <label>Ritmo<select aria-label="Modo de ritmo"></select></label>
- <small data-desc></small>
- <div data-tune style="background:#132038;border-radius:9px;padding:4px 10px 12px;margin-bottom:8px"></div>
- <details><summary>Barra de ritmo · Ajustes</summary>
- <label>Dificultad<select aria-label="Dificultad"><option>Fácil</option><option>Normal</option><option>Experto</option><option disabled>Personalizada</option></select></label>
- <div data-example style="margin:13px 3px"></div>
- <div data-sliders></div>
- <small>Un recorrido va de un extremo al otro. Pulsa en verde para mejorar el daño. Con «Exigir verde», fallar cancela la habilidad.</small>
- </details>
- <footer><button data-save type="button">Nueva copia</button><button data-copy type="button">Traer de mi espada</button></footer>
- <small data-result aria-live="polite">Selecciona una ranura o arrástrala a otra para intercambiar sus teclas.</small>`;
   root.className = 'blade-kit';
+  root.innerHTML = `<header>HABILIDADES <div><button data-less type="button" class="vp-btn vp-btn--secondary vp-btn--xs" title="Quitar última ranura">−</button> <span data-count></span> <button data-more type="button" class="vp-btn vp-btn--secondary vp-btn--xs" title="Añadir ranura">+</button></div> <button type="button" class="vp-btn vp-btn--ghost vp-btn--xs" data-reset>Restablecer</button></header>
+ <div data-row></div>
+ <div class="blade-kit-add">
+   <button type="button" data-echo class="vp-btn vp-btn--secondary vp-btn--sm">+ Eco del reloj</button>
+   <button type="button" data-descent class="vp-btn vp-btn--secondary vp-btn--sm">+ Fire God Sword Descent</button>
+   <button type="button" data-arts class="vp-btn vp-btn--secondary vp-btn--sm">+ Añadir las 3 técnicas de espada</button>
+ </div>
+ <label class="blade-kit-label">Activar con<button type="button" class="vp-btn vp-btn--secondary vp-btn--xs" data-key></button></label>
+ <label class="blade-kit-label">Habilidad<select class="vp-select" aria-label="Habilidad de la ranura"></select></label>
+ <label class="blade-kit-label">Ritmo<select class="vp-select" aria-label="Modo de ritmo"></select></label>
+ <small data-desc></small>
+ <div data-tune class="blade-kit-tune"></div>
+ <details class="vp-weapon-subgroup"><summary>Barra de ritmo · Ajustes</summary>
+ <div class="vp-weapon-subgroup-body">
+ <label class="blade-kit-label">Dificultad<select class="vp-select" aria-label="Dificultad"><option>Fácil</option><option>Normal</option><option>Experto</option><option disabled>Personalizada</option></select></label>
+ <div data-example class="blade-kit-example"></div>
+ <div data-sliders></div>
+ <small class="vp-weapon-subgroup-hint">Un recorrido va de un extremo al otro. Pulsa en verde para mejorar el daño. Con «Exigir verde», fallar cancela la habilidad.</small>
+ </div>
+ </details>
+ <footer><button data-save type="button" class="vp-btn vp-btn--primary vp-btn--xs">Nueva copia</button><button data-copy type="button" class="vp-btn vp-btn--secondary vp-btn--xs">Traer de mi espada</button></footer>
+ <small data-result aria-live="polite">Selecciona una ranura o arrástrala a otra para intercambiar sus teclas.</small>`;
   const row = root.querySelector<HTMLElement>('[data-row]')!,
     info = root.querySelector<HTMLElement>('[data-result]')!;
   const [ability, mode, difficulty] = Array.from(root.querySelectorAll('select')) as [
@@ -59,26 +52,28 @@ export function skillSlots(menu: any, item: SwordItem) {
     HTMLSelectElement,
   ];
   const preview = document.createElement('aside');
-  preview.style.cssText =
-    'text-align:left;width:100%;min-width:0;padding:14px;box-sizing:border-box;border-radius:12px;background:radial-gradient(ellipse at 80% 0,#314b63,transparent 56%),#0f1428;color:#e4f3ff;font:13px/1.4 system-ui';
+  preview.className = 'blade-kit-preview';
   const previewTitle = document.createElement('strong');
-  previewTitle.style.cssText = 'color:#a2e9ff;letter-spacing:1px;font-size:11px';
+  previewTitle.className = 'blade-kit-preview-kicker';
   previewTitle.textContent = 'EN PARTIDA';
   const previewList = document.createElement('div');
   const status = document.createElement('div');
-  status.style.cssText = 'font-weight:bold;color:#ffdd94;margin-top:12px';
+  status.className = 'blade-kit-preview-status';
   const art = document.createElement('img');
   art.src = '/assets/astral-sword.svg';
   art.alt = '';
-  art.style.cssText = 'width:50px;float:right;margin-left:8px';
+  art.className = 'blade-kit-preview-art';
   const title = document.createElement('h3');
   title.textContent = 'Defensa astral';
-  title.style.cssText = 'font:bold 18px system-ui;margin:4px 0 18px;color:#fff4da';
+  title.className = 'blade-kit-preview-title';
   preview.append(art, previewTitle, title, previewList, status);
   const showPreview = () => {
     const host = menu.panelPlaceholder;
     if (!host || !root.closest('details')?.open) return;
-    host.replaceChildren(preview);
+    if (preview.parentElement !== host) host.replaceChildren(preview);
+    host.style.display = '';
+    menu.panelEditor.style.display = 'none';
+    previewList.children[index]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   let index = 0,
     drag = -1;
@@ -216,14 +211,17 @@ export function skillSlots(menu: any, item: SwordItem) {
     const l = document.createElement('label'),
       slider = document.createElement('input'),
       n = document.createElement('b');
-    l.style.gridTemplateColumns = '1fr minmax(50px,1.4fr) 60px';
+    l.className = 'blade-kit-slider-row';
     slider.type = 'range';
+    slider.className = 'vp-range';
     slider.min = String(min);
     slider.max = String(max);
     slider.value = String(value);
     slider.setAttribute('aria-label', label);
+    syncVpRange(slider);
     n.textContent = value + unit;
     slider.oninput = () => {
+      syncVpRange(slider);
       set(slider.valueAsNumber);
       n.textContent = slider.value + unit;
     };
@@ -260,11 +258,12 @@ export function skillSlots(menu: any, item: SwordItem) {
       const settings = kit.tuning[idNow];
       const l = document.createElement('label'),
         box = document.createElement('input');
-      l.style.gridTemplateColumns = 'auto 20px';
+      l.className = 'vp-check-row';
       box.type = 'checkbox';
+      box.className = 'vp-check';
       box.checked = settings.chain;
       box.onchange = () => (settings.chain = box.checked);
-      l.append('Permitir otros combos durante la habilidad', box);
+      l.append(box, 'Permitir otros combos durante la habilidad');
       if (idNow !== 'descent' && idNow !== 'echo') tune.append(l);
       if (idNow === 'rift') tune.append(riftPanel(menu, kit, true));
       else if (idNow === 'pillar') {
@@ -292,7 +291,7 @@ export function skillSlots(menu: any, item: SwordItem) {
       if (idNow === 'echo') {
         const e = kit.echo;
         const header = document.createElement('small');
-        header.style.color = '#9eeaff';
+        header.className = 'blade-kit-hint';
         header.textContent = 'Marca · 12 s   /   Pilar · 65 de daño base   /   Recarga · 45 s base';
         tune.append(header);
         const radius = control('Radio de la escena', 5, 120, ' m', e.radius, (n) => {
@@ -306,7 +305,7 @@ export function skillSlots(menu: any, item: SwordItem) {
       if (idNow === 'descent') {
         const d = kit.descent;
         const header = document.createElement('small');
-        header.style.color = '#ffca87';
+        header.className = 'blade-kit-hint';
         header.textContent =
           'Cinemática compartida · El radio se mide desde el lanzador. El daño se mide desde la espada.';
         tune.append(header);
@@ -360,22 +359,19 @@ export function skillSlots(menu: any, item: SwordItem) {
         render();
       };
       row.append(b);
-      const line = document.createElement('div');
-      const [name, color] = skills[skill ?? 'empty'];
-      line.style.cssText =
-        'display:flex;align-items:center;gap:12px;border-top:1px solid #ffffff1c;padding:12px 0;cursor:pointer';
-      const icon = b.cloneNode(true) as HTMLButtonElement;
+      const line = document.createElement('button');
+      line.type = 'button';
+      line.className = 'blade-kit-preview-row';
+      line.setAttribute('aria-pressed', String(i === index));
+      const [name] = skills[skill ?? 'empty'];
+      const icon = document.createElement('span');
+      icon.style.cssText = b.style.cssText;
+      icon.style.flex = '0 0 38px';
       icon.style.width = '38px';
-      icon.style.minWidth = '38px';
-      icon.removeAttribute('aria-pressed');
-      icon.removeAttribute('aria-label');
+      icon.append(...Array.from(b.childNodes, node => node.cloneNode(true)));
       icon.setAttribute('aria-hidden', 'true');
-      icon.draggable = false;
-      icon.tabIndex = -1;
-      const words = document.createElement('div');
-      words.style.color = i === index ? color : '#d3e3f6';
+      const words = document.createElement('span');
       const sub = document.createElement('small');
-      sub.style.cssText = 'display:block;font-size:11px;color:#96adcc';
       sub.textContent = { off: 'Sin ritmo', bonus: 'Daño por ritmo', require: 'Exige verde' }[
         kit.slots[i]!.mode
       ];
@@ -384,9 +380,11 @@ export function skillSlots(menu: any, item: SwordItem) {
       line.onclick = () => {
         index = i;
         render();
+        (previewList.children[index] as HTMLElement).focus({ preventScroll: true });
       };
       previewList.append(line);
     });
+    showPreview();
     const slot = kit.slots[index]!,
       id = slot.skill;
     ability.value = id ?? '';
@@ -448,22 +446,25 @@ export function skillSlots(menu: any, item: SwordItem) {
     ['miss', 'Fallo', 0, 100, '%'],
   ] as const) {
     const l = document.createElement('label');
-    l.style.gridTemplateColumns = '1fr minmax(50px,1.4fr) 62px';
+    l.className = 'blade-kit-slider-row';
     const slider = document.createElement('input'),
       value = document.createElement('b');
     slider.type = 'range';
+    slider.className = 'vp-range';
     slider.min = '' + min;
     slider.max = '' + max;
     slider.step = key === 'passMs' ? '10' : '1';
     slider.setAttribute('aria-label', name);
     slider.oninput = () => {
       kit.rhythm[key] = slider.valueAsNumber;
+      syncVpRange(slider);
       sync();
     };
     l.append(name, slider, value);
     root.querySelector('[data-sliders]')!.append(l);
     refresh.push(() => {
       slider.value = '' + kit.rhythm[key];
+      syncVpRange(slider);
       value.textContent = slider.value + ' ' + unit;
     });
   }
@@ -499,8 +500,13 @@ export function skillSlots(menu: any, item: SwordItem) {
     const parent = root.closest('details');
     parent?.addEventListener('toggle', () => {
       if (parent.open) showPreview();
-      else if (preview.parentElement === menu.panelPlaceholder)
+      else if (preview.parentElement === menu.panelPlaceholder) {
         menu.panelPlaceholder.textContent = 'Selecciona un elemento para editar';
+        if (menu.selectedItem) {
+          menu.panelPlaceholder.style.display = 'none';
+          menu.panelEditor.style.display = 'flex';
+        }
+      }
     });
   });
   return root;

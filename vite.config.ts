@@ -1,8 +1,12 @@
 import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath } from 'node:url';
+import { SERVICE_THEME } from './src/client/serviceTheme.ts';
 import { resolve } from 'node:path';
 
 const clientRoot = fileURLToPath(new URL('./src/client', import.meta.url));
+const uiEngineRoot = fileURLToPath(new URL('./packages/ui-engine/src', import.meta.url));
+const uiThemeVanillaRoot = fileURLToPath(new URL('./packages/ui-theme-vanilla/src', import.meta.url));
+const uiThemeMinimalRoot = fileURLToPath(new URL('./packages/ui-theme-minimal/src', import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -13,6 +17,9 @@ export default defineConfig(({ mode }) => {
   appType: 'spa',
   plugins: [{
     name: 'viper-vite-services',
+    transformIndexHtml(html) {
+      return html.replace('__SERVICE_THEME__', SERVICE_THEME);
+    },
     config(config) {
       // SSR middleware instances have no HTTP server for Vite's HMR socket.
       if (config.server?.middlewareMode === true) {
@@ -27,11 +34,16 @@ export default defineConfig(({ mode }) => {
   }],
   resolve: {
     alias: {
-      '@': clientRoot
+      '@': clientRoot,
+      '@viper/ui-engine': uiEngineRoot,
+      '@viper/ui-components': resolve(clientRoot, '../../packages/ui-components/src'),
+      '@viper/ui-hud': resolve(clientRoot, '../../packages/ui-hud/src'),
+      '@viper/ui-theme-vanilla': uiThemeVanillaRoot,
+      '@viper/ui-theme-minimal': uiThemeMinimalRoot
     }
   },
   build: {
-    outDir: 'dist',
+    outDir: 'dist/client',
     emptyOutDir: true,
     rollupOptions: {
       input: {

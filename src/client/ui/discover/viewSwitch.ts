@@ -1,7 +1,5 @@
 import type { GamesView } from "../../platform/platformDefaults";
 import { createElement } from "../platform/dom";
-import "../platform/platform.css";
-import "./discover.css";
 
 /** Clásica / Discover: the same control, in the same words, on both presentations. */
 export function createViewSwitch(current: GamesView, onChange: (view: GamesView) => void): HTMLElement {

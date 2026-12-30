@@ -1,6 +1,8 @@
+import { createVpButton, injectVpSystemStyles } from "@viper/ui-components"
 import { attachBike, detachBike, garageObjects } from "../editor/spawnGarage"
 
 export function spawnVehiclePanel(game:any,page:HTMLElement,obj:any,save:()=>void){
+  injectVpSystemStyles()
   const id=obj.userData.uuid
   const props=obj.userData.logicProperties??={}
   const render=()=>{
@@ -9,7 +11,7 @@ export function spawnVehiclePanel(game:any,page:HTMLElement,obj:any,save:()=>voi
     const link=links.get(id)
     const locked=!!game.roomDay?.linked
     const header=document.createElement("div")
-    header.className="sg-bike"
+    header.className="vp-card sg-bike"
     const image=document.createElement("img")
     image.src="/assets/vehiculos/motorbike-icon.png"
     image.alt=""
@@ -21,22 +23,26 @@ export function spawnVehiclePanel(game:any,page:HTMLElement,obj:any,save:()=>voi
     heading.append(title,status)
     header.append(image,heading)
     page.append(header)
-    const action=(label:string,run:()=>void)=>{
-      const button=document.createElement("button")
-      button.type="button"
-      button.className="sg-bike-action"
-      button.disabled=locked
-      button.textContent=label
-      button.onclick=()=>{run();render()}
+    const action=(label:string,run:()=>void,variant:"primary"|"secondary"="secondary")=>{
+      const button=createVpButton({
+        label,
+        variant,
+        size:"sm",
+        icon:variant==="primary"?"add":"close",
+        disabled:locked,
+        className:"sg-bike-action",
+        onClick:()=>{run();render()},
+      })
       page.append(button)
     }
     const note=(text:string)=>{
       const small=document.createElement("small")
+      small.className="vp-field-hint"
       small.textContent=text
       page.append(small)
     }
     if(!link){
-      action("+ Agregar motocicleta",()=>attachBike(game,obj))
+      action("+ Agregar motocicleta",()=>attachBike(game,obj),"primary")
       const bound=new Set([...links.values()].map(l=>l.bike.uuid))
       const bikes=objects.filter(o=>o.type==="motorbike" && !bound.has(o.uuid))
       if(bikes.length){
@@ -49,7 +55,7 @@ export function spawnVehiclePanel(game:any,page:HTMLElement,obj:any,save:()=>voi
           select.add(new Option((bike.customName||"Motocicleta")+" · X "+pos.x.toFixed(1)+" · Z "+pos.z.toFixed(1),bike.uuid))
         }
         select.onchange=()=>{if(select.value){attachBike(game,obj,select.value);render()}}
-        select.className="sg-bike-select"
+        select.className="vp-select sg-bike-select"
         page.append(select)
       }
       note("También puedes agrupar un punto y una moto en la misma carpeta de H. Usa una carpeta por pareja.")
@@ -57,7 +63,9 @@ export function spawnVehiclePanel(game:any,page:HTMLElement,obj:any,save:()=>voi
     }
     const toggle=(text:string,key:string,value:boolean)=>{
       const label=document.createElement("label")
+      label.className="vp-check-row"
       const input=document.createElement("input")
+      input.className="vp-check"
       input.type="checkbox"
       input.checked=value
       input.disabled=locked
@@ -66,7 +74,9 @@ export function spawnVehiclePanel(game:any,page:HTMLElement,obj:any,save:()=>voi
         save()
         render()
       }
-      label.append(text,input)
+      const caption=document.createElement("span")
+      caption.textContent=text
+      label.append(input,caption)
       page.append(label)
     }
     toggle("Aparecer sentado en el vehículo","vehicleSeated",!!props.vehicleSeated)

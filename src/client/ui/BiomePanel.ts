@@ -1,3 +1,4 @@
+import { createVpButton, injectVpSystemStyles, syncVpRange } from '@viper/ui-components';
 import {
   activeClimate,
   activeMix,
@@ -13,7 +14,6 @@ import {
 import type { BiomeClimateProfile, Mixture, Sky } from '../weather/BiomeManager';
 import type { TerrainSettings } from '../terrain/TerrainSettings';
 import type { Weather } from '../weather/DynamicWeather';
-import './biomePanel.css';
 
 const climateControls: Partial<Record<keyof typeof climateRanges, [string, string]>> = {
   temperature: ['Temperatura media', ' °C'],
@@ -76,16 +76,16 @@ let rangeId = 0;
 export class ClimateControls {
   private open = new Set<string>();
   constructor(protected root: HTMLElement) {
+    injectVpSystemStyles();
     root.classList.add('biome-panel');
   }
-  protected action(parent: HTMLElement, text: string, click: () => void) {
-    const b = el(parent, 'button', text);
-    b.type = 'button';
-    b.onclick = click;
+  protected action(parent: HTMLElement, text: string, click: () => void, cls = '') {
+    const b = createVpButton({ label: text, variant: 'secondary', size: 'sm', className: cls || undefined, onClick: click });
+    parent.append(b);
     return b;
   }
   protected fold(text: string, parent = this.root) {
-    const d = el(parent, 'details');
+    const d = el(parent, 'details', '', 'vp-card biome-fold');
     el(d, 'summary', text);
     d.open = this.open.has(text);
     d.ontoggle = () => {
@@ -94,11 +94,12 @@ export class ClimateControls {
     return el(d, 'div', '', 'biome-grid');
   }
   protected check(parent: HTMLElement, label: string, value: boolean, change: (v: boolean) => void) {
-    const row = el(parent, 'label', label, 'biome-choice');
-    const i = el(row, 'input');
+    const row = el(parent, 'label', '', 'vp-check-row biome-choice');
+    const i = el(row, 'input', '', 'vp-check');
     i.type = 'checkbox';
     i.checked = value;
     i.onchange = () => change(i.checked);
+    el(row, 'span', label);
   }
   protected range(
     parent: HTMLElement,
@@ -109,10 +110,10 @@ export class ClimateControls {
     change: (n: number) => void,
     step = 1,
   ) {
-    const row = el(parent, 'label', '', 'biome-range');
-    el(row, 'span', label);
+    const row = el(parent, 'label', '', 'vp-card biome-range');
+    el(row, 'span', label, 'vp-field-label');
     const output = el(row, 'output', value + unit);
-    const i = el(row, 'input');
+    const i = el(row, 'input', '', 'vp-range');
     i.type = 'range';
     row.htmlFor = i.id = 'climate-range-' + ++rangeId;
     i.setAttribute('aria-label', label);
@@ -120,7 +121,8 @@ export class ClimateControls {
     i.max = String(limits[1]);
     i.step = String(step);
     i.value = String(value);
-    i.oninput = () => (output.textContent = i.value + unit);
+    syncVpRange(i);
+    i.oninput = () => { output.textContent = i.value + unit; syncVpRange(i); };
     i.onchange = () => change(i.valueAsNumber);
   }
   protected climate(
@@ -130,9 +132,17 @@ export class ClimateControls {
   ) {
     const grid = el(parent, 'div', '', 'biome-modes');
     for (const [mode, label] of Object.entries({ auto: 'Automático', ...skies })) {
-      const b = this.action(grid, label, () => change({ mode: mode as Sky | 'auto' }));
+      const active = mode === p.mode;
+      const b = createVpButton({
+        label,
+        variant: active ? 'accent' : 'secondary',
+        size: 'sm',
+        className: 'biome-mode-btn' + (active ? ' is-active' : ''),
+        onClick: () => change({ mode: mode as Sky | 'auto' }),
+      });
       icon(b, mode as Sky | 'auto');
-      b.setAttribute('aria-pressed', String(mode === p.mode));
+      b.setAttribute('aria-pressed', String(active));
+      grid.append(b);
     }
     const slider = (parent: HTMLElement, k: keyof typeof climateRanges) => {
       const [name, unit] = climateControls[k]!;
@@ -228,7 +238,7 @@ export class BiomePanel extends ClimateControls {
       this.patch({ mixtures: { ...this.settings.mixtures, [key]: { ...mix, ...delta } } });
     this.root.replaceChildren();
     this.status = undefined;
-    const header = el(this.root, 'div', '', 'biome-heading');
+    const header = el(this.root, 'div', '', 'vp-card biome-heading');
     el(header, 'strong', s.landscapeName || 'Paisaje personalizado');
     this.status = el(
       header,
@@ -240,14 +250,18 @@ export class BiomePanel extends ClimateControls {
             ? 'Clima automático'
             : skies[p.mode]
           : 'Clima desactivado',
+      'vp-field-hint',
     );
-    const bar = el(this.root, 'div', '', 'biome-tabs');
+    const bar = el(this.root, 'div', '', 'vp-tabs biome-tabs');
     for (const tab of tabs) {
-      const b = this.action(bar, tab, () => {
+      const active = this.tab === tab;
+      const b = el(bar, 'button', tab, 'vp-tab' + (active ? ' is-active' : ''));
+      b.type = 'button';
+      b.onclick = () => {
         this.tab = tab;
         this.draw();
-      });
-      b.setAttribute('aria-pressed', String(this.tab === tab));
+      };
+      b.setAttribute('aria-pressed', String(active));
     }
     if (this.tab === 'Clima') {
       this.check(this.root, 'Activar clima del bioma', p.enabled, (enabled) => change({ enabled }));
@@ -256,16 +270,21 @@ export class BiomePanel extends ClimateControls {
           this.root,
           'small',
           'Al activarlo, este paisaje tendrá su propio clima y viento. El ciclo del día conserva sus ajustes.',
+          'vp-field-hint',
         );
         return;
       }
       this.climate(p, change);
-      this.action(this.root, 'Restablecer clima del bioma', () => change(climateFor(key)));
+      this.root.append(createVpButton({ label: 'Restablecer clima del bioma', icon: 'refresh', variant: 'secondary', size: 'sm', onClick: () => change(climateFor(key)) }));
     } else {
       if (!s.foliage || !s.natureDensity)
-        this.action(this.root, 'Activar elementos naturales', () =>
-          this.patch({ foliage: true, natureDensity: s.natureDensity || 1 }),
-        );
+        this.root.append(createVpButton({
+          label: 'Activar elementos naturales',
+          icon: 'sparkles',
+          variant: 'success',
+          size: 'sm',
+          onClick: () => this.patch({ foliage: true, natureDensity: s.natureDensity || 1 }),
+        }));
       if (this.tab === 'Mezcla') {
         this.check(this.root, 'Personalizar mezcla', mix.enabled, (enabled) => adjust({ enabled }));
         if (!mix.enabled) {
@@ -273,6 +292,7 @@ export class BiomePanel extends ClimateControls {
             this.root,
             'small',
             'Se usa la distribución natural del paisaje. Personalízala para combinar especies y piedras.',
+            'vp-field-hint',
           );
           return;
         }
@@ -280,6 +300,7 @@ export class BiomePanel extends ClimateControls {
           this.root,
           'small',
           'Reparte los espacios aptos. Si los pesos superan 100, se ajustan en proporción. El césped crece debajo.',
+          'vp-field-hint',
         );
         const keys = Object.keys(plants) as (keyof typeof plants)[];
         const total = Math.max(
@@ -295,19 +316,19 @@ export class BiomePanel extends ClimateControls {
           part.style.background = swatches[i]!;
           part.title = plants[k] + ' · ' + Math.round(ratio) + ' %';
           this.range(box, plants[k], mix[k], [0, 100], '', (n) => adjust({ [k]: n }));
-          (box.lastElementChild as HTMLElement).style.borderLeft = '3px solid ' + swatches[i];
+          (box.lastElementChild as HTMLElement).style.borderLeft = '4px solid ' + swatches[i];
+          (box.lastElementChild as HTMLElement).style.setProperty('--vp-item-accent', swatches[i]!);
         });
         this.check(this.root, 'Césped 3D', s.grassEnabled, (v) => this.patch({ grassEnabled: v }));
         if (s.grassEnabled)
-          this.range(this.root, 'Cobertura de césped', mix.grass, [0, 100], '%', (grass) =>
-            adjust({ grass }),
-          );
-        this.action(this.root, 'Restablecer mezcla', () => adjust({ ...mixtureFor(key), rock: mix.rock }));
+          this.range(this.root, 'Cobertura de césped', mix.grass, [0, 100], '%', (grass) => adjust({ grass }));
+        this.root.append(createVpButton({ label: 'Restablecer mezcla', icon: 'refresh', variant: 'secondary', size: 'sm', onClick: () => adjust({ ...mixtureFor(key), rock: mix.rock }) }));
       } else {
         const rock = mix.rock;
-        el(this.root, 'small', 'Los ajustes se aplican a rocas y piedras. A distancia se reducen las caras.');
-        const row = el(this.root, 'label', 'Caras por roca', 'biome-choice');
-        const select = el(row, 'select');
+        el(this.root, 'small', 'Los ajustes se aplican a rocas y piedras. A distancia se reducen las caras.', 'vp-field-hint');
+        const row = el(this.root, 'label', '', 'biome-select-row');
+        el(row, 'span', 'Caras por roca', 'vp-field-label');
+        const select = el(row, 'select', '', 'vp-select');
         for (const f of rockFaces) select.add(new Option(String(f), String(f), false, f === rock.faces));
         select.onchange = () => adjust({ rock: { ...rock, faces: Number(select.value) } });
         const box = el(this.root, 'div', '', 'biome-grid');
@@ -321,7 +342,7 @@ export class BiomePanel extends ClimateControls {
             (n) => adjust({ rock: { ...rock, [k]: n } }),
             k === 'size' ? 0.1 : 1,
           );
-        this.action(this.root, 'Restablecer rocas', () => adjust({ rock: mixtureFor(key).rock }));
+        this.root.append(createVpButton({ label: 'Restablecer rocas', icon: 'refresh', variant: 'secondary', size: 'sm', onClick: () => adjust({ rock: mixtureFor(key).rock }) }));
       }
     }
   }

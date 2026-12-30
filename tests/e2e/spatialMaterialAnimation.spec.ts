@@ -85,6 +85,7 @@ test("MotionTimeline escalona un grupo espacial en orden determinista", async ({
 
 test("Studio permite ajustar el escalonado de una composición espacial colectiva", async ({ page }) => {
 	await page.route("**/spatial-group-studio", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 		const mode = createDefaultExperienceModes().modes[0], spatial = { primitive: "box", dimensions: [1, 1, 1], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], instances: { count: 1, radius: 0, distribution: "ring", staggerMs: 0, seed: 1 }, material: "cyan", lighting: "cool" };

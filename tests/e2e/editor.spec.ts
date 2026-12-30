@@ -6,6 +6,7 @@ process.env.DATABASE_URL ??= 'postgresql://test:test@127.0.0.1:1/test';
 
 // Full production Game/DOM/Three/Rapier. Only remote services and route bootstrap are isolated.
 const html = readFileSync('index.html', 'utf8').replace(/<script[^>]*src="\/src\/client\/main.ts"[^>]*><\/script>/, `<script type="module">
+import '/packages/ui-theme-vanilla/src/install.ts';
 import { Game } from '/src/client/Game.ts';
 import { Router } from '/src/client/routing/Router.ts';
 const router = new Router(); router.currentRoute = { mode: 'editor', roomId: 'E2E' };
@@ -38,6 +39,70 @@ const state = (page: any) => page.evaluate(() => {
   return { state: g.interaction.state, h: g.editorExplorer.isVisible, e: g.constructionMenu.isVisible,
     inspector: g.objectInspector.isVisible, locked: !!document.pointerLockElement, paused: g.cameraController.isPaused,
     attack: g.inputManager.keys.attack };
+});
+
+test('road editor uses offline icons and distinguishes fields from the sidebar', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const editor = page.locator('#road-track-editor');
+  await expect(editor.locator('.road-readout [data-vp-icon-alias="mapPin"] svg')).toBeAttached();
+  await expect(editor.locator('.road-canvas')).toHaveAttribute('data-vp-icons', '');
+  const dimensions = editor.getByRole('tab', { name: 'Dimensiones' });
+  await expect(editor.locator('.road-tabs .vp-icon')).toHaveCount(9);
+  const icon = dimensions.locator('.vp-icon');
+  expect(await icon.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
+  await dimensions.click();
+  await expect(icon).toHaveCSS('opacity', '1');
+  const slider = editor.getByRole('slider').first();
+  const fill = () => slider.evaluate(el => el.style.getPropertyValue('--vp-range-pct'));
+  const initial = await fill();
+  expect(initial).toMatch(/%$/);
+  await slider.press('ArrowRight');
+  expect(await fill()).not.toBe(initial);
+  await editor.getByRole('tab', { name: 'Textura y Bordes' }).click();
+  await editor.locator('.road-fields [data-vp-icon-alias="flag"]').scrollIntoViewIfNeeded();
+  await expect(editor.locator('.road-fields [data-vp-icon-alias="flag"] svg')).toBeAttached();
+  const input = editor.locator('.road-fields .vp-input').first();
+  const background = await editor.locator('.road-sidebar').evaluate(el => getComputedStyle(el).backgroundColor);
+  await expect(input).not.toHaveCSS('background-color', background);
+  await expect(editor.locator('.road-fields')).not.toContainText(/\p{Extended_Pictographic}/u);
+});
+
+test('road editor keeps the active tool, geometry and zoom across service theme changes', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.createNewRoadTrack());
+  const editor = page.getByRole('dialog', { name: 'Editor de calles y pistas' });
+  await editor.getByRole('button', { name: 'Óvalo' }).click();
+  await editor.getByRole('tab', { name: 'Textura y Bordes' }).click();
+  await editor.getByRole('button', { name: 'Acercar' }).click();
+  const state = await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    const road = (window as any).game.roadTrackEditor;
+    const { canvas, zoom, historyIndex } = road;
+    const settings = JSON.stringify(road.settings);
+    systemThemes.register({
+      schemaVersion: 1, id: 'road-test', extends: 'vanilla', name: 'Road test', version: '1',
+      tokens: { '--vp-panel-3': '#132435' }, styles: '',
+    });
+    systemThemes.activate('road-test');
+    return {
+      sameCanvas: canvas.isConnected && canvas === road.canvas,
+      sameEdit: settings === JSON.stringify(road.settings) && historyIndex === road.historyIndex,
+      sameZoom: zoom === road.zoom,
+      color: getComputedStyle(road.leftSidebar).backgroundColor,
+    };
+  });
+  expect(state).toEqual({ sameCanvas: true, sameEdit: true, sameZoom: true, color: 'rgb(19, 36, 53)' });
+  await expect(editor.getByRole('tab', { selected: true })).toHaveText('Textura y Bordes');
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(editor.getByRole('tab', { selected: true })).toBeInViewport();
+  await expect(editor.locator('.road-canvas')).toBeInViewport();
+  const play = editor.getByRole('button', { name: 'Probar circuito' });
+  await play.click();
+  await expect(play).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(play).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
 });
 
 test('road transform controls open with H/right click and retain physics after map reload', async ({ page }) => {
@@ -426,7 +491,7 @@ test('height profile timeline adds, combines, edits and removes structures by di
   const originalTimelineHeight = (await profile.boundingBox())!.height;
   await drag(editor.getByRole('separator', { name: 'Cambiar altura de estructuras por tramo' }), 0, -20);
   expect((await profile.boundingBox())!.height).toBeGreaterThan(originalTimelineHeight + 15);
-  await profile.getByRole('button', { name: '+ Agregar tramo' }).click();
+  await profile.getByRole('button', { name: 'Agregar tramo' }).click();
   await profile.getByLabel('Inicio (m)').fill('20');
   await profile.getByLabel('Fin (m)').fill('45');
   await profile.getByLabel('Apoyo', { exact: true }).selectOption('round');
@@ -478,7 +543,7 @@ test('city street tools place blocks, cut diagonals, add a roundabout and erase 
   await panel.getByRole('button', { name: 'Borrador' }).click();
   await place(-24, 12);
   expect((await city()).streets).toHaveLength(13);
-  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Deshacer', exact: true }).click();
   expect((await city()).streets).toHaveLength(14);
   await panel.getByRole('button', { name: 'Listo / Guardar' }).click();
   await page.evaluate(() => {
@@ -643,7 +708,7 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   await drag(-6, -7, 12, 7);
   expect((await city()).streets).toHaveLength(1);
   expect((await city()).markings).toHaveLength(0);
-  await panel.getByText('↩ Deshacer', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Deshacer', exact: true }).click();
   expect((await city()).streets).toHaveLength(2);
   expect((await city()).markings).toHaveLength(1);
   await tool('Marcas viales');
@@ -654,7 +719,7 @@ test('city paint edits automatic lines, places a crosswalk, and erases a dragged
   await page.mouse.click(first.x, first.y);
   await page.keyboard.up('Shift');
   const lengths = (await city()).markings.map(mark => mark.length);
-  await tool('↔ Alargar');
+  await tool('Alargar');
   expect((await city()).markings.map(mark => mark.length)).toEqual(lengths.map(length => length + 1));
   await expect(panel.getByLabel('Radio de la línea (m)', { exact: true })).toHaveValue('0');
   const handle = await page.evaluate(async () => {
@@ -3927,11 +3992,204 @@ test('paint overlap keeps a crisp red-white boundary across tile seams and anima
   expect(errors).toEqual([]);
 });
 
+test('experience modes share service controls and keep edited rules across themes', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  await page.getByText('Config Partida', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
+  const modes = page.locator('.viper-em-panel');
+  await expect(modes.locator('.viper-em-card')).toHaveCount(5);
+  await expect(modes.locator("[data-action=customize]").first()).toBeInViewport({ratio: 1});
+  const change = modes.getByRole('button', { name: 'Cambiar pantalla de Muerte' });
+  await change.click();
+  const gallery = page.getByRole('dialog', { name: 'Galería de plantillas de pantalla de muerte' });
+  await expect(gallery.locator('[data-template-id="classic"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(change).toBeFocused();
+  const actions = modes.getByRole("button", { name: "Acciones del modo" });
+  await actions.click();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await modes.getByRole('menuitem', { name: 'Duplicar' }).click();
+  await modes.getByRole('tab', { name: 'Reglas de partida' }).click();
+  const name = modes.getByLabel('Nombre del modo');
+  await name.fill('Arena nocturna');
+  await name.press('Tab');
+  await modes.locator('.viper-em-rule-respawn summary').click();
+  const delay = modes.getByRole('combobox', { name: 'Tiempo de reaparición', exact: true });
+  await delay.selectOption('custom');
+  const slider = modes.getByRole('slider', { name: 'Tiempo de reaparición en segundos' });
+  await slider.press('Home');
+  await expect(slider).toHaveValue('0');
+  await delay.selectOption('inherit');
+  await expect(slider).toBeHidden();
+  await delay.selectOption('custom');
+  await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    systemThemes.register({ schemaVersion: 1, id: 'modes-preview', extends: 'vanilla', name: 'Preview',
+      version: '1', tokens: { '--vp-panel': '#273541' }, styles: '' });
+    systemThemes.activate('modes-preview');
+  });
+  await expect(modes.locator('.viper-em-topbar')).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(name).toHaveValue('Arena nocturna');
+  await modes.getByRole('tab', { name: 'Pantallas' }).click();
+  await modes.getByRole('tab', { name: 'Reglas de partida' }).click();
+  await expect(slider).toHaveValue('0');
+  await expect(name).toHaveValue('Arena nocturna');
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(page.getByRole("tab", { name: "Modos y Muerte" })).toBeInViewport({ ratio: 1 });
+  expect(await modes.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('screen editors share service controls and preserve drafts across themes', async ({ page }) => {
+  await page.route('**/screen-presets*', route => route.fulfill({ json: { screenPresets: [] } }));
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  await page.getByText('Config Partida', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
+  const customize = page.locator('.viper-em-card [data-action=customize]');
+  await customize.first().click();
+  const quick = page.locator('.viper-motion-quick-editor-modal');
+  await expect(quick.locator('.vp-mq-dialog')).toBeVisible();
+  await expect(quick.locator('.vp-btn .vp-icon').first()).toBeVisible();
+  await expect(quick.locator('.vp-range').first()).toBeVisible();
+  const switchTheme = async (id: string) => page.evaluate(async id => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    if (id !== 'vanilla') systemThemes.register({ schemaVersion: 1, id, extends: 'vanilla',
+      name: 'Preview', version: '1', tokens: { '--vp-panel': '#273541' }, styles: '' });
+    systemThemes.activate(id);
+  }, id);
+  page.on('dialog', dialog => dialog.accept());
+  const text = quick.locator('.vp-mq-input').first();
+  await text.fill('Fin de ronda');
+  await switchTheme('quick-preview');
+  await expect(text).toHaveValue('Fin de ronda');
+  await expect(text).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(text).toBeInViewport();
+  expect(await quick.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(quick.locator('.vp-mq-sidebar')).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await quick.getByRole('button', { name: 'Cerrar personalización' }).click();
+  await expect(quick).toHaveCount(0);
+  await switchTheme('vanilla');
+  await customize.nth(1).click();
+  const editor = page.locator('.viper-screen-preset-editor-modal');
+  await expect(editor.locator('.vp-spe-root')).toBeVisible();
+  await editor.getByRole('button', { name: 'Galería', exact: true }).click();
+  await editor.getByRole('button', { name: 'Nueva carga' }).click();
+  const name = editor.locator('.vp-sbp-name-input');
+  await name.fill('Pantalla del torneo');
+  await switchTheme('screens-preview');
+  await expect(editor.locator('.vp-spe-topbar')).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(name).toHaveValue('Pantalla del torneo');
+  await expect(name).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(name).toBeInViewport();
+  expect(await editor.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+});
+
+test('emotes and motion studio use service controls and retain the active workspace', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
+  await page.getByRole('button', { name: 'Emotes', exact: true }).first().click();
+  const emotes = page.locator('#emote-studio');
+  await expect(emotes).toBeVisible();
+  await expect(emotes.locator('.es-top .vp-btn .vp-icon').first()).toBeVisible();
+  await expect(emotes.locator('.es-tabs .vp-tab')).toHaveCount(5);
+  await expect(emotes.locator('.es-logo.vp-panel .vp-icon')).toBeVisible();
+  await expect(emotes.locator('.es-status .vp-badge')).toBeVisible();
+  await expect(emotes.locator('.es-play.vp-btn .vp-icon')).toBeVisible();
+  await expect(emotes.locator('.es-legend .vp-btn[aria-pressed=true]')).toHaveCount(1);
+  for (const title of ['Al principio', 'En bucle']) {
+    const control = emotes.getByTitle(title, { exact: true });
+    await expect(control.locator('.vp-icon')).toBeVisible();
+    const offset = await control.evaluate(button => {
+      const icon = button.querySelector('.vp-icon')!.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      return Math.max(Math.abs(icon.x + icon.width / 2 - box.x - box.width / 2),
+        Math.abs(icon.y + icon.height / 2 - box.y - box.height / 2));
+    });
+    expect(offset).toBeLessThanOrEqual(1);
+  }
+  const pose = emotes.getByRole('button', { name: 'Pose', exact: true });
+  await expect(pose).toHaveClass(/vp-btn--accent/);
+  await expect(pose.locator('.vp-icon')).toHaveCSS('color', await pose.evaluate(el => getComputedStyle(el).color));
+  if (await emotes.locator('.es-guide.open').count()) await emotes.getByText('Entendido').click();
+  const save = emotes.locator('.es-top .vp-btn--primary');
+  const ink = await save.evaluate(el => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--vp-ink)';
+    el.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const checkPrimary = async () => {
+    await expect(save).toHaveCSS('text-shadow', 'none');
+    await expect(save.locator('.vp-icon')).toHaveCSS('color', ink);
+    await expect(save.locator('span').last()).toHaveCSS('color', ink);
+  };
+  await checkPrimary();
+  await save.hover();
+  await checkPrimary();
+  await page.mouse.down();
+  await checkPrimary();
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await emotes.getByRole('button', { name: 'Plantillas', exact: true }).click();
+  const tab = emotes.locator('.es-tabs .vp-tab[aria-pressed=true]');
+  await expect(tab).toHaveText('Plantillas');
+  const theme = async (id: string) => page.evaluate(async id => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    if (id !== 'vanilla') systemThemes.register({ schemaVersion: 1, id, extends: 'vanilla',
+      name: 'Studio preview', version: '1', tokens: { '--vp-bg': '#273541', '--vp-panel': '#273541' }, styles: '' });
+    systemThemes.activate(id);
+  }, id);
+  await theme('emotes-test');
+  await expect(emotes).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(tab).toHaveText('Plantillas');
+  await emotes.locator('.es-top [title="Cerrar (Esc)"]').click();
+  await expect(emotes).toBeHidden();
+  await theme('vanilla');
+  await page.getByText('Config Partida', { exact: true }).click();
+  await page.getByRole('tab', { name: 'Modos y Muerte' }).click();
+  await page.locator('.viper-em-card [data-action=customize]').first().click();
+  await page.getByRole('button', { name: /Abrir el editor profesional/ }).click();
+  const bar = page.locator('#viper-studio-fullscreen-overlay .studio-top-bar');
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Animar', exact: true }).click();
+  await theme('motion-test');
+  await expect(bar).toHaveCSS('background-color', 'rgb(39, 53, 65)');
+  await expect(bar.locator('.vp-tab[aria-pressed=true]')).toHaveText('Animar');
+  await bar.locator('.studio-topbar-more-btn').click();
+  await expect(page.locator('.studio-topbar-more-menu .vp-btn').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await bar.locator('[data-action=return-to-quick-editor]').click();
+  await expect(page.locator('.viper-motion-quick-editor-modal')).toBeVisible();
+});
+
+test('emote wheel exposes the selected style and opens the studio', async ({ page }) => {
+  await page.evaluate(() => (window as any).game.emoteWheel.open());
+  const wheel = page.locator('#emote-wheel');
+  const chip = wheel.locator('.ew-chip').nth(1);
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(wheel.locator('.ew-studio .vp-icon')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(wheel.locator('.ew-ring')).toBeInViewport({ ratio: 1 });
+  await wheel.getByRole('button', { name: 'Crear o editar emotes' }).click();
+  await expect(wheel).toBeHidden();
+  await expect(page.locator('#emote-studio')).toBeVisible();
+});
 test('day profiles, state camera overrides and signals follow match simulation', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (/shader error|VALIDATE_STATUS|INVALID_FRAMEBUFFER|GL_INVALID_OPERATION/i.test(msg.text())) errors.push(msg.text()); });
-  await page.keyboard.press('e');
+  await page.evaluate(() => (window as any).game.constructionMenu.toggle());
   const menu = page.locator('#construction-menu');
   await menu.getByText('Config Entorno', { exact: true }).click();
   const panel = menu.getByRole('region', { name: 'Shaders de cámara' });
@@ -3941,7 +4199,7 @@ test('day profiles, state camera overrides and signals follow match simulation',
   await expect(menu.getByRole('button', { name: 'Editar shader de Noche' })).toContainText('Propio');
   await menu.getByRole('button', { name: 'Señales de Noche' }).click();
   await page.getByPlaceholder('Nombre señal inicio...').fill('noche');
-  await page.getByText('+ Agregar Señal Intermedia').click();
+  await page.getByText('Agregar Señal Intermedia').click();
   await page.getByPlaceholder('Nombre señal...', { exact: true }).fill('tres');
   await page.getByPlaceholder('Nombre señal final...').fill('fin-noche');
   await page.getByText('Guardar y Cerrar', { exact: true }).click();
@@ -6407,15 +6665,15 @@ test('dragging real items copies exact properties to role slots and follows HUD 
     return [g.inventoryManager.slots[6].uid,g.inventoryManager.slots[0].uuid];
   },role);
   const panel=page.getByRole('region',{name:'Inventario inicial'});
-  const bar=page.locator('#inventory-container .inventory-slot');
+  const bar=page.locator('.vp-hotbar-slot');
   const slots=panel.locator('.inventory-slot');
   const resize=async(n:number)=>{
     await page.getByRole('button',{name:'Editar HUD e Inventario'}).click();
-    await page.locator('.hud-config-window').getByText('Inventario',{exact:true}).locator('..').click({timeout:4000});
-    const count=page.getByLabel('Espacios del inventario');
+    const editor = page.locator('.vp-hud-window');
+    await editor.locator('.vp-hud-layer').filter({hasText:'Inventario'}).first().click({timeout:4000});
+    const count=editor.getByRole('slider',{name:'Ranuras'});
     await count.fill(String(n),{timeout:4000});
-    await count.press('Tab');
-    await expect(page.locator('.inventory-container-preview .inventory-slot')).toHaveCount(n);
+    await expect(page.locator('[data-ui-stage=preview] .vp-hotbar-slot')).toHaveCount(n);
     await page.getByRole('button',{name:'Guardar y Salir'}).click();
     await expect(slots).toHaveCount(n);
     await panel.scrollIntoViewIfNeeded();
@@ -6452,7 +6710,7 @@ test('dragging real items copies exact properties to role slots and follows HUD 
   Object.assign(data.gameConfig.serverSettings,{lobbyMode:false,minPlayers:1});
   const tab=await join();
   await tab.waitForFunction(()=>(window as any).game?.roomDay?.flow?.heard?.some(([id]:any)=>id==='go'),null,{timeout:10000});
-  await expect(tab.locator('#inventory-container .inventory-slot')).toHaveCount(10);
+  await expect(tab.locator('.vp-hotbar-slot')).toHaveCount(10);
   await tab.keyboard.press('0');
   const result=await tab.evaluate(()=>{
     const inv=(window as any).game.inventoryManager,gun=inv.getCurrentItem(),wall=inv.slots[1];
@@ -7001,7 +7259,7 @@ test('Astral sword equips from library, keeps six impact modes, dashes laterally
  const select=panel.getByRole('combobox',{name:'Impact Frames',exact:true});
  await expect(select.locator('option')).toHaveCount(9);
  await select.selectOption('custom');
- await panel.getByRole('button',{name:'+ Estilo'}).click()
+ await panel.getByRole('button',{name:'Añadir estilo',exact:true}).click()
  await panel.getByLabel('Estilo 3',{exact:true}).selectOption('negative')
  await expect(panel.getByLabel('Fotogramas 3')).toHaveAttribute('max','2')
  await panel.getByRole('combobox',{name:'Impact Frames',exact:true}).selectOption('electric');
@@ -7947,7 +8205,7 @@ test('Fire God Sword Descent locks witnesses, follows the server target and leav
       const g=(window as any).game
       const visible=(selector:string)=>Array.from(document.querySelectorAll(selector)).some(e=>e.getClientRects().length>0)
       return {cinematic:document.body.classList.contains('player-cinematic'),hidden:!!g.playerConfigManager.getCurrentProfile().hideHUD,
-        visible:visible('#game-hud-layer, #inventory-container, #crosshair, [data-player-hud]')}
+        visible:visible('#vp-hud-stage, #inventory-container, #crosshair, [data-player-hud]')}
     }
     const original=await page.evaluate(hud)
     expect(original).toEqual({cinematic:false,hidden:false,visible:true})
@@ -8051,11 +8309,13 @@ test('Eco del reloj returns the fallen caster to the seal and releases both witn
     })).toEqual([false,485,true])
     await page.waitForTimeout(1250)
     await page.screenshot({path:testInfo.outputPath('eco-marca.png')})
-    await page.evaluate(()=>{
+    const casterId = await page.evaluate(()=>{
       const g=(window as any).game,c=g.character,p={x:-9,y:.07,z:0}
       c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+      return g.networkManager.playerId
     })
-    await page.waitForTimeout(250)
+    // The server calculates the return stride from its last received position.
+    await expect.poll(()=>room.getPlayer('E2E',casterId)?.position?.x).toBeCloseTo(-9,0)
     await page.evaluate(()=>(window as any).game.character.takeDamage(550))
     await expect.poll(()=>mark()?.start,{timeout:1500}).toBeTruthy()
     expect(await page.evaluate(()=>(window as any).game.character.isDead)).toBe(true)
@@ -8196,3 +8456,183 @@ test('Hellfire Pillar shares impact controls but keeps its own crater, fire and 
     expect(errors).toEqual([])
   }finally{close()}
 })
+
+test('editor overlays and Observer share service controls and restore the HUD', async ({ page }, info) => {
+  const quick = page.locator('#viper-editor-quick');
+  const tools = page.locator('#viper-editor-tool-strip');
+  const observer = page.locator('#viper-observer-view');
+  const hud = page.locator('#vp-hud-stage');
+  await expect(quick.locator('.vp-btn .vp-icon')).toHaveCount(7);
+  await expect(tools.locator('.vp-btn .vp-icon')).toHaveCount(5);
+  await page.screenshot({path:info.outputPath('overlay-editor.png')});
+  await quick.locator('#viper-free-camera').click();
+  await expect(quick.locator('#viper-free-camera')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#viper-editor-view-bar .vp-btn').click();
+  await quick.locator('#viper-observer-open').click();
+  await expect(observer).toBeVisible();
+  await expect(quick).toBeHidden();
+  await expect(tools).toBeHidden();
+  await expect(hud).toBeHidden();
+  await expect(observer.locator('.viper-flight-pad .vp-btn')).toHaveCount(6);
+  await page.screenshot({path:info.outputPath('overlay-full.png')});
+  const list = observer.locator('.ob-list');
+  const follow = observer.getByRole('button', {name:/Mostrar u ocultar/});
+  await follow.click();
+  await expect(list).toBeHidden();
+  await follow.click();
+  await list.getByRole('button').first().click();
+  await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    systemThemes.register({ schemaVersion: 1, id: 'observer-preview', extends: 'vanilla',
+      name: 'Preview', version: '1', tokens: { '--vp-cyan': '#f598de' }, styles: '' });
+    systemThemes.activate('observer-preview');
+  });
+  await expect(observer.locator('.ob-status')).toHaveCSS('color', 'rgb(245, 152, 222)');
+  await expect(list.locator('[aria-pressed=true]')).toHaveCount(1);
+  await observer.getByRole('button',{name:'Dejar de seguir'}).click();
+  await observer.getByRole('button',{name:'Ventana chica'}).click();
+  await expect(quick).toBeVisible();
+  await expect(hud).not.toHaveCSS('display','none');
+  await observer.getByRole('button',{name:'Agrandar'}).click();
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:info.outputPath('overlay-mobile.png')});
+  await observer.getByRole('button',{name:'Salir · Esc'}).click();
+  await expect(observer).toBeHidden();
+  await expect(tools).toBeVisible();
+  await expect(quick.locator('#viper-observer-open')).toBeInViewport({ratio: 1});
+});
+
+test('Actors Studio keeps the selected tool and actor draft when the service theme changes', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.locator('#viper-editor-quick').getByRole('button', {name:'Actors Studio'}).click();
+  const studio = page.locator('#viper-actor-studio');
+  const panel = page.locator('#viper-actor-panel');
+  await expect(studio).toBeVisible();
+  await expect(page.locator('#vp-hud-stage')).toBeHidden();
+  await expect(studio.locator('.st-tools .vp-btn .vp-icon')).toHaveCount(6);
+  await studio.getByRole('button',{name:'Vista',exact:true}).click();
+  const popover = studio.locator('.st-popover');
+  await expect(popover.locator('.vp-check')).toHaveCount(6);
+  const grid = popover.getByRole('checkbox', {name:'Grilla'});
+  const checked = await grid.isChecked();
+  await grid.click();
+  await expect(grid).toBeChecked({checked: !checked});
+  await grid.click();
+  await expect(popover.locator('.vp-range').first()).toBeVisible();
+  await studio.getByRole('button',{name:'Vista',exact:true}).click();
+  await studio.getByRole('button',{name:'Atajos (?)'}).click();
+  await expect(studio.getByRole('dialog',{name:'Atajos'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.actorStudio.addActor(g.sceneManager.camera.position.clone().set(0, 1, -4));
+  });
+  await expect(panel).toBeVisible();
+  const rotate = studio.getByRole('button',{name:'Rotar (E)'});
+  await rotate.click();
+  const name = panel.getByLabel('Nombre del personaje');
+  await name.fill('Guía del puerto');
+  await page.evaluate(async () => {
+    const path = '/packages/ui-engine/src/core.ts';
+    const { systemThemes } = await import(path);
+    systemThemes.register({ schemaVersion: 1, id:'actor-preview', extends:'vanilla', name:'Preview',
+      version:'1', tokens:{'--vp-cyan':'#e293fa'}, styles:'' });
+    systemThemes.activate('actor-preview');
+  });
+  await expect(name).toHaveValue('Guía del puerto');
+  await expect(rotate).toHaveAttribute('aria-pressed','true');
+  await expect(rotate).toHaveCSS('background-color','rgb(226, 147, 250)');
+  await name.press('Tab');
+  await studio.getByRole('button',{name:'Maximizar mapa'}).click();
+  await expect(panel).toBeHidden();
+  await studio.getByRole('button',{name:'Restaurar mapa'}).click();
+  await expect(panel.getByLabel('Nombre del personaje')).toHaveValue('Guía del puerto');
+  for (const tab of ['Movimiento', 'Rutina', 'Diálogos', 'Apariencia']) {
+    await panel.getByRole('tab', {name:tab}).click();
+    await expect(panel.locator('.vp-tab[aria-selected=true]')).toHaveText(tab);
+    const overflow = await page.locator('.va-body, .va-tabs, .st-bar, .st-tools, .st-cast, .st-transport')
+      .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
+    expect(overflow, tab).toEqual([]);
+  }
+  for (const width of [1500, 1024]) {
+    await page.setViewportSize({width, height: 650});
+    await expect.poll(() => page.evaluate(() => {
+      const margins = getComputedStyle(document.body);
+      const panels = [
+        ['top', '.st-bar', 'height'], ['left', '.st-cast', 'width'],
+        ['right', '#viper-actor-panel', 'width'], ['bottom', '.st-transport', 'height'],
+      ] as const;
+      return panels.filter(([edge, selector, dimension]) => {
+        const box = document.querySelector(selector)!.getBoundingClientRect();
+        return box[dimension] !== parseFloat(margins.getPropertyValue('--st-' + edge));
+      }).map(([edge, selector, dimension]) => [edge, document.querySelector(selector)!.getBoundingClientRect()[dimension], margins.getPropertyValue('--st-' + edge)]);
+    })).toEqual([]);
+  }
+  await expect(studio.getByRole('button',{name:'Salir',exact:true})).toBeInViewport();
+  await studio.getByRole('button',{name:'Salir',exact:true}).click();
+  await expect(studio).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('sword skills keep impact settings across service themes and restore the active HUD after cinematics', async ({page}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.evaluate(() => {
+    const menu = (window as any).game.constructionMenu;
+    if (!menu.isVisible) menu.toggle();
+  });
+  await page.getByText('Librería de Objetos', {exact:true}).click();
+  await page.getByText('Espada · Defensa astral', {exact:true}).click();
+  const kit = page.locator('.blade-kit');
+  await kit.getByRole('button', {name:'+ Eco del reloj'}).click();
+  await kit.getByLabel('Radio del pilar').fill('4');
+  await expect(kit.locator('[data-echo]')).toBeHidden();
+  await kit.getByRole('button', {name:'+ Fire God Sword Descent'}).click();
+  await kit.getByRole('button', {name:'Clima',exact:true}).click();
+  await kit.getByLabel('Activar clima tras el impacto').check();
+  await kit.getByText('Área y tiempos', {exact:true}).click();
+  const radius = kit.getByLabel('Radio del clima', {exact:true});
+  await radius.fill('50');
+  await radius.press('Tab');
+  await radius.scrollIntoViewIfNeeded();
+  const activeSkill = page.locator('.blade-kit-preview-row[aria-pressed=true]');
+  await expect(activeSkill).toContainText('Fire God Sword Descent');
+  await expect(activeSkill).toBeInViewport();
+  await page.screenshot({path:info.outputPath('impacto-vanilla.png')});
+  await page.evaluate(async () => {
+    const core = '/packages/ui-engine/src/core.ts', theme = '/packages/ui-theme-minimal/src/system.ts';
+    const {systemThemes} = await import(core);
+    const {minimalSystemTheme} = await import(theme);
+    systemThemes.register(minimalSystemTheme);
+    systemThemes.activate('minimal');
+  });
+  await expect(radius).toHaveValue('50');
+  await expect(kit.locator('.vortex-tuning-tabs .is-active')).toHaveText('Clima');
+  await expect(activeSkill).toBeInViewport();
+  await page.screenshot({path:info.outputPath('impacto-minimal.png')});
+  const sword = page.locator('.vp-weapon-panel--sword');
+  await sword.getByRole('button',{name:'Equipar',exact:true}).click();
+  await expect(sword.locator(':scope > output')).toContainText('Equipada en la casilla');
+  await kit.getByRole('button',{name:'Aspecto',exact:true}).click();
+  await kit.getByRole('button',{name:'Híbrido',exact:true}).click();
+  await expect(kit.getByLabel('Estilo ilustrado')).toBeVisible();
+  await kit.getByTitle('Añadir ranura').click();
+  await kit.getByLabel('Habilidad de la ranura').selectOption('rift');
+  await kit.getByLabel('RIFT · Destrucción').selectOption('2');
+  await kit.getByText('Capas y forma de los escombros',{exact:true}).click();
+  await expect(kit.getByLabel('Tamaño mínimo',{exact:true})).toBeVisible();
+  await kit.getByLabel('RIFT · Destrucción').selectOption('1');
+  await expect(kit.getByLabel('Tamaño mínimo',{exact:true})).toBeHidden();
+  await kit.getByLabel('RIFT · Destrucción').blur();
+  await page.keyboard.press('e');
+  await expect(kit).toBeHidden();
+  const stage=page.locator('#vp-hud-stage');
+  await expect(stage).toBeVisible();
+  await page.evaluate(() => (window as any).game.hud.setCinematic(true));
+  await expect(stage).toBeHidden();
+  await page.evaluate(() => (window as any).game.hud.setCinematic(false));
+  await expect(stage).toBeVisible();
+  expect(errors).toEqual([]);
+});

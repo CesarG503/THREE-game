@@ -1,5 +1,7 @@
 // @ts-nocheck
 
+import { createVpBadge, createVpButton, createVpIcon, createVpTabs, injectVpSystemStyles, syncVpRange } from "@viper/ui-components"
+import { injectConfigPanelStyles } from "./configPanelStyles"
 import { profileFlow, saveProfileFlow } from "../platform/profileFlow"
 import { profileLabel } from "../platform/matchProfiles"
 import { ServerSettings } from "./ServerSettings"
@@ -11,7 +13,6 @@ import { ExperienceModeEditor } from "./ExperienceModeEditor"
 import { normalizeExperienceModesConfig } from "../types/experienceMode.types"
 import { roleCameraCleanup, createCameraProfile, deleteCameraProfile, duplicateCameraProfile, findAnchorCamera, normalizeCameraProfiles, renameCameraProfile } from "../camera/cameraProfiles"
 import { CAMERA_PRESETS, createProfileFromPreset, createStandardCameraProfile, matchCameraPreset } from "../camera/cameraPresets"
-import "./camera/cameraStudio.css"
 import { renderCameraRoles } from "./camera/CameraRoles"
 import { resolveRoleCamera } from "../camera/cameraProfiles"
 import { CameraPreviewStage } from "../camera/CameraPreviewStage"
@@ -183,7 +184,7 @@ export class GameConfigPanel {
         if (active) { active.textContent = describeActiveCamera({ profiles, resolution: manager?.lastCameraResolution ?? null, testingName, viewingLogicCamera: !!logic?.isViewingLogicCamera, gameplayLogicCamera: !!logic?.activeGameplayCamera, roleName: manager?.getCurrentProfile?.()?.name ?? null }); active.dataset.state = testingName ? "preview" : this.game.cameraController?.activeProfileId ? "active" : "idle" }
         const save = host.querySelector("[data-camera-save-state]") as HTMLElement | null
         const unsaved = this.cameraUnsaved()
-        if (save) { save.textContent = typeof this.game.cameraSavedSnapshot !== "string" ? "Sin conexión de mapa" : unsaved ? "Cambios sin guardar" : "Guardado en servidor"; save.dataset.state = unsaved ? "unsaved" : "saved"; save.style.color = unsaved ? "#fbbf24" : "#86efac" }
+        if (save) { save.textContent = typeof this.game.cameraSavedSnapshot !== "string" ? "Sin conexión de mapa" : unsaved ? "Cambios sin guardar" : "Guardado en servidor"; save.dataset.state = unsaved ? "unsaved" : "saved"; save.className = `vp-badge vp-badge--compact camera-chip ${unsaved ? "vp-badge--warning" : "vp-badge--success"}` }
         const target = host.querySelector<HTMLSelectElement>("[data-camera-target-role]")
         const assign = host.querySelector<HTMLButtonElement>("[data-camera-assign]")
         const vehicleAssign = host.querySelector<HTMLButtonElement>("[data-camera-assign-vehicle]")
@@ -207,13 +208,13 @@ export class GameConfigPanel {
                 : "Crea un rol en Config Partida para asignarle una cámara."
             const alreadyAssigned = Boolean(host.dataset.cameraProfile) && initial?.id === host.dataset.cameraProfile
             assign.disabled = !role || alreadyAssigned
-            assign.textContent = alreadyAssigned ? "Ya es la cámara inicial" : "Usar como cámara inicial"
+            ;(assign.lastElementChild || assign).textContent = alreadyAssigned ? "Ya es la cámara inicial" : "Usar como cámara inicial"
             if (vehicleAssign) {
                 const style = host.dataset.cameraStyle
                 const compatible = style === "third-person" || style === "first-person"
                 const assignedVehicle = Boolean(host.dataset.cameraProfile) && role?.vehicleCameraProfileId === host.dataset.cameraProfile
                 vehicleAssign.disabled = !role || !compatible || assignedVehicle
-                vehicleAssign.textContent = assignedVehicle ? "Ya es la cámara de vehículo" : "Usar al conducir"
+                ;(vehicleAssign.lastElementChild || vehicleAssign).textContent = assignedVehicle ? "Ya es la cámara de vehículo" : "Usar al conducir"
                 vehicleAssign.title = compatible ? "Asignar esta cámara para cuando el rol monte un vehículo" : "Vehículos requieren primera o tercera persona"
             }
         }
@@ -231,22 +232,25 @@ export class GameConfigPanel {
     }
 
     renderCameraStatus(container) {
+        injectVpSystemStyles()
         const box = document.createElement("div")
+        box.className = "vp-card camera-inline-status"
         box.dataset.cameraStatus = ""
-        box.style.cssText = "display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid #3b82f6;border-radius:6px;background:#0f172a"
         const active = document.createElement("strong"); active.dataset.cameraActive = ""
-        const row = document.createElement("div"); row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap"
-        const save = document.createElement("span"); save.dataset.cameraSaveState = ""
-        const saveBtn = document.createElement("button"); saveBtn.textContent = "Guardar en el mapa"; saveBtn.dataset.cameraSaveAction = "save"
+        const row = document.createElement("div"); row.className = "camera-inline-status-row"
+        const save = document.createElement("span"); save.className = "vp-badge vp-badge--compact camera-chip"; save.dataset.cameraSaveState = ""
+        const saveBtn = createVpButton({ label: "Guardar en el mapa", icon: "save", variant: "primary", size: "xs" })
+        saveBtn.dataset.cameraSaveAction = "save"
         saveBtn.onclick = async () => {
             saveBtn.disabled = true; this.cameraNotice = "Guardando…"; this.updateCameraStatus()
             try { await savePlatformMapForRoom(this.game.roomId, this.game.saveMap()) } // the map-saved event confirms it
             catch (err) { this.cameraNotice = `No se pudo guardar: ${err instanceof Error ? err.message : "error"}`; this.updateCameraStatus() }
         }
-        const discard = document.createElement("button"); discard.textContent = "Descartar cambios"; discard.dataset.cameraSaveAction = "discard"
+        const discard = createVpButton({ label: "Descartar cambios", icon: "undo", variant: "secondary", size: "xs" })
+        discard.dataset.cameraSaveAction = "discard"
         discard.onclick = () => { if (confirm("¿Volver a las cámaras guardadas en el servidor?")) this.discardCameraChanges() }
         row.append(save, saveBtn, discard)
-        const notice = document.createElement("small"); notice.dataset.cameraNotice = ""
+        const notice = document.createElement("small"); notice.className = "vp-field-hint"; notice.dataset.cameraNotice = ""
         box.append(active, row, notice)
         container.appendChild(box)
         this.cameraStatusHost = box
@@ -354,6 +358,7 @@ export class GameConfigPanel {
     }
 
     renderCameraStudio() {
+        injectVpSystemStyles()
         const container = this.contentCameras
         container.innerHTML = ""
         this.cameraThumbGeneration++
@@ -390,22 +395,31 @@ export class GameConfigPanel {
         let selected = chosen ?? null
         let preset = draftPreset ?? presetFor(selected)
 
-        const studio=document.createElement("div");studio.className="camera-detail"
+        const studio=document.createElement("div");studio.className="vp-surface camera-detail"
         if (this.cameraStudioView !== "detail") { this.renderCameraGallery(container, profiles); return }
         const overlay=document.createElement("div");overlay.className="camera-studio-overlay";this.cameraStudioRoot=overlay
         const topbar=document.createElement("header");topbar.className="camera-studio-topbar"
-        const back=document.createElement("button");back.className="camera-back";back.textContent="‹ Todas las cámaras";back.onclick=()=>{this.closeCameraStudioPreview();this.cameraStudioView="gallery";this.renderCameraStudio()}
-        const brand=document.createElement("div");brand.className="camera-studio-brand";const brandTitle=document.createElement("h1");brandTitle.textContent="Camera Studio";const brandCopy=document.createElement("p");brandCopy.textContent="Ajusta el encuadre y comprueba el resultado antes de guardarlo.";brand.append(brandTitle,brandCopy)
-        const closeStudio=document.createElement("button");closeStudio.textContent="Cerrar";closeStudio.onclick=()=>this.exitCameraStudio();topbar.append(back,brand,closeStudio);studio.appendChild(topbar)
+        const back=createVpButton({ label: "‹ Todas las cámaras", variant: "secondary", size: "sm", className: "camera-back", onClick: () => { this.closeCameraStudioPreview(); this.cameraStudioView = "gallery"; this.renderCameraStudio() } })
+        const brand=document.createElement("div");brand.className="camera-studio-brand"
+        const brandIcon=document.createElement("span");brandIcon.className="camera-brand-icon";brandIcon.append(createVpIcon("camera",{size:18}))
+        const brandText=document.createElement("div");brandText.className="camera-brand-text"
+        const brandTitle=document.createElement("h1");brandTitle.textContent="Camera Studio"
+        const brandCopy=document.createElement("p");brandCopy.textContent="Ajusta el encuadre y comprueba el resultado antes de guardarlo."
+        brandText.append(brandTitle,brandCopy);brand.append(brandIcon,brandText)
+        const closeStudio=createVpButton({ label: "Cerrar", icon: "close", variant: "secondary", size: "sm", onClick: () => this.exitCameraStudio() })
+        topbar.append(back,brand,closeStudio);studio.appendChild(topbar)
         const stage = document.createElement("section")
         stage.className = "camera-stage"
         const heading = document.createElement("div")
         heading.className = "camera-stage-header"
         const title = document.createElement("strong")
         title.textContent = selected?.name ?? preset.name
-        const subtitle = document.createElement("span")
-        subtitle.className = "camera-muted"
-        subtitle.textContent = selected ? "Perfil editable" : "Plantilla · borrador"
+        const subtitle = createVpBadge({
+            text: selected ? "Perfil editable" : "Plantilla · borrador",
+            tone: selected ? "accent" : "warning",
+            size: "compact",
+            className: "camera-muted",
+        })
         heading.append(title, subtitle)
 
         const host = document.createElement("div")
@@ -420,13 +434,14 @@ export class GameConfigPanel {
         this.cameraPresetDraft = selected ? null : preview
         const hasAnchor = profile => profile.style !== "fixed" ||
             findAnchorCamera(this.game.logicCameraSystem?.getLogicCameras?.() ?? [], profile.anchorCameraId)
-        const action = (text, onClick) => {
-            const button = document.createElement("button")
-            button.type = "button"
-            button.textContent = text
-            button.onclick = onClick
-            return button
-        }
+        const action = (text, onClick, opts = {}) => createVpButton({
+            label: text,
+            onClick,
+            variant: opts.variant ?? "secondary",
+            size: opts.size ?? "sm",
+            icon: opts.icon,
+            accent: opts.accent,
+        })
         const actions = document.createElement("div")
         actions.className = "camera-stage-actions"
         actions.append(action("Probar en mi mapa", () => {
@@ -447,21 +462,26 @@ export class GameConfigPanel {
                 this.applyCameraPreviewDraft(candidate)
             }
             this.showCameraTestBar(preset, candidate, profiles)
-        }))
+        }, { variant: "tinted", accent: "var(--vp-cyan)", icon: "play" }))
         actions.append(action("Configurar secuencia de carrera", () => {
             this.closeCameraStudioPreview()
             this.cameraStudioView = "gallery"
             this.renderCameraStudio()
             this.cameraStudioRoot?.querySelector(".camera-time-sequence")?.scrollIntoView({ block: "start", behavior: "smooth" })
-        }))
+        }, { icon: "clock" }))
         const assignment = document.createElement("div")
         assignment.className = "camera-assignment-controls"
         const roleLabel = document.createElement("label")
-        roleLabel.append("Rol del jugador")
+        roleLabel.className = "camera-role-select-wrap"
+        const roleCaption = document.createElement("span")
+        roleCaption.className = "vp-field-label"
+        roleCaption.textContent = "Rol del jugador"
         const roleSelect = document.createElement("select")
+        roleSelect.className = "vp-select"
         roleSelect.dataset.cameraTargetRole = ""
-        roleLabel.append(roleSelect)
+        roleLabel.append(roleCaption, roleSelect)
         const initialCamera = document.createElement("small")
+        initialCamera.className = "vp-field-hint"
         initialCamera.dataset.cameraTargetSummary = ""
         initialCamera.setAttribute("aria-live", "polite")
         const assign = action("Usar como cámara inicial", () => {
@@ -477,20 +497,20 @@ export class GameConfigPanel {
             } else {
                 this.applyPresetToRole(preset, preview, profiles, roleSelect.value)
             }
-        })
+        }, { variant: "primary", icon: "checkCircle" })
         assign.dataset.cameraAssign = ""
         const assignVehicle = action("Usar al conducir", () => {
             this.cameraTargetRoleId = roleSelect.value
             if (selected) { this.assignVehicleCamera(selected, roleSelect.value); this.renderCameraRoleSection(roleHost, profiles) }
             else this.applyPresetToRole(preset, preview, profiles, roleSelect.value, true)
-        })
+        }, { variant: "tinted", accent: "var(--vp-purple)", icon: "flag" })
         assignVehicle.dataset.cameraAssignVehicle = ""
         roleSelect.onchange = () => {
             this.cameraTargetRoleId = roleSelect.value
             this.updateCameraStatus()
         }
         const assignmentHint = document.createElement("small")
-        assignmentHint.className = "camera-assignment-hint"
+        assignmentHint.className = "vp-field-hint camera-assignment-hint"
         assignmentHint.textContent = "Afecta a todos los jugadores del rol. Un vehículo o una secuencia puede cambiar su cámara en partida."
         assignment.append(roleLabel, assign, assignVehicle, initialCamera, assignmentHint)
         if (!selected) actions.append(action("Crear perfil sin asignar", () => {
@@ -498,17 +518,22 @@ export class GameConfigPanel {
             if (!profile) return
             this.createStudioProfile(profile, profiles)
             this.renderCameraStudio()
-        }))
+        }, { icon: "add" }))
         actions.append(assignment)
-        const inspector=document.createElement("aside");inspector.className="camera-inspector";const ih=document.createElement("strong");ih.textContent="Inspector";inspector.appendChild(ih);const profileName=document.createElement("input");profileName.type="text";profileName.maxLength=64;profileName.value=selected?.name??preview.name??preset.name;profileName.placeholder="Nombre del perfil";profileName.setAttribute("aria-label","Nombre del perfil de cámara");profileName.style.cssText="width:100%;padding:8px;background:#080e14;color:#edf5fb;border:1px solid #34495c;border-radius:6px";profileName.onchange=()=>{if(selected){this.logicSystem.gameConfig.cameraProfiles=renameCameraProfile(profiles,selected.id,profileName.value);this.syncConfig();this.renderCameraStudio()}else{preview.name=profileName.value.trim().slice(0,64)||preset.name;this.cameraPresetDraft=preview;title.textContent=preview.name}};inspector.appendChild(profileName)
-        if(preset.needs==="map-camera"){const cameraLabel=document.createElement("label");cameraLabel.className="camera-help";cameraLabel.append(document.createTextNode("Cámara del mapa para el encuadre"));const cameraSelect=document.createElement("select");cameraSelect.setAttribute("aria-label","Cámara del mapa para el encuadre");const empty=document.createElement("option");empty.value="";empty.textContent="Elige una cámara del mapa";cameraSelect.appendChild(empty);for(const anchor of this.game.logicCameraSystem?.getLogicCameras?.()??[]){const id=anchor.userData?.uuid;if(!id)continue;const option=document.createElement("option");option.value=id;option.textContent=anchor.name??id;cameraSelect.appendChild(option)}cameraSelect.value=preview.anchorCameraId??"";cameraSelect.onchange=()=>{preview.anchorCameraId=cameraSelect.value;if(selected)this.syncConfig();this.onCameraPreviewDraft?.(preview);this.updateCameraStatus()};cameraLabel.appendChild(cameraSelect);inspector.appendChild(cameraLabel)}
-        let depth="essential";const depthBar=document.createElement("div");depthBar.className="camera-depth";([["essential","Esencial"],["creative","Creativo"],["professional","Profesional"]] as const).forEach(([key,text])=>{const b=document.createElement("button");b.textContent=text;b.setAttribute("aria-pressed",String(key===depth));b.onclick=()=>{depth=key;depthBar.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));inspector.querySelectorAll<HTMLElement>("[data-depth]").forEach(x=>x.hidden=(x.dataset.depth==="creative"&&depth==="essential")||(x.dataset.depth==="professional"&&depth!=="professional"))};depthBar.appendChild(b)});inspector.appendChild(depthBar)
+        const inspector=document.createElement("aside");inspector.className="vp-card camera-inspector"
+        const ih=document.createElement("strong");ih.className="camera-inspector-head"
+        const ihIcon=document.createElement("span");ihIcon.className="camera-brand-icon camera-brand-icon--sm";ihIcon.append(createVpIcon("sliders",{size:14}))
+        ih.append(ihIcon,document.createTextNode("Inspector"))
+        inspector.appendChild(ih)
+        const profileName=document.createElement("input");profileName.className="vp-input";profileName.type="text";profileName.maxLength=64;profileName.value=selected?.name??preview.name??preset.name;profileName.placeholder="Nombre del perfil";profileName.setAttribute("aria-label","Nombre del perfil de cámara");profileName.onchange=()=>{if(selected){this.logicSystem.gameConfig.cameraProfiles=renameCameraProfile(profiles,selected.id,profileName.value);this.syncConfig();this.renderCameraStudio()}else{preview.name=profileName.value.trim().slice(0,64)||preset.name;this.cameraPresetDraft=preview;title.textContent=preview.name}};inspector.appendChild(profileName)
+        if(preset.needs==="map-camera"){const cameraLabel=document.createElement("label");cameraLabel.className="vp-field camera-help";const cap=document.createElement("span");cap.className="vp-field-label";cap.textContent="Cámara del mapa para el encuadre";const cameraSelect=document.createElement("select");cameraSelect.className="vp-select";cameraSelect.setAttribute("aria-label","Cámara del mapa para el encuadre");const empty=document.createElement("option");empty.value="";empty.textContent="Elige una cámara del mapa";cameraSelect.appendChild(empty);for(const anchor of this.game.logicCameraSystem?.getLogicCameras?.()??[]){const id=anchor.userData?.uuid;if(!id)continue;const option=document.createElement("option");option.value=id;option.textContent=anchor.name??id;cameraSelect.appendChild(option)}cameraSelect.value=preview.anchorCameraId??"";cameraSelect.onchange=()=>{preview.anchorCameraId=cameraSelect.value;if(selected)this.syncConfig();this.onCameraPreviewDraft?.(preview);this.updateCameraStatus()};cameraLabel.append(cap,cameraSelect);inspector.appendChild(cameraLabel)}
+        let depth="essential";const depthBar=document.createElement("div");depthBar.className="vp-tabs camera-depth";([["essential","Esencial"],["creative","Creativo"],["professional","Profesional"]] as const).forEach(([key,text])=>{const b=document.createElement("button");b.type="button";const active=key===depth;b.className="vp-tab"+(active?" is-active":"");b.textContent=text;b.setAttribute("aria-pressed",String(active));b.onclick=()=>{depth=key;depthBar.querySelectorAll("button").forEach(x=>{const on=x===b;x.setAttribute("aria-pressed",String(on));x.classList.toggle("is-active",on)});inspector.querySelectorAll<HTMLElement>("[data-depth]").forEach(x=>x.hidden=(x.dataset.depth==="creative"&&depth==="essential")||(x.dataset.depth==="professional"&&depth!=="professional"))};depthBar.appendChild(b)});inspector.appendChild(depthBar)
         const groups:any=[["Encuadre",[["distance","Distancia","m",1.5,20,.1,"essential"],["height","Altura","m",.5,10,.1,"essential"],["shoulder","Desplazamiento lateral","m",-10,10,.1,"creative"],["fov","Campo de visión","°",30,120,1,"essential"]]],["Movimiento y seguimiento",[["smoothing","Suavizado","",0,1,.01,"essential"],["anticipationSeconds","Anticipación","s",0,1,.02,"essential"],["transitionSeconds","Transición","s",0,5,.1,"creative"],["recenterDelaySeconds","Retraso","s",0,10,.1,"creative"],["recenterSpeed","Velocidad","rad/s",.2,12,.1,"creative"]]],["Orientación",[["yawLock","Ángulo fijo","°",-180,180,1,"creative"],["pitchMin","Inclinación mínima","°",-90,90,1,"creative"],["pitchMax","Inclinación máxima","°",-90,90,1,"creative"],["recenterDeadZoneDeg","Zona muerta","°",0,30,1,"creative"]]],["Obstáculos",[["collisionMinDistance","Distancia mínima","m",.3,6,.1,"creative"],["collisionMaxRise","Elevación máxima","m",0,8,.1,"creative"],["collisionRecoverSpeed","Recuperación","m/s",.5,20,.5,"creative"]]],["Efectos",[["speedFov","Apertura con velocidad","°",0,30,1,"creative"]]]]
-        for(const [name,fields] of groups){const d=document.createElement("details");d.open=name==="Encuadre";const sum=document.createElement("summary");sum.textContent=name;d.appendChild(sum);const controls=document.createElement("div");controls.className="camera-controls";const unsupported=preview?.style==="fixed"||((preview?.style==="first-person"||preview?.style==="top-down")&&(name==="Orientación"||name==="Obstáculos"));for(const [key,label,unit,min,max,step,level] of fields){if(key==="anticipationSeconds"&&preview?.style!=="third-person")continue;const row=document.createElement("label");row.className="camera-control";row.dataset.depth=level;const caption=document.createElement("span");caption.textContent=label;caption.title=key==="anticipationSeconds"?"Inclina el punto de mira hacia la dirección de avance para dejar espacio a la ruta.":`Ajusta ${label.toLowerCase()} de la cámara.`;const range=document.createElement("input");range.type="range";range.min=min;range.max=max;range.step=step;range.disabled=!!unsupported;const num=document.createElement("input");num.type="number";num.min=min;num.max=max;num.step=step;num.disabled=!!unsupported;const val=()=>key.startsWith("pitch")?Number(preview[key]??0)*180/Math.PI:Number(preview[key]??({recenterDelaySeconds:1.5,recenterSpeed:3,recenterDeadZoneDeg:4,collisionMinDistance:1.5,collisionMaxRise:3,collisionRecoverSpeed:6}[key]??0));range.value=String(val());num.value=range.value;const update=()=>{let n=Math.min(max,Math.max(min,Number(num.value)||0));num.value=range.value=String(n);preview[key]=key.startsWith("pitch")?n*Math.PI/180:n;this.onCameraPreviewDraft?.(preview);if(selected)this.applyEditedProfile(preview)};range.oninput=()=>{num.value=range.value;update()};range.onchange=()=>{update();if(selected)this.syncConfig();this.updateCameraStatus()};num.onchange=()=>{update();if(selected)this.syncConfig();this.updateCameraStatus()};row.append(caption,range,num);if(unit){const u=document.createElement("small");u.textContent=unit;u.style.cssText="grid-column:3;text-align:right;color:#8fa2b7;margin-top:-7px";row.appendChild(u)}controls.appendChild(row)}if(unsupported){const note=document.createElement("p");note.className="camera-help";note.textContent=`Este estilo (${preview?.style}) no usa los controles de ${name.toLowerCase()}.`;controls.appendChild(note)}d.appendChild(controls);inspector.appendChild(d)}
-        const roles=document.createElement("details");roles.dataset.depth="professional";const rs=document.createElement("summary");rs.textContent="Cámaras por rol · Tab y vehículo";roles.appendChild(rs);const roleHost=document.createElement("div");roleHost.className="camera-controls";roles.appendChild(roleHost);this.renderCameraRoleSection(roleHost,profiles);inspector.appendChild(roles)
+        for(const [name,fields] of groups){const d=document.createElement("details");d.className="vp-card camera-group";d.open=name==="Encuadre";const sum=document.createElement("summary");sum.textContent=name;d.appendChild(sum);const controls=document.createElement("div");controls.className="camera-controls";const unsupported=preview?.style==="fixed"||((preview?.style==="first-person"||preview?.style==="top-down")&&(name==="Orientación"||name==="Obstáculos"));for(const [key,label,unit,min,max,step,level] of fields){if(key==="anticipationSeconds"&&preview?.style!=="third-person")continue;const row=document.createElement("label");row.className="camera-control";row.dataset.depth=level;const caption=document.createElement("span");caption.className="vp-field-label";caption.textContent=label;caption.title=key==="anticipationSeconds"?"Inclina el punto de mira hacia la dirección de avance para dejar espacio a la ruta.":`Ajusta ${label.toLowerCase()} de la cámara.`;const range=document.createElement("input");range.className="vp-range";range.type="range";range.min=min;range.max=max;range.step=step;range.disabled=!!unsupported;const num=document.createElement("input");num.className="vp-input";num.type="number";num.min=min;num.max=max;num.step=step;num.disabled=!!unsupported;const val=()=>key.startsWith("pitch")?Number(preview[key]??0)*180/Math.PI:Number(preview[key]??({recenterDelaySeconds:1.5,recenterSpeed:3,recenterDeadZoneDeg:4,collisionMinDistance:1.5,collisionMaxRise:3,collisionRecoverSpeed:6}[key]??0));range.value=String(val());num.value=range.value;syncVpRange(range);const update=()=>{let n=Math.min(max,Math.max(min,Number(num.value)||0));num.value=range.value=String(n);syncVpRange(range);preview[key]=key.startsWith("pitch")?n*Math.PI/180:n;this.onCameraPreviewDraft?.(preview);if(selected)this.applyEditedProfile(preview)};range.oninput=()=>{num.value=range.value;update()};range.onchange=()=>{update();if(selected)this.syncConfig();this.updateCameraStatus()};num.onchange=()=>{update();if(selected)this.syncConfig();this.updateCameraStatus()};row.append(caption,range,num);if(unit){const u=document.createElement("small");u.className="camera-unit";u.textContent=unit;row.appendChild(u)}controls.appendChild(row)}if(unsupported){const note=document.createElement("p");note.className="vp-field-hint camera-help";note.textContent=`Este estilo (${preview?.style}) no usa los controles de ${name.toLowerCase()}.`;controls.appendChild(note)}d.appendChild(controls);inspector.appendChild(d)}
+        const roles=document.createElement("details");roles.className="vp-card camera-group";roles.dataset.depth="professional";const rs=document.createElement("summary");rs.textContent="Cámaras por rol · Tab y vehículo";roles.appendChild(rs);const roleHost=document.createElement("div");roleHost.className="camera-controls";roles.appendChild(roleHost);this.renderCameraRoleSection(roleHost,profiles);inspector.appendChild(roles)
         inspector.querySelectorAll<HTMLElement>("[data-depth]").forEach(el=>el.hidden=el.dataset.depth!=="essential")
-        const profileActions=document.createElement("div");profileActions.style.cssText="display:flex;gap:6px";if(selected){const duplicate=action("Duplicar",()=>{this.logicSystem.gameConfig.cameraProfiles=duplicateCameraProfile(profiles,selected!.id);this.syncConfig();this.renderCameraStudio()});const remove=action("Eliminar",()=>{const result=deleteCameraProfile(profiles,selected!.id,this.game.playerConfigManager?.profiles);this.logicSystem.gameConfig.cameraProfiles=result.profiles;const manager=this.game.playerConfigManager;for(const role of manager?.profiles??[]){const patch=roleCameraCleanup(role,selected!.id);if(Object.keys(patch).length)manager.updateProfile(role.id,patch)}this.selectedCameraProfileId=null;this.syncConfig();this.renderCameraStudio()});profileActions.append(duplicate,remove)}inspector.appendChild(profileActions);studio.appendChild(inspector)
-        const status=document.createElement("div");status.className="camera-status";status.dataset.cameraStatus="";status.dataset.cameraProfile=selected?.id??"";status.dataset.cameraStyle=preview?.style??"";const active=document.createElement("span");active.className="camera-chip";active.dataset.cameraActive="";const assigned=document.createElement("span");assigned.className="camera-chip";assigned.dataset.cameraAssignment="";const saved=document.createElement("span");saved.className="camera-chip";saved.dataset.cameraSaveState="";const save=action("Guardar mapa",async()=>{try{await savePlatformMapForRoom(this.game.roomId,this.game.saveMap())}catch(err){this.cameraNotice=`No se pudo guardar: ${err instanceof Error?err.message:"error"}`;this.updateCameraStatus()}});save.dataset.cameraSaveAction="save";const discard=action("Recargar guardado",()=>this.discardCameraChanges());discard.title="Restaura perfiles y asignaciones de cámara desde el último guardado del mapa.";discard.dataset.cameraSaveAction="discard";const reset=action("Restablecer",()=>{if(selected){Object.assign(selected,preset.profile);this.syncConfig()}else this.cameraPresetDraft=createProfileFromPreset(preset.id,profiles);this.renderCameraStudio()});const notice=document.createElement("small");notice.dataset.cameraNotice="";notice.setAttribute("role","status");const mapActions=document.createElement("div");mapActions.className="camera-map-actions";mapActions.append(reset,discard,save);status.append(actions,active,assigned,saved,notice,mapActions);studio.appendChild(status);overlay.appendChild(studio);document.body.appendChild(overlay);this.cameraStudioRoot=overlay;this.cameraStatusHost=status;requestAnimationFrame(()=>{if(overlay.isConnected){this.onCameraPreviewSelect?.(preset,host,preview);const controls=host.querySelector("[data-camera-preview-overlay]");if(controls)transport.append(controls)}});this.updateCameraStatus()
+        const profileActions=document.createElement("div");profileActions.className="camera-profile-actions";if(selected){const duplicate=action("Duplicar",()=>{this.logicSystem.gameConfig.cameraProfiles=duplicateCameraProfile(profiles,selected!.id);this.syncConfig();this.renderCameraStudio()},{icon:"copy",size:"xs"});const remove=action("Eliminar",()=>{const result=deleteCameraProfile(profiles,selected!.id,this.game.playerConfigManager?.profiles);this.logicSystem.gameConfig.cameraProfiles=result.profiles;const manager=this.game.playerConfigManager;for(const role of manager?.profiles??[]){const patch=roleCameraCleanup(role,selected!.id);if(Object.keys(patch).length)manager.updateProfile(role.id,patch)}this.selectedCameraProfileId=null;this.syncConfig();this.renderCameraStudio()},{variant:"danger",icon:"delete",size:"xs"});profileActions.append(duplicate,remove)}inspector.appendChild(profileActions);studio.appendChild(inspector)
+        const status=document.createElement("div");status.className="camera-status";status.dataset.cameraStatus="";status.dataset.cameraProfile=selected?.id??"";status.dataset.cameraStyle=preview?.style??"";const active=document.createElement("span");active.className="vp-badge dark vp-badge--compact camera-chip";active.dataset.cameraActive="";const assigned=document.createElement("span");assigned.className="vp-badge dark vp-badge--compact camera-chip";assigned.dataset.cameraAssignment="";const saved=document.createElement("span");saved.className="vp-badge vp-badge--compact camera-chip";saved.dataset.cameraSaveState="";const save=action("Guardar mapa",async()=>{try{await savePlatformMapForRoom(this.game.roomId,this.game.saveMap())}catch(err){this.cameraNotice=`No se pudo guardar: ${err instanceof Error?err.message:"error"}`;this.updateCameraStatus()}},{variant:"primary",icon:"save"});save.dataset.cameraSaveAction="save";const discard=action("Recargar guardado",()=>this.discardCameraChanges(),{icon:"undo"});discard.title="Restaura perfiles y asignaciones de cámara desde el último guardado del mapa.";discard.dataset.cameraSaveAction="discard";const reset=action("Restablecer",()=>{if(selected){Object.assign(selected,preset.profile);this.syncConfig()}else this.cameraPresetDraft=createProfileFromPreset(preset.id,profiles);this.renderCameraStudio()},{icon:"refresh"});const notice=document.createElement("small");notice.className="vp-field-hint";notice.dataset.cameraNotice="";notice.setAttribute("role","status");const mapActions=document.createElement("div");mapActions.className="camera-map-actions";mapActions.append(reset,discard,save);status.append(actions,active,assigned,saved,notice,mapActions);studio.appendChild(status);overlay.appendChild(studio);document.body.appendChild(overlay);this.cameraStudioRoot=overlay;this.cameraStatusHost=status;requestAnimationFrame(()=>{if(overlay.isConnected){this.onCameraPreviewSelect?.(preset,host,preview);const controls=host.querySelector("[data-camera-preview-overlay]");if(controls)transport.append(controls)}});this.updateCameraStatus()
     }
 
     closeCameraStudioPreview() {
@@ -523,42 +548,66 @@ export class GameConfigPanel {
     }
 
     exitCameraStudio() {
+        injectVpSystemStyles()
         this.closeCameraStudioPreview()
         const container = this.contentCameras
         if (!container) return
         container.replaceChildren()
         const exit = document.createElement("section")
-        exit.style.cssText = "display:grid;place-items:center;min-height:50vh;text-align:center;color:#dce8f3;font:14px Inter,system-ui,sans-serif"
+        exit.className = "camera-exit-wrap"
         const content = document.createElement("div")
-        content.innerHTML = "<h2 style='margin:0 0 8px'>Camera Studio</h2><p style='color:#93a8ba;margin:0 0 18px'>Abre la galería para explorar plantillas y perfiles.</p>"
-        const reopen = document.createElement("button")
-        reopen.textContent = "Abrir galería de cámaras"
-        reopen.style.cssText = "padding:10px 16px;border-radius:8px;border:1px solid #16718a;background:#075d77;color:#fff;cursor:pointer"
-        reopen.onclick = () => { this.cameraStudioView = "gallery"; this.renderCameraStudio() }
-        content.appendChild(reopen); exit.appendChild(content); container.appendChild(exit)
+        content.className = "vp-card camera-exit-card"
+        const icon = document.createElement("span")
+        icon.className = "camera-brand-icon"
+        icon.append(createVpIcon("camera", { size: 22 }))
+        const heading = document.createElement("h2")
+        heading.textContent = "Camera Studio"
+        const desc = document.createElement("p")
+        desc.className = "vp-field-hint"
+        desc.textContent = "Abre la galería para explorar plantillas y perfiles."
+        const reopen = createVpButton({
+            label: "Abrir galería de cámaras",
+            icon: "camera",
+            variant: "primary",
+            size: "md",
+            onClick: () => { this.cameraStudioView = "gallery"; this.renderCameraStudio() },
+        })
+        content.append(icon, heading, desc, reopen)
+        exit.appendChild(content)
+        container.appendChild(exit)
     }
 
     renderCameraGallery(container, profiles = normalizeCameraProfiles(this.logicSystem.gameConfig.cameraProfiles)) {
+        injectVpSystemStyles()
         this.cameraStudioView = "gallery"
         this.cameraStatusHost = null
         const root = document.createElement("div")
         root.className = "camera-studio-overlay"
         const gallery = document.createElement("main")
-        gallery.className = "camera-gallery"
+        gallery.className = "vp-surface camera-gallery"
         const topbar = document.createElement("header")
         topbar.className = "camera-studio-topbar"
         const brand = document.createElement("div")
         brand.className = "camera-studio-brand"
-        brand.innerHTML = "<h1>Camera Studio</h1><p>Explora las vistas del juego y elige una cámara para ajustar.</p>"
-        const close = document.createElement("button")
-        close.textContent = "Volver al mapa"
-        close.onclick = () => this.exitCameraStudio()
+        const brandIcon = document.createElement("span")
+        brandIcon.className = "camera-brand-icon"
+        brandIcon.append(createVpIcon("camera", { size: 18 }))
+        const brandText = document.createElement("div")
+        brandText.className = "camera-brand-text"
+        const brandTitle = document.createElement("h1"); brandTitle.textContent = "Camera Studio"
+        const brandDesc = document.createElement("p"); brandDesc.textContent = "Explora las vistas del juego y elige una cámara para ajustar."
+        brandText.append(brandTitle, brandDesc)
+        brand.append(brandIcon, brandText)
+        const close = createVpButton({ label: "Volver al mapa", icon: "arrowLeft", variant: "secondary", size: "sm", onClick: () => this.exitCameraStudio() })
         topbar.append(brand, close)
         const scroll = document.createElement("div")
         scroll.className = "camera-gallery-scroll"
         const intro = document.createElement("div")
-        intro.className = "camera-gallery-intro"
-        intro.innerHTML = "<h2>Elige una perspectiva</h2><p>Elige una plantilla para ajustar su encuadre o vuelve a un perfil de este mapa.</p>"
+        intro.className = "vp-card camera-gallery-intro"
+        const introEyebrow = document.createElement("small"); introEyebrow.className = "camera-eyebrow"; introEyebrow.textContent = "ESTUDIO DE CÁMARAS"
+        const introTitle = document.createElement("h2"); introTitle.textContent = "Elige una perspectiva"
+        const introCopy = document.createElement("p"); introCopy.className = "vp-field-hint"; introCopy.textContent = "Elige una plantilla para ajustar su encuadre o vuelve a un perfil de este mapa."
+        intro.append(introEyebrow, introTitle, introCopy)
         scroll.appendChild(intro)
         const sequenceEditor = createCameraTimeSequenceEditor({
             config: this.logicSystem.gameConfig,
@@ -602,12 +651,12 @@ export class GameConfigPanel {
             wrap.append(heading, grid); scroll.appendChild(wrap)
             return grid
         }
-        const filters = document.createElement("nav"); filters.className = "camera-gallery-filters"; filters.setAttribute("aria-label", "Experiencias de cámara"); scroll.append(filters)
+        const filters = document.createElement("nav"); filters.className = "vp-tabs camera-gallery-filters"; filters.setAttribute("aria-label", "Experiencias de cámara"); scroll.append(filters)
         const templateGrid = section("Plantillas · borradores", "Ver y ajustar antes de crear un perfil")
         for (const preset of CAMERA_PRESETS) {
             const profile = createProfileFromPreset(preset.id, profiles) ?? { ...preset.profile, id: preset.id, name: preset.name }
             const card = document.createElement("button")
-            card.type = "button"; card.className = "camera-card"; card.setAttribute("aria-label", `Ver plantilla ${preset.name}`)
+            card.type = "button"; card.className = "vp-card camera-card"; card.setAttribute("aria-label", `Ver plantilla ${preset.name}`)
             const thumb = document.createElement("span"); thumb.className = "camera-card-thumb"
             thumb.setAttribute("aria-hidden","true")
             const copy = document.createElement("span"); copy.className = "camera-card-copy"
@@ -624,9 +673,9 @@ export class GameConfigPanel {
         for (const profile of profiles) {
             const preset = matchCameraPreset(profile) ?? CAMERA_PRESETS.find(item => item.profile.style === profile.style) ?? CAMERA_PRESETS[0]
             const card = document.createElement("button")
-            card.type = "button"; card.className = "camera-card"; card.setAttribute("aria-label", `Editar perfil ${profile.name}`)
+            card.type = "button"; card.className = "vp-card camera-card"; card.setAttribute("aria-label", `Editar perfil ${profile.name}`)
             const thumb = document.createElement("span"); thumb.className = "camera-card-thumb"
-            const tag = document.createElement("span"); tag.className = "camera-profile-badge"; tag.textContent = "EDITABLE"
+            const tag = createVpBadge({ text: "EDITABLE", tone: "accent", size: "compact", className: "camera-profile-badge" })
             thumb.appendChild(tag)
             const copy = document.createElement("span"); copy.className = "camera-card-copy"
             const name = document.createElement("span"); name.className = "camera-card-title"; name.textContent = profile.name
@@ -639,15 +688,20 @@ export class GameConfigPanel {
             thumbnailItems.push({ card, profile, demo: preset.demo, template: false })
         }
         const create = document.createElement("button")
-        create.type = "button"; create.className = "camera-card camera-create-card"
-        create.innerHTML = "<span><span aria-hidden='true' style='font-size:30px'>＋</span><strong>Crear perfil vacío</strong><small>Empieza con una cámara editable</small></span>"
+        create.type = "button"; create.className = "vp-card camera-card camera-create-card"
+        const createInner = document.createElement("span")
+        const createIcon = createVpIcon("add", { size: 30, color: "var(--vp-cyan)" })
+        const createTitle = document.createElement("strong"); createTitle.textContent = "Crear perfil vacío"
+        const createHint = document.createElement("small"); createHint.className = "vp-field-hint"; createHint.textContent = "Empieza con una cámara editable"
+        createInner.append(createIcon, createTitle, createHint)
+        create.appendChild(createInner)
         create.onclick = () => { const profile = createCameraProfile(); this.logicSystem.gameConfig.cameraProfiles = [...profiles, profile]; this.cameraStudioView = "detail"; this.cameraPresetDraftId = null; this.cameraPresetDraft = null; this.selectedCameraProfileId = profile.id; this.syncConfig(); this.renderCameraStudio() }
         profileGrid.appendChild(create)
         const groups = new Map([["Todas", []], ["Carreras", ["Carreras"]], ["Mundo abierto", ["mundo abierto"]], ["Aventura", ["Acción y aventura", "Exploración y disparos", "Terror y presentación", "Escenas dirigidas"]], ["Acción", ["Acción y suspenso", "Lucha", "Plataformas"]], ["Estrategia", ["Acción y rol vistos desde arriba", "Estrategia"]], ["Mis perfiles", []]])
         for (const [name, experiences] of groups) {
-            const filter = document.createElement("button"); filter.type = "button"; filter.textContent = name; filter.setAttribute("aria-pressed", String(name === "Todas"));
+            const filter = document.createElement("button"); filter.type = "button"; const isAll = name === "Todas"; filter.className = "vp-tab" + (isAll ? " is-active" : ""); filter.textContent = name; filter.setAttribute("aria-pressed", String(isAll));
             filter.onclick = () => {
-                for (const button of filters.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button === filter))
+                for (const button of filters.querySelectorAll("button")) { const on = button === filter; button.setAttribute("aria-pressed", String(on)); button.classList.toggle("is-active", on) }
                 templateGrid.parentElement.hidden = name === "Mis perfiles"; profileGrid.parentElement.hidden = name !== "Mis perfiles";
                 for (const card of templateGrid.querySelectorAll("button")) card.hidden = !!experiences.length && !experiences.some(experience => card.dataset.experience?.includes(experience))
             }
@@ -731,17 +785,18 @@ export class GameConfigPanel {
 
     /** "Probar en mi mapa": hides the menu so the creator can move with the tested camera; nothing is saved until Aplicar. */
     showCameraTestBar(preset, draft, profiles) {
+        injectVpSystemStyles()
         this.hideCameraTestBar()
         const menu = this.game.constructionMenu
         this.onCameraPreviewClose?.()
         if (menu?.isVisible) menu.toggle()
         const bar = document.createElement("div")
         bar.dataset.cameraTestBar = ""
-        bar.className = "camera-quick"
+        bar.className = "vp-surface camera-quick"
         const title = document.createElement("strong")
+        title.className = "camera-quick-title"
         title.textContent = draft.name || preset.name
-        const intro = document.createElement("small")
-        intro.textContent = "Prueba en el mapa · Ajustes sin guardar"
+        const intro = createVpBadge({ text: "Prueba en el mapa · Ajustes sin guardar", tone: "warning", size: "compact" })
         bar.append(title, intro)
         if (draft.style !== "fixed") {
             for (const [key, label, min, max, step, unit] of [
@@ -750,11 +805,17 @@ export class GameConfigPanel {
             ]) {
                 if (key === "distance" && draft.style === "first-person") continue
                 const row = document.createElement("label")
+                row.className = "camera-quick-row"
+                const caption = document.createElement("span")
+                caption.className = "vp-field-label"
+                caption.textContent = label
                 const output = document.createElement("output")
                 const slider = document.createElement("input")
+                slider.className = "vp-range"
                 slider.type = "range"; slider.min = String(min); slider.max = String(max); slider.step = String(step)
                 slider.value = String(draft[key]); slider.setAttribute("aria-label", label)
-                const update = () => { output.textContent = slider.value + unit }
+                syncVpRange(slider)
+                const update = () => { output.textContent = slider.value + unit; syncVpRange(slider) }
                 update()
                 slider.oninput = () => {
                     draft[key] = Number(slider.value)
@@ -763,39 +824,47 @@ export class GameConfigPanel {
                         this.applyEditedProfile(draft)
                     } else this.applyCameraPreviewDraft(draft)
                 }
-                row.append(label, output, slider); bar.append(row)
+                row.append(caption, output, slider); bar.append(row)
             }
         }
-        const back = document.createElement("button")
-        back.textContent = "Volver al panel"
-        back.onclick = () => {
-            this.stopCameraTest()
-            if (!menu?.isVisible) menu?.toggle()
-            this.renderCameraProfiles()
-        }
-        bar.append(back)
-        const apply = document.createElement("button")
-        const currentRole = this.game.playerConfigManager?.getCurrentProfile()
-        apply.textContent = currentRole ? `Usar en mi rol: ${currentRole.name}` : "Crear perfil"
-        apply.onclick = () => {
-            const selected = profiles.find(profile => profile.id === this.selectedCameraProfileId)
-            if (selected) {
-                Object.assign(selected, { distance: draft.distance, fov: draft.fov })
-                this.syncConfig()
-                const manager = this.game.playerConfigManager
-                const role = manager?.getCurrentProfile?.()
-                back.click()
-                if (role) this.assignInitialCamera(selected, role.id)
-            } else {
-                if (currentRole) this.applyPresetToRole(preset, draft, profiles, currentRole.id)
-                else {
-                    const profile = createProfileFromPreset(preset.id, profiles, draft)
-                    if (profile) this.createStudioProfile(profile, profiles)
-                    back.click()
-                }
+        const back = createVpButton({
+            label: "Volver al panel",
+            icon: "arrowLeft",
+            variant: "secondary",
+            size: "sm",
+            onClick: () => {
+                this.stopCameraTest()
                 if (!menu?.isVisible) menu?.toggle()
-            }
-        }
+                this.renderCameraProfiles()
+            },
+        })
+        bar.append(back)
+        const currentRole = this.game.playerConfigManager?.getCurrentProfile()
+        const apply = createVpButton({
+            label: currentRole ? `Usar en mi rol: ${currentRole.name}` : "Crear perfil",
+            icon: "checkCircle",
+            variant: "primary",
+            size: "sm",
+            onClick: () => {
+                const selected = profiles.find(profile => profile.id === this.selectedCameraProfileId)
+                if (selected) {
+                    Object.assign(selected, { distance: draft.distance, fov: draft.fov })
+                    this.syncConfig()
+                    const manager = this.game.playerConfigManager
+                    const role = manager?.getCurrentProfile?.()
+                    back.click()
+                    if (role) this.assignInitialCamera(selected, role.id)
+                } else {
+                    if (currentRole) this.applyPresetToRole(preset, draft, profiles, currentRole.id)
+                    else {
+                        const profile = createProfileFromPreset(preset.id, profiles, draft)
+                        if (profile) this.createStudioProfile(profile, profiles)
+                        back.click()
+                    }
+                    if (!menu?.isVisible) menu?.toggle()
+                }
+            },
+        })
         bar.append(apply)
         document.body.appendChild(bar)
         this.cameraTestBar = bar
@@ -818,42 +887,27 @@ export class GameConfigPanel {
     }
 
     createUI(parentContainer) {
+        injectConfigPanelStyles()
         this.container = document.createElement('div')
-        this.container.style.cssText = `
-            width: 100%; height: 100%;
-            display: flex; flex-direction: column; gap: 10px;
-            position: relative;
-        `
-
-        // Inject Styles for Scrollbar
-        const style = document.createElement('style')
-        style.innerHTML = `
-            .game-config-scroll::-webkit-scrollbar { width: 8px; }
-            .game-config-scroll::-webkit-scrollbar-track { background: #111; border-radius: 4px; }
-            .game-config-scroll::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
-            .game-config-scroll::-webkit-scrollbar-thumb:hover { background: #666; }
-            .active-logic-block { 
-                border: 2px solid #00FFFF !important; 
-                box-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
-                transition: all 0.2s;
-            }
-        `
-        this.container.appendChild(style)
+        this.container.className = 'vp-config-root'
 
         // Header
         const header = document.createElement('div')
-        header.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 10px;"
+        header.className = 'vp-config-header'
 
         const title = document.createElement('h3')
+        title.className = 'vp-config-title'
         this.title=title
         title.textContent = "Configuración de Partida"
-        title.style.margin = "0"
         header.appendChild(title)
 
         // Clear Button
-        const clearBtn = this.clearBtn = document.createElement('button')
-        clearBtn.textContent = "Limpiar Todo"
-        clearBtn.style.cssText = "background: #622; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;"
+        const clearBtn = this.clearBtn = createVpButton({
+            label: "Limpiar Todo",
+            icon: "delete",
+            variant: "danger",
+            size: "xs",
+        })
         clearBtn.onclick = () => {
             const profile=this.editingProfile
             const prompt=profile ? "¿Quitar los bloques propios, los cambios locales y el ciclo de "+profile.name+"? Se conservará la secuencia del mapa principal." :
@@ -872,44 +926,42 @@ export class GameConfigPanel {
         header.appendChild(clearBtn)
         this.container.appendChild(header)
 
-        // Tabs
-        const tabContainer = document.createElement('div')
-        tabContainer.style.cssText = "display: flex; gap: 20px; border-bottom: 2px solid #444; margin-bottom: 10px; padding-bottom: 5px; margin-top: 5px;"
-        
-        const tabSeq = this.tabSeq = document.createElement('button')
-        tabSeq.textContent = "Secuencias Lógicas"
-        tabSeq.style.cssText = "background: none; border: none; color: white; font-weight: bold; font-size: 16px; cursor: pointer; border-bottom: 2px solid white; padding: 5px;"
-        
-        const tabServer = this.tabServer = document.createElement('button')
-        tabServer.textContent = "Ajustes de Servidor"
-        tabServer.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
+        // Tabs bar (unified `.vp-tabs` + right-aligned Emote Studio shortcut)
+        const tabBar = document.createElement('div')
+        tabBar.className = 'vp-config-tabbar'
 
-        const tabModes = document.createElement('button')
-        tabModes.textContent = "Modos y Pantallas"
-        tabModes.title = "Pantallas de carga, transición, muerte y HUD; reglas de cada modo"
-        tabModes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
-        
-        tabContainer.appendChild(tabSeq)
-        tabContainer.appendChild(tabServer)
-        tabContainer.appendChild(tabModes)
-
-        const tabCameras = this.tabCameras = document.createElement('button')
-        tabCameras.textContent = "Cámaras"
-        tabCameras.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
-        tabContainer.appendChild(tabCameras)
-
-        // Emote studio: full-screen editor for this map's emotes and dances (loaded on first use).
-        const tabEmotes = document.createElement('button')
-        tabEmotes.textContent = "Emotes ✨"
-        tabEmotes.title = "Crea bailes y emotes para este mapa"
-        tabEmotes.style.cssText = "background: none; border: none; color: #888; font-size: 16px; cursor: pointer; padding: 5px;"
-        tabEmotes.onclick = () => {
-            import('./emotes/EmoteStudio')
-                .then(({ openEmoteStudio }) => openEmoteStudio(this.game))
-                .catch((err) => console.error('[EmoteStudio] Error al abrir el estudio de emotes:', err))
+        const switchTab = (id) => {
+            this.onCameraPreviewClose?.()
+            this.stopCameraTest()
+            this.contentCameras.style.display = id === 'cameras' ? 'flex' : 'none'
+            if (id === 'cameras') this.renderCameraProfiles()
+            if (id === 'sequences') this.flowEditor?.render()
+            this.contentSequences.style.display = id === 'sequences' ? "flex" : "none"
+            this.contentServerSettings.style.display = id === 'server' ? "flex" : "none"
+            this.contentModes.style.display = id === 'modes' ? "flex" : "none"
+            this.container.classList.toggle("vp-config-modes-open", id === "modes")
+            if (id === 'server') this.renderServerSettings()
+            if (id === 'modes') this.renderExperienceModes()
         }
-        tabContainer.appendChild(tabEmotes)
-        this.container.appendChild(tabContainer)
+
+        const tabs = createVpTabs({
+            activeId: 'sequences',
+            items: [
+                { id: 'sequences', label: 'Secuencias Lógicas' },
+                { id: 'server', label: 'Ajustes de Servidor' },
+                { id: 'modes', label: 'Modos y Muerte' },
+                { id: 'cameras', label: 'Cámaras' },
+            ],
+            onChange: switchTab,
+        })
+        tabBar.appendChild(tabs.element)
+
+        this.tabSeq = tabs.element.children[0]
+        this.tabServer = tabs.element.children[1]
+        this.tabModes = tabs.element.children[2]
+        this.tabCameras = tabs.element.children[3]
+
+        this.container.appendChild(tabBar)
 
         // Content Containers
         this.contentSequences = document.createElement('div')
@@ -917,72 +969,34 @@ export class GameConfigPanel {
         this.contentSequences.style.cssText = "display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0;"
 
         this.contentServerSettings = document.createElement('div')
-        this.contentServerSettings.style.cssText = "display: none; flex-direction: column; gap: 15px; flex: 1; overflow-y: auto; padding: 10px; background: #1a1a1a; border-radius: 8px; border: 1px solid #333;"
+        this.contentServerSettings.className = 'vp-config-pane vp-config-scroll'
+        this.contentServerSettings.style.display = "none"
 
         this.contentModes = document.createElement('div')
+        this.contentModes.className = "vp-config-scroll"
         this.contentModes.style.cssText = "display: none; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow-y: auto;"
         this.contentCameras = document.createElement('div')
         this.contentCameras.style.cssText = "display: none; flex-direction: column; gap: 10px; flex: 1; min-height: 0; min-width: 0; overflow: hidden; padding: 10px; background: transparent; border: 0;"
-        
+
         this.container.appendChild(this.contentSequences)
         this.container.appendChild(this.contentServerSettings)
         this.container.appendChild(this.contentModes)
         this.container.appendChild(this.contentCameras)
 
-        // Tab Switching Logic
-        tabSeq.onclick = () => {
-            this.onCameraPreviewClose?.(); this.stopCameraTest(); tabCameras.style.color = "#888"; tabCameras.style.fontWeight = "normal"; tabCameras.style.borderBottom = "none";
-            tabSeq.style.color = "white"; tabSeq.style.fontWeight = "bold"; tabSeq.style.borderBottom = "2px solid white";
-            tabServer.style.color = "#888"; tabServer.style.fontWeight = "normal"; tabServer.style.borderBottom = "none";
-            tabModes.style.color = "#888"; tabModes.style.fontWeight = "normal"; tabModes.style.borderBottom = "none";
-            this.contentSequences.style.display = "flex";
-            this.contentServerSettings.style.display = "none";
-            this.contentModes.style.display = "none";
-            this.contentCameras.style.display = "none";
-            this.flowEditor?.render()
-        }
-        tabServer.onclick = () => {
-            this.onCameraPreviewClose?.(); this.stopCameraTest(); tabCameras.style.color = "#888"; tabCameras.style.fontWeight = "normal"; tabCameras.style.borderBottom = "none";
-            tabServer.style.color = "white"; tabServer.style.fontWeight = "bold"; tabServer.style.borderBottom = "2px solid white";
-            tabSeq.style.color = "#888"; tabSeq.style.fontWeight = "normal"; tabSeq.style.borderBottom = "none";
-            tabModes.style.color = "#888"; tabModes.style.fontWeight = "normal"; tabModes.style.borderBottom = "none";
-            this.contentSequences.style.display = "none";
-            this.contentServerSettings.style.display = "flex";
-            this.contentModes.style.display = "none";
-            this.contentCameras.style.display = "none";
-            this.renderServerSettings();
-        }
-        tabModes.onclick = () => {
-            this.onCameraPreviewClose?.(); this.stopCameraTest(); tabCameras.style.color = "#888"; tabCameras.style.fontWeight = "normal"; tabCameras.style.borderBottom = "none";
-            tabModes.style.color = "white"; tabModes.style.fontWeight = "bold"; tabModes.style.borderBottom = "2px solid white";
-            tabSeq.style.color = "#888"; tabSeq.style.fontWeight = "normal"; tabSeq.style.borderBottom = "none";
-            tabServer.style.color = "#888"; tabServer.style.fontWeight = "normal"; tabServer.style.borderBottom = "none";
-            this.contentSequences.style.display = "none";
-            this.contentServerSettings.style.display = "none";
-            this.contentModes.style.display = "flex";
-            this.contentCameras.style.display = "none";
-            this.renderExperienceModes();
-        }
-        tabCameras.onclick = () => {
-            [tabSeq, tabServer, tabModes, tabCameras].forEach(tab => { tab.style.color = "#888"; tab.style.fontWeight = "normal"; tab.style.borderBottom = "none"; })
-            tabCameras.style.color = "white"; tabCameras.style.fontWeight = "bold"; tabCameras.style.borderBottom = "2px solid white"
-            this.contentSequences.style.display = this.contentServerSettings.style.display = this.contentModes.style.display = "none"
-            this.contentCameras.style.display = "flex"
-            this.renderCameraProfiles()
-        }
-
         const bar=this.profileBar=document.createElement("div")
         bar.className="rs-flow-profile"
         const choice=this.profileChoice=document.createElement("select")
+        choice.className = "vp-select"
         choice.setAttribute("aria-label","Secuencias de la configuración")
         choice.onchange=()=>this.editProfile(choice.value)
         const back=this.backToLobby=document.createElement("button")
+        back.className = "vp-btn vp-btn--secondary vp-btn--xs"
         back.textContent="Volver al lobby"
         back.onclick=()=>{
             const group=this.fromSpawnGroup
             this.fromSpawnGroup=false
             if(!group)this.game.roomMaps.edit("lobby")
-            tabServer.click()
+            this.tabServer.click()
             if(group)return
             this.contentServerSettings.querySelector("details[open]")?.scrollIntoView({block:"nearest"})
         }
@@ -1012,54 +1026,49 @@ export class GameConfigPanel {
 
     createSimulationControls(container) {
         const simCtn = document.createElement('div')
-        simCtn.style.cssText = "display: flex; gap: 5px; background: #222; padding: 8px; border-radius: 6px; align-items: center; border: 1px solid #444;"
+        simCtn.className = 'vp-config-simbar'
 
         const label = document.createElement('span')
         label.textContent = "Simulación:"
-        label.style.cssText = "font-size: 11px; color: #aaa; margin-right: 5px;"
+        label.style.cssText = "font-size: var(--vp-text-sm); color: var(--vp-muted); margin-right: 4px; font-weight: 700;"
         simCtn.appendChild(label)
 
         // Helper
-        const createCtrlBtn = (icon, title, color, onClick) => {
-            const btn = document.createElement('button')
-            btn.innerHTML = icon
-            btn.title = title
-            btn.style.cssText = `
-                background: #333; color: ${color}; border: 1px solid #555; 
-                width: 30px; height: 30px; border-radius: 4px; cursor: pointer;
-                display: flex; align-items: center; justify-content: center; font-size: 14px;
-            `
-            btn.onclick = onClick
-            btn.onmouseenter = () => { if (btn.dataset.active !== "true") btn.style.background = "#444" }
-            btn.onmouseleave = () => { if (btn.dataset.active !== "true") btn.style.background = "#333" }
+        const createCtrlBtn = (iconName, title, color, onClick) => {
+            const btn = createVpButton({
+                icon: iconName,
+                variant: "icon",
+                size: "xs",
+                title,
+                ariaLabel: title,
+                onClick,
+            })
+            btn.style.color = color
             simCtn.appendChild(btn)
             return btn
         }
 
-        this.playBtn = createCtrlBtn("▶", "Iniciar Simulación", "#0f0", () => this.logicSystem.playConfig())
-        this.pauseBtn = createCtrlBtn("⏸", "Pausar", "#fa0", () => this.logicSystem.pauseConfig())
-        const stopBtn = createCtrlBtn("⏹", "Detener / Reiniciar", "#f44", () => this.logicSystem.stopConfig())
+        this.playBtn = createCtrlBtn("play", "Iniciar Simulación", "var(--vp-success)", () => this.logicSystem.playConfig())
+        this.pauseBtn = createCtrlBtn("pause", "Pausar", "var(--vp-warning)", () => this.logicSystem.pauseConfig())
+        const stopBtn = createCtrlBtn("stop", "Detener / Reiniciar", "var(--vp-danger)", () => this.logicSystem.stopConfig())
 
         // Separator
         const sep = document.createElement('div')
-        sep.style.cssText = "width: 1px; height: 20px; background: #555; margin: 0 5px;"
+        sep.style.cssText = "width: 1px; height: 20px; background: var(--vp-border-strong); margin: 0 4px;"
         simCtn.appendChild(sep)
 
-        createCtrlBtn("⏮", "Ver paso anterior del recorrido", "#fff", () => this.flowEditor?.browse(-1))
-        createCtrlBtn("⏭", "Ver paso siguiente del recorrido", "#fff", () => this.flowEditor?.browse(1))
+        createCtrlBtn("prev", "Ver paso anterior del recorrido", "#fff", () => this.flowEditor?.browse(-1))
+        createCtrlBtn("next", "Ver paso siguiente del recorrido", "#fff", () => this.flowEditor?.browse(1))
 
         // Time Display
         const timeContainer = document.createElement('div')
         timeContainer.style.cssText = "margin-left: auto; display: flex; align-items: center; gap: 5px;"
 
-        const timeIcon = document.createElement('span')
-        timeIcon.textContent = "⏱"
-        timeIcon.style.fontSize = "12px"
-        timeContainer.appendChild(timeIcon)
+        timeContainer.appendChild(createVpIcon("clock", { size: 14, color: "var(--vp-accent)" }))
 
         this.timeDisplay = document.createElement('span')
+        this.timeDisplay.className = 'vp-config-time'
         this.timeDisplay.textContent = "00:00"
-        this.timeDisplay.style.cssText = "font-family: monospace; font-size: 14px; color: #0ff;"
         timeContainer.appendChild(this.timeDisplay)
 
         simCtn.appendChild(timeContainer)
@@ -1116,20 +1125,26 @@ export class GameConfigPanel {
         if (!this.playBtn || !this.pauseBtn) return
 
         if (isPlaying && !isPaused) {
-            this.playBtn.style.background = "#050" // Active Green
+            this.playBtn.style.background = "var(--vp-success-bg)"
+            this.playBtn.style.borderColor = "var(--vp-success)"
             this.playBtn.dataset.active = "true"
-            this.pauseBtn.style.background = "#333"
+            this.pauseBtn.style.background = ""
+            this.pauseBtn.style.borderColor = ""
             this.pauseBtn.dataset.active = "false"
         } else if (isPaused) {
-            this.playBtn.style.background = "#333"
+            this.playBtn.style.background = ""
+            this.playBtn.style.borderColor = ""
             this.playBtn.dataset.active = "false"
-            this.pauseBtn.style.background = "#530" // Active Orange
+            this.pauseBtn.style.background = "var(--vp-warning-bg)"
+            this.pauseBtn.style.borderColor = "var(--vp-warning)"
             this.pauseBtn.dataset.active = "true"
         } else {
             // Stopped
-            this.playBtn.style.background = "#333"
+            this.playBtn.style.background = ""
+            this.playBtn.style.borderColor = ""
             this.playBtn.dataset.active = "false"
-            this.pauseBtn.style.background = "#333"
+            this.pauseBtn.style.background = ""
+            this.pauseBtn.style.borderColor = ""
             this.pauseBtn.dataset.active = "false"
         }
     }
@@ -1163,19 +1178,21 @@ export class GameConfigPanel {
     createTextInput(val, onChange, sync = true) {
         const input = document.createElement('input')
         input.type = 'text'
+        input.className = 'vp-input'
         input.value = val
-        input.style.cssText = "background: #222; border: 1px solid #555; color: white; padding: 2px 5px; width: 120px;"
+        input.style.cssText = "padding: 4px 8px; width: 130px; font-size: var(--vp-text-md);"
         input.onchange = (e) => { onChange(e.target.value); if (sync) this.syncConfig(); }
         return input
     }
 
-    createNumberInput(val, onChange, placeholder, width = 60) {
+    createNumberInput(val, onChange, placeholder, width = 64) {
         const input = document.createElement('input')
         input.type = 'number'
+        input.className = 'vp-input'
         input.value = val
         input.min = 0
         input.placeholder = placeholder
-        input.style.cssText = `background: #222; border: 1px solid #555; color: white; padding: 2px 5px; width: ${width}px; text-align: center;`
+        input.style.cssText = `padding: 4px 6px; width: ${width}px; text-align: center; font-size: var(--vp-text-md);`
         input.onchange = (e) => { onChange(parseFloat(e.target.value) || 0); this.syncConfig(); }
         return input
     }
@@ -1196,11 +1213,12 @@ export class GameConfigPanel {
 
         const createInput = (val, setVal, placeholder) => {
             const inp = document.createElement('input')
+            inp.className = 'vp-input'
             inp.type = 'number'
             inp.value = val
             inp.min = 0
             inp.placeholder = placeholder
-            inp.style.cssText = "background: #222; border: 1px solid #555; color: white; width: 40px; text-align: center; padding: 2px;"
+            inp.style.cssText = "width: 48px; text-align: center; padding: 4px; font-size: var(--vp-text-sm);"
             inp.onchange = (e) => {
                 setVal(Math.max(0, Math.floor(Number(e.target.value) || 0)))
                 updateTime()
@@ -1223,28 +1241,21 @@ export class GameConfigPanel {
         const isSelectionMode = !!onSelectCallback
         // UI Overlay
         const overlay = document.createElement('div')
-        overlay.style.cssText = `
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0, 0, 0, 0.85); z-index: 100005;
-            display: flex; align-items: center; justify-content: center;
-        `
+        overlay.className = 'vp-overlay'
+        overlay.style.zIndex = '6000'
 
         const panel = document.createElement('div')
-        panel.style.cssText = `
-            background: #222; border: 1px solid #444; border-radius: 12px;
-            width: min(700px, 90vw); box-sizing: border-box; max-height: 80vh; padding: 25px; display: flex; flex-direction: column; gap: 15px;
-            box-shadow: 0 0 40px rgba(0,0,0,0.6); font-family: sans-serif;
-        `
+        panel.className = 'vp-modal'
+        panel.style.cssText = "width: min(700px, 100%); max-height: 82vh; padding: 20px; gap: 14px;"
         overlay.appendChild(panel)
 
         // Header & Info
         const header = document.createElement('div')
-        header.style.cssText = "display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #555; padding-bottom: 10px;"
+        header.className = 'vp-config-header'
 
         const title = document.createElement('h3')
+        title.className = 'vp-config-title'
         title.textContent = isSelectionMode ? "Bloque de secuencias de la partida" : "Editor de Señales Cronológico"
-        title.style.margin = "0"
-        title.style.color = "#fff"
 
         // Duration Info
         const totalSeconds = block.duration || 0
@@ -1252,7 +1263,7 @@ export class GameConfigPanel {
         const m = Math.floor((totalSeconds % 3600) / 60)
         const s = Math.floor(totalSeconds % 60)
         const durationInfo = document.createElement('div')
-        durationInfo.innerHTML = `<span style="color:#aaa;">Duración del Bloque:</span> <span style="color:#0ff; font-family:monospace; font-size:14px;">${h}h ${m}m ${s}s</span>`
+        durationInfo.innerHTML = `<span style="color:var(--vp-muted); font-size:var(--vp-text-sm);">Duración:</span> <span class="vp-badge vp-badge--sm vp-badge--accent" style="font-family:var(--vp-font-mono);">${h}h ${m}m ${s}s</span>`
 
         if (isDay) {
             durationInfo.textContent = `${block.label} · ${formatTimeOfDayHHMM(block.time)} · ${h}h ${m}m`
@@ -1271,35 +1282,36 @@ export class GameConfigPanel {
 
         // --- Signal Timeline Container ---
         const timeline = document.createElement('div')
-        timeline.className = "game-config-scroll"
-        timeline.style.cssText = `
-            flex: 1; overflow-y: auto; background: #181818; 
-            border: 1px solid #333; border-radius: 8px; padding: 10px;
-            display: flex; flex-direction: column; gap: 10px;
-        `
+        timeline.className = "vp-config-pane game-config-scroll"
+        timeline.style.cssText += "gap: 10px;"
 
         // Helper: Signal Action Button (Select or Edit)
         const createActionBtn = (signalName) => {
             if (!isSelectionMode) return null
-            const btn = document.createElement('button')
-            btn.innerHTML = "✔"
-            btn.title = "Seleccionar esta señal"
-            btn.style.cssText = "background: #2a2; color: white; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-weight: bold;"
-            btn.onclick = () => {
-                onSelectCallback(signalName)
-                document.body.removeChild(overlay)
-            }
+            const btn = createVpButton({
+                icon: "check",
+                variant: "accent",
+                size: "xs",
+                title: "Seleccionar esta señal",
+                onClick: () => {
+                    onSelectCallback(signalName)
+                    document.body.removeChild(overlay)
+                },
+            })
+            btn.style.background = "var(--vp-success)"
             return btn
         }
 
         // 1. Start Signal (Fixed Top)
         const rowStart = document.createElement('div')
-        rowStart.style.cssText = "background: #113311; padding: 10px; border-radius: 6px; border-left: 4px solid #0f0; display: flex; align-items: center; gap: 10px;"
+        rowStart.className = 'vp-accent-tinted'
+        rowStart.style.setProperty('--vp-item-accent', 'var(--vp-success)')
+        rowStart.style.cssText += "padding: 10px 12px; border-radius: var(--vp-radius); border-left: 6px solid var(--vp-success); display: flex; align-items: center; gap: 10px;"
 
-        rowStart.innerHTML = `<strong style="color:#0f0; width: 60px;">T: 0s</strong>`
+        rowStart.innerHTML = `<span class="vp-badge vp-badge--sm vp-badge--success">T: 0s</span>`
         const lblStart = document.createElement('span')
         lblStart.textContent = isDay ? "INICIO DEL ESTADO" : "INICIO DEL BLOQUE"
-        lblStart.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
+        lblStart.style.cssText = "flex:1; color: var(--vp-muted); font-size: var(--vp-text-sm); font-weight: 700;"
 
         const inputStart = this.createTextInput(block.signalStart || "", (val) => block.signalStart = val, !onSaveState)
         inputStart.placeholder = "Nombre señal inicio..."
@@ -1335,10 +1347,11 @@ export class GameConfigPanel {
 
                 // Validation
                 const isOutOfRange = offset(intSig) > (block.duration || 0)
-                const borderColor = isOutOfRange ? "#cc0" : "#aaa"
-                const bgColor = isOutOfRange ? "#332" : "#2a2a2a"
+                const accentVar = isOutOfRange ? "var(--vp-warning)" : "var(--vp-indigo)"
 
-                row.style.cssText = `background: ${bgColor}; padding: 8px; border-radius: 6px; border-left: 4px solid ${borderColor}; display: flex; align-items: center; gap: 10px;`
+                row.className = 'vp-accent-tinted'
+                row.style.setProperty('--vp-item-accent', accentVar)
+                row.style.cssText += `padding: 8px 10px; border-radius: var(--vp-radius); border-left: 6px solid ${accentVar}; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;`
 
                 // Time Group
                 const timeGroup = this.createTimeInputGroup(intSig.time, (newTime) => {
@@ -1353,7 +1366,8 @@ export class GameConfigPanel {
 
                 // Mode Selector
                 const modeSel = document.createElement('select')
-                modeSel.style.cssText = `background: #222; color: ${isOutOfRange ? '#cc0' : '#ddd'}; border: 1px solid #555; font-size: 11px; width: 130px;`
+                modeSel.className = 'vp-select'
+                modeSel.style.cssText = `font-size: var(--vp-text-sm); width: 175px; padding: 5px 32px 5px 10px; color: ${isOutOfRange ? 'var(--vp-warning)' : 'var(--vp-text)'};`
                 const modes = ["Activar al transcurrir", "Activar en el momento"]
                 modes.forEach(m => {
                     const opt = document.createElement('option')
@@ -1369,26 +1383,26 @@ export class GameConfigPanel {
                 const sIn = this.createTextInput(intSig.signal, (v) => intSig.signal = v, !onSaveState)
                 sIn.placeholder = "Nombre señal..."
                 sIn.style.flex = "1"
-                if (isOutOfRange) sIn.style.color = "#cc0"
+                if (isOutOfRange) sIn.style.color = "var(--vp-warning)"
                 if (isSelectionMode) sIn.disabled = true;
 
                 // Delete
-                const del = document.createElement('button')
-                del.textContent = "🗑"
-                del.style.cssText = "background: #422; color: #fcc; border: none; padding: 5px; border-radius: 4px; cursor: pointer;"
-                del.onclick = () => {
-                    block.intervalSignals.splice(idx, 1)
-                    sync()
-                    renderIntervals()
-                }
+                const del = createVpButton({
+                    icon: "delete",
+                    variant: "danger",
+                    size: "xs",
+                    title: "Eliminar señal",
+                    onClick: () => {
+                        block.intervalSignals.splice(idx, 1)
+                        sync()
+                        renderIntervals()
+                    },
+                })
                 if (isSelectionMode) del.style.display = "none"
 
                 // Range Warning Icon
                 if (isOutOfRange) {
-                    const warn = document.createElement('span')
-                    warn.textContent = "⚠"
-                    warn.title = "Fuera del rango de duración"
-                    warn.style.cssText = "color: #cc0; cursor: help; font-size:14px;"
+                    const warn = createVpIcon("warning", { size: 16, color: "var(--vp-warning)", title: "Fuera del rango de duración" })
                     row.appendChild(warn)
                 }
 
@@ -1413,30 +1427,33 @@ export class GameConfigPanel {
         // Add Button Row
         const createAddButtonRow = () => {
             const row = document.createElement('div')
-            row.style.textAlign = "center"
-            row.style.padding = "10px"
-            const btn = document.createElement('button')
-            btn.innerHTML = "+ Agregar Señal Intermedia"
-            btn.style.cssText = "background: #333; color: white; border: 1px dashed #666; width: 100%; padding: 8px; cursor: pointer;"
-            btn.onmouseenter = () => btn.style.background = "#444"
-            btn.onmouseleave = () => btn.style.background = "#333"
-            btn.onclick = () => {
-                block.intervalSignals.push({ time: Math.floor((block.duration || 0) / 2), signal: "signal_event", mode: "Activar al transcurrir" })
-                sync()
-                renderIntervals()
-            }
+            row.style.padding = "4px 0"
+            const btn = createVpButton({
+                label: "Agregar Señal Intermedia",
+                icon: "add",
+                variant: "secondary",
+                size: "sm",
+                onClick: () => {
+                    block.intervalSignals.push({ time: Math.floor((block.duration || 0) / 2), signal: "signal_event", mode: "Activar al transcurrir" })
+                    sync()
+                    renderIntervals()
+                },
+            })
+            btn.style.width = "100%"
             row.appendChild(btn)
             return row
         }
 
         // 3. End Signal (Fixed Bottom)
         const rowEnd = document.createElement('div')
-        rowEnd.style.cssText = "background: #331111; padding: 10px; border-radius: 6px; border-left: 4px solid #f44; display: flex; align-items: center; gap: 10px;"
+        rowEnd.className = 'vp-accent-tinted'
+        rowEnd.style.setProperty('--vp-item-accent', 'var(--vp-danger)')
+        rowEnd.style.cssText += "padding: 10px 12px; border-radius: var(--vp-radius); border-left: 6px solid var(--vp-danger); display: flex; align-items: center; gap: 10px;"
 
-        rowEnd.innerHTML = `<strong style="color:#f44; width: 60px;">T: FIN</strong>`
+        rowEnd.innerHTML = `<span class="vp-badge vp-badge--sm vp-badge--danger">T: FIN</span>`
         const lblEnd = document.createElement('span')
         lblEnd.textContent = isDay ? "FINAL DEL ESTADO" : "FINAL DEL BLOQUE"
-        lblEnd.style.cssText = "flex:1; color: #888; font-size: 12px; font-style: italic;"
+        lblEnd.style.cssText = "flex:1; color: var(--vp-muted); font-size: var(--vp-text-sm); font-weight: 700;"
 
         const inputEnd = this.createTextInput(block.signalEnd || "", (val) => block.signalEnd = val, !onSaveState)
         inputEnd.placeholder = "Nombre señal final..."
@@ -1457,24 +1474,20 @@ export class GameConfigPanel {
 
         // Footer
         const footer = document.createElement('div')
-        footer.style.textAlign = "right"
-        const closeBtn = document.createElement('button')
-        // Changes text if selecting or editing
-        closeBtn.textContent = isSelectionMode ? "Cancelar / Cerrar" : "Guardar y Cerrar"
-        closeBtn.style.cssText = "background: #44f; color: white; border: none; padding: 10px 20px; font-size: 14px; border-radius: 4px; cursor: pointer;"
-        closeBtn.onclick = () => {
-            this.onCameraPreviewClose?.(); this.stopCameraTest()
-            document.body.removeChild(overlay)
-            if (onSaveState) onSaveState(block)
-            else if (!isSelectionMode) this.render()
-        }
-        if (onSaveState) {
-            const cancel = document.createElement("button")
-            cancel.textContent = "Cancelar"
-            cancel.style.cssText = "padding:10px 16px;margin-right:10px;color:white;background:#444;border:0;border-radius:4px;cursor:pointer"
-            cancel.onclick = () => overlay.remove()
-            footer.append(cancel)
-        }
+        footer.style.cssText = "display: flex; justify-content: flex-end;"
+        const closeBtn = createVpButton({
+            label: isSelectionMode ? "Cancelar / Cerrar" : "Guardar y Cerrar",
+            icon: isSelectionMode ? "close" : "check",
+            variant: "primary",
+            onClick: () => {
+                this.onCameraPreviewClose?.()
+                this.stopCameraTest()
+                document.body.removeChild(overlay)
+                if (onSaveState) onSaveState(block)
+                else if (!isSelectionMode) this.render()
+            },
+        })
+        if (onSaveState) footer.appendChild(createVpButton({ label: "Cancelar", variant: "secondary", onClick: () => overlay.remove() }))
         footer.appendChild(closeBtn)
         panel.appendChild(footer)
 

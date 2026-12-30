@@ -1,0 +1,25 @@
+{
+  "name": "@viper/ui-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless HUD/UI component engine with swappable theme packs and responsive layout system",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types/index.ts",
+    "./tokens": "./src/tokens/index.ts",
+    "./layout": "./src/layout/index.ts",
+    "./registry": "./src/registry/index.ts",
+    "./runtime": "./src/runtime/index.ts",
+    "./editor": "./src/editor/index.ts",
+    "./pack": "./src/pack/index.ts",
+    "./system": "./src/system/index.ts",
+    "./icons": "./src/icons/index.ts",
+    "./primitives": "./src/primitives/dom.ts",
+    "./define": "./src/primitives/defineVisualComponent.ts",
+    "./core": "./src/core.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

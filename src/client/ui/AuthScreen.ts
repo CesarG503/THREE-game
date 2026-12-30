@@ -1,6 +1,12 @@
+import { createElement } from "@viper/ui-engine/core";
+import {
+	createVpButton,
+	createVpField,
+	createVpIcon,
+	injectVpSystemStyles,
+} from "@viper/ui-components";
 import { setStoredAuth, type StoredAuthSession } from "../platform/auth";
 import { submitAuth } from "../platform/api";
-import { injectPlatformStyles } from "./platform/styles";
 export { clearStoredAuth, getStoredAuth } from "../platform/auth";
 
 export interface AuthScreenOptions {
@@ -21,11 +27,86 @@ const HIDDEN_GAME_IDS = [
 	"move-prompt-container",
 ];
 
+const AUTH_STYLE_ID = "vp-auth-screen-styles";
+
+function injectAuthScreenStyles(): void {
+	injectVpSystemStyles();
+	if (typeof document === "undefined" || !document.head) return;
+	if (document.getElementById(AUTH_STYLE_ID)) return;
+
+	const style = document.createElement("style");
+	style.id = AUTH_STYLE_ID;
+	style.textContent = `
+		#auth-screen.vp-auth-overlay {
+			z-index: 4000;
+			background:
+				radial-gradient(circle, rgba(255, 255, 255, 0.06) 1.5px, transparent 1.5px),
+				radial-gradient(circle at 78% 16%, color-mix(in srgb, var(--vp-magenta) 26%, transparent), transparent 34%),
+				radial-gradient(circle at 18% 84%, color-mix(in srgb, var(--vp-cyan) 22%, transparent), transparent 32%),
+				var(--vp-bg);
+			background-size: 26px 26px, 100% 100%, 100% 100%, 100% 100%;
+			backdrop-filter: none;
+		}
+
+		#auth-screen .vp-auth-card {
+			width: min(440px, 100%);
+		}
+
+		#auth-screen .vp-auth-header {
+			gap: var(--vp-space-3);
+			justify-content: flex-start;
+		}
+
+		#auth-screen .vp-auth-mark {
+			width: 44px;
+			height: 44px;
+			flex-shrink: 0;
+			display: grid;
+			place-items: center;
+			border-radius: var(--vp-radius-pill);
+			background: linear-gradient(180deg, var(--vp-accent-hover), var(--vp-accent));
+			border: 2.5px solid var(--vp-ink, var(--vp-border-strong));
+			box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 3px 0 var(--vp-ink, var(--vp-border-strong));
+			color: var(--vp-ink, var(--vp-bg));
+		}
+
+		#auth-screen .vp-auth-body {
+			display: flex;
+			flex-direction: column;
+			gap: var(--vp-space-3);
+		}
+
+		#auth-screen .vp-auth-status {
+			min-height: 20px;
+			font-family: var(--vp-font-display);
+			font-size: var(--vp-text-lg);
+			font-weight: 800;
+			color: var(--vp-warning);
+		}
+
+		#auth-screen .vp-auth-status.is-error {
+			color: var(--vp-danger);
+		}
+
+		#auth-screen .vp-auth-actions {
+			display: flex;
+			flex-direction: column;
+			gap: var(--vp-space-2);
+			margin-top: var(--vp-space-1);
+		}
+
+		#auth-screen .vp-auth-actions .vp-btn {
+			width: 100%;
+		}
+	`;
+	document.head.appendChild(style);
+}
+
 export function renderAuthScreen(
 	onAuthenticated: (auth: StoredAuthSession) => void,
 	options: AuthScreenOptions = {},
 ): () => void {
-	injectPlatformStyles();
+	injectAuthScreenStyles();
 	let mode: "login" | "register" = "login";
 	const hiddenStates = new Map<string, string | null>();
 
@@ -36,71 +117,65 @@ export function renderAuthScreen(
 		el.style.display = "none";
 	});
 
-	const container = document.createElement("div");
+	const container = createElement("div", "vp-overlay vp-auth-overlay");
 	container.id = "auth-screen";
-	container.style.cssText = `
-		position: fixed;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		background:
-			radial-gradient(circle at 74% 18%, rgba(139, 92, 246, 0.24), transparent 32%),
-			radial-gradient(circle at 18% 86%, rgba(8, 217, 255, 0.16), transparent 30%),
-			#05070d;
-		color: #f8fafc;
-		font-family: var(--vp-font);
-		z-index: 4000;
-		padding: 24px;
-	`;
 
-	const panel = document.createElement("form");
-	panel.style.cssText = `
-		width: min(420px, 100%);
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-		padding: 28px;
-		background: rgba(17, 19, 27, 0.94);
-		border: 1px solid rgba(255, 255, 255, 0.12);
-		border-radius: var(--vp-radius);
-		box-shadow: 0 24px 70px rgba(0,0,0,0.38);
-		backdrop-filter: blur(14px);
-	`;
+	const panel = createElement("form", "vp-modal vp-auth-card");
 
-	const title = document.createElement("h1");
-	title.style.cssText = "margin: 0; font-size: 30px; line-height: 1.1;";
+	const header = createElement("div", "vp-modal-header vp-auth-header");
+	const mark = createElement("div", "vp-auth-mark");
+	mark.setAttribute("aria-hidden", "true");
+	mark.appendChild(createVpIcon("gamepad", { size: 22 }));
 
-	const subtitle = document.createElement("p");
-	subtitle.style.cssText = "margin: 0 0 6px; color: #94a3b8; font-size: 14px;";
+	const titleGroup = createElement("div", "vp-modal-title-group");
+	const title = createElement("h1", "vp-modal-title");
+	const subtitle = createElement("p", "vp-modal-subtitle");
+	titleGroup.append(title, subtitle);
+	header.append(mark, titleGroup);
 
-	const username = createInput("Usuario", "text", "username");
-	username.autocomplete = "username";
-	username.style.display = "none";
+	const body = createElement("div", "vp-modal-body vp-auth-body");
 
-	const email = createInput("Email", "email", "email");
-	email.autocomplete = "email";
+	const usernameInput = createInput("Usuario", "text", "username");
+	usernameInput.autocomplete = "username";
+	const usernameField = createVpField({
+		label: "Usuario",
+		control: usernameInput,
+		htmlFor: usernameInput.id,
+	});
+	usernameField.style.display = "none";
 
-	const password = createInput("Contrasena", "password", "password");
-	password.autocomplete = "current-password";
+	const emailInput = createInput("Email", "email", "email");
+	emailInput.autocomplete = "email";
+	const emailField = createVpField({
+		label: "Email o usuario",
+		control: emailInput,
+		htmlFor: emailInput.id,
+	});
+	const emailLabel = emailField.querySelector<HTMLLabelElement>(".vp-field-label");
 
-	const status = document.createElement("div");
-	status.style.cssText = "min-height: 20px; color: #fbbf24; font-size: 13px;";
+	const passwordInput = createInput("Contrasena", "password", "password");
+	passwordInput.autocomplete = "current-password";
+	const passwordField = createVpField({
+		label: "Contraseña",
+		control: passwordInput,
+		htmlFor: passwordInput.id,
+	});
 
-	const submit = document.createElement("button");
+	const status = createElement("div", "vp-toast vp-auth-status");
+	status.setAttribute("role", "status");
+	status.setAttribute("aria-live", "polite");
+
+	const actions = createElement("div", "vp-auth-actions");
+	const submit = createVpButton({
+		label: "Entrar",
+		variant: "primary",
+	});
 	submit.type = "submit";
-	submit.style.cssText = buttonStyles("#2563eb");
 
-	const toggle = document.createElement("button");
-	toggle.type = "button";
-	toggle.style.cssText = `
-		background: transparent;
-		color: #93c5fd;
-		border: 1px solid #334155;
-		padding: 10px 14px;
-		border-radius: 8px;
-		cursor: pointer;
-		font-size: 14px;
-	`;
+	const toggle = createVpButton({
+		label: "Crear cuenta nueva",
+		variant: "secondary",
+	});
 
 	const updateMode = () => {
 		const isRegister = mode === "register";
@@ -108,13 +183,15 @@ export function renderAuthScreen(
 		subtitle.textContent = options.subtitle || (isRegister
 			? "Registro preliminar para empezar a guardar datos del juego."
 			: "Usa tu cuenta de prueba para continuar.");
-		username.style.display = isRegister ? "block" : "none";
-		username.required = isRegister;
-		email.type = isRegister ? "email" : "text";
-		email.placeholder = isRegister ? "Email" : "Email o usuario";
-		password.autocomplete = isRegister ? "new-password" : "current-password";
+		usernameField.style.display = isRegister ? "flex" : "none";
+		usernameInput.required = isRegister;
+		if (emailLabel) emailLabel.textContent = isRegister ? "Email" : "Email o usuario";
+		emailInput.type = isRegister ? "email" : "text";
+		emailInput.placeholder = isRegister ? "tu@email.com" : "Email o usuario";
+		passwordInput.autocomplete = isRegister ? "new-password" : "current-password";
 		submit.textContent = isRegister ? "Registrarme" : "Entrar";
 		toggle.textContent = isRegister ? "Ya tengo cuenta" : "Crear cuenta nueva";
+		status.classList.remove("is-error");
 		status.textContent = "";
 	};
 
@@ -125,51 +202,40 @@ export function renderAuthScreen(
 
 	panel.onsubmit = async (event) => {
 		event.preventDefault();
-		status.style.color = "#fbbf24";
+		status.classList.remove("is-error");
 		status.textContent = "Conectando...";
 		submit.disabled = true;
 
 		try {
 			const auth = await submitAuth(mode, {
-				email: email.value,
-				username: username.value,
-				password: password.value,
+				email: emailInput.value,
+				username: usernameInput.value,
+				password: passwordInput.value,
 			});
 			setStoredAuth(auth);
 			onAuthenticated(auth);
 		} catch (err) {
-			status.style.color = "#f87171";
+			status.classList.add("is-error");
 			status.textContent = err instanceof Error ? err.message : "No se pudo autenticar";
 		} finally {
 			submit.disabled = false;
 		}
 	};
 
-	panel.appendChild(title);
-	panel.appendChild(subtitle);
-	panel.appendChild(username);
-	panel.appendChild(email);
-	panel.appendChild(password);
-	panel.appendChild(status);
-	panel.appendChild(submit);
-	panel.appendChild(toggle);
-
+	actions.append(submit, toggle);
 	if (options.onCancel) {
-		const cancel = document.createElement("button");
-		cancel.type = "button";
-		cancel.textContent = options.cancelText || "Volver";
-		cancel.style.cssText = `
-			background: transparent;
-			color: #cbd5e1;
-			border: none;
-			padding: 8px 12px;
-			cursor: pointer;
-			font-size: 14px;
-		`;
-		cancel.onclick = options.onCancel;
-		panel.appendChild(cancel);
+		const cancel = createVpButton({
+			label: options.cancelText || "Volver",
+			variant: "ghost",
+			size: "sm",
+			icon: "arrowLeft",
+			onClick: options.onCancel,
+		});
+		actions.appendChild(cancel);
 	}
 
+	body.append(usernameField, emailField, passwordField, status, actions);
+	panel.append(header, body);
 	container.appendChild(panel);
 	document.body.appendChild(container);
 	updateMode();
@@ -183,36 +249,12 @@ export function renderAuthScreen(
 	};
 }
 
-function createInput(placeholder: string, type: string, name: string) {
-	const input = document.createElement("input");
+function createInput(placeholder: string, type: string, name: string): HTMLInputElement {
+	const input = createElement("input", "vp-input");
+	input.id = `vp-auth-${name}`;
 	input.name = name;
 	input.type = type;
 	input.placeholder = placeholder;
 	input.required = true;
-	input.style.cssText = `
-		width: 100%;
-		box-sizing: border-box;
-		background: #0f172a;
-		color: #f8fafc;
-		border: 1px solid rgba(255, 255, 255, 0.12);
-		border-radius: var(--vp-radius);
-		padding: 12px 14px;
-		font-size: 15px;
-		outline: none;
-	`;
 	return input;
-}
-
-function buttonStyles(color: string) {
-	return `
-		background: ${color === "#2563eb" ? "var(--vp-purple)" : color};
-		color: white;
-		border: none;
-		padding: 12px 16px;
-		border-radius: var(--vp-radius);
-		cursor: pointer;
-		font-size: 16px;
-		font-weight: 700;
-		box-shadow: 0 0 24px rgba(139, 92, 246, 0.32);
-	`;
 }

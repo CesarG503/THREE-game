@@ -6,8 +6,8 @@ import { createDefaultDeathScreenElements } from "../../types/experienceMode.typ
 import type { MapScreenPresetSlot, MapScreensConfig, ScreenPresetKind } from "../../types/screenExperience.types";
 import type { ScreenPlaybackRole } from "../../managers/screens/ScreenExperiencePlayer";
 import { sanitizeColor } from "../../utils/sanitize";
-import { StudioTokens } from "../studio/StudioTokens";
-import { renderStudioIcon } from "../studio/StudioIcons";
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core";
+import { createVpBadge, createVpButton, createVpModal } from "@viper/ui-components";
 import { isValidDeathPresetName } from "./deathLibraryHelpers.mjs";
 import {
 	createMotionRenderer,
@@ -499,16 +499,8 @@ export class ScreenThumbnailRegistry {
 	private createNeutralFallback(label: string): HTMLElement {
 		const fallback = document.createElement("div");
 		fallback.className = "viper-em-thumb-fallback";
-		fallback.style.cssText = `
-			position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-			padding:12px;text-align:center;
-			background:radial-gradient(circle at 50% 35%, rgba(0,210,255,0.08), rgba(9,11,14,0.82) 75%);
-			color:${StudioTokens.colors.textSecondary};font-size:12px;font-weight:600;
-			letter-spacing:0.2px;user-select:none;
-		`;
 		const text = document.createElement("span");
 		text.textContent = label;
-		text.style.cssText = "max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;";
 		fallback.appendChild(text);
 		return fallback;
 	}
@@ -540,35 +532,23 @@ export function createScreenCard(
 	const card = document.createElement("article");
 	card.className = `viper-em-card map-screen-slot ${descriptor.slotClass}`;
 	card.dataset.slotId = descriptor.slotId;
-	card.style.cssText = `
-		display:flex;flex-direction:column;gap:8px;min-width:0;
-		background:#1e2027;border:1px solid #2d303b;border-radius:8px;padding:10px;
-		transition:border-color 0.15s ease, background 0.15s ease;
-	`;
-
-	// Header row: slot label + subtle badge
 	const header = document.createElement("div");
-	header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;";
-
-	const slotTitle = document.createElement("span");
-	slotTitle.textContent = descriptor.slotLabel;
-	slotTitle.style.cssText = "font-size:12px;font-weight:700;color:#00d2ff;letter-spacing:0.2px;";
-
+	header.className = "viper-em-card-header";
+	const icons: Record<string, VpIconName> = {
+		death: "heart", loadingPresetId: "refresh", transitionInPresetId: "login", transitionOutPresetId: "logout",
+	};
+	const slotTitle = document.createElement("strong");
+	slotTitle.append(createVpIcon(icons[descriptor.slotId] ?? "layers"), descriptor.slotLabel);
 	const badgeEl = document.createElement("span");
 	badgeEl.className = "viper-em-card-badge";
 	applyBadgeStyle(badgeEl, descriptor.statusBadge, descriptor.statusTone);
 	header.append(slotTitle, badgeEl);
 
-	// 16:9 Thumbnail stage (focusable for keyboard hover-preview, not a button so control count stays clean)
 	const thumbHost = document.createElement("div");
 	thumbHost.className = "viper-em-thumb-stage";
 	thumbHost.tabIndex = 0;
 	thumbHost.setAttribute("role", "img");
 	thumbHost.setAttribute("aria-label", `Miniatura de ${descriptor.slotLabel}: ${descriptor.appliedName}`);
-	thumbHost.style.cssText = `
-		position:relative;width:100%;aspect-ratio:16 / 9;border-radius:6px;overflow:hidden;
-		border:1px solid ${StudioTokens.colors.borderNormal};background:#090b0e;flex-shrink:0;
-	`;
 	registry.mountThumbnail(thumbHost, {
 		composition: descriptor.composition,
 		context: descriptor.context,
@@ -582,60 +562,29 @@ export function createScreenCard(
 	nameEl.className = "viper-em-card-name";
 	nameEl.textContent = descriptor.appliedName;
 	nameEl.title = descriptor.appliedName;
-	nameEl.style.cssText = `
-		font-size:13px;font-weight:700;color:${StudioTokens.colors.textPrimary};
-		white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px;
-	`;
 
-	// Actions row: Cambiar · Personalizar · ▶ Probar
 	const actions = document.createElement("div");
-	actions.style.cssText = "display:flex;align-items:center;gap:6px;margin-top:auto;flex-wrap:wrap;";
-
-	const changeBtn = document.createElement("button");
-	changeBtn.type = "button";
+	actions.className = "viper-em-card-actions";
+	const changeBtn = createVpButton({
+		label: "Cambiar", icon: "shuffle", size: "xs", ariaLabel: `Cambiar pantalla de ${descriptor.slotLabel}`,
+	});
 	changeBtn.dataset.action = "change";
-	changeBtn.textContent = "Cambiar";
-	changeBtn.setAttribute("aria-label", `Cambiar pantalla de ${descriptor.slotLabel}`);
-	changeBtn.style.cssText = `
-		flex:1 1 auto;padding:6px 9px;border-radius:5px;cursor:pointer;
-		background:#262a35;border:1px solid #3c4254;color:#f1f5f9;
-		font-size:11.5px;font-weight:600;white-space:nowrap;
-	`;
 	changeBtn.onclick = () => descriptor.onChange(changeBtn);
-
-	const customizeBtn = document.createElement("button");
-	customizeBtn.type = "button";
+	const customizeBtn = createVpButton({
+		label: "Personalizar", icon: "edit", variant: "accent", size: "xs",
+		ariaLabel: `Personalizar pantalla de ${descriptor.slotLabel}`,
+	});
 	customizeBtn.dataset.action = "customize";
-	customizeBtn.textContent = "Personalizar";
-	customizeBtn.setAttribute("aria-label", `Personalizar pantalla de ${descriptor.slotLabel}`);
-	customizeBtn.style.cssText = `
-		flex:1 1 auto;padding:6px 9px;border-radius:5px;cursor:pointer;
-		background:#162231;border:1px solid #00d2ff66;color:#00d2ff;
-		font-size:11.5px;font-weight:700;white-space:nowrap;
-	`;
 	customizeBtn.onclick = () => descriptor.onCustomize(customizeBtn);
-
-	const playBtn = document.createElement("button");
-	playBtn.type = "button";
+	const playBtn = createVpButton({
+		label: "Probar", icon: "play", variant: "success", size: "xs",
+		ariaLabel: `Probar pantalla de ${descriptor.slotLabel}`, disabled: !descriptor.canPlay,
+		title: descriptor.canPlay ? undefined : descriptor.playDisabledHint,
+	});
 	playBtn.dataset.action = "play";
-	playBtn.innerHTML = `${renderStudioIcon("play", 11, "currentColor")} <span>Probar</span>`;
-	playBtn.setAttribute("aria-label", `Probar pantalla de ${descriptor.slotLabel}`);
-	playBtn.disabled = !descriptor.canPlay;
-	if (!descriptor.canPlay && descriptor.playDisabledHint) {
-		playBtn.title = descriptor.playDisabledHint;
-	}
-	playBtn.style.cssText = `
-		display:inline-flex;align-items:center;justify-content:center;gap:4px;
-		padding:6px 10px;border-radius:5px;border:none;
-		background:#2a9d8f;color:#ffffff;font-size:11.5px;font-weight:700;
-		cursor:${descriptor.canPlay ? "pointer" : "not-allowed"};
-		opacity:${descriptor.canPlay ? "1" : "0.42"};white-space:nowrap;
-	`;
-	playBtn.onclick = () => {
-		if (!playBtn.disabled) descriptor.onPlay(playBtn);
-	};
+	playBtn.onclick = () => { if (!playBtn.disabled) descriptor.onPlay(playBtn); };
 
-	actions.append(changeBtn, customizeBtn, playBtn);
+	actions.append(changeBtn, playBtn, customizeBtn);
 	card.append(header, thumbHost, nameEl, actions);
 
 	return { element: card, thumbHost, nameEl, badgeEl, playBtn };
@@ -646,22 +595,9 @@ export function applyBadgeStyle(
 	text?: string,
 	tone: "active" | "muted" | "accent" = "muted",
 ): void {
-	if (!text) {
-		badgeEl.style.display = "none";
-		badgeEl.textContent = "";
-		return;
-	}
-	badgeEl.style.display = "inline-flex";
-	badgeEl.textContent = text;
-	const styles = tone === "active"
-		? "background:rgba(16,185,129,0.14);color:#10b981;border:1px solid rgba(16,185,129,0.35);"
-		: tone === "accent"
-			? "background:rgba(0,210,255,0.12);color:#00d2ff;border:1px solid rgba(0,210,255,0.38);"
-			: "background:#252834;color:#94a3b8;border:1px solid #35394a;";
-	badgeEl.style.cssText = `
-		display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;
-		font-size:10px;font-weight:700;white-space:nowrap;${styles}
-	`;
+	badgeEl.hidden = !text;
+	badgeEl.replaceChildren();
+	if (text) badgeEl.append(createVpBadge({ text, size: "compact", tone: tone === "active" ? "success" : tone }));
 }
 
 export interface DeathTemplateGalleryOptions {
@@ -689,77 +625,25 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 	const registry = new ScreenThumbnailRegistry();
 	const returnFocus = options.returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
-	const overlay = document.createElement("div");
-	overlay.className = "viper-death-template-gallery-modal";
-	overlay.setAttribute("role", "dialog");
-	overlay.setAttribute("aria-modal", "true");
-	overlay.setAttribute("aria-label", "Galería de plantillas de pantalla de muerte");
-	overlay.style.cssText = `
-		position:fixed;inset:0;z-index:10040;
-		background:rgba(4,7,12,0.84);backdrop-filter:blur(6px);
-		display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;
-		font-family:${StudioTokens.typography.fontFamily};color:${StudioTokens.colors.textPrimary};
-	`;
-
-	const styleEl = document.createElement("style");
-	styleEl.textContent = `
-		.viper-death-template-gallery-modal button:focus-visible,
-		.viper-death-template-gallery-modal [tabindex]:focus-visible {
-			outline: 2px solid #00d2ff !important;
-			outline-offset: 2px !important;
-		}
-		.viper-death-gallery-card:hover {
-			border-color: #00d2ff !important;
-			background: #1d232f !important;
-		}
-	`;
-	overlay.appendChild(styleEl);
-
-	const dialog = document.createElement("div");
-	dialog.style.cssText = `
-		width:min(1180px, 96vw);max-height:88vh;display:flex;flex-direction:column;
-		background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderNormal};
-		border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,0.75);overflow:hidden;
-	`;
-
-	// Header
-	const header = document.createElement("div");
-	header.style.cssText = `
-		display:flex;align-items:center;justify-content:space-between;gap:12px;
-		padding:14px 18px;border-bottom:1px solid ${StudioTokens.colors.borderSubtle};
-		background:${StudioTokens.colors.surface2};flex-shrink:0;
-	`;
-	const titleGroup = document.createElement("div");
-	titleGroup.style.cssText = "display:flex;flex-direction:column;gap:3px;";
-	const heading = document.createElement("h3");
-	heading.textContent = "Plantillas de pantalla de muerte";
-	heading.style.cssText = "margin:0;font-size:15px;font-weight:700;color:#f1f5f9;";
-	const subtitle = document.createElement("span");
-	subtitle.textContent = "Pasa el cursor o enfoca una tarjeta para previsualizarla. Selecciónala para aplicarla; podrás personalizar textos, colores y fondo en el Studio.";
-	subtitle.style.cssText = `font-size:12px;color:${StudioTokens.colors.textSecondary};`;
-	titleGroup.append(heading, subtitle);
-
-	const closeBtn = document.createElement("button");
-	closeBtn.type = "button";
+	let closed = false;
+	const { overlay, dialog, body, header, close } = createVpModal({
+		title: "Plantillas de pantalla de muerte",
+		subtitle: "Pasa el cursor o enfoca una tarjeta para previsualizarla. Selecciónala para aplicarla.",
+		className: "viper-em-gallery", zIndex: 10040, closeOnEsc: false,
+		onClose: () => {
+			closed = true;
+			window.removeEventListener("keydown", onKeyDown, true);
+			registry.dispose();
+			if (returnFocus?.isConnected) returnFocus.focus();
+			options.onClose?.();
+		},
+	});
+	overlay.classList.add("viper-death-template-gallery-modal");
+	dialog.setAttribute("aria-label", "Galería de plantillas de pantalla de muerte");
+	const closeBtn = header.querySelector("button")!;
 	closeBtn.setAttribute("aria-label", "Cerrar galería de plantillas");
 	closeBtn.title = "Cerrar (Esc)";
-	closeBtn.innerHTML = renderStudioIcon("x", 16);
-	closeBtn.style.cssText = `
-		display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;
-		border-radius:6px;border:1px solid ${StudioTokens.colors.borderNormal};
-		background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};cursor:pointer;
-	`;
 
-	header.append(titleGroup, closeBtn);
-
-	// Body grid
-	const body = document.createElement("div");
-	body.style.cssText = `
-		padding:16px 18px;overflow-y:auto;flex:1;
-		display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:12px;
-	`;
-
-	let closed = false;
 	const focusableInModal = (): HTMLElement[] =>
 		Array.from(overlay.querySelectorAll<HTMLElement>("button:not([disabled]), [tabindex]:not([tabindex='-1'])"))
 			.filter((el) => el.offsetParent !== null);
@@ -786,45 +670,19 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 		}
 	};
 
-	const close = () => {
-		if (closed) return;
-		closed = true;
-		window.removeEventListener("keydown", onKeyDown, true);
-		registry.dispose();
-		overlay.remove();
-		if (returnFocus?.isConnected) returnFocus.focus();
-		options.onClose?.();
-	};
-
-	closeBtn.onclick = close;
-	overlay.onclick = (e) => {
-		if (e.target === overlay) close();
-	};
-
 	const firstCardRefs: HTMLButtonElement[] = [];
 	for (const template of options.templates) {
 		const isCurrent = Boolean(
 			options.activeTemplateName &&
 			options.activeTemplateName.trim().toLowerCase() === template.name.trim().toLowerCase(),
 		);
-		const card = document.createElement("button");
-		card.type = "button";
-		card.className = "viper-death-gallery-card";
+		const card = createVpButton({ className: "viper-death-gallery-card" });
+		card.setAttribute("aria-pressed", String(isCurrent));
 		card.dataset.templateId = template.id;
 		card.setAttribute("aria-label", `Previsualizar ${template.name}. Seleccionar para aplicar: ${template.description}`);
-		card.style.cssText = `
-			display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:8px;cursor:pointer;
-			text-align:left;color:#f1f5f9;
-			background:${isCurrent ? StudioTokens.colors.surfaceActive : StudioTokens.colors.surface2};
-			border:1px solid ${isCurrent ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal};
-			transition:border-color 0.14s ease, background 0.14s ease;
-		`;
 
 		const thumb = document.createElement("div");
-		thumb.style.cssText = `
-			position:relative;width:100%;aspect-ratio:16 / 9;border-radius:5px;overflow:hidden;
-			border:1px solid ${template.accent}44;background:#090b0e;pointer-events:none;
-		`;
+		thumb.className = "viper-em-thumb-stage";
 		const comp = buildDeathTemplateComposition(template, options.motionTemplates);
 		registry.mountThumbnail(thumb, {
 			composition: comp,
@@ -836,17 +694,13 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 		});
 
 		const metaRow = document.createElement("div");
-		metaRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;";
+		metaRow.className = "viper-em-card-header";
 		const nameEl = document.createElement("strong");
 		nameEl.textContent = template.name;
-		nameEl.style.cssText = "font-size:12.5px;font-weight:700;color:#f1f5f9;";
 		metaRow.appendChild(nameEl);
 
 		if (isCurrent) {
-			const pill = document.createElement("span");
-			pill.textContent = "Aplicada";
-			applyBadgeStyle(pill, "Aplicada", "accent");
-			metaRow.appendChild(pill);
+			metaRow.appendChild(createVpBadge({ text: "Aplicada", size: "compact", tone: "accent" }));
 		}
 		if (template.id.startsWith("lib:") && options.libraryActions) {
 			const pill = document.createElement("span");
@@ -856,7 +710,7 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 
 		const descEl = document.createElement("span");
 		descEl.textContent = template.description;
-		descEl.style.cssText = `font-size:11px;color:${StudioTokens.colors.textSecondary};line-height:1.35;`;
+		descEl.className = "viper-em-hint";
 
 		card.append(thumb, metaRow, descEl);
 		card.onclick = () => {
@@ -867,11 +721,11 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 		const library = options.libraryActions;
 		if (template.id.startsWith("lib:") && library?.isMine(template.id)) {
 			const wrap = document.createElement("div"); wrap.style.cssText = "display:flex;flex-direction:column;gap:6px;min-width:0;";
-			const row = document.createElement("div"); row.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;";
-			const status = document.createElement("span"); status.setAttribute("role", "status"); status.style.cssText = "font-size:11px;color:#94a3b8;min-height:14px;";
-			const actionButton = (label: string, run: () => Promise<void>, refresh = true) => {
+			const row = document.createElement("div"); row.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;";
+			const status = document.createElement("span"); status.setAttribute("role", "status"); status.style.cssText = "font-size:var(--vp-text-xs);color:var(--vp-muted);min-height:14px;";
+			const actionButton = (label: string, run: () => Promise<void>, refresh = true, danger = false) => {
 				const button = document.createElement("button"); button.type = "button"; button.textContent = label; button.setAttribute("aria-label", `${label}: ${template.name}`);
-				button.style.cssText = "padding:4px 7px;border:1px solid #35394a;border-radius:5px;background:#252834;color:#e2e8f0;font-size:10px;cursor:pointer;";
+				button.className = danger ? "vp-btn vp-btn--danger vp-btn--xs" : "vp-btn vp-btn--secondary vp-btn--xs";
 				button.onclick = async (event) => { event.stopPropagation(); try { status.textContent = refresh ? "Guardando…" : ""; await run(); if (refresh) { status.textContent = "Acción completada."; await library.refresh?.(); } } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
 				row.appendChild(button); return button;
 			};
@@ -880,12 +734,12 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 				actionButton(library.isPublished(template.id) ? "Retirar publicación" : "Publicar", () => library.publish(template.id, !library.isPublished(template.id)));
 				actionButton("Renombrar", renameAction, false);
 				actionButton("Duplicar", () => library.duplicate(template.id));
-				actionButton("Eliminar", removeAction, false);
+				actionButton("Eliminar", removeAction, false, true);
 			};
 			const renameAction = async () => {
-				row.replaceChildren(); const input = document.createElement("input"); input.value = template.name; input.maxLength = 60; input.setAttribute("aria-label", `Nuevo nombre para ${template.name}`);
-				const save = document.createElement("button"); save.type = "button"; save.textContent = "Guardar"; save.setAttribute("aria-label", "Guardar nombre");
-				const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancelar"; cancel.setAttribute("aria-label", "Cancelar renombrado");
+				row.replaceChildren(); const input = document.createElement("input"); input.className = "vp-input"; input.style.cssText = "flex:1 1 120px;min-width:0;padding:4px 8px;font-size:var(--vp-text-xs);"; input.value = template.name; input.maxLength = 60; input.setAttribute("aria-label", `Nuevo nombre para ${template.name}`);
+				const save = document.createElement("button"); save.type = "button"; save.className = "vp-btn vp-btn--primary vp-btn--xs"; save.textContent = "Guardar"; save.setAttribute("aria-label", "Guardar nombre");
+				const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "vp-btn vp-btn--secondary vp-btn--xs"; cancel.textContent = "Cancelar"; cancel.setAttribute("aria-label", "Cancelar renombrado");
 				row.append(input, save, cancel); cancel.onclick = () => { status.textContent = ""; renderActions(); };
 				save.onclick = async () => { if (!isValidDeathPresetName(input.value)) { status.textContent = "El nombre debe tener entre 1 y 60 caracteres."; return; } try { await library.rename(template.id, input.value.trim()); status.textContent = "Renombrada."; await library.refresh?.(); } catch (error) { status.textContent = error instanceof Error ? error.message : String(error); } };
 				input.onkeydown = (event) => { if (event.key === "Escape") { event.stopPropagation(); cancel.click(); } };
@@ -902,8 +756,6 @@ export function openDeathTemplateGallery(options: DeathTemplateGalleryOptions): 
 		} else body.appendChild(card);
 	}
 
-	dialog.append(header, body);
-	overlay.appendChild(dialog);
 	document.body.appendChild(overlay);
 	window.addEventListener("keydown", onKeyDown, true);
 

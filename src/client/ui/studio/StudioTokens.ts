@@ -1,87 +1,90 @@
+import { injectBaseTokens } from "@viper/ui-engine/core";
+
 /**
  * VIPER STUDIO PREMIUM — Design Tokens System
- * Ergonomic, professional dark palette inspired by Figma, After Effects and Unreal Engine.
- * Lightweight, zero-dependency, high-contrast, accessibility-compliant.
+ * Backed by the canonical `--vp-*` CSS custom properties from `@viper/ui-engine`.
+ * Keeps the existing JS object shape so all Studio editors adopt `--vp-*` automatically.
  */
+injectBaseTokens();
 
 export const StudioTokens = {
 	// Surfaces & Elevations
 	colors: {
-		surfaceBase: "#090b0e",       // Deep obsidian canvas surround
-		surface1: "#0f1217",          // Primary sidebar and topbar background
-		surface2: "#161a22",          // Panels, cards, input containers
-		surface3: "#1d232f",          // Hover state, active item row
-		surfaceActive: "#242c3c",     // Selected row, active pressed button
-		
+		surfaceBase: "var(--vp-bg, #1b2140)",
+		surface1: "var(--vp-panel, #283059)",
+		surface2: "var(--vp-panel-2, #333c6e)",
+		surface3: "var(--vp-surface-hover, #3d4880)",
+		surfaceActive: "var(--vp-surface-active, #495694)",
+
 		// Borders & Dividers
-		borderSubtle: "#1c222d",      // Low contrast panel dividers
-		borderNormal: "#283141",      // Input boundaries, card outlines
-		borderStrong: "#3d495d",      // Focused inputs, hover borders
-		borderFocus: "#00d2ff",       // Cyan focus ring
+		borderSubtle: "var(--vp-border-subtle, rgba(16, 20, 41, 0.65))",
+		borderNormal: "var(--vp-border-normal, #101429)",
+		borderStrong: "var(--vp-border-hover, #ffd447)",
+		borderFocus: "var(--vp-border-focus, #ffd447)",
 
 		// Typography
-		textPrimary: "#f1f5f9",       // High contrast headers and active labels
-		textSecondary: "#94a3b8",     // Standard body labels and unselected icons
-		textMuted: "#5a667a",         // Placeholders, units, shortcuts
-		textDisabled: "#3b4455",      // Inactive actions
+		textPrimary: "var(--vp-text, #fffdf5)",
+		textSecondary: "var(--vp-muted, #c9d2f5)",
+		textMuted: "var(--vp-subtle, #96a4db)",
+		textDisabled: "var(--vp-text-disabled, #6673a8)",
 
-		// Accent & Branding (VIPER Cyan Core)
-		accent: "#00d2ff",            // Primary brand accent
-		accentHover: "#38bdf8",       // Brightened hover accent
-		accentMuted: "rgba(0, 210, 255, 0.12)", // Tinted backgrounds / selection marquee
-		accentBorder: "rgba(0, 210, 255, 0.4)", // Active borders
+		// Accent & Branding (Friendly Toon Sky Core)
+		accent: "var(--vp-accent, #33d6ff)",
+		accentHover: "var(--vp-accent-hover, #6ee4ff)",
+		accentMuted: "var(--vp-accent-muted, rgba(51, 214, 255, 0.22))",
+		accentBorder: "var(--vp-accent-border, #101429)",
 
 		// State & Feedback Colors
-		success: "#10b981",           // Saved, valid, verified
-		successBg: "rgba(16, 185, 129, 0.12)",
-		warning: "#f59e0b",           // Caution, unsaved warning
-		warningBg: "rgba(245, 158, 11, 0.12)",
-		danger: "#f43f5e",            // Delete, kill, error, recording
-		dangerBg: "rgba(244, 63, 94, 0.12)",
-		info: "#6366f1",              // Telemetry, info pills
+		success: "var(--vp-success, #38e59b)",
+		successBg: "var(--vp-success-bg, rgba(56, 229, 155, 0.22))",
+		warning: "var(--vp-warning, #ffd447)",
+		warningBg: "var(--vp-warning-bg, rgba(255, 212, 71, 0.24))",
+		danger: "var(--vp-danger, #ff5c72)",
+		dangerBg: "var(--vp-danger-bg, rgba(255, 92, 114, 0.24))",
+		info: "var(--vp-info, #6b8eff)",
 	},
 
 	// Dimensions & Controls
 	spacing: {
-		xs: "4px",
-		sm: "8px",
-		md: "12px",
-		lg: "16px",
-		xl: "24px",
+		xs: "var(--vp-space-1, 4px)",
+		sm: "var(--vp-space-2, 8px)",
+		md: "var(--vp-space-3, 12px)",
+		lg: "var(--vp-space-4, 16px)",
+		xl: "var(--vp-space-5, 24px)",
 	},
 
 	radii: {
-		xs: "2px",
-		sm: "4px",
-		md: "6px",
-		lg: "8px",
-		pill: "9999px",
+		xs: "var(--vp-radius-xs, 6px)",
+		sm: "var(--vp-radius-sm, 10px)",
+		md: "var(--vp-radius, 14px)",
+		lg: "var(--vp-radius-md, 18px)",
+		pill: "var(--vp-radius-pill, 9999px)",
 	},
 
 	typography: {
-		fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-		fontMono: "'JetBrains Mono', 'Fira Code', 'Roboto Mono', Consolas, monospace",
-		sizeXs: "10px",
-		sizeSm: "11px",
-		sizeMd: "12px",
-		sizeLg: "13px",
-		sizeXl: "15px",
-		sizeTitle: "18px",
-		weightNormal: 400,
-		weightMedium: 500,
-		weightSemiBold: 600,
-		weightBold: 700,
+		fontFamily: "var(--vp-font, 'Fredoka', 'Nunito', 'Inter', system-ui, sans-serif)",
+		fontMono: "var(--vp-font-mono, 'JetBrains Mono', 'Fira Code', Consolas, monospace)",
+		sizeXs: "var(--vp-text-xs, 10px)",
+		sizeSm: "var(--vp-text-sm, 11px)",
+		sizeMd: "var(--vp-text-md, 12px)",
+		sizeLg: "var(--vp-text-lg, 13.5px)",
+		sizeXl: "var(--vp-text-xl, 15.5px)",
+		sizeTitle: "var(--vp-text-title, 19px)",
+		weightNormal: 500,
+		weightMedium: 600,
+		weightSemiBold: 700,
+		weightBold: 800,
 	},
 
 	shadows: {
-		subtle: "0 1px 2px rgba(0, 0, 0, 0.3)",
-		card: "0 4px 12px rgba(0, 0, 0, 0.4)",
-		dropdown: "0 8px 24px rgba(0, 0, 0, 0.65)",
-		accentGlow: "0 0 12px rgba(0, 210, 255, 0.3)",
+		subtle: "var(--vp-shadow-subtle, 0 2px 0 #101429)",
+		card: "var(--vp-shadow-card, 0 5px 0 #101429)",
+		dropdown: "var(--vp-shadow-dropdown, 0 8px 0 #101429)",
+		accentGlow: "var(--vp-shadow-accent, 0 4px 0 #101429)",
 	},
 
 	transitions: {
-		fast: "all 0.12s cubic-bezier(0.4, 0, 0.2, 1)",
-		standard: "all 0.18s cubic-bezier(0.4, 0, 0.2, 1)",
+		fast: "all var(--vp-dur-fast, 140ms) var(--vp-ease, cubic-bezier(0.34, 1.56, 0.64, 1))",
+		standard: "all var(--vp-dur-base, 240ms) var(--vp-ease, cubic-bezier(0.34, 1.56, 0.64, 1))",
 	},
 };

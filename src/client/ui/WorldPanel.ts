@@ -1,7 +1,7 @@
+import { createVpButton, injectVpSystemStyles, syncVpRange } from '@viper/ui-components';
 import { TERRAIN_PRESETS } from '../terrain/TerrainSettings';
 import type { TerrainSettings } from '../terrain/TerrainSettings';
 import { toggleWorld, type WorldBiomes } from '../terrain/WorldBiomes';
-import './worldPanel.css';
 
 const colors = [
   '#81ad57',
@@ -32,7 +32,9 @@ export class WorldPanel {
     private choose: () => void,
     private start: (three: boolean) => void,
   ) {
-    this.element.className = 'terrain-world-options';
+    injectVpSystemStyles();
+    this.element.className = 'vp-card terrain-world-options';
+    this.brush.className = 'vp-select';
     this.brush.setAttribute('aria-label', 'Bioma del pincel');
     this.brush.onchange = () => this.choose();
   }
@@ -48,44 +50,56 @@ export class WorldPanel {
     this.brush.replaceChildren(...names.map((name) => new Option(name, name)));
     if (names.includes(prev)) this.brush.value = prev;
     const update = (delta: Partial<WorldBiomes>) => this.patch({ world: { ...w, ...delta } });
-    const check = (text: string, state: boolean, fn: (checked: boolean) => void, parent = root) => {
+    const check = (text: string, state: boolean, fn: (checked: boolean) => void, parent = root, rowCls = 'vp-check-row') => {
       const label = document.createElement('label');
+      label.className = rowCls;
       const input = document.createElement('input');
       input.type = 'checkbox';
+      input.className = 'vp-check';
       input.checked = state;
       input.onchange = () => fn(input.checked);
       input.setAttribute('aria-label', text);
-      label.append(input, text);
+      const caption = document.createElement('span');
+      caption.textContent = text;
+      label.append(input, caption);
       parent.append(label);
       return input;
     };
     const slider = (text: string, k: 'scale' | 'transition' | 'warp' | 'oasis' | 'flora', min = 0, max = 100) => {
-      const label = document.createElement('label'),
-        r = document.createElement('input'),
-        out = document.createElement('output');
+      const label = document.createElement('label');
+      label.className = 'world-range-row';
+      const caption = document.createElement('span');
+      caption.className = 'vp-field-label';
+      caption.textContent = text;
+      const r = document.createElement('input');
+      r.className = 'vp-range';
       r.type = 'range';
       r.min = String(min);
       r.max = String(max);
       r.value = String(w[k]);
       r.setAttribute('aria-label', text);
-      const show = () => (out.textContent = r.value + (k === 'scale' ? ' m' : '%'));
+      syncVpRange(r);
+      const out = document.createElement('output');
+      const show = () => { out.textContent = r.value + (k === 'scale' ? ' m' : '%'); syncVpRange(r); };
       r.oninput = show;
       show();
       r.onchange = () => update({ [k]: r.valueAsNumber });
-      label.append(text, r, out);
+      label.append(caption, r, out);
       root.append(label);
     };
     check('Mundo abierto', w.enabled, (enabled) => this.patch(toggleWorld(s, enabled)));
     if (w.enabled) {
       const hint = document.createElement('p');
+      hint.className = 'vp-field-hint';
       hint.textContent =
         'Marca los paisajes y ajusta su peso relativo. La semilla define el reparto. Al desmarcar un bioma se conservan sus trazos.';
       root.append(hint);
       const grid = document.createElement('div');
       grid.className = 'region-list';
       for (const name of Object.keys(TERRAIN_PRESETS)) {
-        const item = document.createElement('div'),
-          weight = w.weights[name];
+        const item = document.createElement('div');
+        item.className = 'vp-card region-chip';
+        const weight = w.weights[name];
         const toggle = check(
           name,
           !!weight,
@@ -96,11 +110,13 @@ export class WorldPanel {
             update({ weights });
           },
           item,
+          'region-toggle',
         );
         toggle.disabled = !!weight && names.length === 1;
         item.style.setProperty('--region', regionColor(name));
         if (weight) {
           const n = document.createElement('input');
+          n.className = 'vp-input';
           n.type = 'number';
           n.min = '1';
           n.max = '100';
@@ -120,23 +136,23 @@ export class WorldPanel {
       slider('Irregularidad', 'warp');
       const actions = document.createElement('div');
       actions.className = 'world-actions';
-      const button = (text: string, fn: () => void) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = text;
-        b.onclick = fn;
-        actions.append(b);
-      };
-      button('Otra semilla', () => this.patch({ seed: Math.floor(Math.random() * 999999) }));
       const row = document.createElement('label');
-      row.append('Pincel y perfil de clima', this.brush);
+      row.className = 'world-brush-row';
+      const brushLabel = document.createElement('span');
+      brushLabel.className = 'vp-field-label';
+      brushLabel.textContent = 'Pincel y perfil de clima';
+      row.append(brushLabel, this.brush);
       root.append(row);
-      button('Pintar en mapa', () => this.start(false));
-      button('Pintar en 3D', () => this.start(true));
+      actions.append(
+        createVpButton({ label: 'Otra semilla', icon: 'shuffle', variant: 'secondary', size: 'sm', onClick: () => this.patch({ seed: Math.floor(Math.random() * 999999) }) }),
+        createVpButton({ label: 'Pintar en mapa', icon: 'map', variant: 'secondary', size: 'sm', onClick: () => this.start(false) }),
+        createVpButton({ label: 'Pintar en 3D', icon: 'edit', variant: 'success', size: 'sm', onClick: () => this.start(true) }),
+      );
       root.append(actions);
     }
     if (w.enabled ? w.weights.Desierto : s.biome === 'desert') {
       const title = document.createElement('strong');
+      title.className = 'world-desert-title';
       title.textContent = 'Desierto · dunas y vegetación';
       root.append(title);
       slider('Frecuencia de oasis', 'oasis');

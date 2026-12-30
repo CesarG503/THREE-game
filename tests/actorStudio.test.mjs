@@ -1,7 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
+const server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
 const { InteractionCoordinator } = await server.ssrLoadModule('/src/client/input/InteractionCoordinator.ts');
 const { SceneManager } = await server.ssrLoadModule('/src/client/core/SceneManager.ts');
 const { ActorStudio } = await server.ssrLoadModule('/src/client/ui/actors/studio/ActorStudio.ts');

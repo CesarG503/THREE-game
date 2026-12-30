@@ -61,6 +61,7 @@ export function ensureRaceHUDDefaults(settings: HUDConfig) {
 export function createRaceWidget(id: RaceHUDId, settings: HUDConfig, container: HTMLElement) {
     const el = document.createElement(id === "raceNotice" ? "div" : "aside");
     el.dataset.hudId = id;
+    el.dataset.hudSuppressible = "true";
     el.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
     if (id === "raceDirection") configureDirection(el, settings);
     if (id === "raceNotice" || id === "raceDirection") el.setAttribute("role", "status");

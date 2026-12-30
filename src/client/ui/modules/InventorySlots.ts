@@ -1,7 +1,7 @@
 import type { HUDConfig, ItemLike } from "../../types"
 import { clamp, getViewportMetrics, scaleHUDValue, scalePixelPosition } from "./HUDResponsiveUtils"
 
-export const MAX_SLOTS = 10
+export const MAX_SLOTS = 20
 export const inventoryDragType = "application/x-viper-inventory-item"
 
 export function inventoryCount(value?: number) {

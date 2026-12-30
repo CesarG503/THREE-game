@@ -31,6 +31,7 @@ function element(parent: HTMLElement, tag: string, style: string) {
 export function makePaintWidget(s: any, parent: HTMLElement, preview?: { profiles: any[]; own: string }) {
   const box = document.createElement("aside");
   box.dataset.hudId = paintItem.id;
+  box.dataset.hudSuppressible = "true";
   box.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
   const inner = element(box, "div", "territory");
   inner.style.cssText = `width:${fitLength(s.paintScoreWidth, parent, "x", 130)}px;height:${fitLength(s.paintScoreHeight, parent, "y", 56)}px`;

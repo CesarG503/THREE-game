@@ -1,4 +1,5 @@
-import "iconify-icon";
+import { createVpButton } from "@viper/ui-components";
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core";
 import * as THREE from "three";
 import { Router } from "../routing/Router";
 import { clearStoredAuth, getAuthDisplayName, getStoredAuth, type StoredAuthSession } from "../platform/auth";
@@ -9,7 +10,8 @@ import { fallbackSkin } from "../character/models/polygon/fallbackSkin";
 import { createMap, deleteMap, listAssets, listMaps, uploadAsset, type PlatformAsset, type PlatformMap } from "../platform/api";
 import { DEFAULT_POLYGON_SKIN_URL, getSelectedSkin, setSelectedSkin, type SelectedSkin } from "../platform/skinPreferences";
 import { renderAuthScreen } from "./AuthScreen";
-import { clampText, clear, createButton, createElement, createIcon, formatRelativeDate, prependIcon } from "./platform/dom";
+import { initials } from "./platform/avatar";
+import { clampText, clear, createButton, createElement, formatRelativeDate } from "./platform/dom";
 import { injectPlatformStyles } from "./platform/styles";
 import { createCover } from "./discover/cards";
 import { createDiscoverView, type DiscoverView } from "./discover/DiscoverView";
@@ -385,22 +387,34 @@ export function renderLobby(router: Router): () => void {
 		};
 
 		const actions = createElement("div", "vp-top-actions");
-		const playNowButton = createButton("vp-primary-btn vp-icon-btn", "Jugar ahora", () => {
-			const featured = getFeaturedMap();
-			if (featured) {
-				navigateToMap("play", featured);
-			} else {
-				router.navigate("play");
-			}
+		const playNowButton = createVpButton({
+			label: "Jugar ahora",
+			variant: "primary",
+			icon: "play",
+			onClick: () => {
+				const featured = getFeaturedMap();
+				if (featured) {
+					navigateToMap("play", featured);
+				} else {
+					router.navigate("play");
+				}
+			},
 		});
-		prependIcon(playNowButton, "mdi:play");
 		actions.appendChild(playNowButton);
 
-		const avatar = createElement("button", "vp-avatar", getInitials(getAuthDisplayName(auth)));
+		const avatar = createElement("button", "vp-avatar", auth ? initials(getAuthDisplayName(auth)) : "V");
 		avatar.type = "button";
+		avatar.setAttribute("aria-label", auth ? `Mi perfil, ${getAuthDisplayName(auth)}` : "Entrar a mi cuenta");
 		avatar.onclick = auth ? () => switchView("profile") : openAuth;
 
-		if (auth) actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Amigos", openFriends), "mdi:account-group"));
+		if (auth) {
+			actions.appendChild(createVpButton({
+				label: "Amigos",
+				variant: "secondary",
+				icon: "users",
+				onClick: openFriends,
+			}));
+		}
 		actions.appendChild(avatar);
 
 		topbar.appendChild(search);
@@ -414,8 +428,8 @@ export function renderLobby(router: Router): () => void {
 		const hero = createElement("section", "vp-hero");
 		const body = createElement("div", "vp-hero-body");
 		const badges = createElement("div", "vp-badge-row");
-		badges.appendChild(createBadge(featured ? "mdi:star" : "mdi:magic-staff", featured ? "Mapa destacado" : "Creá tu arena"));
-		badges.appendChild(createBadge(featured?.isPublished ? "mdi:broadcast" : "mdi:hammer-wrench", featured?.isPublished ? "Publicado" : "Editor Studio", "dark"));
+		badges.appendChild(createBadge(featured ? "star" : "sparkles", featured ? "Mapa destacado" : "Creá tu arena"));
+		badges.appendChild(createBadge(featured?.isPublished ? "checkCircle" : "edit", featured?.isPublished ? "Publicado" : "Editor Studio", "dark"));
 
 		const title = createElement("h1", "vp-hero-title", featured?.name || "VIPER ARENA");
 		const copy = createElement(
@@ -427,19 +441,19 @@ export function renderLobby(router: Router): () => void {
 		);
 
 		const meta = createElement("div", "vp-hero-meta");
-		meta.appendChild(createMeta("mdi:cube", countOf(featured?.objectCount ?? 0, "objeto")));
-		meta.appendChild(createMeta("mdi:layers", `Versión ${featured?.version ?? 0}`));
-		meta.appendChild(createMeta("mdi:clock-outline", featured ? formatRelativeDate(featured.updatedAt) : "Listo para crear"));
+		meta.appendChild(createMeta("package", countOf(featured?.objectCount ?? 0, "objeto")));
+		meta.appendChild(createMeta("layers", `Versión ${featured?.version ?? 0}`));
+		meta.appendChild(createMeta("clock", featured ? formatRelativeDate(featured.updatedAt) : "Listo para crear"));
 
 		const actions = createElement("div", "vp-actions");
 		if (featured) {
-			actions.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Entrar ahora", () => navigateToMap("play", featured)), "mdi:lightning-bolt"));
+			actions.appendChild(createVpButton({ label: "Entrar ahora", variant: "primary", icon: "bolt", onClick: () => navigateToMap("play", featured) }));
 			if (auth?.user.id === featured.ownerId) {
-				actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Editar mapa", () => navigateToMap("editor", featured)), "mdi:pencil-box"));
+				actions.appendChild(createVpButton({ label: "Editar mapa", variant: "secondary", icon: "edit", onClick: () => navigateToMap("editor", featured) }));
 			}
 		} else {
-			actions.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Crear mapa", () => switchView("create")), "mdi:hammer-wrench"));
-			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Jugar sala libre", () => router.navigate("play")), "mdi:gamepad-variant"));
+			actions.appendChild(createVpButton({ label: "Crear mapa", variant: "primary", icon: "add", onClick: () => switchView("create") }));
+			actions.appendChild(createVpButton({ label: "Jugar sala libre", variant: "secondary", icon: "gamepad", onClick: () => router.navigate("play") }));
 		}
 
 		body.appendChild(badges);
@@ -503,7 +517,7 @@ export function renderLobby(router: Router): () => void {
 		body.appendChild(createElement("h3", "vp-map-title", map.name));
 		body.appendChild(createElement("div", "vp-muted", `${formatRelativeDate(map.updatedAt)} · v${map.version}`));
 
-		const edit = prependIcon(createButton("vp-primary-btn vp-icon-btn", "Seguir", () => navigateToMap("editor", map)), "mdi:play");
+		const edit = createVpButton({ label: "Seguir", variant: "primary", size: "sm", icon: "play", onClick: () => navigateToMap("editor", map) });
 		card.appendChild(preview);
 		card.appendChild(body);
 		card.appendChild(edit);
@@ -520,16 +534,16 @@ export function renderLobby(router: Router): () => void {
 		body.appendChild(createElement("div", "vp-map-copy", clampText(map.description, "Arena creada por la comunidad.")));
 
 		const stats = createElement("div", "vp-map-stats");
-		stats.appendChild(createMeta("mdi:layers", `v${map.version}`));
-		stats.appendChild(createMeta("mdi:archive-check", countOf(map.versionCount, "guardado")));
-		stats.appendChild(createMeta("mdi:clock-outline", formatRelativeDate(map.updatedAt)));
+		stats.appendChild(createMeta("layers", `v${map.version}`));
+		stats.appendChild(createMeta("save", countOf(map.versionCount, "guardado")));
+		stats.appendChild(createMeta("clock", formatRelativeDate(map.updatedAt)));
 
 		const actions = createElement("div", "vp-card-actions");
-		actions.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Jugar", () => navigateToMap("play", map)), "mdi:play"));
+		actions.appendChild(createVpButton({ label: "Jugar", variant: "primary", size: "sm", icon: "play", onClick: () => navigateToMap("play", map) }));
 		if (auth?.user.id === map.ownerId) {
-			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Editar", () => navigateToMap("editor", map)), "mdi:pencil-box"));
+			actions.appendChild(createVpButton({ label: "Editar", variant: "secondary", size: "sm", icon: "edit", onClick: () => navigateToMap("editor", map) }));
 		} else {
-			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Ver ficha", () => openSheet(map)), "mdi:eye"));
+			actions.appendChild(createVpButton({ label: "Ver ficha", variant: "secondary", size: "sm", icon: "eye", onClick: () => openSheet(map) }));
 		}
 
 		body.appendChild(stats);
@@ -597,33 +611,39 @@ function renderSidebar(
 	const sidebar = createElement("aside", "vp-sidebar");
 	const brand = createElement("div", "vp-brand");
 	const brandMark = createElement("span", "vp-brand-mark");
-	brandMark.appendChild(createIcon("mdi:gamepad-variant", "vp-brand-icon"));
+	brandMark.appendChild(createVpIcon("gamepad", { size: 20 }));
 	brand.appendChild(brandMark);
 	brand.appendChild(createElement("span", "vp-brand-text", "VIPERIO"));
 	sidebar.appendChild(brand);
 
 	const nav = createElement("nav", "vp-nav");
-	[
-		["home", "mdi:home-variant", "Inicio"],
-		["discover", "mdi:compass", "Descubrir"],
-		["popular", "mdi:fire", "Popular"],
-	].forEach(([view, icon, label]) => {
-		nav.appendChild(navButton(view as LobbyView, icon, label, activeView, switchView));
+	nav.setAttribute("aria-label", "Explorar juegos");
+	nav.appendChild(createElement("div", "vp-nav-group-label", "Jugar"));
+	([
+		["home", "home", "Inicio"],
+		["discover", "map", "Descubrir"],
+		["popular", "fire", "Popular"],
+	] as Array<[LobbyView, VpIconName, string]>).forEach(([view, icon, label]) => {
+		nav.appendChild(navButton(view, icon, label, activeView, switchView));
 	});
 
 	const secondary = createElement("nav", "vp-nav vp-nav-secondary");
-	secondary.appendChild(navButton("profile", "mdi:account-circle", "Mi perfil", activeView, switchView));
-	secondary.appendChild(navButton("create", "mdi:hammer-wrench", "Crear mapa", activeView, switchView, "is-create"));
-	secondary.appendChild(navButton("library", "mdi:folder-multiple", "Biblioteca", activeView, switchView));
-	secondary.appendChild(navButton("settings", "mdi:cog", "Configuración", activeView, switchView));
-	if (isModerator) secondary.appendChild(navButton("moderation", "mdi:shield-account", "Moderación", activeView, switchView));
+	secondary.setAttribute("aria-label", "Crear y cuenta");
+	secondary.appendChild(createElement("div", "vp-nav-group-label", "Crear y cuenta"));
+	secondary.appendChild(navButton("create", "add", "Crear mapa", activeView, switchView, "is-create"));
+	secondary.appendChild(navButton("library", "folder", "Biblioteca", activeView, switchView));
+	secondary.appendChild(navButton("profile", "user", "Mi perfil", activeView, switchView));
+	secondary.appendChild(navButton("settings", "settings", "Configuración", activeView, switchView));
+	if (isModerator) secondary.appendChild(navButton("moderation", "shield", "Moderación", activeView, switchView));
 
 	if (auth) {
 		const logout = createButton("vp-nav-btn is-logout", "", () => {
 			clearStoredAuth();
 			window.location.reload();
 		});
-		logout.appendChild(createIcon("mdi:logout", "vp-nav-icon"));
+		const icon = createVpIcon("logout", { size: 18 });
+		icon.classList.add("vp-nav-icon");
+		logout.appendChild(icon);
 		logout.appendChild(createElement("span", "vp-nav-label", "Salir"));
 		secondary.appendChild(logout);
 	}
@@ -635,7 +655,7 @@ function renderSidebar(
 
 function navButton(
 	view: LobbyView,
-	icon: string,
+	icon: VpIconName,
 	label: string,
 	activeView: LobbyView,
 	switchView: (view: LobbyView) => void,
@@ -646,7 +666,9 @@ function navButton(
 	button.title = label;
 	button.setAttribute("aria-label", label);
 	if (activeView === view) button.setAttribute("aria-current", "page");
-	button.appendChild(createIcon(icon, "vp-nav-icon"));
+	const iconEl = createVpIcon(icon, { size: 18 });
+	iconEl.classList.add("vp-nav-icon");
+	button.appendChild(iconEl);
 	button.appendChild(createElement("span", "vp-nav-label", label));
 	return button;
 }
@@ -664,7 +686,7 @@ function renderCreateView(
 		const empty = createElement("div", "vp-empty");
 		empty.appendChild(createElement("h2", "vp-map-title", "Necesitás una cuenta"));
 		empty.appendChild(createElement("p", "vp-muted", "Los mapas se guardan en tu cuenta."));
-		empty.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Entrar", openAuth), "mdi:login"));
+		empty.appendChild(createVpButton({ label: "Entrar", variant: "primary", icon: "login", onClick: openAuth }));
 		section.appendChild(empty);
 		return section;
 	}
@@ -675,11 +697,11 @@ function renderCreateView(
 
 	const name = labeledInput("Nombre", "text", "Arena Neon Drift");
 	const description = labeledTextarea("Descripción", "Modo, reglas o notas del mapa.");
-	const publish = createElement("label", "vp-toggle-row");
+	const publish = createElement("label", "vp-check-row");
 	const publishCopy = createElement("span");
 	publishCopy.appendChild(createElement("strong", "", "Publicar en descubrir"));
 	publishCopy.appendChild(createElement("div", "vp-muted", "Otras personas podrán encontrarlo y jugarlo. Podés cambiarlo cuando quieras."));
-	const publishInput = document.createElement("input");
+	const publishInput = createElement("input", "vp-check");
 	publishInput.type = "checkbox";
 	publishInput.checked = PUBLISH_NEW_MAPS_BY_DEFAULT;
 	publish.appendChild(publishCopy);
@@ -692,7 +714,7 @@ function renderCreateView(
 	side.appendChild(createElement("h3", "vp-panel-title", "Plantilla"));
 	side.appendChild(createElement("div", "vp-muted", "Suelo 100x100 · punto de inicio del jugador · Skybox 04 · listo para editar y probar."));
 	side.appendChild(createElement("div", "vp-toast"));
-	side.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Crear y editar", () => form.requestSubmit()), "mdi:hammer-wrench"));
+	side.appendChild(createVpButton({ label: "Crear y editar", variant: "primary", icon: "add", onClick: () => form.requestSubmit() }));
 
 	form.onsubmit = async (event) => {
 		event.preventDefault();
@@ -747,13 +769,13 @@ function renderLibraryView(
 			body.appendChild(createElement("div", "vp-map-copy", clampText(map.description, "Sin descripción.")));
 			body.appendChild(createElement("div", "vp-map-stats", `${countOf(map.objectCount, "objeto")} · v${map.version} · ${formatRelativeDate(map.updatedAt)}`));
 			const actions = createElement("div", "vp-card-actions");
-			actions.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Editar", () => navigateToMap("editor", map)), "mdi:pencil-box"));
-			actions.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Jugar", () => navigateToMap("play", map)), "mdi:play"));
-			const manage = createElement("div", "vp-card-links");
+			actions.appendChild(createVpButton({ label: "Editar", variant: "primary", size: "sm", icon: "edit", onClick: () => navigateToMap("editor", map) }));
+			actions.appendChild(createVpButton({ label: "Jugar", variant: "secondary", size: "sm", icon: "play", onClick: () => navigateToMap("play", map) }));
+			const manage = createElement("div", "vp-card-manage");
 			manage.append(
-				createButton("pf-link", "Detalles", () => openIdentityDialog(map, onChanged)),
-				createButton("pf-link", "Estadísticas", () => openInsightsDialog(map)),
-				createButton("pf-link is-danger", "Eliminar", () => onDelete(map)),
+				createVpButton({ label: "Detalles", variant: "tinted", accent: "var(--vp-cyan)", size: "xs", icon: "document", onClick: () => openIdentityDialog(map, onChanged) }),
+				createVpButton({ label: "Estadísticas", variant: "tinted", accent: "var(--vp-purple)", size: "xs", icon: "sliders", onClick: () => openInsightsDialog(map) }),
+				createVpButton({ variant: "danger", size: "xs", icon: "delete", title: "Eliminar mapa", ariaLabel: `Eliminar ${map.name}`, className: "vp-card-delete", onClick: () => onDelete(map) }),
 			);
 			body.append(actions, manage);
 			card.appendChild(preview);
@@ -798,7 +820,7 @@ function renderProfileView(options: ProfileViewOptions) {
 	if (!auth) {
 		const panel = createElement("div", "vp-panel");
 		panel.appendChild(createElement("div", "vp-muted", "Sesión de invitado"));
-		panel.appendChild(prependIcon(createButton("vp-primary-btn vp-icon-btn", "Entrar", openAuth), "mdi:login"));
+		panel.appendChild(createVpButton({ label: "Entrar", variant: "primary", icon: "login", onClick: openAuth }));
 		section.appendChild(panel);
 		return section;
 	} else {
@@ -808,10 +830,16 @@ function renderProfileView(options: ProfileViewOptions) {
 		identity.appendChild(createElement("div", "vp-muted", auth.user.email));
 		identity.appendChild(createElement("div", "vp-muted", `${countOf(myMaps.length, "mapa")} · ${countOf(skinAssets.length, "skin")}`));
 		profileHeader.appendChild(identity);
-		profileHeader.appendChild(prependIcon(createButton("vp-danger-btn vp-icon-btn", "Cerrar sesión", () => {
-			clearStoredAuth();
-			window.location.reload();
-		}), "mdi:logout"));
+		profileHeader.appendChild(createVpButton({
+			label: "Cerrar sesión",
+			variant: "danger",
+			size: "sm",
+			icon: "logout",
+			onClick: () => {
+				clearStoredAuth();
+				window.location.reload();
+			},
+		}));
 		section.appendChild(profileHeader);
 	}
 
@@ -824,10 +852,10 @@ function renderProfileView(options: ProfileViewOptions) {
 	const previewStage = createElement("div", "vp-skin-stage");
 	previewPanel.appendChild(previewStage);
 	const controls = createElement("div", "vp-skin-controls");
-	const rotateLeft = prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Girar", () => previewStage.dispatchEvent(new CustomEvent("skin-rotate", { detail: -0.35 }))), "mdi:rotate-left");
-	const rotateRight = prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Girar", () => previewStage.dispatchEvent(new CustomEvent("skin-rotate", { detail: 0.35 }))), "mdi:rotate-right");
-	const zoomIn = prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Zoom", () => previewStage.dispatchEvent(new CustomEvent("skin-zoom", { detail: -0.25 }))), "mdi:magnify-plus");
-	const zoomOut = prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Zoom", () => previewStage.dispatchEvent(new CustomEvent("skin-zoom", { detail: 0.25 }))), "mdi:magnify-minus");
+	const rotateLeft = createVpButton({ label: "Girar", variant: "secondary", size: "sm", icon: "rotateLeft", onClick: () => previewStage.dispatchEvent(new CustomEvent("skin-rotate", { detail: -0.35 })) });
+	const rotateRight = createVpButton({ label: "Girar", variant: "secondary", size: "sm", icon: "rotateRight", onClick: () => previewStage.dispatchEvent(new CustomEvent("skin-rotate", { detail: 0.35 })) });
+	const zoomIn = createVpButton({ label: "Zoom", variant: "secondary", size: "sm", icon: "zoomIn", onClick: () => previewStage.dispatchEvent(new CustomEvent("skin-zoom", { detail: -0.25 })) });
+	const zoomOut = createVpButton({ label: "Zoom", variant: "secondary", size: "sm", icon: "zoomOut", onClick: () => previewStage.dispatchEvent(new CustomEvent("skin-zoom", { detail: 0.25 })) });
 	controls.appendChild(rotateLeft);
 	controls.appendChild(rotateRight);
 	controls.appendChild(zoomIn);
@@ -876,8 +904,14 @@ function renderProfileView(options: ProfileViewOptions) {
 		fileInput.value = "";
 	};
 
-	const uploadButton = prependIcon(createButton("vp-primary-btn vp-icon-btn vp-skin-upload-btn", skinLoading ? "Subiendo…" : "Subir tu skin", () => fileInput.click()), "mdi:cloud-upload");
-	(uploadButton as HTMLButtonElement).disabled = skinLoading;
+	const uploadButton = createVpButton({
+		label: skinLoading ? "Subiendo…" : "Subir tu skin",
+		variant: "primary",
+		icon: "cloudUpload",
+		disabled: skinLoading,
+		className: "vp-skin-upload-btn",
+		onClick: () => fileInput.click(),
+	});
 
 	libraryPanel.appendChild(skinGrid);
 	libraryPanel.appendChild(fileInput);
@@ -1107,12 +1141,17 @@ function renderActivityPanel(maps: PlatformMap[]) {
 	panel.appendChild(createElement("h3", "vp-panel-title", "Cambios recientes"));
 	const list = createElement("div", "vp-activity-list");
 	sortByDate(maps).slice(0, 4).forEach((map) => {
-		const item = createElement("div", "vp-activity-item");
-		const avatar = createElement("div", "vp-dot-avatar", getInitials(map.owner?.displayName || map.owner?.username || "V"));
+		const item = createElement("div", "vp-recent-item");
+		const avatar = createElement("div", "vp-dot-avatar", initials(map.owner?.displayName || map.owner?.username || "V"));
 		item.appendChild(avatar);
-		const copy = createElement("div");
-		copy.appendChild(createElement("strong", "", map.name));
-		copy.appendChild(createElement("div", "vp-muted", `${countOf(map.objectCount, "objeto")} · ${formatRelativeDate(map.updatedAt)}`));
+		const copy = createElement("div", "vp-activity-copy");
+		const name = createElement("strong", "", map.name);
+		name.title = map.name;
+		copy.appendChild(name);
+		const metaText = `${countOf(map.objectCount, "objeto")} · ${formatRelativeDate(map.updatedAt)}`;
+		const meta = createElement("div", "vp-muted", metaText);
+		meta.title = metaText;
+		copy.appendChild(meta);
 		item.appendChild(copy);
 		list.appendChild(item);
 	});
@@ -1128,11 +1167,16 @@ function renderRankingPanel(maps: PlatformMap[]) {
 	sortByObjects(maps).slice(0, 5).forEach((map, index) => {
 		const item = createElement("div", "vp-rank-item");
 		const rank = createElement("div", "vp-dot-avatar");
-		rank.appendChild(createIcon(index === 0 ? "mdi:trophy" : "mdi:chart-line"));
+		rank.appendChild(createVpIcon(index === 0 ? "trophy" : "star", { size: 16 }));
 		item.appendChild(rank);
-		const copy = createElement("div");
-		copy.appendChild(createElement("strong", "", map.name));
-		copy.appendChild(createElement("div", "vp-muted", `${countOf(map.objectCount, "objeto")} · v${map.version}`));
+		const copy = createElement("div", "vp-rank-copy");
+		const name = createElement("strong", "", map.name);
+		name.title = map.name;
+		copy.appendChild(name);
+		const metaText = `${countOf(map.objectCount, "objeto")} · v${map.version}`;
+		const meta = createElement("div", "vp-muted", metaText);
+		meta.title = metaText;
+		copy.appendChild(meta);
 		item.appendChild(copy);
 		list.appendChild(item);
 	});
@@ -1144,20 +1188,20 @@ function renderRankingPanel(maps: PlatformMap[]) {
 function renderEmptyCard(text: string, action: () => void) {
 	const empty = createElement("div", "vp-empty");
 	empty.appendChild(createElement("div", "", text));
-	empty.appendChild(prependIcon(createButton("vp-secondary-btn vp-icon-btn", "Continuar", action), "mdi:arrow-right"));
+	empty.appendChild(createVpButton({ label: "Continuar", variant: "secondary", size: "sm", icon: "arrowRight", onClick: action }));
 	return empty;
 }
 
-function createBadge(icon: string, text: string, variant = "") {
+function createBadge(icon: VpIconName, text: string, variant = "") {
 	const badge = createElement("span", `vp-badge ${variant}`.trim());
-	badge.appendChild(createIcon(icon));
+	badge.appendChild(createVpIcon(icon, { size: 14 }));
 	badge.appendChild(document.createTextNode(text));
 	return badge;
 }
 
-function createMeta(icon: string, text: string) {
+function createMeta(icon: VpIconName, text: string) {
 	const meta = createElement("span", "vp-meta-item");
-	meta.appendChild(createIcon(icon));
+	meta.appendChild(createVpIcon(icon, { size: 15 }));
 	meta.appendChild(document.createTextNode(text));
 	return meta;
 }

@@ -2,7 +2,6 @@ import { portalHologram } from "./PortalHologram"
 import * as THREE from "three"
 import { insidePortal, type Portal, type QueueState } from "../../../server/shared/playRoom"
 import { clipPortal } from "../../../server/shared/portalCollision"
-import "./LobbyPortals.css"
 // The four sides share one material and draw call. Open top and bottom.
 function barrier(p:Portal) {
   const geometry=new THREE.CylinderGeometry(1,1,p.height,p.shape==="circle"?64:4,1,true,

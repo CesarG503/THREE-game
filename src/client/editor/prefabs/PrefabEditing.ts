@@ -33,14 +33,14 @@ export class PrefabEditing {
 		game.sceneFocus?.isolate([rootId]);
 		const bar = this.bar = document.createElement("div");
 		bar.id = "viper-prefab-editing"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", `Editando ${name}`);
-		bar.style.cssText = "position:fixed;z-index:9000;top:64px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;max-width:min(760px,92vw);padding:8px 10px;background:#20242e;color:#fff;border:1px solid #46506a;border-radius:10px;font:13px system-ui,sans-serif";
-		const label = document.createElement("span"); label.style.cssText = "padding:0 6px"; label.textContent = `Editando «${name}» · solo esta copia`; bar.append(label);
+		bar.className = "vp-surface vp-prefab-bar";
+		const label = document.createElement("span"); label.className = "vp-prefab-edit-label"; label.textContent = `Editando «${name}» · solo esta copia`; bar.append(label);
 		// One notice at a time: this bar takes the place of the free camera's and says how to move.
-		const how = document.createElement("small"); how.textContent = "Clic derecho + WASD para volar · rueda acerca"; how.style.cssText = "display:block;color:#b9c5ce;font-size:11px"; label.append(how);
+		const how = document.createElement("small"); how.textContent = "Clic derecho + WASD para volar · rueda acerca"; how.className = "vp-prefab-edit-hint"; label.append(how);
 		document.body.classList.add("viper-prefab-editing");
 		const button = (text: string, hint: string, run: () => unknown, main = false) => {
 			const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = hint;
-			b.style.cssText = `padding:7px 10px;border:0;border-radius:6px;cursor:pointer;color:${main ? "#04222c" : "#fff"};background:${main ? "#38d6ff" : "#394251"}`;
+			b.className = "vp-btn vp-btn--sm " + (main ? "vp-btn--success" : "vp-btn--secondary");
 			b.onclick = () => { void run(); }; bar.append(b);
 		};
 		const save = (store: (id: string) => Promise<boolean>) => async () => { game.objectEdits?.flush(); const id = this.rootId; if (id && await store(id) && this.rootId === id) this.finish(); };

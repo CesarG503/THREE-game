@@ -1,3 +1,4 @@
+import { StudioTokens } from "../studio/StudioTokens";
 /**
  * ScreenBasicPanel — intuitive default editing mode for ScreenPresetEditor.
  *
@@ -22,8 +23,8 @@ import {
 	type AssetKind,
 	type PlatformAsset,
 } from "../../platform/api";
-import { StudioTokens } from "../studio/StudioTokens";
-import { renderStudioIcon } from "../studio/StudioIcons";
+import { createVpIcon } from "@viper/ui-engine/core";
+import { syncVpRange } from "@viper/ui-components";
 import { MOTION_CONTEXT_VARIABLES, getMotionPhaseDuration, splitMotionTimeline } from "../studio/ViperMotion";
 import type { MotionComposition, MotionLayer } from "../studio/ViperMotion";
 import type { ScreenExperienceStore } from "./ScreenExperienceStore";
@@ -51,31 +52,29 @@ const PROGRESS_MODE_LABELS: Record<ScreenProgressMode, string> = {
 	timeline: "Sincronizado con timeline",
 };
 
-const inputCss = () =>
-	`width:100%;box-sizing:border-box;background:${StudioTokens.colors.surface1};color:${StudioTokens.colors.textPrimary};border:1px solid ${StudioTokens.colors.borderNormal};border-radius:5px;padding:6px 8px;font-size:12px;outline:none;`;
 
 function createSection(title: string): HTMLElement {
 	const box = document.createElement("section");
 	box.className = "screen-basic-section";
-	box.style.cssText = `display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid ${StudioTokens.colors.borderSubtle};border-radius:8px;background:${StudioTokens.colors.surface2};`;
+	box.classList.add("vp-card", "vp-sbp-box");
 	const heading = document.createElement("strong");
 	heading.textContent = title;
-	heading.style.cssText = `font-size:10px;letter-spacing:1.1px;color:${StudioTokens.colors.accent};text-transform:uppercase;`;
+	heading.classList.add("vp-sbp-heading");
 	box.appendChild(heading);
 	return box;
 }
 
 function createField(label: string, control: HTMLElement, hint?: string): HTMLElement {
 	const wrap = document.createElement("label");
-	wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0;";
+	wrap.classList.add("vp-sbp-wrap");
 	const lbl = document.createElement("span");
 	lbl.textContent = label;
-	lbl.style.cssText = `font-size:11px;font-weight:600;color:${StudioTokens.colors.textSecondary};`;
+	lbl.classList.add("vp-sbp-lbl");
 	wrap.append(lbl, control);
 	if (hint) {
 		const h = document.createElement("span");
 		h.textContent = hint;
-		h.style.cssText = `font-size:10px;color:${StudioTokens.colors.textMuted};line-height:1.35;`;
+		h.classList.add("vp-sbp-h");
 		wrap.appendChild(h);
 	}
 	return wrap;
@@ -174,7 +173,7 @@ export function inferScreenAssetKind(file: Pick<File, "name" | "type">): { kind:
 export function renderScreenBasicPanel(store: ScreenExperienceStore, host: ScreenBasicPanelHost): HTMLElement {
 	const root = document.createElement("div");
 	root.className = "screen-basic-panel custom-scrollbar";
-	root.style.cssText = "display:flex;flex-direction:column;gap:12px;padding:12px;overflow-y:auto;flex:1;min-height:0;";
+	root.classList.add("vp-sbp-root");
 
 	const disabled = store.readOnly;
 	const exp = store.experience;
@@ -186,14 +185,14 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		// Summary: name, layer count, duration in seconds
 		const summaryRow = document.createElement("div");
-		summaryRow.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:6px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};`;
+		summaryRow.classList.add("vp-sbp-summary-row");
 		const compName = document.createElement("strong");
 		compName.textContent = motion.name;
-		compName.style.cssText = `font-size:12px;color:${StudioTokens.colors.textPrimary};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;`;
+		compName.classList.add("vp-sbp-comp-name");
 		const seconds = (motion.durationMs / 1000).toFixed(motion.durationMs % 1000 === 0 ? 0 : 1);
 		const compStats = document.createElement("span");
 		compStats.textContent = `${motion.layers.length} capas · ${seconds} s`;
-		compStats.style.cssText = `font-size:10.5px;font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.accent};flex-shrink:0;`;
+		compStats.classList.add("vp-sbp-comp-stats");
 		summaryRow.append(compName, compStats);
 		box.appendChild(summaryRow);
 
@@ -209,7 +208,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			input.maxLength = 500;
 			input.value = layer.content ?? "";
 			input.disabled = disabled;
-			input.style.cssText = inputCss();
+			input.classList.add("vp-input", "vp-sbp-input");
 			const entry = { layerId: layer.id, input };
 			layerInputs.push(entry);
 			if (!lastFocusedEntry) lastFocusedEntry = entry;
@@ -235,14 +234,14 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		const contextVars = Array.from(MOTION_CONTEXT_VARIABLES[store.motionContext()]);
 		if (contextVars.length > 0 && layerInputs.length > 0) {
 			const chipsWrap = document.createElement("div");
-			chipsWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;";
+			chipsWrap.classList.add("vp-sbp-chips-wrap");
 			for (const variable of contextVars) {
 				const token = `{${variable}}`;
 				const chip = document.createElement("button");
 				chip.type = "button";
 				chip.textContent = token;
 				chip.disabled = disabled;
-				chip.style.cssText = `padding:2px 7px;border-radius:999px;border:1px solid ${StudioTokens.colors.accentBorder};background:${StudioTokens.colors.accentMuted};color:${StudioTokens.colors.accent};font-size:10px;font-family:${StudioTokens.typography.fontMono};cursor:${disabled ? "not-allowed" : "pointer"};opacity:${disabled ? "0.55" : "1"};`;
+				chip.classList.add("vp-btn", "vp-btn--xs");
 				chip.onclick = () => {
 					if (disabled) return;
 					const target = lastFocusedEntry ?? layerInputs[0];
@@ -268,19 +267,19 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		const colors = store.listMotionColors();
 		if (colors.length > 0) {
 			const swatchesWrap = document.createElement("div");
-			swatchesWrap.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+			swatchesWrap.classList.add("vp-sbp-swatches-wrap");
 			for (const hex of colors) {
 				let currentHex = hex;
 				const item = document.createElement("div");
-				item.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:3px 6px;border-radius:5px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderNormal};`;
+				item.classList.add("vp-sbp-item");
 				const picker = document.createElement("input");
 				picker.type = "color";
 				picker.value = normalizeHexOrFallback(hex, "#00d2ff");
 				picker.disabled = disabled;
-				picker.style.cssText = `width:26px;height:22px;border:none;border-radius:3px;background:transparent;cursor:${disabled ? "not-allowed" : "pointer"};padding:0;`;
+				picker.classList.add("vp-color");
 				const hexLbl = document.createElement("span");
 				hexLbl.textContent = `${screenBasicMotionColorLabel(motion, hex)} · ${hex}`;
-				hexLbl.style.cssText = `font-size:10px;font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.textSecondary};`;
+				hexLbl.classList.add("vp-sbp-hex-lbl");
 				picker.onchange = () => {
 					if (disabled) return;
 					const nextHex = picker.value.toLowerCase();
@@ -298,7 +297,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		// Background preset selector
 		const bgSelect = document.createElement("select");
 		bgSelect.disabled = disabled;
-		bgSelect.style.cssText = inputCss();
+		bgSelect.classList.add("vp-select", "vp-sbp-bg-select");
 		const bgOptions: Array<{ value: "" | "bg_3d_vignette" | "bg_proc_competitivo" | "bg_voxel_cubes"; label: string }> = [
 			{ value: "", label: "Ninguno" },
 			{ value: "bg_3d_vignette", label: "Viñeta 3D" },
@@ -324,15 +323,15 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		// Image / logo from the asset library (MinIO). Same upload as the basic background image.
 		const imageLayer = motion.layers.find((layer) => layer.type === "image");
 		const imageRow = document.createElement("div");
-		imageRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+		imageRow.classList.add("vp-sbp-image-row");
 		const imageStatus = document.createElement("span");
 		imageStatus.setAttribute("role", "status");
-		imageStatus.style.cssText = `font-size:10.5px;color:${StudioTokens.colors.textSecondary};flex:1 1 140px;`;
+		imageStatus.classList.add("vp-sbp-image-status");
 		if (imageLayer?.assetId) {
 			const thumb = document.createElement("img");
 			thumb.src = getAssetFileUrl(imageLayer.assetId);
 			thumb.alt = imageLayer.alt || "Imagen de la composición";
-			thumb.style.cssText = `width:40px;height:40px;object-fit:contain;border-radius:4px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};`;
+			thumb.classList.add("vp-sbp-thumb");
 			imageRow.appendChild(thumb);
 			imageStatus.textContent = imageLayer.alt ? `Imagen: ${imageLayer.alt}` : "Imagen elegida";
 		} else {
@@ -346,7 +345,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		pickImage.type = "button";
 		pickImage.textContent = imageLayer?.assetId ? "Cambiar imagen…" : "Elegir imagen…";
 		pickImage.disabled = disabled;
-		pickImage.style.cssText = `padding:5px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.borderStrong};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};font-size:11px;font-weight:700;cursor:${disabled ? "not-allowed" : "pointer"};`;
+		pickImage.classList.add("vp-btn", "vp-btn--xs");
 		pickImage.onclick = () => { if (!disabled) imageInput.click(); };
 		imageInput.onchange = async () => {
 			const file = imageInput.files?.[0];
@@ -359,14 +358,14 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 				const errors = store.setMotionImage({ assetId: asset.id, alt });
 				if (errors.length) {
 					imageStatus.textContent = `No se pudo usar la imagen: ${errors[0]}`;
-					imageStatus.style.color = StudioTokens.colors.danger;
+					imageStatus.dataset.tone = "error";
 					return;
 				}
 				host.requestPreviewRefresh();
 				host.requestPanelRefresh();
 			} catch (err) {
 				imageStatus.textContent = `Error al subir: ${err instanceof Error ? err.message : "inténtalo de nuevo"}`;
-				imageStatus.style.color = StudioTokens.colors.danger;
+				imageStatus.dataset.tone = "error";
 			}
 		};
 		imageRow.append(imageStatus, pickImage, imageInput);
@@ -375,7 +374,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			removeImage.type = "button";
 			removeImage.textContent = "Quitar imagen";
 			removeImage.disabled = disabled;
-			removeImage.style.cssText = `padding:5px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.borderSubtle};background:transparent;color:${StudioTokens.colors.textSecondary};font-size:11px;cursor:${disabled ? "not-allowed" : "pointer"};`;
+			removeImage.classList.add("vp-btn", "vp-btn--xs", "vp-btn--danger");
 			removeImage.onclick = () => {
 				if (disabled) return;
 				store.setMotionImage(null);
@@ -388,7 +387,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			altInput.maxLength = 500;
 			altInput.value = imageLayer.alt ?? "";
 			altInput.disabled = disabled;
-			altInput.style.cssText = inputCss();
+			altInput.classList.add("vp-input", "vp-sbp-alt-input");
 			altInput.onchange = () => {
 				if (disabled || !imageLayer.assetId) return;
 				store.setMotionImage({ assetId: imageLayer.assetId, alt: altInput.value });
@@ -405,7 +404,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		removeBtn.type = "button";
 		removeBtn.textContent = "Quitar composición";
 		removeBtn.disabled = disabled;
-		removeBtn.style.cssText = `align-self:flex-start;padding:5px 10px;border-radius:5px;border:1px solid ${StudioTokens.colors.danger}66;background:${StudioTokens.colors.dangerBg};color:${StudioTokens.colors.danger};font-size:11px;font-weight:700;cursor:${disabled ? "not-allowed" : "pointer"};opacity:${disabled ? "0.5" : "1"};`;
+		removeBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--danger", "vp-sbp-remove-btn");
 		removeBtn.onclick = () => {
 			if (disabled) return;
 			if (typeof confirm === "function" && !confirm("¿Quitar la composición Viper Motion de esta pantalla?")) return;
@@ -417,7 +416,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		// Fallback note
 		const note = document.createElement("p");
 		note.textContent = "Con una composición activa, el título y el subtítulo básicos solo se usan como respaldo si la composición falla.";
-		note.style.cssText = `margin:0;font-size:10px;color:${StudioTokens.colors.textMuted};line-height:1.4;`;
+		note.classList.add("vp-sbp-note");
 		box.appendChild(note);
 
 		root.appendChild(box);
@@ -433,7 +432,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		nameInput.value = store.name;
 		nameInput.placeholder = "Ej. Carga Neón del Mapa";
 		nameInput.disabled = disabled;
-		nameInput.style.cssText = inputCss();
+		nameInput.classList.add("vp-input", "vp-sbp-name-input");
 		const commitName = createDebouncedCommit(180, () => store.setMetadata({ name: nameInput.value }));
 		nameInput.oninput = () => commitName.trigger();
 		nameInput.onchange = () => commitName.flush();
@@ -445,7 +444,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		descInput.value = store.description;
 		descInput.placeholder = "Descripción breve (opcional)";
 		descInput.disabled = disabled;
-		descInput.style.cssText = inputCss();
+		descInput.classList.add("vp-input", "vp-sbp-desc-input");
 		const commitDesc = createDebouncedCommit(200, () => store.setMetadata({ description: descInput.value }));
 		descInput.oninput = () => commitDesc.trigger();
 		descInput.onchange = () => commitDesc.flush();
@@ -453,7 +452,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		// Kind segmented control
 		const kindRow = document.createElement("div");
-		kindRow.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:6px;";
+		kindRow.classList.add("vp-sbp-kind-row");
 		const kinds: Array<{ id: ScreenPresetKind; label: string; desc: string }> = [
 			{ id: "LOADING", label: "Pantalla de carga", desc: "Se mantiene mientras carga el mapa" },
 			{ id: "TRANSITION", label: "Transición", desc: "Efecto rápido al entrar o salir" },
@@ -464,18 +463,14 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			btn.type = "button";
 			btn.disabled = disabled;
 			btn.dataset.screenKind = k.id;
-			btn.style.cssText = `
-				display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border-radius:6px;text-align:left;cursor:${disabled ? "not-allowed" : "pointer"};
-				border:1px solid ${active ? StudioTokens.colors.accent : StudioTokens.colors.borderNormal};
-				background:${active ? StudioTokens.colors.accentMuted : StudioTokens.colors.surface1};
-				color:${StudioTokens.colors.textPrimary};
-			`;
+			btn.classList.add("vp-btn", "vp-btn--xs", "vp-sbp-btn");
+			btn.setAttribute("aria-pressed", String(active));
 			const titleSpan = document.createElement("span");
 			titleSpan.textContent = k.label;
-			titleSpan.style.cssText = `font-size:11px;font-weight:700;color:${active ? StudioTokens.colors.accent : StudioTokens.colors.textPrimary};`;
+			titleSpan.classList.add("vp-sbp-title-span");
 			const descSpan = document.createElement("span");
 			descSpan.textContent = k.desc;
-			descSpan.style.cssText = `font-size:9.5px;color:${StudioTokens.colors.textMuted};line-height:1.25;`;
+			descSpan.classList.add("vp-sbp-desc-span");
 			btn.append(titleSpan, descSpan);
 			btn.onclick = () => {
 				if (disabled || exp.kind === k.id) return;
@@ -487,9 +482,10 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		box.appendChild(createField("Tipo de pantalla", kindRow));
 
 		const pubLabel = document.createElement("label");
-		pubLabel.style.cssText = `display:flex;align-items:center;gap:8px;font-size:11px;color:${StudioTokens.colors.textSecondary};cursor:${disabled ? "not-allowed" : "pointer"};`;
+		pubLabel.classList.add("vp-sbp-pub-label");
 		const pubBox = document.createElement("input");
 		pubBox.type = "checkbox";
+		pubBox.classList.add("vp-check");
 		pubBox.checked = store.isPublished;
 		pubBox.disabled = disabled;
 		pubBox.onchange = () => store.setMetadata({ isPublished: pubBox.checked });
@@ -526,7 +522,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		titleInput.value = exp.basic.title;
 		titleInput.placeholder = exp.kind === "LOADING" ? "{map_name}" : "Opcional (vacío para transición limpia)";
 		titleInput.disabled = disabled;
-		titleInput.style.cssText = inputCss();
+		titleInput.classList.add("vp-input", "vp-sbp-title-input");
 		const commitTitle = createDebouncedCommit(140, () => {
 			store.setTexts({ title: titleInput.value });
 			host.requestPreviewRefresh();
@@ -541,25 +537,29 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		subInput.value = exp.basic.subtitle;
 		subInput.placeholder = "Preparando la experiencia...";
 		subInput.disabled = disabled;
-		subInput.style.cssText = inputCss();
+		subInput.classList.add("vp-input", "vp-sbp-sub-input");
 		const commitSub = createDebouncedCommit(140, () => {
 			store.setTexts({ subtitle: subInput.value });
 			host.requestPreviewRefresh();
 		});
 		subInput.oninput = () => commitSub.trigger();
 		subInput.onchange = () => commitSub.flush();
-		basicFields.appendChild(createField("Mensaje / Subtítulo", subInput, "Tokens disponibles: {map_name}, {mode}, {room_id}."));
+		box.appendChild(createField("Mensaje / Subtítulo", subInput, "Tokens disponibles: {map_name}, {mode}, {room_id}."));
+
+		// Colors grid
+		const colorsGrid = document.createElement("div");
+		colorsGrid.classList.add("vp-sbp-colors-grid");
 
 		const accentWrap = document.createElement("div");
-		accentWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
+		accentWrap.classList.add("vp-sbp-accent-wrap");
 		const accentPicker = document.createElement("input");
 		accentPicker.type = "color";
 		accentPicker.value = normalizeHexOrFallback(exp.basic.palette.accent, "#00d2ff");
 		accentPicker.disabled = disabled;
-		accentPicker.style.cssText = "width:38px;height:28px;border:1px solid #334155;border-radius:4px;background:transparent;cursor:pointer;padding:0;";
+		accentPicker.classList.add("vp-color");
 		const accentHex = document.createElement("span");
 		accentHex.textContent = exp.basic.palette.accent;
-		accentHex.style.cssText = `font-size:11px;font-family:${StudioTokens.typography.fontMono};color:${StudioTokens.colors.textSecondary};`;
+		accentHex.classList.add("vp-sbp-accent-hex");
 		const commitAccent = createDebouncedCommit(80, () => {
 			store.setPalette({ accent: accentPicker.value });
 			host.requestPreviewRefresh();
@@ -574,16 +574,17 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		const isTransparent = exp.basic.palette.background.toLowerCase() === "transparent";
 		const bgWrap = document.createElement("div");
-		bgWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
+		bgWrap.classList.add("vp-sbp-bg-wrap");
 		const bgPicker = document.createElement("input");
 		bgPicker.type = "color";
 		bgPicker.value = normalizeHexOrFallback(exp.basic.palette.background, "#090b0e");
 		bgPicker.disabled = disabled || isTransparent;
-		bgPicker.style.cssText = `width:38px;height:28px;border:1px solid #334155;border-radius:4px;background:transparent;cursor:pointer;padding:0;opacity:${isTransparent ? "0.4" : "1"};`;
+		bgPicker.classList.add("vp-color");
 		const transpLabel = document.createElement("label");
-		transpLabel.style.cssText = `display:flex;align-items:center;gap:4px;font-size:10.5px;color:${StudioTokens.colors.textSecondary};cursor:${disabled ? "not-allowed" : "pointer"};`;
+		transpLabel.classList.add("vp-sbp-transp-label");
 		const transpCb = document.createElement("input");
 		transpCb.type = "checkbox";
+		transpCb.classList.add("vp-check");
 		transpCb.checked = isTransparent;
 		transpCb.disabled = disabled;
 		const commitBg = createDebouncedCommit(80, () => {
@@ -595,7 +596,6 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		transpCb.onchange = () => {
 			const nextBg = transpCb.checked ? "transparent" : bgPicker.value;
 			bgPicker.disabled = disabled || transpCb.checked;
-			bgPicker.style.opacity = transpCb.checked ? "0.4" : "1";
 			store.setPalette({ background: nextBg });
 			host.requestPreviewRefresh();
 		};
@@ -605,7 +605,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		const toneSelect = document.createElement("select");
 		toneSelect.disabled = disabled;
-		toneSelect.style.cssText = inputCss();
+		toneSelect.classList.add("vp-select", "vp-sbp-tone-select");
 		for (const tone of DEATH_EXPERIENCE_TONES) {
 			const opt = document.createElement("option");
 			opt.value = tone;
@@ -626,17 +626,12 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 	{
 		const box = createSection("Fondo multimedia y audio");
 		const statusEl = document.createElement("div");
-		statusEl.style.cssText = `font-size:11px;min-height:14px;color:${StudioTokens.colors.textSecondary};display:none;`;
+		statusEl.classList.add("vp-sbp-status");
 
 		const setUploadStatus = (msg: string, tone: "info" | "success" | "error") => {
 			statusEl.style.display = msg ? "block" : "none";
 			statusEl.textContent = msg;
-			statusEl.style.color =
-				tone === "error"
-					? StudioTokens.colors.danger
-					: tone === "success"
-						? StudioTokens.colors.success
-						: StudioTokens.colors.accent;
+			statusEl.dataset.tone = tone;
 		};
 
 		const handleUploadFile = async (
@@ -679,26 +674,15 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		// Drag & Drop zone
 		const dropZone = document.createElement("div");
 		dropZone.className = "screen-asset-dropzone";
-		dropZone.style.cssText = `
-			border:1.5px dashed ${StudioTokens.colors.borderStrong};
-			border-radius:8px;
-			padding:14px 12px;
-			text-align:center;
-			background:${StudioTokens.colors.surface1};
-			color:${StudioTokens.colors.textSecondary};
-			cursor:${disabled ? "not-allowed" : "pointer"};
-			display:flex;flex-direction:column;align-items:center;gap:6px;
-			transition:${StudioTokens.transitions.fast};
-			opacity:${disabled ? "0.6" : "1"};
-		`;
+		dropZone.classList.add("vp-sbp-drop-zone");
 		const dropIcon = document.createElement("div");
-		dropIcon.innerHTML = renderStudioIcon("upload", 20, StudioTokens.colors.accent);
+		dropIcon.replaceChildren(createVpIcon("upload", { size: 20 }));
 		const dropTitle = document.createElement("span");
 		dropTitle.textContent = "Arrastra aquí una imagen, video o audio";
-		dropTitle.style.cssText = `font-size:11.5px;font-weight:700;color:${StudioTokens.colors.textPrimary};`;
+		dropTitle.classList.add("vp-sbp-drop-title");
 		const dropHint = document.createElement("span");
 		dropHint.textContent = "o haz clic para elegir un archivo (MAP_IMAGE · VIDEO · SOUND)";
-		dropHint.style.cssText = `font-size:10px;color:${StudioTokens.colors.textMuted};`;
+		dropHint.classList.add("vp-sbp-drop-hint");
 		dropZone.append(dropIcon, dropTitle, dropHint);
 
 		const hiddenInput = document.createElement("input");
@@ -716,21 +700,18 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			dropZone.onclick = () => hiddenInput.click();
 			dropZone.ondragenter = (e) => {
 				e.preventDefault();
-				dropZone.style.borderColor = StudioTokens.colors.accent;
-				dropZone.style.background = StudioTokens.colors.accentMuted;
+				dropZone.classList.add("is-dragging");
 			};
 			dropZone.ondragover = (e) => {
 				e.preventDefault();
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
 			};
 			dropZone.ondragleave = () => {
-				dropZone.style.borderColor = StudioTokens.colors.borderStrong;
-				dropZone.style.background = StudioTokens.colors.surface1;
+				dropZone.classList.remove("is-dragging");
 			};
 			dropZone.ondrop = (e) => {
 				e.preventDefault();
-				dropZone.style.borderColor = StudioTokens.colors.borderStrong;
-				dropZone.style.background = StudioTokens.colors.surface1;
+				dropZone.classList.remove("is-dragging");
 				const file = e.dataTransfer?.files?.[0];
 				if (file) void handleUploadFile(file);
 			};
@@ -740,7 +721,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		// Current asset slots summary + library pickers
 		const assetsList = document.createElement("div");
-		assetsList.style.cssText = "display:flex;flex-direction:column;gap:6px;";
+		assetsList.classList.add("vp-sbp-assets-list");
 
 		const renderAssetSlotRow = (
 			label: string,
@@ -750,33 +731,33 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			accept: string,
 		) => {
 			const row = document.createElement("div");
-			row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;background:${StudioTokens.colors.surface1};border:1px solid ${StudioTokens.colors.borderSubtle};`;
+			row.classList.add("vp-sbp-row");
 
 			const left = document.createElement("div");
-			left.style.cssText = "display:flex;align-items:center;gap:8px;min-width:0;flex:1;";
+			left.classList.add("vp-sbp-left");
 
 			if (assetId && assetKind === "MAP_IMAGE") {
 				const thumb = document.createElement("img");
 				thumb.src = getAssetFileUrl(assetId);
 				thumb.alt = label;
-				thumb.style.cssText = "width:28px;height:20px;object-fit:cover;border-radius:3px;border:1px solid #334155;flex-shrink:0;";
+				thumb.classList.add("vp-sbp-asset-thumb");
 				thumb.onerror = () => { thumb.style.display = "none"; };
 				left.appendChild(thumb);
 			}
 
 			const info = document.createElement("div");
-			info.style.cssText = "display:flex;flex-direction:column;min-width:0;";
+			info.classList.add("vp-sbp-info");
 			const lbl = document.createElement("span");
 			lbl.textContent = label;
-			lbl.style.cssText = `font-size:10.5px;font-weight:700;color:${StudioTokens.colors.textPrimary};`;
+			lbl.classList.add("vp-sbp-asset-label");
 			const val = document.createElement("span");
 			val.textContent = assetId ? `Asset: ${assetId}` : "Sin asignar";
-			val.style.cssText = `font-size:9.5px;color:${assetId ? StudioTokens.colors.accent : StudioTokens.colors.textMuted};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;`;
+			val.classList.add("vp-sbp-val");
 			info.append(lbl, val);
 			left.appendChild(info);
 
 			const actions = document.createElement("div");
-			actions.style.cssText = "display:flex;align-items:center;gap:4px;flex-shrink:0;";
+			actions.classList.add("vp-sbp-actions");
 
 			const fileInput = document.createElement("input");
 			fileInput.type = "file";
@@ -793,7 +774,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			uploadBtn.type = "button";
 			uploadBtn.textContent = assetId ? "Cambiar" : "Subir";
 			uploadBtn.disabled = disabled;
-			uploadBtn.style.cssText = `padding:3px 7px;border-radius:4px;border:1px solid ${StudioTokens.colors.borderNormal};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};font-size:10px;cursor:${disabled ? "not-allowed" : "pointer"};`;
+			uploadBtn.classList.add("vp-btn", "vp-btn--xs");
 			uploadBtn.onclick = () => fileInput.click();
 			actions.append(uploadBtn, fileInput);
 
@@ -802,7 +783,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			libBtn.textContent = "Biblioteca";
 			libBtn.disabled = disabled;
 			libBtn.title = "Elegir de tus assets ya subidos";
-			libBtn.style.cssText = `padding:3px 7px;border-radius:4px;border:1px solid ${StudioTokens.colors.borderNormal};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textSecondary};font-size:10px;cursor:${disabled ? "not-allowed" : "pointer"};`;
+			libBtn.classList.add("vp-btn", "vp-btn--xs");
 			actions.appendChild(libBtn);
 
 			if (assetId) {
@@ -810,7 +791,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 				clearBtn.type = "button";
 				clearBtn.textContent = "Quitar";
 				clearBtn.disabled = disabled;
-				clearBtn.style.cssText = `padding:3px 7px;border-radius:4px;border:1px solid ${StudioTokens.colors.danger}66;background:${StudioTokens.colors.dangerBg};color:${StudioTokens.colors.danger};font-size:10px;cursor:${disabled ? "not-allowed" : "pointer"};`;
+				clearBtn.classList.add("vp-btn", "vp-btn--xs", "vp-btn--danger");
 				clearBtn.onclick = () => {
 					store.setAssets({ [slotKey]: null });
 					host.requestPanelRefresh();
@@ -822,7 +803,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 			// Inline library selector drawer
 			const pickerWrap = document.createElement("div");
-			pickerWrap.style.cssText = "display:none;flex-direction:column;gap:4px;padding:6px 8px;background:#0b0f17;border:1px solid #232c3d;border-radius:6px;";
+			pickerWrap.classList.add("vp-sbp-picker-wrap");
 			libBtn.onclick = async () => {
 				if (pickerWrap.style.display === "flex") {
 					pickerWrap.style.display = "none";
@@ -832,7 +813,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 				pickerWrap.replaceChildren();
 				const loading = document.createElement("span");
 				loading.textContent = "Cargando tus assets…";
-				loading.style.cssText = `font-size:10px;color:${StudioTokens.colors.textMuted};`;
+				loading.classList.add("vp-sbp-loading");
 				pickerWrap.appendChild(loading);
 				try {
 					const items: PlatformAsset[] = await listAssets("mine", assetKind);
@@ -840,7 +821,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 					if (items.length === 0) {
 						const empty = document.createElement("span");
 						empty.textContent = `No tienes assets de tipo ${assetKind} todavía.`;
-						empty.style.cssText = `font-size:10px;color:${StudioTokens.colors.textMuted};`;
+						empty.classList.add("vp-sbp-empty");
 						pickerWrap.appendChild(empty);
 						return;
 					}
@@ -848,7 +829,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 						const optBtn = document.createElement("button");
 						optBtn.type = "button";
 						optBtn.textContent = item.name;
-						optBtn.style.cssText = `text-align:left;padding:4px 6px;border-radius:4px;border:1px solid ${StudioTokens.colors.borderSubtle};background:${StudioTokens.colors.surface2};color:${StudioTokens.colors.textPrimary};font-size:10.5px;cursor:pointer;`;
+						optBtn.classList.add("vp-btn", "vp-btn--xs");
 						optBtn.onclick = () => {
 							store.setAssets({ [slotKey]: item.id });
 							host.requestPanelRefresh();
@@ -859,13 +840,13 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 					pickerWrap.replaceChildren();
 					const errSpan = document.createElement("span");
 					errSpan.textContent = err instanceof Error ? err.message : "No se pudieron cargar assets.";
-					errSpan.style.cssText = `font-size:10px;color:${StudioTokens.colors.danger};`;
+					errSpan.classList.add("vp-sbp-err-span");
 					pickerWrap.appendChild(errSpan);
 				}
 			};
 
 			const wrap = document.createElement("div");
-			wrap.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+			wrap.classList.add("vp-sbp-asset-slot");
 			wrap.append(row, pickerWrap);
 			return wrap;
 		};
@@ -886,9 +867,10 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		const box = createSection("Progreso y duración mínima");
 
 		const progToggleLabel = document.createElement("label");
-		progToggleLabel.style.cssText = `display:flex;align-items:center;gap:8px;font-size:11.5px;font-weight:600;color:${StudioTokens.colors.textPrimary};cursor:${disabled ? "not-allowed" : "pointer"};`;
+		progToggleLabel.classList.add("vp-sbp-prog-toggle-label");
 		const progToggle = document.createElement("input");
 		progToggle.type = "checkbox";
+		progToggle.classList.add("vp-check");
 		progToggle.checked = exp.progressBinding.enabled;
 		progToggle.disabled = disabled;
 		progToggle.onchange = () => {
@@ -904,7 +886,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		if (exp.progressBinding.enabled) {
 			const modeSelect = document.createElement("select");
 			modeSelect.disabled = disabled;
-			modeSelect.style.cssText = inputCss();
+			modeSelect.classList.add("vp-select", "vp-sbp-mode-select");
 			for (const mode of SCREEN_PROGRESS_MODES) {
 				const opt = document.createElement("option");
 				opt.value = mode;
@@ -924,7 +906,7 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			tplInput.value = exp.progressBinding.labelTemplate ?? "";
 			tplInput.placeholder = "Cargando... {percent}%";
 			tplInput.disabled = disabled;
-			tplInput.style.cssText = inputCss();
+			tplInput.classList.add("vp-input", "vp-sbp-tpl-input");
 			const commitTpl = createDebouncedCommit(160, () => {
 				store.setProgressBinding({ labelTemplate: tplInput.value });
 				host.requestPreviewRefresh();
@@ -934,12 +916,13 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			box.appendChild(createField("Etiqueta de progreso", tplInput, "Usa {percent} para el porcentaje y {stage} para la etapa."));
 
 			const checksRow = document.createElement("div");
-			checksRow.style.cssText = "display:flex;gap:14px;flex-wrap:wrap;";
+			checksRow.classList.add("vp-sbp-checks-row");
 
 			const pctLbl = document.createElement("label");
-			pctLbl.style.cssText = `display:flex;align-items:center;gap:6px;font-size:11px;color:${StudioTokens.colors.textSecondary};cursor:${disabled ? "not-allowed" : "pointer"};`;
+			pctLbl.classList.add("vp-sbp-pct-lbl");
 			const pctCb = document.createElement("input");
 			pctCb.type = "checkbox";
+			pctCb.classList.add("vp-check");
 			pctCb.checked = exp.progressBinding.showPercent !== false;
 			pctCb.disabled = disabled;
 			pctCb.onchange = () => {
@@ -949,9 +932,10 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			pctLbl.append(pctCb, document.createTextNode("Mostrar %"));
 
 			const stageLbl = document.createElement("label");
-			stageLbl.style.cssText = `display:flex;align-items:center;gap:6px;font-size:11px;color:${StudioTokens.colors.textSecondary};cursor:${disabled ? "not-allowed" : "pointer"};`;
+			stageLbl.classList.add("vp-sbp-stage-lbl");
 			const stageCb = document.createElement("input");
 			stageCb.type = "checkbox";
+			stageCb.classList.add("vp-check");
 			stageCb.checked = exp.progressBinding.showStage === true;
 			stageCb.disabled = disabled;
 			stageCb.onchange = () => {
@@ -966,15 +950,17 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 
 		// Minimum duration control (slider + numeric ms)
 		const durRow = document.createElement("div");
-		durRow.style.cssText = "display:grid;grid-template-columns:1fr 84px;gap:8px;align-items:center;";
+		durRow.classList.add("vp-sbp-dur-row");
 		const durSlider = document.createElement("input");
 		durSlider.type = "range";
 		durSlider.min = "0";
 		durSlider.max = "8000";
 		durSlider.step = "50";
 		durSlider.value = String(Math.min(8000, exp.minDurationMs));
+		syncVpRange(durSlider);
 		durSlider.disabled = disabled;
-		durSlider.style.cssText = "width:100%;cursor:pointer;";
+		durSlider.classList.add("vp-range", "vp-sbp-dur-slider");
+		durSlider.addEventListener("input", () => syncVpRange(durSlider));
 
 		const durNumber = document.createElement("input");
 		durNumber.type = "number";
@@ -983,12 +969,13 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 		durNumber.step = "50";
 		durNumber.value = String(exp.minDurationMs);
 		durNumber.disabled = disabled;
-		durNumber.style.cssText = `${inputCss()}text-align:right;font-family:${StudioTokens.typography.fontMono};`;
+		durNumber.classList.add("vp-input", "vp-sbp-dur-number");
 
 		const commitDur = (ms: number) => {
 			const clamped = Math.max(0, Math.min(SCREEN_EXPERIENCE_LIMITS.maxMinDurationMs, Math.round(ms) || 0));
 			durNumber.value = String(clamped);
 			durSlider.value = String(Math.min(8000, clamped));
+			syncVpRange(durSlider);
 			store.setMinDurationMs(clamped);
 			host.requestPreviewRefresh();
 		};
@@ -1013,7 +1000,8 @@ export function renderScreenBasicPanel(store: ScreenExperienceStore, host: Scree
 			const button = (label: string, ms: number, title: string) => {
 				const b = document.createElement("button");
 				b.type = "button"; b.textContent = label; b.title = title; b.disabled = disabled;
-				b.style.cssText = `${inputCss()}width:auto;cursor:pointer;padding:4px 8px;`;
+				b.classList.add("vp-btn");
+				b.style.cssText = `width:auto;cursor:pointer;padding:4px 8px;`;
 				b.onclick = () => commitDur(ms);
 				return b;
 			};

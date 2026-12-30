@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test("Studio selecciona objetos 3D reales y arrastra su posición con historial", async ({ page }) => {
 	await page.route("**/spatial-canvas-selection", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+		import "/packages/ui-theme-vanilla/src/install.ts";
 		import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 		import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 		const mode = createDefaultExperienceModes().modes[0];

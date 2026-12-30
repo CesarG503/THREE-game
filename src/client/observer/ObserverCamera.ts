@@ -2,7 +2,8 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { SceneViewCamera } from "../editor/scene/SceneViewCamera";
 import { FlightPad } from "../editor/scene/FlightPad";
-import { ensureViperTheme } from "../ui/viperTheme";
+import { createVpButton, createVpIcon } from "@viper/ui-components";
+import type { VpIconName } from "@viper/ui-engine/core";
 import { canOpenObserver, chooseDirectorShot, validateObserverRequest, type ObserverRequest } from "./observerContract.js";
 
 type Target = { id: string; object: THREE.Object3D; kind: string; name?: string };
@@ -68,24 +69,65 @@ export class ObserverCamera {
 		this.canvas = game.sceneManager.renderer.domElement;
 		this.controls = new SceneViewCamera({ camera: this.camera, canvas: this.canvas, direct: true, anchored: () => !!this.target, inViewport: target => this.active && target === this.canvas, depthAt: ray => this.depthAt(ray), onTap: (x, y) => this.tap(x, y) });
 		this.pad = new FlightPad((code, down) => { if (down) { this.unfollow(); if (this.coachStep === 1) { this.coachStep++; this.updateCoach(); } } this.controls.press(code, down); });
-		ensureViperTheme();
-		if (!document.getElementById("viper-observer-style")) {
-			const style = document.createElement("style"); style.id = "viper-observer-style"; style.textContent = `body.viper-observer :is(#editor-hierarchy-explorer,#viper-editor-quick,#inventory-container,#crosshair,#chat-hint,#chat-container,#chat-messages,#chat-input-container,#chat-input,#game-hud-layer,#viper-gizmo-mode-badge,#aerial-grid-status,.vat-prompt){display:none!important}#viper-observer-view{position:fixed;inset:0;z-index:1200;pointer-events:none;color:#f1f5f9;font:13px var(--viper-font-ui)}#viper-observer-view.small{inset:auto 18px 18px auto;width:min(34vw,420px);aspect-ratio:16/9;border:1px solid #64748b;border-radius:8px;overflow:hidden}#viper-observer-view button,#viper-observer-view a{pointer-events:auto;color:inherit;font:600 13px var(--viper-font-ui);min-height:36px;border:1px solid rgba(148,163,184,.16);background:#0e1622;border-radius:7px;padding:0 10px;cursor:pointer}#viper-observer-view button:hover,#viper-observer-view button[aria-pressed=true]{border-color:var(--viper-accent)}#viper-observer-view .ob-bar{position:absolute;top:8px;left:12px;right:12px;display:flex;gap:6px;align-items:center;pointer-events:auto}#viper-observer-view .ob-status{background:#0b111a;padding:10px;border-radius:8px;margin-right:auto}#viper-observer-view .ob-column label{display:block;margin-top:10px;color:#a9b6c6;font-size:12px}#viper-observer-view .ob-column{position:absolute;top:55px;left:12px;max-height:calc(100% - 200px);box-sizing:border-box;width:220px;background:#0b111a;border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:10px;display:flex;flex-direction:column;pointer-events:auto}#viper-observer-view .ob-list{overflow:auto;display:grid;gap:4px}#viper-observer-view .ob-list button{text-align:left}#viper-observer-view .ob-pad{position:absolute;bottom:18px;left:12px}#viper-observer-view .ob-flight{position:absolute;inset:0;pointer-events:none}#viper-observer-view .ob-cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:24px}#viper-observer-view .ob-flight-line{position:absolute;left:50%;bottom:70px;transform:translateX(-50%);background:#0b111a;padding:8px;border-radius:6px}@keyframes ob-pulse{50%{filter:brightness(1.8)}}#viper-observer-view .ob-pulse{animation:ob-pulse 1.3s infinite}@media(prefers-reduced-motion:reduce){#viper-observer-view .ob-pulse{animation:none}}#viper-observer-view .ob-coach{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);background:#0b111a;padding:8px;border-radius:6px}#viper-observer-view [hidden]{display:none!important}#viper-observer-view .ob-full{display:flex;align-items:center}#viper-observer-view .ob-column.ob-full{align-items:stretch}#viper-observer-view.small .ob-full{display:none}#viper-observer-view .ob-small{display:none}#viper-observer-view.small .ob-small{display:inline-flex;align-items:center}#viper-observer-view .primary{background:var(--viper-accent);color:#07111a}@media(max-width:760px){#viper-observer-view .ob-column{width:150px;bottom:auto;max-height:42vh}}`;
-			document.head.append(style);
-		}
-		this.view.id = "viper-observer-view"; this.view.style.display = "none"; this.view.dataset.observerView = "true";
-		const button = (text: string, action: () => void, cls = "") => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.className = cls; b.onpointerdown = event => { if (event.pointerType === "mouse") event.preventDefault(); }; b.onclick = action; return b; };
-		const bar = document.createElement("div"); bar.className = "ob-bar"; this.status.className = "ob-status"; this.status.textContent = "Volando libre";
-		this.downloadLink.textContent = "Descargar foto"; this.downloadLink.className = "ob-full"; this.downloadLink.hidden = true;
-		bar.append(this.status, button("Dejar de seguir", () => this.unfollow(), "ob-full ob-unfollow"), button("Foto", () => void this.capture(), "ob-full"), this.downloadLink, button("Ventana chica", () => this.setFull(false), "ob-full"), button("Agrandar", () => this.setFull(true), "ob-small"), button("Salir · Esc", () => this.close(), "ob-full primary"), button("Cerrar", () => this.close(), "ob-small"));
-		const column = document.createElement("div"); column.className = "ob-column ob-full"; const title = button("¿A quién seguir?", () => { this.list.hidden = !this.list.hidden; }); title.setAttribute("aria-label", "Mostrar u ocultar la lista para seguir"); this.list.className = "ob-list";
-		const auto = document.createElement("label"), toggle = document.createElement("input"); toggle.type = "checkbox"; toggle.dataset.director = "true"; toggle.onchange = () => { this.director = toggle.checked; }; auto.append(toggle, " Automático", document.createElement("br"), "Cambia de toma sola en carreras y eventos"); column.append(title, this.list, auto);
-		const pad = document.createElement("div"); pad.className = "ob-pad ob-full"; pad.append(this.pad.root);
-		this.coach.className = "ob-coach ob-full"; try { this.coachStep = Number(localStorage.getItem("viper.observer.coach")) || 0; } catch {} this.updateCoach();
-		const help = button("?", () => { this.coachStep = 0; this.updateCoach(); }, "ob-full"); bar.append(help);
-		const back = button("Volver a seguir", () => { if (this.returnTarget) this.follow(this.returnTarget); }, "ob-full"); back.dataset.returnFollow = "true"; back.hidden = true; this.status.after(back);
+		this.view.id = "viper-observer-view";
+		this.view.style.display = "none";
+		this.view.dataset.observerView = "true";
+		this.view.setAttribute("role", "region");
+		this.view.setAttribute("aria-label", "VIPER Observer");
+		const button = (label: string, icon: VpIconName, action: () => void, className = "ob-full") => {
+			const b = createVpButton({
+				label, icon, className, size: "sm", ariaLabel: label, title: label, onClick: action,
+				variant: icon === "logout" || icon === "close" ? "danger" : "secondary",
+			});
+			b.onpointerdown = event => { if (event.pointerType === "mouse") event.preventDefault(); };
+			return b;
+		};
+		const bar = document.createElement("div");
+		bar.className = "ob-bar";
+		this.status.className = "ob-status vp-surface ob-full";
+		this.status.textContent = "Volando libre";
+		this.downloadLink.append(createVpIcon("download"), "Descargar foto");
+		this.downloadLink.className = "ob-full vp-btn vp-btn--success vp-btn--sm";
+		this.downloadLink.hidden = true;
+		const back = button("Volver a seguir", "undo", () => { if (this.returnTarget) this.follow(this.returnTarget); });
+		back.dataset.returnFollow = "true";
+		back.hidden = true;
+		const help = button("Ayuda", "help", () => { this.coachStep = 0; this.updateCoach(); });
+		bar.append(this.status, back,
+			button("Dejar de seguir", "eyeOff", () => this.unfollow(), "ob-full ob-unfollow"),
+			button("Foto", "camera", () => void this.capture()), this.downloadLink,
+			button("Ventana chica", "minimize", () => this.setFull(false)), help,
+			button("Salir · Esc", "logout", () => this.close()),
+			button("Agrandar", "maximize", () => this.setFull(true), "ob-small"),
+			button("Cerrar", "close", () => this.close(), "ob-small"));
+
+		const column = document.createElement("div");
+		column.className = "ob-column ob-full vp-surface";
+		const title = button("¿A quién seguir?", "users", () => {
+			this.list.hidden = !this.list.hidden;
+			title.setAttribute("aria-expanded", String(!this.list.hidden));
+		});
+		title.setAttribute("aria-label", "Mostrar u ocultar la lista para seguir");
+		title.setAttribute("aria-expanded", "true");
+		this.list.className = "ob-list";
+		const auto = document.createElement("label"), toggle = document.createElement("input");
+		auto.className = "vp-check-row";
+		toggle.type = "checkbox";
+		toggle.className = "vp-check";
+		toggle.dataset.director = "true";
+		toggle.onchange = () => { this.director = toggle.checked; };
+		auto.append(toggle, "Automático");
+		const hint = document.createElement("small");
+		hint.textContent = "Cambia de toma en carreras y eventos.";
+		column.append(title, this.list, auto, hint);
+		const pad = document.createElement("div");
+		pad.className = "ob-pad ob-full";
+		pad.append(this.pad.root);
+		this.coach.className = "ob-coach ob-full vp-surface";
+		try { this.coachStep = Number(localStorage.getItem("viper.observer.coach")) || 0; } catch {}
+		this.updateCoach();
 		this.canvas.addEventListener("pointerdown", event => { if (this.active && event.button === 1) this.unfollow(); }, { capture: true, signal: this.events.signal });
-		this.flightHint.className = "ob-flight ob-full"; this.flightHint.innerHTML = '<span class="ob-cross">+</span><span class="ob-flight-line">El mouse mira · Esc lo suelta</span>'; this.flightHint.hidden = true; this.view.append(bar, column, pad, this.coach, this.flightHint); document.body.append(this.view);
+		this.flightHint.className = "ob-flight ob-full"; this.flightHint.innerHTML = '<span class="ob-cross">+</span><span class="ob-flight-line vp-surface">El mouse mira · Esc lo suelta</span>'; this.flightHint.hidden = true; this.view.append(bar, column, pad, this.coach, this.flightHint); document.body.append(this.view);
 		window.addEventListener("dblclick", this.onDoubleClick, { capture: true, signal: this.events.signal });
 		(window as any).viperObserver = Object.freeze({ request: (request: ObserverRequest) => this.request(request), capture: () => this.capture(), targets: () => this.listTargets().map(({ id, kind }) => ({ id, kind })), cameras: () => this.listCameras() });
 	}
@@ -130,8 +172,37 @@ export class ObserverCamera {
 	private name(target: Target, index = 0) { const peer = (this.game.deathManager?.getAvailableSpectatorPeers?.() ?? []).find((p: any) => String(p.playerId) === target.id); return target.name || peer?.playerName || target.object.userData?.customName || (target.kind === "player" ? `Jugador ${index + 1}` : target.kind === "vehicle" ? `Moto ${index + 1}` : `Carrera ${index + 1}`); }
 	private refreshTargets() {
 		this.targets = this.listTargets(); const signature = this.targets.map((t, i) => `${t.id}:${this.name(t, i)}:${this.target?.id === t.id}`).join("|") + JSON.stringify(this.listCameras()); if (signature === this.targetOptionsSignature) return; this.targetOptionsSignature = signature; this.list.replaceChildren();
-		this.targets.forEach((target, i) => { const b = document.createElement("button"); b.textContent = `${({ self: "●", player: "●", character: "◆", vehicle: "▰", race: "⚑" } as Record<string, string>)[target.kind] || "●"} ${this.name(target, i)}`; b.setAttribute("aria-pressed", String(this.target?.id === target.id)); b.onpointerdown = event => event.preventDefault(); b.onclick = () => this.follow(target); this.list.append(b); });
-		const cameras = this.listCameras(); if (cameras.length) { const label = document.createElement("strong"); label.textContent = "Cámaras del mapa"; this.list.append(label); for (const camera of cameras) { const b = document.createElement("button"); b.textContent = camera.name; b.onpointerdown = event => event.preventDefault(); b.onclick = () => { this.director = false; this.request({ shot: "camera", cameraId: camera.id, durationSeconds: .5 }); this.status.textContent = `Mirando desde ${camera.name}`; }; this.list.append(b); } }
+		const icons: Record<string, VpIconName> = {
+			self: "user", player: "users", character: "gamepad", vehicle: "ascent", race: "flag",
+		};
+		this.targets.forEach((target, i) => {
+			const b = createVpButton({
+				label: this.name(target, i), icon: icons[target.kind] ?? "user", size: "sm",
+				variant: "ghost", onClick: () => this.follow(target),
+			});
+			b.setAttribute("aria-pressed", String(this.target?.id === target.id));
+			b.onpointerdown = event => event.preventDefault();
+			this.list.append(b);
+		});
+		const cameras = this.listCameras();
+		if (cameras.length) {
+			const label = document.createElement("strong");
+			label.textContent = "Cámaras del mapa";
+			this.list.append(label);
+			for (const camera of cameras) {
+				const b = createVpButton({
+					label: camera.name, icon: "camera", size: "sm", variant: "ghost",
+					onClick: () => {
+						this.director = false;
+						this.view.querySelector<HTMLInputElement>("[data-director]")!.checked = false;
+						this.request({ shot: "camera", cameraId: camera.id, durationSeconds: .5 });
+						this.status.textContent = `Mirando desde ${camera.name}`;
+					},
+				});
+				b.onpointerdown = event => event.preventDefault();
+				this.list.append(b);
+			}
+		}
 		if (!this.targets.some(target => target.kind !== "self")) { const empty = document.createElement("p"); empty.textContent = "Cuando entre alguien más, aparece acá."; this.list.append(empty); }
 	}
 	/** How far the camera can go from a point before a wall gets in between. It starts past the body being followed. */
@@ -157,7 +228,7 @@ export class ObserverCamera {
 	private setShot(shot: string, duration = 0) { const at = this.target?.object.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3(0, 1, 0); this.targetPosition = this.target ? at.clone() : null; const distance = shot === "closeup" ? 4 : shot === "follow" ? 9 : shot === "orbit" ? 12 : 38; this.frame(at, new THREE.Vector3(shot === "orbit" ? distance : 0, distance * .4, shot === "orbit" ? 0 : distance), duration); }
 	onRaceEvent(event: string) { if (!this.open || !this.director) return; const shot = chooseDirectorShot(event); if (!shot) return; const targets = this.listTargets(); this.target = targets.find(item => item.kind === "vehicle") ?? targets.find(item => item.kind === "player") ?? null; this.setShot(shot, 1.1); this.status.textContent = `Automático: ${({ started: "largada", checkpoint: "punto de control", finished: "llegada", trigger: "evento", spawn: "reaparición", death: "caída" } as Record<string, string>)[event] ?? "evento"}`; }
 	handleKey(event: KeyboardEvent) { if (!this.active) return false; if (["menu", "overlay", "paused", "suspended", "text"].includes(this.game.interaction?.state)) { this.controls.cancel(); return false; } if ((event.code === "Enter" || event.code === "Space") && document.activeElement instanceof HTMLButtonElement) return false; if (/^Key[WASDQE]$/.test(event.code) || event.code === "Space") { this.unfollow(); if (this.coachStep === 1) { this.coachStep++; this.updateCoach(); } } if (this.controls.handleKey(event)) return true; if (event.code === "Escape") { this.close(); return true; } if (event.code === "Tab") { const i = this.targets.findIndex(t => t.id === this.target?.id), n = this.targets.length; if (n) this.follow(this.targets[i < 0 ? (event.shiftKey ? n - 1 : 0) : (i + (event.shiftKey ? -1 : 1) + n) % n]); return true; } if (event.code === "KeyF" && this.target) { this.follow(this.target); return true; } if (event.code === "KeyP") { void this.capture(); return true; } return !event.ctrlKey && !event.metaKey && !event.altKey && !/^F(?:[1-9]|1[0-2])$/.test(event.code); }
-	update(dt: number) { if (!this.open) return false; if (!this.allowedWhileOpen()) { this.close(); return false; } if (["menu", "overlay", "paused", "suspended", "text"].includes(this.game.interaction?.state)) this.controls.cancel(); if ((this.refreshAge += dt) >= .5) { this.refreshAge = 0; this.refreshTargets(); } if (this.target) { let node: THREE.Object3D | null = this.target.object; while (node && node.visible && node !== this.game.sceneManager.scene) node = node.parent; if (node !== this.game.sceneManager.scene) { this.status.textContent = `${this.name(this.target)} ya no está`; this.statusUntil = performance.now() + 4000; this.target = null; this.targetPosition = null; } else { const at = this.target.object.getWorldPosition(new THREE.Vector3()); if (this.target.kind === "self") { const own = this.game.character?.getPosition?.(); if (own) at.set(own.x, own.y, own.z); } if (this.targetPosition) { const delta = at.clone().sub(this.targetPosition); this.controls.translate(delta); if (this.target.kind === "vehicle" && dt > 0 && delta.length() / dt > 2 && performance.now() - this.lastOrbit > 2500) { const desired = Math.atan2(-delta.x, -delta.z), current = this.controls.orientation.yaw, turn = Math.atan2(Math.sin(desired - current), Math.cos(desired - current)); this.controls.orbit(turn * Math.min(1, dt * 1.5)); } } this.targetPosition = at; } } if (this.statusUntil && performance.now() >= this.statusUntil) { this.statusUntil = 0; if (!this.target) this.status.textContent = "Volando libre"; } if (this.controls.dragging && this.controls.gestureMovement >= 4) { this.lastOrbit = performance.now(); if (this.coachStep === 0 || this.coachStep === 3) { this.coachStep++; this.updateCoach(); } } const leave = this.view.querySelector<HTMLButtonElement>(".ob-unfollow"); if (leave) leave.hidden = !this.target; const back = this.view.querySelector<HTMLButtonElement>("[data-return-follow]"); if (back) { back.hidden = !this.returnTarget || performance.now() >= this.returnUntil; if (this.returnTarget) back.textContent = `Volver a seguir a ${this.name(this.returnTarget)}`; } if (this.director) { const states: Map<string, any> | undefined = this.game.raceRuntime?.raceStates; if (states) for (const [id, state] of states) { const value = `${state.status}:${state.nextCheckpoint}`, previous = this.seenRaceStates.get(id); if (previous && previous !== value) { const event = state.status === "finished" ? "finished" : state.nextCheckpoint !== Number(previous.split(":")[1]) ? "checkpoint" : state.status === "running" ? "started" : ""; if (event) this.onRaceEvent(event); } this.seenRaceStates.set(id, value); } } this.controls.update(dt); this.flightHint.hidden = !this.controls.spaceFlight; this.pad.show(this.controls.pressedKeys); if (this.active) { const c = this.game.sceneManager.camera, rect = this.canvas.getBoundingClientRect(); this.camera.aspect = rect.width / (rect.height || 1); this.camera.updateProjectionMatrix(); c.position.copy(this.seenFrom); c.quaternion.copy(this.camera.quaternion); c.up.copy(this.camera.up); c.fov = this.camera.fov; c.near = this.camera.near; c.far = this.camera.far; c.zoom = this.camera.zoom; c.updateProjectionMatrix(); c.updateMatrixWorld(); } return this.active; }
+	update(dt: number) { if (!this.open) return false; if (!this.allowedWhileOpen()) { this.close(); return false; } if (["menu", "overlay", "paused", "suspended", "text"].includes(this.game.interaction?.state)) this.controls.cancel(); if ((this.refreshAge += dt) >= .5) { this.refreshAge = 0; this.refreshTargets(); } if (this.target) { let node: THREE.Object3D | null = this.target.object; while (node && node.visible && node !== this.game.sceneManager.scene) node = node.parent; if (node !== this.game.sceneManager.scene) { this.status.textContent = `${this.name(this.target)} ya no está`; this.statusUntil = performance.now() + 4000; this.target = null; this.targetPosition = null; } else { const at = this.target.object.getWorldPosition(new THREE.Vector3()); if (this.target.kind === "self") { const own = this.game.character?.getPosition?.(); if (own) at.set(own.x, own.y, own.z); } if (this.targetPosition) { const delta = at.clone().sub(this.targetPosition); this.controls.translate(delta); if (this.target.kind === "vehicle" && dt > 0 && delta.length() / dt > 2 && performance.now() - this.lastOrbit > 2500) { const desired = Math.atan2(-delta.x, -delta.z), current = this.controls.orientation.yaw, turn = Math.atan2(Math.sin(desired - current), Math.cos(desired - current)); this.controls.orbit(turn * Math.min(1, dt * 1.5)); } } this.targetPosition = at; } } if (this.statusUntil && performance.now() >= this.statusUntil) { this.statusUntil = 0; if (!this.target) this.status.textContent = "Volando libre"; } if (this.controls.dragging && this.controls.gestureMovement >= 4) { this.lastOrbit = performance.now(); if (this.coachStep === 0 || this.coachStep === 3) { this.coachStep++; this.updateCoach(); } } const leave = this.view.querySelector<HTMLButtonElement>(".ob-unfollow"); if (leave) leave.hidden = !this.target; const back = this.view.querySelector<HTMLButtonElement>("[data-return-follow]"); if (back) { back.hidden = !this.returnTarget || performance.now() >= this.returnUntil; if (this.returnTarget) { const label = `Volver a seguir a ${this.name(this.returnTarget)}`; back.title = label; back.setAttribute("aria-label", label); } } if (this.director) { const states: Map<string, any> | undefined = this.game.raceRuntime?.raceStates; if (states) for (const [id, state] of states) { const value = `${state.status}:${state.nextCheckpoint}`, previous = this.seenRaceStates.get(id); if (previous && previous !== value) { const event = state.status === "finished" ? "finished" : state.nextCheckpoint !== Number(previous.split(":")[1]) ? "checkpoint" : state.status === "running" ? "started" : ""; if (event) this.onRaceEvent(event); } this.seenRaceStates.set(id, value); } } this.controls.update(dt); this.flightHint.hidden = !this.controls.spaceFlight; this.pad.show(this.controls.pressedKeys); if (this.active) { const c = this.game.sceneManager.camera, rect = this.canvas.getBoundingClientRect(); this.camera.aspect = rect.width / (rect.height || 1); this.camera.updateProjectionMatrix(); c.position.copy(this.seenFrom); c.quaternion.copy(this.camera.quaternion); c.up.copy(this.camera.up); c.fov = this.camera.fov; c.near = this.camera.near; c.far = this.camera.far; c.zoom = this.camera.zoom; c.updateProjectionMatrix(); c.updateMatrixWorld(); } return this.active; }
 	beforeRender() {} afterRender() {} isCutAway(_object: THREE.Object3D) { return false; } floorRay(ray: THREE.Ray) { return ray.clone(); } ownsPointer(event: MouseEvent) { return this.active && this.controls.owns(event); }
 	render(dt: number) {
 		if (!this.open) return;

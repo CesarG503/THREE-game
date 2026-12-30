@@ -55,25 +55,25 @@ export class LogicCameraSystem {
 	rotationSpeed: number;
 	pointerMoveHandler: (event: MouseEvent) => void;
 	keyDownHandler: (event: KeyboardEvent) => void;
-
-	sidebarPreviews: {
+	sidebarPreviews: Array<{
 		cameraObject: LogicCameraObject;
 		canvas: HTMLCanvasElement;
 		ctx: CanvasRenderingContext2D | null;
 		previewCamera: THREE.PerspectiveCamera;
-		container: HTMLElement;
-	}[];
+		container: HTMLDivElement;
+	}>;
 	sidebarAnimationId: number | null;
-	canvasClickHandler: (() => void) | null;
 	constructionMenuWasVisible: boolean;
+	canvasClickHandler: ((event: MouseEvent) => void) | null;
 	previewSharedRenderer: THREE.WebGLRenderer | null;
 	originalHideHUD: boolean;
 	originalDisableInteraction: boolean;
-	originalCameraFov: number;
-	originalCameraFar: number;
 	currentPreviewFar: number;
 	currentPreviewInterval: number;
 	lastPreviewRenderTime: number;
+	originalCameraFov: number;
+	originalCameraFar: number;
+
 
 	constructor(game: any) {
 		this.game = game;

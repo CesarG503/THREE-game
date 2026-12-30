@@ -35,6 +35,15 @@ import { collectionEntry, COLLECTION_PREFIX, variesWithSeed } from "../../proced
 import { sceneTreeRows, type SceneTreeRow } from "./SceneTreeRows";
 import { openRowMenu, type RowMenuItem } from "./RowMenu";
 import { EDITOR_DESKTOP_TOOL_ACTIONS } from "./EditorActionCatalog";
+import { createVpIcon, type VpIconName } from "@viper/ui-engine/core";
+import {
+	createVpActivityBar,
+	createVpBadge,
+	createVpButton,
+	createVpTreeRow,
+	injectVpSystemStyles,
+	type VpActivityBarHandle,
+} from "@viper/ui-components";
 
 export interface EditorExplorerOptions {
 	shortcutKey?: string; // Por defecto 'h'
@@ -55,9 +64,12 @@ export class EditorExplorer {
 	public container!: HTMLElement;
 	private currentTab: "scene" | "library" | "properties" = "scene";
 	private activityBar!: HTMLElement;
+	private activityBarHandle!: VpActivityBarHandle;
 	private mainPanel!: HTMLElement;
 	private headerTitleIcon!: HTMLElement;
 	private headerTitleText!: HTMLElement;
+	private headerEl!: HTMLElement;
+	private btnCollapse!: HTMLButtonElement;
 	private btnTabScene!: HTMLElement;
 	private btnTabLibrary!: HTMLElement;
 	private btnTabProperties!: HTMLElement;
@@ -77,7 +89,7 @@ export class EditorExplorer {
 	private btnTogglePivotEdit!: HTMLButtonElement;
 
 	private prefabLibrary!: PrefabLibrary;
-	/** Seed per generated prop kind ("🎲 Variar" rerolls one). */
+	/** Seed per generated prop kind ("Variar" rerolls one). */
 	private proceduralSeeds = new Map<string, number>();
 	private cachedPrefabsList: PlatformPrefabDto[] = [];
 
@@ -122,27 +134,11 @@ export class EditorExplorer {
 			const isPrefabMember = !!node?.metadata?.prefabInstanceId;
 
 			row.classList.toggle("selected", isSelected);
+			row.classList.toggle("is-selected", isSelected);
 			row.classList.toggle("active-selection", isActive);
-
-			if (isActive) {
-				row.style.background = "rgba(255, 255, 255, 0.22)";
-				row.style.color = "#ffffff";
-				row.style.fontWeight = "bold";
-				row.style.borderColor = "#888";
-				row.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : "3px solid #fff";
-			} else if (isSelected) {
-				row.style.background = "rgba(255, 255, 255, 0.12)";
-				row.style.color = "#eeeeee";
-				row.style.fontWeight = "bold";
-				row.style.borderColor = "#555";
-				row.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : "3px solid #60a5fa";
-			} else {
-				row.style.background = "transparent";
-				row.style.color = "#cccccc";
-				row.style.fontWeight = "normal";
-				row.style.borderColor = "transparent";
-				row.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : "transparent";
-			}
+			row.classList.toggle("is-active", isActive);
+			row.classList.toggle("is-prefab-root", isPrefabRoot);
+			row.classList.toggle("is-prefab-member", !isPrefabRoot && isPrefabMember);
 		});
 
 		if (this.currentTab === "properties") {
@@ -150,8 +146,10 @@ export class EditorExplorer {
 		}
 	}
 	private flatRows: SceneTreeRow[] = [];
-	private rowHeight = 32;
+	private rowHeight = 42;
+	private rowHeightMeasured = false;
 	private windowFrame = 0;
+	private treeResizeObserver: ResizeObserver | null = null;
 	private treeSelection = false;
 	private lastActiveId: string | null = null;
 	private dragSource: HTMLElement | null = null;
@@ -224,307 +222,186 @@ export class EditorExplorer {
 	}
 
 	private buildUI() {
-		// Contenedor lateral acoplado (dock) del Explorer con animación desde el costado
+		injectVpSystemStyles();
+
+		// Contenedor lateral acoplado (dock) unificado con el sistema Vanilla (.vp-panel)
 		this.container = document.createElement("div");
 		this.container.id = "editor-hierarchy-explorer";
-		this.container.style.cssText = `
-			position: fixed;
-			top: 0;
-			left: 0;
-			bottom: 0;
-			width: ${this.currentWidth}px;
-			min-width: ${this.minWidth}px;
-			max-width: min(${this.maxWidth}px, 60vw);
-			height: 100vh;
-			height: 100dvh;
-			box-sizing: border-box;
-			overflow: hidden;
-			background: rgba(15, 15, 15, 0.78);
-			backdrop-filter: blur(14px);
-			-webkit-backdrop-filter: blur(14px);
-			border-right: 2px solid rgba(255, 255, 255, 0.2);
-			border-top: 2px solid rgba(255, 255, 255, 0.15);
-			border-bottom: 2px solid rgba(255, 255, 255, 0.15);
-			border-left: none;
-			border-top-right-radius: 12px;
-			border-bottom-right-radius: 12px;
-			box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
-			color: white;
-			font-family: sans-serif;
-			font-size: 13px;
-			display: none;
-			flex-direction: row;
-			z-index: 2500;
-			user-select: none;
-			transform: translateX(-100%);
-			opacity: 0;
-			pointer-events: none;
-			transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
-		`;
+		this.container.className = "vp-panel";
+		this.container.style.width = `${this.currentWidth}px`;
+		this.container.style.minWidth = `${this.minWidth}px`;
+		this.container.style.maxWidth = `min(${this.maxWidth}px, 60vw)`;
 
-		// ── Barra de Actividad vertical (Menú de Iconos a un costado como VSCode) ──
-		this.activityBar = document.createElement("div");
-		this.activityBar.id = "editor-explorer-activity-bar";
-		this.activityBar.style.cssText = `
-			width: 48px;
-			flex-shrink: 0;
-			height: 100%;
-			background: rgba(0, 0, 0, 0.42);
-			border-right: 1px solid rgba(255, 255, 255, 0.12);
-			display: flex;
-			flex-direction: column;
-			align-items: center;
-			padding: 12px 0;
-			gap: 8px;
-			box-sizing: border-box;
-			z-index: 5;
-		`;
-
-		const createIconButton = (svgHtml: string, title: string, onClick: () => void) => {
-			const btn = document.createElement("div");
-			btn.title = title;
-			btn.innerHTML = svgHtml;
-			btn.style.cssText = `
-				width: 38px;
-				height: 38px;
-				border-radius: 8px;
-				display: flex;
-				align-items: center;
-				justify-content: center;
-				cursor: pointer;
-				color: #888;
-				background: transparent;
-				border: 1px solid transparent;
-				border-left: 2px solid transparent;
-				box-sizing: border-box;
-				transition: all 0.15s ease;
-				user-select: none;
-			`;
-			btn.onmouseenter = () => {
-				if (btn.dataset.active !== "true") {
-					btn.style.color = "#ddd";
-					btn.style.background = "rgba(255, 255, 255, 0.08)";
-				}
-			};
-			btn.onmouseleave = () => {
-				if (btn.dataset.active !== "true") {
-					btn.style.color = "#888";
-					btn.style.background = "transparent";
-				}
-			};
-			btn.onclick = onClick;
-			return btn;
-		};
-
-		// 1. Icono Escena (Explorador / Jerarquía estilo VSCode)
-		const iconSceneSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><path d="M8 8H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2"/></svg>`;
-		this.btnTabScene = createIconButton(iconSceneSvg, "Escena (Jerarquía y objetos)", () => this.switchTab("scene"));
-
-		// 2. Icono Biblioteca (Prefabs / Extensiones)
-		const iconLibSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`;
-		this.btnTabLibrary = createIconButton(iconLibSvg, "Biblioteca (Prefabs)", () => this.switchTab("library"));
-
-		// 3. Icono Propiedades (Inspector)
-		const iconPropSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
-		this.btnTabProperties = createIconButton(iconPropSvg, "Propiedades (Inspector del objeto)", () => this.switchTab("properties"));
-
-		for (const [button, label] of [[this.btnTabScene, "Escena"], [this.btnTabLibrary, "Prefabs"], [this.btnTabProperties, "Propiedades"]] as const) {
-			button.style.width = "100%"; button.style.height = "54px"; button.style.flexDirection = "column";
-			const text = document.createElement("span"); text.textContent = label; text.style.cssText = "font-size:8px;line-height:12px"; button.appendChild(text);
-		}
-		this.activityBar.appendChild(this.btnTabScene);
-		this.activityBar.appendChild(this.btnTabLibrary);
-		this.activityBar.appendChild(this.btnTabProperties);
+		// ── Barra de Actividad vertical reutilizable (@viper/ui-components) ────
+		this.activityBarHandle = createVpActivityBar({
+			id: "editor-explorer-activity-bar",
+			ariaLabel: "Secciones del explorador",
+			activeId: this.currentTab,
+			items: [
+				{ id: "scene", label: "Escena (Jerarquía y objetos)", icon: "layers", accent: "var(--vp-cyan)" },
+				{ id: "library", label: "Biblioteca (Prefabs)", icon: "package", accent: "var(--vp-amber)" },
+				{ id: "properties", label: "Propiedades (Inspector del objeto)", icon: "sliders", accent: "var(--vp-purple)" },
+			],
+			onChange: (id) => this.switchTab(id as "scene" | "library" | "properties"),
+		});
+		this.activityBar = this.activityBarHandle.element;
+		this.btnTabScene = this.activityBarHandle.getButton("scene")!;
+		this.btnTabLibrary = this.activityBarHandle.getButton("library")!;
+		this.btnTabProperties = this.activityBarHandle.getButton("properties")!;
 		this.container.appendChild(this.activityBar);
 
 		// ── Panel Principal a la derecha de la barra de actividad ───────────────
 		this.mainPanel = document.createElement("div");
 		this.mainPanel.id = "editor-explorer-main";
-		this.mainPanel.style.cssText = `
-			flex: 1 1 auto;
-			min-width: 0;
-			height: 100%;
-			display: flex;
-			flex-direction: column;
-			overflow: hidden;
-			background: transparent;
-		`;
 		this.container.appendChild(this.mainPanel);
 
 		// ── Encabezado ──────────────────────────────────────────────────────────
 		const header = document.createElement("div");
-		header.style.cssText = `
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			padding: 12px 16px;
-			border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-			flex-shrink: 0;
-		`;
+		header.className = "vp-exp-header";
+		header.style.setProperty("--vp-item-accent", "var(--vp-cyan)");
+		this.headerEl = header;
 
 		const titleBox = document.createElement("div");
-		titleBox.style.cssText = `display: flex; align-items: center; gap: 8px; font-weight: bold; font-size: 14px; color: white;`;
+		titleBox.className = "vp-exp-title-box";
 
 		this.headerTitleIcon = document.createElement("span");
-		this.headerTitleIcon.textContent = "🗂️";
+		this.headerTitleIcon.className = "vp-config-group-icon vp-exp-title-icon";
+		this.headerTitleIcon.appendChild(createVpIcon("layers", { size: 16 }));
 
 		this.headerTitleText = document.createElement("span");
+		this.headerTitleText.className = "vp-exp-title-text";
 		this.headerTitleText.textContent = "Jerarquía / Escena";
 
 		const headerBadge = document.createElement("span");
-		headerBadge.textContent = `[${this.shortcutKey.toUpperCase()}]`;
-		headerBadge.style.cssText = `font-size: 10px; background: #222; color: #aaa; padding: 2px 5px; border-radius: 4px; border: 1px solid #444; font-weight: normal;`;
+		headerBadge.className = "vp-exp-shortcut";
+		headerBadge.textContent = this.shortcutKey.toUpperCase();
+		headerBadge.title = `Atajo: tecla '${this.shortcutKey.toUpperCase()}'`;
 
-		titleBox.appendChild(this.headerTitleIcon);
-		titleBox.appendChild(this.headerTitleText);
-		titleBox.appendChild(headerBadge);
+		titleBox.append(this.headerTitleIcon, this.headerTitleText, headerBadge);
 
 		const headerControls = document.createElement("div");
-		headerControls.style.cssText = `display: flex; align-items: center; gap: 12px;`;
+		headerControls.className = "vp-exp-header-controls";
 
-		const btnCollapse = document.createElement("span");
-		btnCollapse.textContent = "▲";
-		btnCollapse.title = "Minimizar / Maximizar";
-		btnCollapse.style.cssText = `color: #aaa; cursor: pointer; font-size: 16px; transition: color 0.15s ease; user-select: none;`;
-		btnCollapse.onmouseenter = () => (btnCollapse.style.color = "#fff");
-		btnCollapse.onmouseleave = () => (btnCollapse.style.color = "#aaa");
-		btnCollapse.onclick = () => this.toggleCollapse();
+		this.btnCollapse = createVpButton({
+			icon: "arrowUp",
+			variant: "secondary",
+			size: "xs",
+			className: "vp-btn--icon",
+			ariaLabel: "Minimizar o maximizar",
+			title: "Minimizar / Maximizar",
+			onClick: () => this.toggleCollapse(),
+		});
 
-		const btnClose = document.createElement("span");
-		btnClose.textContent = "✕";
-		btnClose.title = `Ocultar (Atajo: tecla '${this.shortcutKey.toUpperCase()}')`;
-		btnClose.style.cssText = `color: #aaa; cursor: pointer; font-size: 20px; transition: color 0.15s ease; user-select: none;`;
-		btnClose.onmouseenter = () => (btnClose.style.color = "#fff");
-		btnClose.onmouseleave = () => (btnClose.style.color = "#aaa");
-		btnClose.onclick = () => this.hide();
+		const btnClose = createVpButton({
+			icon: "close",
+			variant: "secondary",
+			size: "xs",
+			className: "vp-btn--icon",
+			ariaLabel: "Ocultar explorador",
+			title: `Ocultar (Atajo: tecla '${this.shortcutKey.toUpperCase()}')`,
+			onClick: () => this.hide(),
+		});
 
-		headerControls.appendChild(btnCollapse);
-		headerControls.appendChild(btnClose);
-		header.appendChild(titleBox);
-		header.appendChild(headerControls);
+		headerControls.append(this.btnCollapse, btnClose);
+		header.append(titleBox, headerControls);
 		this.mainPanel.appendChild(header);
 
 		// ── Tirador de Resize lateral (Borde derecho) ───────────────────────────
 		this.resizerElement = document.createElement("div");
 		this.resizerElement.id = "editor-explorer-resizer";
+		this.resizerElement.className = "vp-resizer-v";
 		this.resizerElement.title = `Arrastra para ajustar el ancho (${this.minWidth}px - ${this.maxWidth}px)`;
-		this.resizerElement.style.cssText = `
-			position: absolute;
-			top: 0;
-			right: 0;
-			width: 6px;
-			height: 100%;
-			cursor: col-resize;
-			z-index: 2510;
-			background: transparent;
-			transition: background 0.15s ease;
-		`;
 		this.container.appendChild(this.resizerElement);
 		this.setupResizer();
 
 		// ── Contenedor de la pestaña Escena ──────────────────────────────────────
 		this.sceneContentContainer = document.createElement("div");
-		this.sceneContentContainer.style.cssText = `
-			display: flex;
-			flex-direction: column;
-			flex: 1 1 auto;
-			min-height: 0;
-			overflow: hidden;
-		`;
+		this.sceneContentContainer.className = "vp-exp-pane";
 
 		// ── Barra de herramientas ───────────────────────────────────────────────
 		const toolbar = document.createElement("div");
-		toolbar.style.cssText = `
-			display: flex;
-			flex-wrap: nowrap;
-			overflow-x: auto;
-			gap: 4px;
-			padding: 8px;
-			background: rgba(255, 255, 255, 0.04);
-			border-bottom: 1px solid #444;
-			flex-shrink: 0;
-		`;
+		toolbar.className = "vp-exp-toolbar";
 
-		const createBtn = (label: string, title: string, onClick: () => void, accentColor?: string) => {
-			const btn = document.createElement("button");
-			btn.textContent = label;
-			btn.title = title;
-			btn.style.cssText = `
-				background: ${accentColor ? accentColor : "#444"};
-				color: white;
-				border: 1px solid #555;
-				border-radius: 4px;
-				padding: 5px 8px;
-				font-size: 11px;
-				font-weight: 500;
-				cursor: pointer;
-				font-family: sans-serif;
-				transition: all 0.15s ease;
-			`;
-			btn.onmouseenter = () => (btn.style.filter = "brightness(1.2)");
-			btn.onmouseleave = () => (btn.style.filter = "none");
-			btn.onclick = onClick;
-			return btn;
-		};
+		const createToolBtn = (
+			label: string,
+			icon: VpIconName,
+			title: string,
+			onClick: () => void,
+			accent?: string,
+			solid = false,
+		) => createVpButton({
+			label,
+			icon,
+			variant: "secondary",
+			accent,
+			className: solid ? "vp-exp-btn-solid" : accent ? "vp-exp-btn-accent" : undefined,
+			size: "xs",
+			title,
+			onClick,
+		});
 
 		// Botón Grupo (Agrupa elementos seleccionados o crea grupo en raíz)
-		const btnNewGroup = createBtn("Grupo", "Agrupa los elementos seleccionados en un nuevo grupo (Ctrl+G), o crea un grupo vacío si no hay selección", () => {
+		const btnNewGroup = createToolBtn("Grupo", "folder", "Agrupa los elementos seleccionados en un nuevo grupo (Ctrl+G), o crea un grupo vacío si no hay selección", () => {
 			this.handleCreateGroup();
-		});
+		}, "var(--vp-cyan)");
 		btnNewGroup.dataset.editorAction = "create-group";
 
 		// Botón Crear Subgrupo Explícito (Acción diferenciada)
-		const btnNewSubgroup = createBtn("+ Subgrupo", "Crea un subgrupo explícito dentro del grupo seleccionado", () => {
+		const btnNewSubgroup = createToolBtn("Subgrupo", "add", "Crea un subgrupo explícito dentro del grupo seleccionado", () => {
 			this.handleCreateSubgroup();
-		});
+		}, "var(--vp-cyan)");
 		btnNewSubgroup.dataset.editorAction = "create-subgroup";
 
 		// Botón Agrupar Selección (Agrupa el elemento seleccionado dentro de un nuevo grupo)
-		const btnGroupSelection = createBtn("Agrupar", "Agrupa los elementos seleccionados dentro de un nuevo grupo (Ctrl+G)", () => {
+		const btnGroupSelection = createToolBtn("Agrupar", "layers", "Agrupa los elementos seleccionados dentro de un nuevo grupo (Ctrl+G)", () => {
 			this.handleGroupSelection();
-		});
+		}, "var(--vp-indigo)");
 		btnGroupSelection.dataset.editorAction = "group";
 
 		// Botón Desagrupar
-		const btnUngroup = createBtn("Desagrupar", "Desagrupa el grupo seleccionado devolviendo sus hijos al nivel superior (Ctrl+Shift+G)", () => {
+		const btnUngroup = createToolBtn("Desagrupar", "remove", "Desagrupa el grupo seleccionado devolviendo sus hijos al nivel superior (Ctrl+Shift+G)", () => {
 			this.handleUngroup();
-		});
+		}, "var(--vp-magenta)");
 		btnUngroup.dataset.editorAction = "ungroup";
 
 		// Botón Desacoplar
-		const btnDecouple = createBtn("Desacoplar", "Desacopla el elemento seleccionado de su grupo actual (sube a la raíz)", () => {
+		const btnDecouple = createToolBtn("Desacoplar", "moveHorizontal", "Desacopla el elemento seleccionado de su grupo actual (sube a la raíz)", () => {
 			this.handleDecouple();
-		});
+		}, "var(--vp-red)");
 		btnDecouple.dataset.editorAction = "decouple";
 
 		// Botón Modo Acoples (Visualizar líneas y recuadros conectores 3D)
-		this.btnToggleCoupling = createBtn(
+		this.btnToggleCoupling = createToolBtn(
 			"Acoples: OFF",
+			"bolt",
 			"Modo Acoples 3D: Muestra los recuadros superiores de acople.\n• Arrastrar recuadro: Mover objeto en 3D (conserva su grupo)\n• Shift + Arrastrar: Vincular / Acoplar a otro grupo\n• Clic derecho: Desacoplar a la raíz\n(Atajo: tecla 'C')",
 			() => {
 				this.toggleCouplingMode();
-			}
+			},
+			"var(--vp-cyan)",
 		);
+		this.btnToggleCoupling.setAttribute("aria-pressed", "false");
 		this.btnToggleCoupling.dataset.editorAction = "coupling";
 
 		// Botón Modo Editar Pivote (Reubicar pivote sin mover objetos)
-		this.btnTogglePivotEdit = createBtn("Pivote: OFF", "Modo para reubicar el pivote de un grupo sin mover sus objetos", () => {
+		this.btnTogglePivotEdit = createToolBtn("Pivote: OFF", "target", "Modo para reubicar el pivote de un grupo sin mover sus objetos", () => {
 			this.togglePivotEditMode();
-		});
+		}, "var(--vp-purple)");
+		this.btnTogglePivotEdit.setAttribute("aria-pressed", "false");
 		this.btnTogglePivotEdit.dataset.editorAction = "pivot";
 
 		// Botón Duplicar (Portapapeles gestionado por atajos universales Ctrl+C / Ctrl+V)
-		const btnDuplicate = createBtn("Duplicar", "Duplica el elemento o grupo actual con nuevos UUIDs (Ctrl+D)", () => this.handleDuplicate());
+		const btnDuplicate = createToolBtn("Duplicar", "copy", "Duplica el elemento o grupo actual con nuevos UUIDs (Ctrl+D)", () => this.handleDuplicate(), "var(--vp-indigo)");
 		btnDuplicate.dataset.editorAction = "duplicate";
-		const btnDeleteSelection = createBtn("Eliminar", "Elimina los objetos seleccionados del mapa (Supr)", () => this.handleDeleteSelection(), "#7f1d1d");
+		const btnDeleteSelection = createToolBtn("Eliminar", "delete", "Elimina los objetos seleccionados del mapa (Supr)", () => this.handleDeleteSelection(), "var(--vp-red)");
 		this.btnDeleteSelection = btnDeleteSelection;
 		btnDeleteSelection.disabled = !(this.game?.editorSelection?.getCount?.() ?? (this.selectedNodeId ? 1 : 0));
 		btnDeleteSelection.dataset.editorAction = "delete";
 
 		// Botones Prefab
-		const btnSavePrefab = createBtn("A prefab", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab());
-		const btnExport = createBtn("📤 Exp", "Exporta el grupo seleccionado como JSON descargable", () => this.handleExportJson());
-		const btnImport = createBtn("📥 Imp", "Importa un archivo JSON de prefab", () => this.handleImportJson());
+		const btnSavePrefab = createToolBtn("Prefab", "star", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab(), "var(--vp-amber)", true);
+		const btnExport = createToolBtn("Exp", "export", "Exporta el grupo seleccionado como JSON descargable", () => this.handleExportJson(), "var(--vp-green)");
+		const btnImport = createToolBtn("Imp", "import", "Importa un archivo JSON de prefab", () => this.handleImportJson(), "var(--vp-amber)");
 		btnSavePrefab.dataset.editorAction = "save-prefab";
 		btnExport.dataset.editorAction = "export";
 		btnImport.dataset.editorAction = "import";
@@ -535,7 +412,7 @@ export class EditorExplorer {
 			throw new Error("Las herramientas del editor de escritorio no coinciden con el catálogo de acciones");
 		}
 
-		const more = createBtn("Más", "Más acciones", () => {
+		const more = createToolBtn("Más", "add", "Más acciones", () => {
 			const items: RowMenuItem[] = [
 				{ label: "Nuevo grupo", disabled: btnNewGroup.disabled, run: () => btnNewGroup.click() },
 				{ label: "Nuevo subgrupo", disabled: btnNewSubgroup.disabled, run: () => btnNewSubgroup.click() },
@@ -549,77 +426,72 @@ export class EditorExplorer {
 			const rect = more.getBoundingClientRect();
 			openRowMenu({ x: rect.left, y: rect.bottom, items, returnFocus: more });
 		});
-		for (const button of [btnGroupSelection, btnDuplicate, btnDeleteSelection, btnSavePrefab, more]) { button.style.flex = "0 0 auto"; button.style.padding = "5px 6px"; toolbar.appendChild(button); }
+		toolbar.append(
+			btnNewGroup,
+			btnNewSubgroup,
+			btnGroupSelection,
+			btnUngroup,
+			btnDecouple,
+			this.btnToggleCoupling,
+			this.btnTogglePivotEdit,
+			btnDuplicate,
+			btnDeleteSelection,
+			btnSavePrefab,
+			btnExport,
+			btnImport,
+			more,
+		);
 		this.sceneContentContainer.appendChild(toolbar);
 
 		// ── Buscador ───────────────────────────────────────────────────────────
 		const searchRow = document.createElement("div");
-		searchRow.style.cssText = `display: flex; align-items: center; gap: 4px; padding: 8px 12px; background: rgba(0, 0, 0, 0.25); border-bottom: 1px solid #444; flex-shrink: 0;`;
+		searchRow.className = "vp-exp-search-row";
+		const searchBox = document.createElement("div");
+		searchBox.className = "vp-exp-search-box";
+		const searchIcon = document.createElement("span");
+		searchIcon.className = "vp-exp-search-icon";
+		searchIcon.setAttribute("aria-hidden", "true");
+		searchIcon.appendChild(createVpIcon("search", { size: 14 }));
+
 		this.searchInput = document.createElement("input");
 		this.searchInput.type = "text";
-		this.searchInput.placeholder = "🔍 Buscar objeto o grupo...";
-		this.searchInput.style.cssText = `
-			width: 100%;
-			box-sizing: border-box;
-			background: #222;
-			border: 1px solid #444;
-			border-radius: 4px;
-			color: white;
-			padding: 6px 10px;
-			font-size: 11px;
-			font-family: sans-serif;
-			outline: none;
-		`;
+		this.searchInput.className = "vp-input vp-exp-search-input";
+		this.searchInput.placeholder = "Buscar objeto o grupo…";
+		this.searchInput.setAttribute("aria-label", "Buscar objeto o grupo");
 		this.searchInput.oninput = (e) => {
 			this.searchQuery = (e.target as HTMLInputElement).value.toLowerCase();
 			this.clearSearchButton.hidden = !this.searchInput.value;
 			this.renderTree();
 		};
-		searchRow.appendChild(this.searchInput);
-		this.clearSearchButton = document.createElement("button");
-		this.clearSearchButton.type = "button";
-		this.clearSearchButton.textContent = "✕";
-		this.clearSearchButton.title = "Limpiar búsqueda";
-		this.clearSearchButton.setAttribute("aria-label", "Limpiar búsqueda");
-		this.clearSearchButton.hidden = true;
-		this.clearSearchButton.onclick = () => this.clearSearch();
-		searchRow.appendChild(this.clearSearchButton);
+		searchBox.append(searchIcon, this.searchInput);
+		searchRow.appendChild(searchBox);
 		this.sceneContentContainer.appendChild(searchRow);
 
 		this.focusStrip = document.createElement("div");
-		this.focusStrip.style.cssText = "padding:6px 12px;background:#293345;color:#eee;font:12px sans-serif";
+		this.focusStrip.style.cssText = "padding:6px 12px;background:var(--vp-panel);color:var(--vp-text);font:12px var(--vp-font)";
 		this.sceneContentContainer.appendChild(this.focusStrip);
 
 		// ── Contenedor del árbol ────────────────────────────────────────────────
 		this.treeContainer = document.createElement("div");
-		this.treeContainer.style.cssText = `
-			padding: 8px 12px;
-			overflow-y: auto;
-			overflow-x: hidden;
-			flex: 1 1 auto;
-			min-height: 80px;
-			overscroll-behavior: contain;
-			display: flex;
-			flex-direction: column;
-			gap: 0;
-			box-sizing: border-box;
-		`;
-		const refresh = () => this.scheduleWindow();
-		this.treeContainer.addEventListener("scroll", refresh);
-		// Shown again or made taller: more rows fit.
-		if (typeof ResizeObserver !== "undefined") new ResizeObserver(refresh).observe(this.treeContainer);
+		this.treeContainer.className = "vp-exp-tree";
+		this.treeContainer.setAttribute("role", "tree");
+		this.treeContainer.addEventListener?.("scroll", () => this.scheduleWindow(), {
+			passive: true,
+			signal: this.events.signal,
+		});
+		if (typeof ResizeObserver !== "undefined") {
+			this.treeResizeObserver = new ResizeObserver(() => {
+				if (this.isVisible && !this.isCollapsed) this.scheduleWindow();
+			});
+			this.treeResizeObserver.observe(this.treeContainer);
+		}
 		this.sceneContentContainer.appendChild(this.treeContainer);
 		this.mainPanel.appendChild(this.sceneContentContainer);
 
 		// ── Contenedor de la pestaña Biblioteca ──────────────────────────────────
 		this.libraryContainer = document.createElement("div");
-		this.libraryContainer.style.cssText = `
-			display: none;
-			flex-direction: column;
-			flex: 1 1 auto;
-			min-height: 0;
-			overflow: hidden;
-		`;
+		this.libraryContainer.className = "vp-exp-pane";
+		this.libraryContainer.hidden = true;
 
 		this.prefabLibrary = new PrefabLibrary(this.libraryContainer, {
 			place: p => { void this.handleInsertPrefab(p); }, export: p => { void this.handleExportPrefabDtoJson(p); },
@@ -639,97 +511,27 @@ export class EditorExplorer {
 
 		// ── Contenedor de la pestaña Propiedades (Inspector) ────────────────────
 		this.propertiesContentContainer = document.createElement("div");
-		this.propertiesContentContainer.style.cssText = `
-			display: none;
-			flex-direction: column;
-			flex: 1 1 auto;
-			min-height: 0;
-			overflow-y: auto;
-			scrollbar-width: thin;
-			scrollbar-color: #444 #222;
-			box-sizing: border-box;
-		`;
+		this.propertiesContentContainer.className = "vp-exp-pane vp-exp-properties";
+		this.propertiesContentContainer.hidden = true;
 
 		this.propertiesEmptyPlaceholder = document.createElement("div");
-		this.propertiesEmptyPlaceholder.style.cssText = `
-			display: flex;
-			flex-direction: column;
-			align-items: center;
-			justify-content: center;
-			height: 100%;
-			min-height: 250px;
-			color: #888;
-			text-align: center;
-			padding: 40px 20px;
-			gap: 12px;
-			box-sizing: border-box;
-			user-select: none;
-		`;
-		this.propertiesEmptyPlaceholder.innerHTML = `
-			<div style="font-size: 36px; opacity: 0.5;">🎛️</div>
-			<div style="font-size: 14px; font-weight: bold; color: #ddd;">Propiedades del Objeto</div>
-			<div style="font-size: 12px; color: #999; max-width: 220px; line-height: 1.5;">Selecciona un objeto o grupo en la escena o en la lista de jerarquía para ver y modificar sus propiedades.</div>
-		`;
+		this.propertiesEmptyPlaceholder.className = "vp-exp-empty";
+		const emptyIcon = document.createElement("div");
+		emptyIcon.className = "vp-config-group-icon vp-exp-empty-icon";
+		emptyIcon.appendChild(createVpIcon("sliders", { size: 22 }));
+		const emptyTitle = document.createElement("div");
+		emptyTitle.className = "vp-exp-empty-title";
+		emptyTitle.textContent = "Propiedades del Objeto";
+		const emptyHint = document.createElement("div");
+		emptyHint.className = "vp-exp-empty-hint";
+		emptyHint.textContent = "Selecciona un objeto o grupo en la escena o en la lista de jerarquía para ver y modificar sus propiedades.";
+		this.propertiesEmptyPlaceholder.append(emptyIcon, emptyTitle, emptyHint);
 		this.propertiesContentContainer.appendChild(this.propertiesEmptyPlaceholder);
 		this.mainPanel.appendChild(this.propertiesContentContainer);
 		if (this.game?.objectInspector?.container) {
 			this.ensureInspectorDocked();
 		}
 
-		const style = document.createElement("style");
-		style.textContent = `
-			#editor-hierarchy-explorer.open {
-				transform: translateX(0) !important;
-				opacity: 1 !important;
-				pointer-events: auto !important;
-			}
-			#editor-hierarchy-explorer.resizing {
-				transition: none !important;
-				user-select: none !important;
-			}
-			#editor-explorer-resizer:hover,
-			#editor-explorer-resizer.active {
-				background: #777 !important;
-				box-shadow: 0 0 10px rgba(255, 255, 255, 0.4) !important;
-			}
-			#editor-explorer-activity-bar div:hover {
-				background: rgba(255, 255, 255, 0.08);
-				color: #ddd;
-			}
-			#editor-hierarchy-explorer *::-webkit-scrollbar {
-				width: 6px;
-				height: 6px;
-			}
-			#editor-hierarchy-explorer *::-webkit-scrollbar-track {
-				background: #222;
-			}
-			#editor-hierarchy-explorer *::-webkit-scrollbar-thumb {
-				background: #444;
-				border-radius: 4px;
-			}
-			#editor-hierarchy-explorer *::-webkit-scrollbar-thumb:hover {
-				background: #666;
-			}
-			#editor-hierarchy-explorer [draggable="true"] {
-				width: 100%;
-				box-sizing: border-box;
-				min-width: 0;
-			}
-			#editor-hierarchy-explorer button:not([style*="background"]) { background: #2b3540; color: #e8eef4; border: 1px solid #56636f; border-radius: 5px; padding: 4px 8px; font: 12px system-ui; cursor: pointer; }
-			#editor-hierarchy-explorer button:not([style*="background"]):hover { background: #394653; }
-			#editor-hierarchy-explorer .explorer-row-action { display: none; }
-			#editor-hierarchy-explorer .explorer-row:hover { box-shadow: inset 0 0 0 99px rgba(255, 255, 255, 0.07); }
-			@media (hover: none) { #editor-hierarchy-explorer .explorer-row-action { display: block; } }
-			#editor-hierarchy-explorer .explorer-row:hover .explorer-row-action,
-			#editor-hierarchy-explorer .explorer-row:focus-within .explorer-row-action,
-			#editor-hierarchy-explorer .explorer-row-action[aria-pressed="true"] { display: block; }
-			#editor-hierarchy-explorer input:focus,
-			#editor-hierarchy-explorer select:focus {
-				border-color: #777 !important;
-				background: #282828 !important;
-			}
-		`;
-		this.container.appendChild(style);
 		document.body.appendChild(this.container);
 	}
 
@@ -883,22 +685,15 @@ export class EditorExplorer {
 		}
 		this.isVisible = true;
 		this.container.style.display = "flex";
-		this.container.style.flexDirection = "row";
 		this.ensureInspectorDocked();
 		this.switchTab(this.currentTab);
 
 		if (typeof requestAnimationFrame !== "undefined") {
 			requestAnimationFrame(() => {
 				this.container.classList?.add?.("open");
-				this.container.style.transform = "translateX(0)";
-				this.container.style.opacity = "1";
-				this.container.style.pointerEvents = "auto";
 			});
 		} else {
 			this.container.classList?.add?.("open");
-			this.container.style.transform = "translateX(0)";
-			this.container.style.opacity = "1";
-			this.container.style.pointerEvents = "auto";
 		}
 
 		this.renderTree();
@@ -925,9 +720,6 @@ export class EditorExplorer {
 		}
 
 		this.container.classList?.remove?.("open");
-		this.container.style.transform = "translateX(-100%)";
-		this.container.style.opacity = "0";
-		this.container.style.pointerEvents = "none";
 
 		if (immediate || typeof setTimeout === "undefined") {
 			this.container.style.display = "none";
@@ -960,47 +752,28 @@ export class EditorExplorer {
 
 	public switchTab(tab: "scene" | "library" | "properties") {
 		this.currentTab = tab;
+		this.activityBarHandle?.setActive(tab);
 
-		const updateBtnState = (btn: HTMLElement, isActive: boolean) => {
-			if (!btn) return;
-			btn.dataset.active = isActive ? "true" : "false";
-			if (isActive) {
-				btn.style.color = "#ffffff";
-				btn.style.background = "rgba(255, 255, 255, 0.16)";
-				btn.style.border = "1px solid rgba(255, 255, 255, 0.28)";
-				btn.style.borderLeft = "2px solid #ffffff";
-			} else {
-				btn.style.color = "#888";
-				btn.style.background = "transparent";
-				btn.style.border = "1px solid transparent";
-				btn.style.borderLeft = "2px solid transparent";
+		if (this.sceneContentContainer) this.sceneContentContainer.hidden = this.isCollapsed || tab !== "scene";
+		if (this.libraryContainer) this.libraryContainer.hidden = this.isCollapsed || tab !== "library";
+		if (this.propertiesContentContainer) this.propertiesContentContainer.hidden = this.isCollapsed || tab !== "properties";
+
+		const setHeader = (icon: VpIconName, title: string, accent: string) => {
+			if (this.headerEl) this.headerEl.style.setProperty("--vp-item-accent", accent);
+			if (this.headerTitleIcon) {
+				this.headerTitleIcon.replaceChildren(createVpIcon(icon, { size: 17 }));
 			}
+			if (this.headerTitleText) this.headerTitleText.textContent = title;
 		};
 
-		updateBtnState(this.btnTabScene, tab === "scene");
-		updateBtnState(this.btnTabLibrary, tab === "library");
-		updateBtnState(this.btnTabProperties, tab === "properties");
-
 		if (tab === "scene") {
-			if (this.sceneContentContainer) this.sceneContentContainer.style.display = "flex";
-			if (this.libraryContainer) this.libraryContainer.style.display = "none";
-			if (this.propertiesContentContainer) this.propertiesContentContainer.style.display = "none";
-			if (this.headerTitleIcon) this.headerTitleIcon.textContent = "🗂️";
-			if (this.headerTitleText) this.headerTitleText.textContent = "Jerarquía / Escena";
+			setHeader("layers", "Jerarquía / Escena", "var(--vp-cyan)");
 			this.renderTree();
 		} else if (tab === "library") {
-			if (this.sceneContentContainer) this.sceneContentContainer.style.display = "none";
-			if (this.libraryContainer) this.libraryContainer.style.display = "flex";
-			if (this.propertiesContentContainer) this.propertiesContentContainer.style.display = "none";
-			if (this.headerTitleIcon) this.headerTitleIcon.textContent = "📦";
-			if (this.headerTitleText) this.headerTitleText.textContent = "Biblioteca de Prefabs";
+			setHeader("package", "Biblioteca de Prefabs", "var(--vp-amber)");
 			this.loadLibraryPrefabs();
 		} else if (tab === "properties") {
-			if (this.sceneContentContainer) this.sceneContentContainer.style.display = "none";
-			if (this.libraryContainer) this.libraryContainer.style.display = "none";
-			if (this.propertiesContentContainer) this.propertiesContentContainer.style.display = "flex";
-			if (this.headerTitleIcon) this.headerTitleIcon.textContent = "🎛️";
-			if (this.headerTitleText) this.headerTitleText.textContent = "Propiedades / Inspector";
+			setHeader("sliders", "Propiedades / Inspector", "var(--vp-purple)");
 			this.updatePropertiesView();
 		}
 	}
@@ -1072,29 +845,32 @@ export class EditorExplorer {
 
 	private toggleCollapse() {
 		this.isCollapsed = !this.isCollapsed;
-		const elementsToToggle = [this.sceneContentContainer, this.libraryContainer, this.propertiesContentContainer];
-		elementsToToggle.forEach((el) => {
-			if (el) (el as HTMLElement).style.display = this.isCollapsed ? "none" : "";
-		});
+		this.container.classList?.toggle?.("is-collapsed", this.isCollapsed);
+		if (this.btnCollapse) {
+			this.btnCollapse.replaceChildren(createVpIcon(this.isCollapsed ? "arrowDown" : "arrowUp", { size: 13 }));
+		}
 		if (this.isCollapsed) {
-			this.container.style.height = "auto";
-			this.container.style.borderBottom = "2px solid rgba(255, 255, 255, 0.15)";
+			if (this.sceneContentContainer) this.sceneContentContainer.hidden = true;
+			if (this.libraryContainer) this.libraryContainer.hidden = true;
+			if (this.propertiesContentContainer) this.propertiesContentContainer.hidden = true;
 		} else {
-			this.container.style.height = "100vh";
-			this.container.style.height = "100dvh";
-			this.container.style.borderBottom = "2px solid rgba(255, 255, 255, 0.15)";
 			this.switchTab(this.currentTab);
 		}
+	}
+
+	private setToggleBtnState(btn: HTMLButtonElement | undefined, label: string, icon: VpIconName, active: boolean) {
+		if (!btn) return;
+		btn.classList.toggle("is-active", active);
+		btn.setAttribute("aria-pressed", String(active));
+		const text = document.createElement("span");
+		text.textContent = label;
+		btn.replaceChildren(createVpIcon(icon, { size: 13 }), text);
 	}
 
 	public toggleCouplingMode() {
 		const active = !this.groupManager.isCouplingMode();
 		this.groupManager.setCouplingMode(active, (id) => this.resolveObject3D(id));
-		if (this.btnToggleCoupling) {
-			this.btnToggleCoupling.textContent = `Acoples: ${active ? "ON" : "OFF"}`;
-			this.btnToggleCoupling.style.background = active ? "#0088cc" : "#444";
-			this.btnToggleCoupling.style.borderColor = active ? "#38bdf8" : "#555";
-		}
+		this.setToggleBtnState(this.btnToggleCoupling, `Acoples: ${active ? "ON" : "OFF"}`, "bolt", active);
 		this.game.updateEditorInteractionMode?.();
 	}
 
@@ -1127,9 +903,7 @@ export class EditorExplorer {
 	private togglePivotEditMode() {
 		const active = !this.groupManager.isPivotEditMode();
 		this.groupManager.setPivotEditMode(active);
-		this.btnTogglePivotEdit.textContent = `Pivote: ${active ? "ON" : "OFF"}`;
-		this.btnTogglePivotEdit.style.background = active ? "#0088cc" : "#444";
-		this.btnTogglePivotEdit.style.borderColor = active ? "#38bdf8" : "#555";
+		this.setToggleBtnState(this.btnTogglePivotEdit, `Pivote: ${active ? "ON" : "OFF"}`, "target", active);
 	}
 
 	selectNode(nodeId: string | null, syncInspector: boolean = true) {
@@ -1206,11 +980,25 @@ export class EditorExplorer {
 		const index = this.flatRows.findIndex(row => row.node.id === id);
 		const height = this.treeContainer.clientHeight;
 		if (index < 0 || !height) return;
-		const top = 8 + index * this.rowHeight, bottom = top + this.rowHeight;
+		const paddingTop = this.getTreeMetrics().paddingTop;
+		const top = paddingTop + index * this.rowHeight, bottom = top + this.rowHeight;
 		if (top < this.treeContainer.scrollTop) this.treeContainer.scrollTop = top;
 		else if (bottom > this.treeContainer.scrollTop + height) this.treeContainer.scrollTop = bottom - height;
 		else return;
 		this.renderWindow();
+	}
+
+	private getTreeMetrics(): { paddingTop: number; gap: number } {
+		if (typeof getComputedStyle === "undefined" || !this.treeContainer) {
+			return { paddingTop: 10, gap: 4 };
+		}
+		const cs = getComputedStyle(this.treeContainer);
+		const paddingTop = parseFloat(cs.paddingTop);
+		const gap = parseFloat(cs.rowGap || cs.gap);
+		return {
+			paddingTop: Number.isFinite(paddingTop) ? paddingTop : 10,
+			gap: Number.isFinite(gap) ? gap : 4,
+		};
 	}
 
 	private clearSearch(): void {
@@ -1251,10 +1039,11 @@ export class EditorExplorer {
 		const focusedRow = focused?.closest?.("[data-node-id]") as HTMLElement | null;
 		const focusedId = focusedRow?.getAttribute("data-node-id");
 		const focusedAction = focusedRow && focused !== focusedRow ? Array.from(focusedRow.querySelectorAll(".explorer-row-action")).indexOf(focused!) : -1;
+		const { paddingTop, gap } = this.getTreeMetrics();
 		// Hidden panels have no height: a screenful is enough until they are shown.
 		const height = container.clientHeight || (typeof ResizeObserver !== "undefined" ? 800 : 0);
-		const start = height ? Math.max(0, Math.floor((container.scrollTop - 8) / this.rowHeight) - 10) : 0;
-		const end = height ? Math.min(this.flatRows.length, Math.ceil((container.scrollTop + height - 8) / this.rowHeight) + 10) : this.flatRows.length;
+		const start = height ? Math.max(0, Math.floor((container.scrollTop - paddingTop) / this.rowHeight) - 10) : 0;
+		const end = height ? Math.min(this.flatRows.length, Math.ceil((container.scrollTop + height - paddingTop) / this.rowHeight) + 10) : this.flatRows.length;
 		if (typeof container.insertBefore !== "function") {
 			container.replaceChildren();
 			for (const row of this.flatRows) this.renderNodeItem(row.node, container, row.depth);
@@ -1277,7 +1066,7 @@ export class EditorExplorer {
 			}) ?? null;
 			if (index > previous) {
 				const spacer = document.createElement("div");
-				spacer.style.cssText = `height: ${(index - previous) * this.rowHeight}px; flex: 0 0 auto;`;
+				spacer.style.cssText = `height: ${Math.max(0, (index - previous) * this.rowHeight - gap)}px; flex: 0 0 auto;`;
 				container.insertBefore(spacer, nextPinned);
 			}
 			if (!existing) {
@@ -1289,8 +1078,21 @@ export class EditorExplorer {
 		}
 		if (previous < this.flatRows.length) {
 			const spacer = document.createElement("div");
-			spacer.style.cssText = `height: ${(this.flatRows.length - previous) * this.rowHeight}px; flex: 0 0 auto;`;
+			spacer.style.cssText = `height: ${Math.max(0, (this.flatRows.length - previous) * this.rowHeight - gap)}px; flex: 0 0 auto;`;
 			container.appendChild(spacer);
+		}
+		// Measure actual rendered row pitch once when visible so spacers stay accurate without mid-click rerenders.
+		if (!this.rowHeightMeasured && this.isVisible) {
+			const sampleRow = container.querySelector?.("[data-node-id]") as HTMLElement | null;
+			const sampleHeight = sampleRow?.getBoundingClientRect?.().height ?? 0;
+			if (sampleHeight >= 16) {
+				this.rowHeightMeasured = true;
+				const measuredPitch = Math.round(sampleHeight + gap);
+				if (Math.abs(measuredPitch - this.rowHeight) >= 2) {
+					this.rowHeight = measuredPitch;
+					this.scheduleWindow();
+				}
+			}
 		}
 		}
 		if (focusedId && focusedRow && !focusedRow.isConnected) {
@@ -1300,7 +1102,7 @@ export class EditorExplorer {
 		}
 		if (this.searchQuery && !this.flatRows.length) {
 			const emptyMsg = document.createElement("div");
-			emptyMsg.style.cssText = `color: #888; text-align: center; padding: 20px 0;`;
+			emptyMsg.className = "vp-exp-empty";
 			emptyMsg.textContent = `No hay nada llamado «${this.searchInput.value}». `;
 			const clear = document.createElement("button");
 			clear.type = "button";
@@ -1312,42 +1114,34 @@ export class EditorExplorer {
 		}
 		if (!this.hierarchy.getChildren(null).length) {
 			const emptyMsg = document.createElement("div");
-			emptyMsg.style.cssText = `color: #888; text-align: center; padding: 20px 0; font-style: italic;`;
-			emptyMsg.textContent = "No hay objetos en la escena";
-			container.appendChild(emptyMsg);
+			emptyMsg.className = "vp-exp-empty";
+			const emptyIcon = document.createElement("div");
+			emptyIcon.className = "vp-config-group-icon vp-exp-empty-icon";
+			emptyIcon.appendChild(createVpIcon("layers", { size: 22 }));
+			const emptyText = document.createElement("div");
+			emptyText.className = "vp-exp-empty-hint";
+			emptyText.textContent = "No hay objetos en la escena";
+			emptyMsg.append(emptyIcon, emptyText);
+			this.treeContainer.appendChild(emptyMsg);
 			return;
 		}
 
 		// Zona dedicada para soltar y desacoplar hacia la raíz
 		const decoupleZone = document.createElement("div");
-		decoupleZone.style.cssText = `
-			margin-top: 14px;
-			padding: 8px 10px;
-			border: 1px dashed #555;
-			border-radius: 6px;
-			text-align: center;
-			color: #aaa;
-			font-size: 11px;
-			background: rgba(255, 255, 255, 0.03);
-			transition: all 0.2s ease;
-			flex-shrink: 0;
-			box-sizing: border-box;
-		`;
-		decoupleZone.textContent = "📥 Soltar aquí para desacoplar a la raíz";
+		decoupleZone.className = "vp-dropzone vp-exp-decouple";
+		const decoupleText = document.createElement("span");
+		decoupleText.textContent = "Soltar aquí para desacoplar a la raíz";
+		decoupleZone.append(createVpIcon("import", { size: 14 }), decoupleText);
 
 		decoupleZone.ondragover = (e) => {
 			if (this.draggedNodeIds.length === 0 && !e.dataTransfer?.types.includes("text/plain")) return;
 			e.preventDefault();
 			if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-			decoupleZone.style.borderColor = "#fff";
-			decoupleZone.style.background = "rgba(255, 255, 255, 0.1)";
-			decoupleZone.style.color = "#fff";
+			decoupleZone.classList.add("is-dragover");
 		};
 
 		decoupleZone.ondragleave = () => {
-			decoupleZone.style.borderColor = "#555";
-			decoupleZone.style.background = "rgba(255, 255, 255, 0.03)";
-			decoupleZone.style.color = "#aaa";
+			decoupleZone.classList.remove("is-dragover");
 		};
 
 		decoupleZone.ondrop = (e) => {
@@ -1419,36 +1213,43 @@ export class EditorExplorer {
 	private renderNodeItem(node: HierarchyNode, parentElement: HTMLElement, depth: number) {
 		const isPrefabMember = !!node.metadata?.prefabInstanceId;
 		const isPrefabRoot = !!node.metadata?.isPrefabRoot;
-
-		const itemRow = document.createElement("div");
-		itemRow.setAttribute("data-node-id", node.id);
-		itemRow.tabIndex = 0;
 		const isSelected = this.isNodeSelected(node.id);
 		const isActive = this.selectedNodeId === node.id;
-		itemRow.style.cssText = `
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			padding: 5px 8px;
-			padding-left: ${depth * 16 + 8}px;
-			border-radius: 4px;
-			cursor: grab;
-			height: 32px;
-			margin-bottom: 0;
-			background: ${isActive ? "rgba(255, 255, 255, 0.22)" : isSelected ? "rgba(255, 255, 255, 0.12)" : "transparent"};
-			color: ${isSelected ? "#ffffff" : "#cccccc"};
-			font-weight: ${isSelected ? "bold" : "normal"};
-			transition: background 0.1s ease, border 0.1s ease;
-			border: 1px solid ${isActive ? "#888" : isSelected ? "#555" : "transparent"};
-			box-sizing: border-box;
-			width: 100%;
-			min-width: 0;
-			flex-shrink: 0;
-			${isPrefabRoot ? "border-left: 3px solid #ffc107;" : isPrefabMember ? "border-left: 2px solid #ca8a04;" : isActive ? "border-left: 3px solid #fff;" : isSelected ? "border-left: 3px solid #60a5fa;" : ""}
-		`;
+		const isCollapsed = this.collapsedGroups.has(node.id);
+		const nodeAccent = isPrefabRoot || isPrefabMember
+			? "var(--vp-amber)"
+			: node.isGroup
+				? "var(--vp-cyan)"
+				: this.getNodeAccent(node.type);
 
-		// ── Drag & Drop de Explorer (Corrección 3) ───────────────────────────────
-		itemRow.draggable = true;
+		const rowHandle = createVpTreeRow({
+			nodeId: node.id,
+			label: node.customName || node.name,
+			icon: node.isGroup ? (isPrefabMember ? "package" : "folder") : this.getNodeIcon(node.type),
+			depth,
+			isGroup: node.isGroup,
+			isCollapsed,
+			isSelected,
+			isActive,
+			accent: nodeAccent,
+			badgeText: isPrefabRoot ? `v${node.metadata?.prefabVersion || 1}` : undefined,
+			badgeTitle: isPrefabRoot ? `Instancia de prefab: ${node.metadata?.prefabName || ""}` : undefined,
+			draggable: true,
+			onToggle: () => {
+				if (isCollapsed) this.collapsedGroups.delete(node.id);
+				else this.collapsedGroups.add(node.id);
+				this.renderTree();
+			},
+		});
+		const itemRow = rowHandle.element;
+		itemRow.setAttribute("role", "treeitem");
+		itemRow.setAttribute("aria-selected", String(isSelected));
+		itemRow.classList.toggle("selected", isSelected);
+		itemRow.classList.toggle("active-selection", isActive);
+		itemRow.classList.toggle("is-prefab-root", isPrefabRoot);
+		itemRow.classList.toggle("is-prefab-member", !isPrefabRoot && isPrefabMember);
+
+		// ── Drag & Drop de Explorer ─────────────────────────────────────────────
 
 		itemRow.ondragstart = (e) => {
 			this.dragSource = itemRow;
@@ -1480,7 +1281,7 @@ export class EditorExplorer {
 			// Atenuar visualmente todas las filas que se arrastran
 			for (const draggedId of this.draggedNodeIds) {
 				const row = this.treeContainer.querySelector<HTMLElement>(`[data-node-id="${draggedId}"]`);
-				if (row) row.style.opacity = "0.45";
+				if (row) row.classList.add("is-dragging");
 			}
 		};
 
@@ -1489,10 +1290,8 @@ export class EditorExplorer {
 			for (const draggedId of this.draggedNodeIds) {
 				const row = this.treeContainer.querySelector<HTMLElement>(`[data-node-id="${draggedId}"]`);
 				if (row) {
-					row.style.opacity = "1";
-					const isSel = this.isNodeSelected(draggedId);
-					const n = this.hierarchy.getNode(draggedId);
-					this.resetRowDropStyles(row, isSel, !!n?.metadata?.isPrefabRoot, !!n?.metadata?.prefabInstanceId);
+					row.classList.remove("is-dragging");
+					this.resetRowDropStyles(row);
 				}
 			}
 			this.draggedNodeIds = [];
@@ -1526,33 +1325,30 @@ export class EditorExplorer {
 			const targetParentId = dropPosition === "inside" ? node.id : node.parentId;
 			const allAllowed = draggedIds.every((id) => this.hierarchy.canReparent(id, targetParentId).allowed);
 
+			this.resetRowDropStyles(itemRow);
 			if (!allAllowed) {
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
-				itemRow.style.borderColor = "#cc3333";
-				itemRow.style.background = "rgba(204, 51, 51, 0.2)";
+				itemRow.classList.add("is-drop-invalid");
 			} else {
 				if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-				this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
-
 				if (dropPosition === "before") {
-					itemRow.style.borderTop = "2px solid #fff";
+					itemRow.classList.add("is-drop-before");
 				} else if (dropPosition === "after") {
-					itemRow.style.borderBottom = "2px solid #fff";
+					itemRow.classList.add("is-drop-after");
 				} else {
-					itemRow.style.outline = "2px dashed #44ff44";
-					itemRow.style.background = "rgba(68, 255, 68, 0.15)";
+					itemRow.classList.add("is-drop-inside");
 				}
 			}
 		};
 
 		itemRow.ondragleave = () => {
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
+			this.resetRowDropStyles(itemRow);
 		};
 
 		itemRow.ondrop = (e) => {
 			e.preventDefault();
 			e.stopPropagation();
-			this.resetRowDropStyles(itemRow, isSelected, isPrefabRoot, isPrefabMember);
+			this.resetRowDropStyles(itemRow);
 
 			let draggedIds = [...this.draggedNodeIds];
 			if (draggedIds.length === 0) {
@@ -1674,115 +1470,39 @@ export class EditorExplorer {
 			}
 		};
 
-		itemRow.onmouseenter = () => {
-			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "rgba(255, 255, 255, 0.08)";
+		// Botones de orden rápido
+		const siblings = this.hierarchy.getChildren(node.parentId);
+		const siblingIndex = siblings.findIndex((s) => s.id === node.id);
+
+		const btnUp = document.createElement("button");
+		btnUp.type = "button";
+		btnUp.className = "vp-exp-tree-btn explorer-row-action";
+		btnUp.title = "Subir orden de hermano";
+		btnUp.setAttribute("aria-label", "Subir orden de hermano");
+		btnUp.draggable = false;
+		btnUp.disabled = siblingIndex <= 0;
+		btnUp.appendChild(createVpIcon("arrowUp", { size: 12 }));
+		btnUp.onmousedown = (e) => e.stopPropagation();
+		btnUp.onclick = (e) => {
+			e.stopPropagation();
+			this.moveInList(node, -1);
 		};
-		itemRow.onmouseleave = () => {
-			if (!this.isNodeSelected(node.id) && !this.draggedNodeId) itemRow.style.background = "transparent";
+
+		const btnDown = document.createElement("button");
+		btnDown.type = "button";
+		btnDown.className = "vp-exp-tree-btn explorer-row-action";
+		btnDown.title = "Bajar orden de hermano";
+		btnDown.setAttribute("aria-label", "Bajar orden de hermano");
+		btnDown.draggable = false;
+		btnDown.disabled = siblingIndex < 0 || siblingIndex >= siblings.length - 1;
+		btnDown.appendChild(createVpIcon("arrowDown", { size: 12 }));
+		btnDown.onmousedown = (e) => e.stopPropagation();
+		btnDown.onclick = (e) => {
+			e.stopPropagation();
+			this.moveInList(node, 1);
 		};
 
-		// Contenido izquierdo: icono, fold, nombre
-		const leftBox = document.createElement("div");
-		leftBox.style.cssText = `display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto;`;
-
-		if (node.isGroup) {
-			const isCollapsed = !this.searchQuery && this.collapsedGroups.has(node.id);
-			const foldIcon = document.createElement("span");
-			foldIcon.textContent = isCollapsed ? "▶" : "▼";
-			foldIcon.style.cssText = `font-size: 9px; width: 12px; cursor: pointer; color: #aaa; flex-shrink: 0;`;
-			foldIcon.onclick = (e) => {
-				e.stopPropagation();
-				if (isCollapsed) this.collapsedGroups.delete(node.id);
-				else this.collapsedGroups.add(node.id);
-				this.renderTree();
-			};
-			leftBox.appendChild(foldIcon);
-
-			const groupIcon = document.createElement("span");
-			groupIcon.textContent = isPrefabMember ? "📦" : (isCollapsed ? "📁" : "📂");
-			groupIcon.style.cssText = "flex-shrink: 0;";
-			leftBox.appendChild(groupIcon);
-		} else {
-			const spacer = document.createElement("span");
-			spacer.style.cssText = "width: 12px; flex-shrink: 0;";
-			leftBox.appendChild(spacer);
-
-			const itemIcon = document.createElement("span");
-			itemIcon.textContent = this.getNodeIcon(node.type);
-			itemIcon.style.cssText = "flex-shrink: 0;";
-			leftBox.appendChild(itemIcon);
-		}
-
-		const nameLabel = document.createElement("span");
-		nameLabel.textContent = this.nodeLabel(node);
-		nameLabel.title = this.nodeLabel(node);
-		nameLabel.style.cssText = `overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0;`;
-		if (this.game.sceneFocus?.isHidden(node.id)) nameLabel.style.opacity = "0.45";
-		leftBox.appendChild(nameLabel);
-
-		if (isPrefabRoot) {
-			const prefabTag = document.createElement("span");
-			prefabTag.textContent = `[v${node.metadata?.prefabVersion || 1}]`;
-			prefabTag.title = `Instancia de prefab: ${node.metadata?.prefabName || ""}`;
-			prefabTag.style.cssText = `
-				font-size: 9px;
-				color: #ffc107;
-				background: rgba(255, 193, 7, 0.15);
-				border: 1px solid #ca8a04;
-				border-radius: 3px;
-				padding: 0 4px;
-				margin-left: 2px;
-				white-space: nowrap;
-				flex-shrink: 0;
-			`;
-			leftBox.appendChild(prefabTag);
-		}
-
-		const focus = this.game.sceneFocus;
-		const ids = () => this.isNodeSelected(node.id) ? (this.game.editorSelection?.getSelectedIds() ?? [node.id]) : [node.id];
-		const hidden = !!focus?.isHidden(node.id), locked = !!focus?.isLocked(node.id);
-		const actionBox = document.createElement("div");
-		actionBox.style.cssText = "display:flex;align-items:center;flex-shrink:0";
-		itemRow.classList.add("explorer-row");
-		const action = (label: string, svg: string, active: boolean | null, inherited: boolean, run: () => void) => {
-			const button = document.createElement("button"); button.type = "button"; button.className = "explorer-row-action";
-			button.title = label; button.setAttribute("aria-label", label); if (active !== null) button.setAttribute("aria-pressed", String(active));
-			button.style.cssText = `width:24px;height:24px;flex:none;padding:3px;border:0;background:transparent;color:inherit;cursor:pointer;${inherited ? "opacity:.45;" : ""}`;
-			button.innerHTML = svg; button.onclick = event => { event.stopPropagation(); run(); };
-			actionBox.appendChild(button); return button;
-		};
-		const eye = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
-		const lock = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
-		action(hidden ? "Mostrar" : "Ocultar", eye, hidden, hidden && !focus?.isHiddenItself(node.id), () => focus?.setHidden(ids(), !hidden));
-		action(locked ? "Desbloquear" : "Bloquear", lock, locked, locked && !focus?.isLockedItself(node.id), () => focus?.setLocked(ids(), !locked));
-		const open = (x: number, y: number, returnFocus: HTMLElement) => {
-			if (!this.isNodeSelected(node.id)) this.selectNode(node.id);
-			const targets = ids();
-			const selectActive = () => { if (this.game.editorSelection) this.game.editorSelection.selectSingle(node.id, "explorer"); else this.selectNode(node.id); };
-			const isolated = !!focus?.isolation, prefab = this.prefabRootOf(node);
-			const items: RowMenuItem[] = [
-				{ label: "Enfocar", hint: "F", run: () => { this.game.editorView?.focus(targets); } },
-				{ label: "Renombrar", run: () => this.renameNode(node) },
-				{ label: "Duplicar", hint: "Ctrl+D", run: () => this.handleDuplicate() }, "separator",
-				{ label: hidden ? "Mostrar" : "Ocultar", run: () => focus?.setHidden(targets, !hidden) },
-				{ label: isolated ? "Salir del aislamiento" : "Aislar", run: () => focus?.isolate(isolated ? null : targets) },
-				{ label: locked ? "Desbloquear" : "Bloquear", run: () => focus?.setLocked(targets, !locked) }, "separator",
-				{ label: "Agrupar", hint: "Ctrl+G", run: () => this.handleGroupSelection() },
-				...(node.isGroup ? [{ label: "Desagrupar", run: () => { selectActive(); this.handleUngroup(); } }] : []),
-				{ label: "Subir", run: () => this.moveInList(node, -1) },
-				{ label: "Bajar", run: () => this.moveInList(node, 1) }, "separator",
-				...(prefab ? [{ label: "Editar este prefab", run: () => this.editPrefab(prefab) }] : []),
-				...(node.isGroup ? [{ label: "Guardar como prefab", run: () => { selectActive(); void this.handleSavePrefab(); } }] : []),
-				{ label: "Eliminar", hint: "Supr", danger: true, run: () => { this.deleteNodes(targets); } }
-			];
-			openRowMenu({ x, y, items, returnFocus });
-		};
-		const more = action("Más opciones", "⋯", null, false, () => { const rect = more.getBoundingClientRect(); open(rect.left, rect.bottom, more); });
-		itemRow.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); open(event.clientX, event.clientY, itemRow); };
-		itemRow.onkeydown = event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); event.stopPropagation(); const rect = itemRow.getBoundingClientRect(); open(rect.left, rect.bottom, itemRow); } };
-
-		itemRow.appendChild(leftBox);
-		itemRow.appendChild(actionBox);
+		rowHandle.actions.append(btnUp, btnDown);
 
 		itemRow.onclick = (e: MouseEvent) => {
 			this.treeSelection = true;
@@ -1817,8 +1537,20 @@ export class EditorExplorer {
 	}
 	private moveInList(node: HierarchyNode, by: number): void {
 		if (this.refuseLocked([node.id])) return;
-		const { id, order } = node, to = Math.max(0, order + by), place = (at: number) => { this.hierarchy.reorderChild(id, at); this.renderTree(); };
-		this.history.execute({ name: "Cambiar de lugar en la lista", execute: () => place(to), undo: () => place(order) });
+		const siblings = this.hierarchy.getChildren(node.parentId);
+		const fromIndex = siblings.findIndex((s) => s.id === node.id);
+		if (fromIndex < 0) return;
+		const toIndex = Math.max(0, Math.min(siblings.length - 1, fromIndex + by));
+		if (toIndex === fromIndex) return;
+		const place = (at: number) => {
+			this.hierarchy.reorderChild(node.id, at);
+			this.renderTree();
+		};
+		this.history.execute({
+			name: "Cambiar de lugar en la lista",
+			execute: () => place(toIndex),
+			undo: () => place(fromIndex),
+		});
 	}
 
 	/** The placed prefab a piece belongs to. */
@@ -1863,31 +1595,43 @@ export class EditorExplorer {
 		this.history.execute(command);
 	}
 
-	private resetRowDropStyles(itemRow: HTMLElement, isSelected: boolean, isPrefabRoot: boolean = false, isPrefabMember: boolean = false) {
-		itemRow.style.borderTop = "";
-		itemRow.style.borderBottom = "";
-		itemRow.style.borderColor = isSelected ? "#666" : "transparent";
-		itemRow.style.borderLeft = isPrefabRoot ? "3px solid #ffc107" : isPrefabMember ? "2px solid #ca8a04" : (isSelected ? "3px solid #fff" : "transparent");
-		itemRow.style.outline = "";
-		itemRow.style.background = isSelected ? "rgba(255, 255, 255, 0.15)" : "transparent";
-		itemRow.style.color = isSelected ? "#ffffff" : "#cccccc";
+	private resetRowDropStyles(itemRow: HTMLElement) {
+		itemRow.classList.remove("is-drop-before", "is-drop-after", "is-drop-inside", "is-drop-invalid");
 	}
 
-	private getNodeIcon(type: string): string {
+	private getNodeIcon(type: string): VpIconName {
 		switch (type) {
-			case "wall": return "🧱";
-			case "stairs": return "🪜";
-			case "ramp": return "📐";
-			case "motorbike": return "🏍️";
-			case "interaction_button": return "🔘";
-			case "light": return "💡";
-			case "tube": return "🧪";
-			case "spiked_floor": return "⚠️";
-			case "grass": return "🌿";
-			case "road_track": return "🛣️";
+			case "wall": return "shield";
+			case "stairs": return "ascent";
+			case "ramp": return "moveVertical";
+			case "motorbike": return "bolt";
+			case "interaction_button": return "target";
+			case "light": return "sun";
+			case "tube": return "sparkles";
+			case "spiked_floor": return "warning";
+			case "grass": return "mapPin";
+			case "road_track": return "map";
 			case "farming_zone":
-			case "fuel_zone": return "⛽";
-			default: return "📦";
+			case "fuel_zone": return "fire";
+			default: return "package";
+		}
+	}
+
+	private getNodeAccent(type: string): string {
+		switch (type) {
+			case "wall": return "var(--vp-indigo)";
+			case "stairs":
+			case "ramp": return "var(--vp-cyan)";
+			case "motorbike": return "var(--vp-amber)";
+			case "interaction_button": return "var(--vp-magenta)";
+			case "light":
+			case "tube": return "var(--vp-amber)";
+			case "spiked_floor": return "var(--vp-danger)";
+			case "grass": return "var(--vp-green)";
+			case "road_track": return "var(--vp-purple)";
+			case "farming_zone":
+			case "fuel_zone": return "var(--vp-warning)";
+			default: return "var(--vp-accent)";
 		}
 	}
 
@@ -1962,7 +1706,7 @@ export class EditorExplorer {
 		this.groupManager.getOrCreatePivotProxy(newGroup.id);
 		this.renderTree();
 		this.selectNode(newGroup.id);
-		this.showToast(`📁 Grupo '${name.trim()}' creado`);
+		this.showToast(`Grupo '${name.trim()}' creado`, 2200, "folder");
 	}
 
 	/**
@@ -1988,7 +1732,7 @@ export class EditorExplorer {
 		this.groupManager.getOrCreatePivotProxy(subGroup.id);
 		this.renderTree();
 		this.selectNode(subGroup.id);
-		this.showToast(`📁 Subgrupo '${name.trim()}' creado`);
+		this.showToast(`Subgrupo '${name.trim()}' creado`, 2200, "folder");
 	}
 
 	/**
@@ -2045,7 +1789,7 @@ export class EditorExplorer {
 			cmd.execute();
 		}
 
-		this.showToast(`📁 ${targetNodes.length} ${targetNodes.length === 1 ? "elemento agrupado" : "elementos agrupados"} en '${name.trim()}'`);
+		this.showToast(`${targetNodes.length} ${targetNodes.length === 1 ? "elemento agrupado" : "elementos agrupados"} en '${name.trim()}'`, 2200, "folder");
 	}
 
 	private handleUngroup() {
@@ -2408,7 +2152,7 @@ export class EditorExplorer {
 					if (rootId && typeof this.game.networkManager?.sendEditorPlace === "function") for (const data of placed.objectsData) this.game.networkManager.sendEditorPlace(data);
 					if (this.groupManager.isCouplingMode()) this.groupManager.updateCouplingVisuals((id) => this.resolveObject3D(id));
 					if (rootId && firstInsertion) {
-						this.prefabLibrary?.recordPlacement(fullPrefab.id);
+						this.prefabLibrary.recordPlacement(fullPrefab.id);
 						if (this.hierarchy.getNode(rootId)?.isGroup) this.collapsedGroups.add(rootId);
 						firstInsertion = false;
 					}
@@ -2491,12 +2235,14 @@ export class EditorExplorer {
 	}
 
 	public async loadLibraryPrefabs() {
+
 		try {
 			this.cachedPrefabsList = [...(await PrefabService.listPrefabs()), ...this.proceduralPrefabs()];
 		} catch (err) {
 			console.error("[Explorer] Error cargando biblioteca de prefabs:", err);
 			this.cachedPrefabsList = this.proceduralPrefabs();
 		} finally {
+
 			this.renderLibrary();
 		}
 	}
@@ -2588,34 +2334,17 @@ export class EditorExplorer {
 
 	// ── Feedback y Ayudantes de resolución de objetos ───────────────────────────
 
-	private showToast(message: string, durationMs: number = 2200) {
+	private showToast(message: string, durationMs: number = 2200, icon: VpIconName = "info") {
 		if (typeof document === "undefined" || !document.body) return;
 		let toast = document.getElementById("viper-editor-toast");
 		if (!toast) {
 			toast = document.createElement("div");
 			toast.id = "viper-editor-toast";
-			toast.style.cssText = `
-				position: fixed;
-				bottom: 60px;
-				left: 50%;
-				transform: translateX(-50%);
-				background: rgba(15, 23, 42, 0.92);
-				backdrop-filter: blur(8px);
-				border: 1px solid rgba(56, 189, 248, 0.6);
-				border-radius: 9999px;
-				padding: 7px 18px;
-				color: #e0f2fe;
-				font-size: 13px;
-				font-weight: 600;
-				font-family: system-ui, -apple-system, sans-serif;
-				pointer-events: none;
-				z-index: 10000;
-				box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-				transition: opacity 0.3s ease;
-			`;
 			document.body.appendChild(toast);
 		}
-		toast.textContent = message;
+		const text = document.createElement("span");
+		text.textContent = message;
+		toast.replaceChildren(createVpIcon(icon, { size: 15 }), text);
 		toast.style.opacity = "1";
 		if ((this as any)._toastTimeout) clearTimeout((this as any)._toastTimeout);
 		(this as any)._toastTimeout = setTimeout(() => {
@@ -2691,6 +2420,8 @@ export class EditorExplorer {
 		this.prefabEditing.dispose();
 		this.prefabPlacement.cancel();
 		if (this.game.sceneFocus && this.game.sceneFocus.onChange === this.focusChange) this.game.sceneFocus.onChange = this.previousFocusChange;
+		this.treeResizeObserver?.disconnect();
+		this.treeResizeObserver = null;
 		if (this.windowFrame && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(this.windowFrame);
 		this.cancelDrag();
 		if (this.hideTimeoutId) {

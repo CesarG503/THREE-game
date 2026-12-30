@@ -19,8 +19,15 @@ test("strip tracks history, gizmo, visibility and disposal", () => {
  let undo = false, redo = false, mode = "translate", renders = 0;
  const gizmo = { target: {}, getMode: () => mode, setMode: value => { mode = value; }, showModeIndicator() {} };
  const game = { gameMode: "editor", editorHistory: { canUndo: () => undo, canRedo: () => redo, undo: () => { undo = false; redo = true; return true; }, redo: () => { redo = false; undo = true; return true; } }, objectInspector: { transformGizmo: gizmo }, editorExplorer: { isVisible: true, container: { getBoundingClientRect: () => ({ right: 320 }) }, prefabPlacement: { active: false }, renderTree: () => renders++ } };
- const strip = new EditorToolStrip(game), bar = body.children[0], buttons = bar.children;
+ const makeButton = ({ ariaLabel, icon }) => {
+  const button = document.createElement("button");
+  button.setAttribute("aria-label", ariaLabel);
+  button.icon = icon;
+  return button;
+ };
+ const strip = new EditorToolStrip(game, makeButton), bar = body.children[0], buttons = bar.children;
  try {
+  assert.deepEqual(buttons.map(button => button.icon), ["undo", "redo", "move", "rotateRight", "maximize"]);
   assert.equal(buttons[0].disabled, true); assert.equal(buttons[1].disabled, true); assert.equal(bar.style.left, "328px");
   undo = true; strip.refresh(); buttons[0].click(); assert.equal(renders, 1); assert.equal(buttons[1].disabled, false);
   buttons[1].click(); assert.equal(buttons[0].disabled, false);

@@ -1,3 +1,4 @@
+import { syncVpRange } from "@viper/ui-components";
 import { artControls, artNames, normalizeArt, type ArtId, type ArtValues } from "../fx/ArtSettings";
 
 const looks: Record<ArtId, Record<string, ArtValues>> = {
@@ -52,6 +53,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
   for (const [name, preset] of Object.entries({ ...looks[id], Restablecer: {} })) {
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "vp-btn vp-btn--secondary vp-btn--sm";
     button.textContent = name;
     button.onclick = () => {
       const placement = id === "vanGogh" && name !== "Restablecer"
@@ -73,7 +75,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
 
     if (field.type === "toggle") {
       const toggle = document.createElement("input");
-      toggle.type = "checkbox";
+      toggle.type = "checkbox"; toggle.classList.add("vp-check");
       toggle.setAttribute("aria-label", field.label);
       toggle.onchange = () => { values[key] = Number(toggle.checked); update(); };
       const wrapper = document.createElement("label");
@@ -84,6 +86,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
       sync.push(() => { toggle.checked = values[key] === 1; });
     } else if (field.type === "select") {
       const select = document.createElement("select");
+      select.className = "vp-select";
       select.setAttribute("aria-label", field.label);
       field.options.forEach((text, i) => select.add(new Option(text, String(i))));
       select.onchange = () => { values[key] = Number(select.value); update(); };
@@ -91,7 +94,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
       sync.push(() => { select.value = String(values[key]); });
     } else if (field.type === "color") {
       const input = document.createElement("input");
-      input.type = "color";
+      input.type = "color"; input.classList.add("vp-color");
       input.setAttribute("aria-label", field.label);
       input.oninput = () => { values[key] = input.value; apply(); };
       row.append(input);
@@ -99,8 +102,8 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
     } else {
       const slider = document.createElement("input");
       const number = document.createElement("input");
-      slider.type = "range";
-      number.type = "number";
+      slider.type = "range"; slider.classList.add("vp-range");
+      number.type = "number"; number.classList.add("vp-input");
       for (const input of [slider, number]) {
         input.min = String(field.min);
         input.max = String(field.max);
@@ -115,6 +118,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
       slider.oninput = () => {
         values[key] = slider.valueAsNumber;
         number.value = slider.value;
+        syncVpRange(slider);
         if (key === "colorCount") update();
         else apply();
       };
@@ -126,7 +130,7 @@ export function artShaderControls(id: ArtId, values: ArtValues, apply: () => voi
         update();
       };
       row.append(slider, number);
-      sync.push(() => { slider.value = number.value = String(values[key]); });
+      sync.push(() => { slider.value = number.value = String(values[key]); syncVpRange(slider); });
     }
   }
   for (const refresh of sync) refresh();

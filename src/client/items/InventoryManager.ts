@@ -98,10 +98,14 @@ export class InventoryManager {
     }, options);
 
     document.addEventListener("wheel", (e: WheelEvent) => {
+      const canvas = this.game?.sceneManager?.renderer?.domElement;
+      const interaction = this.game?.interaction;
+      if (!canvas || e.target !== canvas || e.defaultPrevented || e.ctrlKey) return;
+      if (interaction?.blocksGameplayActions || interaction?.isHandled(e)) return;
       if (this.game?.constructionMenu?.isVisible || this.game?.playerConfigManager?.getCurrentProfile?.()?.disableInteraction) return;
       if (isTextInput(e.target) || isTextInput(document.activeElement) || e.shiftKey) return;
       if (this.isHotbarBlocked()) return;
-      if (e.deltaY) this.selectSlot(this.currentSlotIndex + Math.sign(e.deltaY));
+      if (e.deltaY) this.selectSlot((this.currentSlotIndex + this.capacity + Math.sign(e.deltaY)) % this.capacity);
     }, options);
   }
 
@@ -185,7 +189,10 @@ export class InventoryManager {
     this.onItemChange?.(this.getCurrentItem() ?? null);
   }
 
+  handleDrop(index: number) { this.dropItem?.(index); }
+
   updateUI() {
+    this.game?.hud?.syncInventory?.(this.slots, this.currentSlotIndex);
     this.uiSlots.forEach((slot, index) => {
       const item = this.slots[index];
       slot.setAttribute("aria-label", "Ranura " + (index + 1) + ": " + (item?.name ?? "vacía"));

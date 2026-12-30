@@ -120,68 +120,38 @@ export class StudioGraphEditor {
 		const root = document.createElement("div");
 		this.containerEl = root;
 		root.className = "studio-graph-editor";
-		root.style.cssText = `
-			display: flex;
-			flex-direction: column;
-			gap: 8px;
-			background: ${StudioTokens.colors.surface2};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			border-radius: ${StudioTokens.radii.md};
-			padding: 10px;
-			user-select: none;
-			box-sizing: border-box;
-		`;
 
 		// Header Bar with Presets & Clipboard
 		const header = document.createElement("div");
-		header.style.cssText = `
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			flex-wrap: wrap;
-			gap: 6px;
-		`;
+		header.className = "sge-header";
 
 		const titleRow = document.createElement("div");
-		titleRow.style.cssText = "display: flex; align-items: center; gap: 6px;";
+		titleRow.className = "sge-title-row";
 		titleRow.innerHTML = `
 			${renderStudioIcon("bezier", 14, StudioTokens.colors.accent)}
-			<span style="font-size: ${StudioTokens.typography.sizeSm}; font-weight: 700; color: ${StudioTokens.colors.textPrimary}; letter-spacing: 0.3px;">
-				Curva Bézier Anime.js
-			</span>
+			<span class="sge-title">Curva Bézier Anime.js</span>
 		`;
 
 		const actionsRow = document.createElement("div");
-		actionsRow.style.cssText = "display: flex; align-items: center; gap: 4px;";
+		actionsRow.className = "sge-actions";
 
 		// Copy Button
 		const copyBtn = document.createElement("button");
 		copyBtn.type = "button";
+		copyBtn.className = "sge-action-btn";
 		copyBtn.title = "Copiar curva Bézier";
-		copyBtn.style.cssText = `
-			background: ${StudioTokens.colors.surface3};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			color: ${StudioTokens.colors.textSecondary};
-			padding: 3px 6px;
-			border-radius: ${StudioTokens.radii.sm};
-			cursor: pointer;
-			display: flex;
-			align-items: center;
-			gap: 4px;
-			font-size: 11px;
-		`;
 		copyBtn.innerHTML = `${renderStudioIcon("copy", 11)} <span>Copiar</span>`;
 		copyBtn.onclick = () => {
 			StudioGraphEditor.clipboardCurve = this.getCurve();
-			copyBtn.style.color = StudioTokens.colors.accent;
-			setTimeout(() => { copyBtn.style.color = StudioTokens.colors.textSecondary; }, 800);
+			copyBtn.classList.add("is-copied");
+			setTimeout(() => { copyBtn.classList.remove("is-copied"); }, 800);
 		};
 
 		// Paste Button
 		const pasteBtn = document.createElement("button");
 		pasteBtn.type = "button";
+		pasteBtn.className = "sge-action-btn";
 		pasteBtn.title = "Pegar curva Bézier copiada";
-		pasteBtn.style.cssText = copyBtn.style.cssText;
 		pasteBtn.innerHTML = `${renderStudioIcon("sliders", 11)} <span>Pegar</span>`;
 		pasteBtn.onclick = () => {
 			if (StudioGraphEditor.clipboardCurve) {
@@ -195,38 +165,13 @@ export class StudioGraphEditor {
 
 		// Presets pill list
 		const presetsBar = document.createElement("div");
-		presetsBar.style.cssText = `
-			display: flex;
-			gap: 4px;
-			overflow-x: auto;
-			padding-bottom: 2px;
-			scrollbar-width: none;
-		`;
+		presetsBar.className = "sge-presets";
 		StudioGraphEditor.PRESETS.filter(p => !this.boundedEasing || p.curve[1] >= 0 && p.curve[1] <= 1 && p.curve[3] >= 0 && p.curve[3] <= 1).forEach((p) => {
 			const pill = document.createElement("button");
 			pill.type = "button";
+			pill.className = "sge-pill";
 			pill.title = p.tooltip;
 			pill.textContent = p.name;
-			pill.style.cssText = `
-				background: ${StudioTokens.colors.surface1};
-				border: 1px solid ${StudioTokens.colors.borderSubtle};
-				color: ${StudioTokens.colors.textMuted};
-				padding: 2px 8px;
-				border-radius: 9999px;
-				font-size: 10px;
-				font-weight: 500;
-				cursor: pointer;
-				white-space: nowrap;
-				transition: border-color 0.15s, color 0.15s;
-			`;
-			pill.onmouseenter = () => {
-				pill.style.borderColor = StudioTokens.colors.accent;
-				pill.style.color = StudioTokens.colors.textPrimary;
-			};
-			pill.onmouseleave = () => {
-				pill.style.borderColor = StudioTokens.colors.borderSubtle;
-				pill.style.color = StudioTokens.colors.textMuted;
-			};
 			pill.onclick = () => {
 				this.setCurve(p.curve);
 			};
@@ -236,81 +181,64 @@ export class StudioGraphEditor {
 
 		// SVG Visual Curve Canvas
 		const svgContainer = document.createElement("div");
-		svgContainer.style.cssText = `
-			position: relative;
-			width: 100%;
-			height: 140px;
-			background: ${StudioTokens.colors.surface1};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			border-radius: ${StudioTokens.radii.sm};
-			overflow: hidden;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-		`;
+		svgContainer.className = "sge-svg-wrap";
 
 		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		this.svgEl = svg;
 		svg.setAttribute("viewBox", "0 0 260 170");
 		svg.setAttribute("width", "100%");
 		svg.setAttribute("height", "100%");
-		svg.style.cssText = "display: block; overflow: visible;";
+		svg.classList.add("sge-svg");
 
 		// Background Grid & Coordinate Lines
 		const gridG = document.createElementNS("http://www.w3.org/2000/svg", "g");
-		gridG.setAttribute("stroke", "#1f2736");
-		gridG.setAttribute("stroke-width", "1");
+		gridG.classList.add("sge-grid");
 
 		// Horizontal baseline (y=0) and ceiling (y=1)
 		const baseLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
 		baseLine.setAttribute("x1", "10"); baseLine.setAttribute("x2", "250");
 		baseLine.setAttribute("y1", String(this.originY)); baseLine.setAttribute("y2", String(this.originY));
-		baseLine.setAttribute("stroke", "#2b3548");
+		baseLine.classList.add("sge-axis");
 
 		const ceilLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
 		ceilLine.setAttribute("x1", "10"); ceilLine.setAttribute("x2", "250");
 		ceilLine.setAttribute("y1", String(this.targetY)); ceilLine.setAttribute("y2", String(this.targetY));
-		ceilLine.setAttribute("stroke", "#2b3548");
+		ceilLine.classList.add("sge-axis");
 		ceilLine.setAttribute("stroke-dasharray", "3 2");
 
 		// Vertical boundaries (x=0 and x=1)
 		const x0Line = document.createElementNS("http://www.w3.org/2000/svg", "line");
 		x0Line.setAttribute("x1", String(this.originX)); x0Line.setAttribute("x2", String(this.originX));
 		x0Line.setAttribute("y1", "10"); x0Line.setAttribute("y2", "160");
-		x0Line.setAttribute("stroke", "#2b3548");
+		x0Line.classList.add("sge-axis");
 
 		const x1Line = document.createElementNS("http://www.w3.org/2000/svg", "line");
 		x1Line.setAttribute("x1", String(this.targetX)); x1Line.setAttribute("x2", String(this.targetX));
 		x1Line.setAttribute("y1", "10"); x1Line.setAttribute("y2", "160");
-		x1Line.setAttribute("stroke", "#2b3548");
+		x1Line.classList.add("sge-axis");
 		x1Line.setAttribute("stroke-dasharray", "3 2");
 
 		// Diagonal reference guide (Linear)
 		const diagLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
 		diagLine.setAttribute("x1", String(this.originX)); diagLine.setAttribute("y1", String(this.originY));
 		diagLine.setAttribute("x2", String(this.targetX)); diagLine.setAttribute("y2", String(this.targetY));
-		diagLine.setAttribute("stroke", "#192230");
-		diagLine.setAttribute("stroke-dasharray", "2 2");
+		diagLine.classList.add("sge-diag");
 
 		gridG.append(baseLine, ceilLine, x0Line, x1Line, diagLine);
 		svg.appendChild(gridG);
 
 		// Tangent Lines from endpoints
 		this.line1El = document.createElementNS("http://www.w3.org/2000/svg", "line");
-		this.line1El.setAttribute("stroke", "#00d2ff88");
-		this.line1El.setAttribute("stroke-width", "1.5");
+		this.line1El.classList.add("sge-tangent-1");
 
 		this.line2El = document.createElementNS("http://www.w3.org/2000/svg", "line");
-		this.line2El.setAttribute("stroke", "#ff336688");
-		this.line2El.setAttribute("stroke-width", "1.5");
+		this.line2El.classList.add("sge-tangent-2");
 
 		svg.append(this.line1El, this.line2El);
 
 		// Main Bézier Path
 		this.pathEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
-		this.pathEl.setAttribute("fill", "none");
-		this.pathEl.setAttribute("stroke", StudioTokens.colors.accent);
-		this.pathEl.setAttribute("stroke-width", "2.5");
+		this.pathEl.classList.add("sge-curve");
 		svg.appendChild(this.pathEl);
 
 		// Anchor points (P0 and P3)
@@ -319,31 +247,25 @@ export class StudioGraphEditor {
 		p0Dot.setAttribute("y", String(this.originY - 3));
 		p0Dot.setAttribute("width", "6");
 		p0Dot.setAttribute("height", "6");
-		p0Dot.setAttribute("fill", "#60728c");
+		p0Dot.classList.add("sge-anchor");
 
 		const p3Dot = document.createElementNS("http://www.w3.org/2000/svg", "rect");
 		p3Dot.setAttribute("x", String(this.targetX - 3));
 		p3Dot.setAttribute("y", String(this.targetY - 3));
 		p3Dot.setAttribute("width", "6");
 		p3Dot.setAttribute("height", "6");
-		p3Dot.setAttribute("fill", "#60728c");
+		p3Dot.classList.add("sge-anchor");
 
 		svg.append(p0Dot, p3Dot);
 
 		// Draggable Handles (P1 and P2)
 		this.handle1El = document.createElementNS("http://www.w3.org/2000/svg", "circle");
 		this.handle1El.setAttribute("r", "6");
-		this.handle1El.setAttribute("fill", "#00d2ff");
-		this.handle1El.setAttribute("stroke", "#ffffff");
-		this.handle1El.setAttribute("stroke-width", "1.5");
-		this.handle1El.style.cursor = "grab";
+		this.handle1El.classList.add("sge-handle-1");
 
 		this.handle2El = document.createElementNS("http://www.w3.org/2000/svg", "circle");
 		this.handle2El.setAttribute("r", "6");
-		this.handle2El.setAttribute("fill", "#ff3366");
-		this.handle2El.setAttribute("stroke", "#ffffff");
-		this.handle2El.setAttribute("stroke-width", "1.5");
-		this.handle2El.style.cursor = "grab";
+		this.handle2El.classList.add("sge-handle-2");
 
 		svg.append(this.handle1El, this.handle2El);
 		svgContainer.appendChild(svg);
@@ -355,45 +277,24 @@ export class StudioGraphEditor {
 
 		// Numeric Coordinates Row (x1, y1, x2, y2)
 		const numRow = document.createElement("div");
-		numRow.style.cssText = `
-			display: grid;
-			grid-template-columns: repeat(4, 1fr);
-			gap: 6px;
-			align-items: center;
-		`;
+		numRow.className = "sge-num-row";
 
 		const labels = ["X1 (Cian)", "Y1 (Cian)", "X2 (Magenta)", "Y2 (Magenta)"];
 		this.inputs = [];
 
 		for (let i = 0; i < 4; i++) {
 			const cell = document.createElement("div");
-			cell.style.cssText = "display: flex; flex-direction: column; gap: 2px;";
+			cell.className = "sge-num-cell";
 
 			const lbl = document.createElement("span");
 			lbl.textContent = labels[i];
-			lbl.style.cssText = `
-				font-size: 9px;
-				font-weight: 600;
-				color: ${i < 2 ? StudioTokens.colors.accent : "#ff6688"};
-				white-space: nowrap;
-			`;
+			lbl.className = i < 2 ? "sge-num-label" : "sge-num-label is-p2";
 
 			const inp = document.createElement("input");
 			inp.type = "number";
 			inp.step = "0.01";
 			inp.value = this.curve[i].toFixed(2);
-			inp.style.cssText = `
-				background: ${StudioTokens.colors.surface1};
-				color: ${StudioTokens.colors.textPrimary};
-				border: 1px solid ${StudioTokens.colors.borderNormal};
-				border-radius: ${StudioTokens.radii.sm};
-				padding: 3px 5px;
-				font-size: 11px;
-				font-family: ${StudioTokens.typography.fontMono};
-				outline: none;
-				width: 100%;
-				box-sizing: border-box;
-			`;
+			inp.className = "sge-num-input";
 			inp.onchange = () => {
 				const val = parseFloat(inp.value) || 0;
 				this.curve[i] = i % 2 === 0 ? Math.max(0, Math.min(1, val)) : val;
@@ -408,38 +309,14 @@ export class StudioGraphEditor {
 
 		// Live Motion Preview Track (Bottom Bar)
 		const previewTrack = document.createElement("div");
-		previewTrack.style.cssText = `
-			position: relative;
-			height: 16px;
-			background: ${StudioTokens.colors.surface1};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			border-radius: ${StudioTokens.radii.sm};
-			overflow: hidden;
-			display: flex;
-			align-items: center;
-			padding: 0 6px;
-		`;
+		previewTrack.className = "sge-preview-track";
 
 		const trackLine = document.createElement("div");
-		trackLine.style.cssText = `
-			width: 100%;
-			height: 2px;
-			background: ${StudioTokens.colors.surface3};
-		`;
+		trackLine.className = "sge-track-line";
 
 		const previewDot = document.createElement("div");
 		this.previewDotEl = previewDot;
-		previewDot.style.cssText = `
-			position: absolute;
-			left: 6px;
-			top: 3px;
-			width: 10px;
-			height: 10px;
-			border-radius: 50%;
-			background: ${StudioTokens.colors.accent};
-			box-shadow: ${StudioTokens.shadows.accentGlow};
-			transition: transform 0.05s linear;
-		`;
+		previewDot.className = "sge-preview-dot";
 
 		previewTrack.append(trackLine, previewDot);
 		root.appendChild(previewTrack);
@@ -459,7 +336,7 @@ export class StudioGraphEditor {
 			e.stopPropagation();
 			isDragging = true;
 			handleEl.setPointerCapture(e.pointerId);
-			handleEl.style.cursor = "grabbing";
+			handleEl.classList.add("is-dragging");
 		});
 
 		handleEl.addEventListener("pointermove", (e) => {
@@ -501,7 +378,7 @@ export class StudioGraphEditor {
 			} catch {
 				// Safely ignore
 			}
-			handleEl.style.cursor = "grab";
+			handleEl.classList.remove("is-dragging");
 			if (this.onCommit) {
 				this.onCommit(this.getCurve());
 			}

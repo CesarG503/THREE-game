@@ -111,10 +111,10 @@ export function renderTrackTimeline(
 		const bar = document.createElement("div");
 		bar.className = "death-track-bar";
 		bar.title = `${(track.startTime / 1000).toFixed(2)} s → ${((track.startTime + track.duration) / 1000).toFixed(2)} s`;
-		bar.style.cssText = `position:absolute;top:2px;bottom:2px;left:${(track.startTime / span) * 100}%;width:${Math.max(1, (track.duration / span) * 100)}%;background:${color}${track.enabled ? "cc" : "44"};border-radius:3px;cursor:grab;outline:${selected ? "2px solid #fff" : "none"};touch-action:none;`;
+		bar.style.cssText = `position:absolute;top:2px;bottom:2px;left:${(track.startTime / span) * 100}%;width:${Math.max(1, (track.duration / span) * 100)}%;background:color-mix(in srgb, ${color} ${track.enabled ? "80%" : "27%"}, transparent);border-radius:3px;cursor:grab;outline:${selected ? "2px solid var(--vp-text)" : "none"};touch-action:none;`;
 		const handle = document.createElement("div");
 		handle.title = "Arrastra para cambiar la duración";
-		handle.style.cssText = "position:absolute;right:0;top:0;bottom:0;width:6px;cursor:ew-resize;background:rgba(255,255,255,.35);border-radius:0 3px 3px 0;";
+		handle.style.cssText = "position:absolute;right:0;top:0;bottom:0;width:6px;cursor:ew-resize;background:color-mix(in srgb, var(--vp-text) 35%, transparent);border-radius:0 3px 3px 0;";
 		bar.appendChild(handle);
 		lane.appendChild(bar);
 

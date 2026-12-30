@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { createVpIcon } from "@viper/ui-components";
 import { MuzzleEditor } from "./MuzzleEditor";
 import { ShotPreview } from "./ShotPreview";
 import { impactResources } from "../weapons/ShotVfx";
@@ -27,385 +28,44 @@ export class AdvancedWeaponConfigPanel {
         this.container = document.createElement('div');
         this.container.id = 'advanced-weapon-config-panel';
 
-        // Estilos CSS para el panel
-        const style = document.createElement('style');
-        style.textContent = `
-            #advanced-weapon-config-panel {
-                position: fixed;
-                top: 0;
-                left: 0;
-                width: 100vw;
-                height: 100vh;
-                background: rgba(0, 0, 0, 0.85);
-                z-index: 9999;
-                display: none;
-                align-items: center;
-                justify-content: center;
-                font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-                color: #e0e0e0;
-                backdrop-filter: blur(5px);
-            }
-            .awc-window {
-                width: 95vw;
-                max-width: 1600px;
-                height: 90vh;
-                background: rgba(20, 20, 20, 0.85);
-                border-radius: 12px;
-                display: flex;
-                flex-direction: column;
-                overflow: hidden;
-                box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-                border: 1px solid #444;
-                backdrop-filter: blur(10px);
-            }
-            .awc-header {
-                height: 60px;
-                background: rgba(0, 0, 0, 0.6);
-                display: flex;
-                align-items: center;
-                padding: 0 20px;
-                border-bottom: 1px solid #444;
-            }
-            .awc-back-btn {
-                background: none;
-                border: none;
-                color: #fff;
-                font-size: 20px;
-                cursor: pointer;
-                margin-right: 15px;
-                display: flex;
-                align-items: center;
-                transition: color 0.2s;
-            }
-            .awc-back-btn:hover {
-                color: #58a6ff;
-            }
-            .awc-title {
-                font-size: 16px;
-                font-weight: 600;
-                letter-spacing: 1px;
-                text-transform: uppercase;
-            }
-            .awc-body {
-                display: flex;
-                flex: 1;
-                overflow: hidden;
-            }
-            /* SIDEBAR TABS */
-            .awc-sidebar {
-                width: 180px;
-                background: rgba(0, 0, 0, 0.5);
-                border-right: 1px solid #444;
-                display: flex;
-                flex-direction: column;
-                padding: 10px 0;
-            }
-            .awc-tab {
-                padding: 12px 20px;
-                display: flex;
-                flex-direction: column;
-                cursor: pointer;
-                border-left: 3px solid transparent;
-                transition: all 0.2s;
-            }
-            .awc-tab.active {
-                background: rgba(255, 255, 255, 0.1);
-                border-left-color: #58a6ff;
-            }
-            .awc-tab:hover:not(.active) {
-                background: rgba(255, 255, 255, 0.05);
-            }
-            .awc-tab-title {
-                font-size: 13px;
-                font-weight: 600;
-                color: #c9d1d9;
-                margin-bottom: 4px;
-                pointer-events: none;
-            }
-            .awc-tab-subtitle {
-                font-size: 11px;
-                color: #8b949e;
-                pointer-events: none;
-            }
-
-            /* PROPERTIES COLUMN */
-            .awc-properties {
-                width: 320px;
-                background: rgba(0, 0, 0, 0.3);
-                border-right: 1px solid #444;
-                overflow-y: auto;
-                padding: 20px;
-            }
-            .awc-properties::-webkit-scrollbar { width: 8px; }
-            .awc-properties::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
-            .awc-section-title {
-                font-size: 12px;
-                font-weight: bold;
-                color: #8b949e;
-                margin-bottom: 15px;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-            }
-            .awc-prop-row {
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 12px;
-                font-size: 13px;
-            }
-            .awc-prop-label {
-                color: #c9d1d9;
-            }
-            .awc-prop-value {
-                background: rgba(0, 0, 0, 0.6);
-                border: 1px solid #555;
-                padding: 4px 8px;
-                border-radius: 4px;
-                color: #fff;
-                width: 120px;
-                text-align: left;
-                outline: none;
-            }
-            select.awc-prop-value {
-                appearance: none;
-                cursor: pointer;
-            }
-            .awc-prop-value[type="checkbox"] {
-                width: auto;
-                accent-color: #58a6ff;
-                cursor: pointer;
-            }
-
-            /* MAIN PREVIEW COLUMN */
-            .awc-preview-col {
-                min-width: 260px;
-                box-sizing: border-box;
-                overflow-y: auto;
-                flex: 1;
-                display: flex;
-                flex-direction: column;
-                background: transparent;
-                padding: 20px;
-            }
-            .awc-preview-tabs {
-                display: flex;
-                margin-bottom: 15px;
-                border-bottom: 1px solid #444;
-            }
-            .awc-preview-tab {
-                border:0; background:none;
-                padding: 10px 5px;
-                flex:1; font-size: 11px;
-                font-weight: 600;
-                color: #8b949e;
-                cursor: pointer;
-                border-bottom: 2px solid transparent;
-            }
-            .awc-preview-tab.active {
-                color: #58a6ff;
-                border-bottom-color: #58a6ff;
-            }
-            .awc-calibrating .awc-graphs { display:none; }
-            #awc-muzzle-tools { margin-top:10px; font-size:12px; }
-            #awc-muzzle-tools > div { display:flex; gap:6px; margin:7px 0; }
-            #awc-muzzle-tools label { flex:1; min-width:0; font-weight:600; }
-            #awc-muzzle-tools input, #awc-muzzle-tools button {
-                border:1px solid #ffffff29; border-radius:5px; color:#edf6ff;
-                padding:6px 4px; background:#1a2430; font-size:12px;
-            }
-            #awc-muzzle-tools input { width:100%; box-sizing:border-box; margin-top:4px; }
-            #awc-muzzle-tools button { flex:1; cursor:pointer; }
-            #awc-muzzle-tools #awc-muzzle-test { background:#1261a8; flex:1.6; font-weight:600; }
-            #awc-muzzle-tools button:hover { border-color:#58a6ff; }
-            .awc-3d-view canvas { position:absolute; inset:0; }
-            .awc-3d-view {
-                flex: 1;
-                background: rgba(0, 0, 0, 0.4);
-                border: 1px solid #444;
-                border-radius: 8px;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                position: relative;
-                overflow: hidden;
-                min-height: 205px;
-            }
-            .awc-3d-placeholder {
-                color: #8b949e;
-                font-size: 14px;
-            }
-            .awc-effect-toggles {
-                margin-top: 15px;
-                background: rgba(0, 0, 0, 0.4);
-                padding: 15px;
-                border-radius: 8px;
-                border: 1px solid #444;
-            }
-            .awc-effect-toggles-title {
-                font-size: 12px;
-                color: #8b949e;
-                margin-bottom: 10px;
-                text-transform: uppercase;
-            }
-            .awc-toggles-container {
-                display: flex;
-                gap: 15px;
-                flex-wrap: wrap;
-            }
-            .awc-toggle {
-                display: flex;
-                align-items: center;
-                font-size: 12px;
-                color: #c9d1d9;
-                cursor: pointer;
-            }
-            .awc-toggle input {
-                margin-right: 8px;
-                accent-color: #58a6ff;
-            }
-            /* GRAPHS COLUMN */
-            .awc-graphs {
-                width: 350px;
-                background: rgba(0, 0, 0, 0.5);
-                border-left: 1px solid #444;
-                padding: 20px;
-                overflow-y: auto;
-            }
-            .awc-graph-card {
-                background: rgba(0, 0, 0, 0.4);
-                border: 1px solid #444;
-                border-radius: 8px;
-                padding: 15px;
-                margin-bottom: 20px;
-            }
-            .awc-graph-header {
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 10px;
-            }
-            .awc-graph-title {
-                font-size: 12px;
-                font-weight: bold;
-                color: #c9d1d9;
-                text-transform: uppercase;
-            }
-            .awc-graph-area {
-                height: 150px;
-                border-left: 1px solid #444;
-                border-bottom: 1px solid #444;
-                position: relative;
-                margin-bottom: 15px;
-            }
-            /* Trajectory curve */
-            .awc-curve {
-                position: absolute;
-                top: 0; left: 0;
-                width: 100%; height: 100%;
-            }
-            .awc-curve svg {
-                width: 100%; height: 100%;
-                overflow: visible;
-            }
-            .awc-graph-stats {
-                display: flex;
-                justify-content: space-between;
-                font-size: 11px;
-                color: #8b949e;
-                text-align: center;
-            }
-            .awc-graph-stats div span {
-                display: block;
-                color: #c9d1d9;
-                font-size: 13px;
-                font-weight: 600;
-                margin-top: 2px;
-            }
-
-            /* ADDITIONAL INFO */
-            .awc-info-list {
-                list-style: none;
-                padding: 0;
-                margin: 0;
-            }
-            .awc-info-list li {
-                display: flex;
-                justify-content: space-between;
-                font-size: 12px;
-                margin-bottom: 8px;
-            }
-            .awc-info-list li span:first-child { color: #8b949e; }
-            .awc-info-list li span:last-child { color: #c9d1d9; font-weight: 500; }
-
-            /* FOOTER */
-            .awc-footer {
-                height: 60px;
-                background: rgba(0, 0, 0, 0.6);
-                border-top: 1px solid #444;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                padding: 0 20px;
-            }
-            .awc-btn {
-                background: rgba(0, 0, 0, 0.4);
-                border: 1px solid #555;
-                color: #c9d1d9;
-                padding: 8px 16px;
-                border-radius: 6px;
-                cursor: pointer;
-                font-size: 13px;
-                font-weight: 600;
-                transition: all 0.2s;
-            }
-            .awc-btn:hover { background: #21262d; }
-            .awc-btn-primary {
-                background: #238636;
-                border: 1px solid rgba(240,246,252,0.1);
-                color: #fff;
-            }
-            .awc-btn-primary:hover { background: #2ea043; }
-        `;
-        document.head.appendChild(style);
-
         this.container.innerHTML = `
             <div class="awc-window">
                 <div class="awc-header">
-                    <button class="awc-back-btn" id="awc-close-btn">&larr;</button>
+                    <button class="awc-back-btn vp-btn vp-btn--icon" aria-label="Volver" id="awc-close-btn"></button>
                     <div class="awc-title">PROPIEDADES DEL ARMA</div>
                 </div>
 
                 <div class="awc-body">
                     <!-- SIDEBAR -->
                     <div class="awc-sidebar">
-                        <div class="awc-tab active" data-tab="ALL">
-                            <div class="awc-tab-title">GENERAL</div>
-                            <div class="awc-tab-subtitle">Todas las propiedades</div>
-                        </div>
-                        <div class="awc-tab" data-tab="ESTADÍSTICAS BÁSICAS">
-                            <div class="awc-tab-title">ESTADÍSTICAS BÁSICAS</div>
-                            <div class="awc-tab-subtitle">Daño y Uso</div>
-                        </div>
-                        <div class="awc-tab" data-tab="DISPARO">
-                            <div class="awc-tab-title">DISPARO</div>
-                            <div class="awc-tab-subtitle">Comportamiento del tiro</div>
-                        </div>
-                        <div class="awc-tab" data-tab="PROYECTIL">
-                            <div class="awc-tab-title">PROYECTIL</div>
-                            <div class="awc-tab-subtitle">VFX, caída, guía y estelas</div>
-                        </div>
-                        <div class="awc-tab" data-tab="RETROCESO">
-                            <div class="awc-tab-title">RETROCESO</div>
-                            <div class="awc-tab-subtitle">Control y patrón</div>
-                        </div>
-                        <div class="awc-tab" data-tab="EFECTOS">
-                            <div class="awc-tab-title">EFECTOS</div>
-                            <div class="awc-tab-subtitle">Humo, impacto y VFX</div>
-                        </div>
-                        <div class="awc-tab" data-tab="MOVIMIENTO">
-                            <div class="awc-tab-title">MOVIMIENTO</div>
-                            <div class="awc-tab-subtitle">Impulso y empuje</div>
-                        </div>
+                        <button type="button" class="awc-tab active" data-tab="ALL">
+                            <span class="awc-tab-title">GENERAL</span>
+                            <span class="awc-tab-subtitle">Todas las propiedades</span>
+                        </button>
+                        <button type="button" class="awc-tab" data-tab="ESTADÍSTICAS BÁSICAS">
+                            <span class="awc-tab-title">ESTADÍSTICAS BÁSICAS</span>
+                            <span class="awc-tab-subtitle">Daño y Uso</span>
+                        </button>
+                        <button type="button" class="awc-tab" data-tab="DISPARO">
+                            <span class="awc-tab-title">DISPARO</span>
+                            <span class="awc-tab-subtitle">Comportamiento del tiro</span>
+                        </button>
+                        <button type="button" class="awc-tab" data-tab="PROYECTIL">
+                            <span class="awc-tab-title">PROYECTIL</span>
+                            <span class="awc-tab-subtitle">VFX, caída, guía y estelas</span>
+                        </button>
+                        <button type="button" class="awc-tab" data-tab="RETROCESO">
+                            <span class="awc-tab-title">RETROCESO</span>
+                            <span class="awc-tab-subtitle">Control y patrón</span>
+                        </button>
+                        <button type="button" class="awc-tab" data-tab="EFECTOS">
+                            <span class="awc-tab-title">EFECTOS</span>
+                            <span class="awc-tab-subtitle">Humo, impacto y VFX</span>
+                        </button>
+                        <button type="button" class="awc-tab" data-tab="MOVIMIENTO">
+                            <span class="awc-tab-title">MOVIMIENTO</span>
+                            <span class="awc-tab-subtitle">Impulso y empuje</span>
+                        </button>
                     </div>
 
                     <!-- PROPERTIES -->
@@ -428,23 +88,23 @@ export class AdvancedWeaponConfigPanel {
                         <div id="awc-muzzle-tools" hidden>
                             Salida de bala, humo y destello (m)
                             <div>
-                                <label style="color:#ff7777">X<input type="number" step="0.001" data-muzzle-axis="x"></label>
-                                <label style="color:#8bd860">Y<input type="number" step="0.001" data-muzzle-axis="y"></label>
-                                <label style="color:#70afff">Z<input type="number" step="0.001" data-muzzle-axis="z"></label>
+                                <label style="color:var(--vp-red)">X<input class="vp-input" type="number" step="0.001" data-muzzle-axis="x"></label>
+                                <label style="color:var(--vp-green)">Y<input class="vp-input" type="number" step="0.001" data-muzzle-axis="y"></label>
+                                <label style="color:var(--vp-cyan)">Z<input class="vp-input" type="number" step="0.001" data-muzzle-axis="z"></label>
                             </div>
                             <div>
-                                <button type="button" id="awc-muzzle-test">Probar disparo</button>
-                                <button type="button" id="awc-muzzle-focus">Acercar</button>
-                                <button type="button" id="awc-muzzle-reset">Restablecer</button>
+                                <button class="vp-btn vp-btn--sm vp-btn--secondary" type="button" id="awc-muzzle-test">Probar disparo</button>
+                                <button class="vp-btn vp-btn--sm vp-btn--secondary" type="button" id="awc-muzzle-focus">Acercar</button>
+                                <button class="vp-btn vp-btn--sm vp-btn--secondary" type="button" id="awc-muzzle-reset">Restablecer</button>
                             </div>
                         </div>
                         <div class="awc-effect-toggles">
                             <div class="awc-effect-toggles-title">Estelas del arma</div>
                             <div class="awc-toggles-container">
-                                <label class="awc-toggle"><input type="checkbox" data-trail="hasTracer"> Humo</label>
-                                <label class="awc-toggle"><input type="checkbox" data-trail="hasTrajectoryLine"> Trayectoria</label>
+                                <label class="awc-toggle"><input class="vp-check" type="checkbox" data-trail="hasTracer"> Humo</label>
+                                <label class="awc-toggle"><input class="vp-check" type="checkbox" data-trail="hasTrajectoryLine"> Trayectoria</label>
                             </div>
-                            <div id="awc-sample-hint" style="font-size:12px;color:#a5b3c5;margin-top:10px;line-height:1.4"></div>
+                            <div id="awc-sample-hint" style="font-size:12px;color:var(--vp-muted);margin-top:10px;line-height:1.4"></div>
                         </div>
                     </div>
 
@@ -454,13 +114,13 @@ export class AdvancedWeaponConfigPanel {
                         <div class="awc-graph-card">
                             <div class="awc-graph-header">
                                 <span class="awc-graph-title">TRAYECTORIA DE LA BALA</span>
-                                <span style="font-size:11px; color:#8b949e;">Gravedad (Caída) <input type="text" id="awc-graph-drop" value="1" readonly style="width:30px; background:rgba(0,0,0,0.5); border:1px solid #444; color:#fff; text-align:center; margin-left:5px;"></span>
+                                <span style="font-size:11px; color:var(--vp-muted);">Gravedad (Caída) <input type="text" id="awc-graph-drop" value="1" readonly class="vp-input" style="width:52px;text-align:center"></span>
                             </div>
                             <div class="awc-graph-area">
                                 <div class="awc-curve" id="awc-curve-container"></div>
                             </div>
                             <div class="awc-graph-stats" id="awc-ballistic-stats"></div>
-                            <div style="font-size:11px;color:#a5b3c5;margin-top:10px">Tiro horizontal sin compensación ni obstáculos.</div>
+                            <div style="font-size:11px;color:var(--vp-muted);margin-top:10px">Tiro horizontal sin compensación ni obstáculos.</div>
                         </div>
 
                         <div class="awc-graph-card">
@@ -481,15 +141,16 @@ export class AdvancedWeaponConfigPanel {
 
                 <div class="awc-footer">
                     <div>
-                        <button class="awc-btn" id="awc-reset-btn" style="margin-right:10px;">RESTABLECER</button>
-                        <button class="awc-btn" id="awc-equip-btn" style="margin-right:10px;">EQUIPAR</button>
-                        <button class="awc-btn" id="awc-drop-btn" style="margin-right:10px;">DROPEAR</button>
+                        <button class="vp-btn vp-btn--secondary" id="awc-reset-btn" style="margin-right:10px;">RESTABLECER</button>
+                        <button class="vp-btn vp-btn--secondary" id="awc-equip-btn" style="margin-right:10px;">EQUIPAR</button>
+                        <button class="vp-btn vp-btn--secondary" id="awc-drop-btn" style="margin-right:10px;">DROPEAR</button>
                     </div>
-                    <button class="awc-btn awc-btn-primary" id="awc-save-btn">GUARDAR CAMBIOS</button>
+                    <button class="vp-btn vp-btn--success" id="awc-save-btn">GUARDAR CAMBIOS</button>
                 </div>
             </div>
         `;
 
+        this.container.querySelector('#awc-close-btn').append(createVpIcon("arrowLeft"));
         document.body.appendChild(this.container);
 
         // Bind events
@@ -567,10 +228,15 @@ export class AdvancedWeaponConfigPanel {
         });
 
         const tabs = this.container.querySelectorAll('.awc-tab');
-        tabs.forEach(tab => {
+        const tabIcons = ["settings", "sliders", "target", "bolt", "shield", "sparkles", "arrowRight"];
+        tabs.forEach((tab, i) => {
+            tab.querySelector(".awc-tab-title").prepend(createVpIcon(tabIcons[i]));
+            tab.setAttribute("aria-pressed", String(tab.classList.contains("active")));
             tab.onclick = (e) => {
-                tabs.forEach(t => t.classList.remove('active'));
-                tab.classList.add('active');
+                tabs.forEach(t => {
+                    t.classList.toggle("active", t === tab);
+                    t.setAttribute("aria-pressed", String(t === tab));
+                });
                 this.currentTab = tab.dataset.tab;
                 this.populateProperties();
             };
@@ -600,10 +266,7 @@ export class AdvancedWeaponConfigPanel {
         dirLight.position.set(5, 10, 5);
         this.scene.add(dirLight);
 
-        // Grid base
-        const grid = new THREE.GridHelper(5, 20, 0x58a6ff, 0x444444);
-        grid.position.y = -0.3;
-        this.scene.add(grid);
+        this.syncPreviewGrid();
 
         this.camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.001, 1000);
         this.camera.position.set(2, 1, 2);
@@ -743,6 +406,24 @@ export class AdvancedWeaponConfigPanel {
         }
     }
 
+    syncPreviewGrid() {
+        const style = getComputedStyle(this.container.querySelector('#awc-3d-container'));
+        const axis = style.getPropertyValue('--vp-grid-axis').trim() || style.getPropertyValue('--vp-accent').trim();
+        const line = style.getPropertyValue('--vp-grid-line').trim() || style.getPropertyValue('--vp-muted').trim();
+        if (this.previewGrid && this.gridAxis === axis && this.gridLine === line) return;
+        this.previewGrid?.removeFromParent();
+        this.previewGrid?.dispose();
+        const grid = new THREE.GridHelper(5, 20, axis, line);
+        grid.position.y = -0.3;
+        grid.material.transparent = true;
+        grid.material.opacity = 0.6;
+        grid.material.depthWrite = false;
+        this.scene.add(grid);
+        this.previewGrid = grid;
+        this.gridAxis = axis;
+        this.gridLine = line;
+    }
+
     loadModelPreview() {
         if (!this.weapon || !this.scene) return;
 
@@ -851,7 +532,7 @@ export class AdvancedWeaponConfigPanel {
             let input;
             if (type === 'select' || Array.isArray(type)) {
                 input = document.createElement('select');
-                input.className = 'awc-prop-value';
+                input.className = 'awc-prop-value vp-select';
                 const options = Array.isArray(type) ? type : ['Opción 1', 'Opción 2'];
                 options.forEach(opt => {
                     const o = document.createElement('option');
@@ -868,7 +549,7 @@ export class AdvancedWeaponConfigPanel {
             } else {
                 input = document.createElement('input');
                 input.type = type;
-                input.className = 'awc-prop-value';
+                input.className = 'awc-prop-value ' + (type === 'checkbox' ? 'vp-check' : type === 'color' ? 'vp-color' : 'vp-input');
                 if (type === 'number') input.step = 'any';
                 if (type === 'checkbox') input.checked = value;
                 else input.value = value;
@@ -974,9 +655,7 @@ export class AdvancedWeaponConfigPanel {
 
                 const addBtn = document.createElement('button');
                 addBtn.textContent = '+';
-                addBtn.className = 'awc-btn';
-                addBtn.style.padding = '2px 8px';
-                addBtn.style.fontSize = '12px';
+                addBtn.className = 'vp-btn vp-btn--xs vp-btn--accent';
                 header.appendChild(addBtn);
 
                 row.appendChild(header);
@@ -1005,7 +684,7 @@ export class AdvancedWeaponConfigPanel {
                         wrapper.style.width = '100%';
 
                         const input = document.createElement('select');
-                        input.className = 'awc-prop-value';
+                        input.className = 'awc-prop-value vp-select';
                         input.style.flex = '1';
 
                         options.forEach(opt => {
@@ -1033,10 +712,7 @@ export class AdvancedWeaponConfigPanel {
                         if (currentVals.length > 1) {
                             const removeBtn = document.createElement('button');
                             removeBtn.textContent = 'x';
-                            removeBtn.className = 'awc-btn';
-                            removeBtn.style.padding = '2px 8px';
-                            removeBtn.style.background = 'rgba(218, 54, 51, 0.6)';
-                            removeBtn.style.border = '1px solid #da3633';
+                            removeBtn.className = 'vp-btn vp-btn--xs vp-btn--danger';
                             removeBtn.onclick = () => {
                                 currentVals.splice(idx, 1);
                                 const newVal = selectedEffects();
@@ -1216,7 +892,7 @@ export class AdvancedWeaponConfigPanel {
                 <path d="M8 15H252 M8 66H252 M8 117H252 M130 15V117" stroke="#ffffff25" stroke-dasharray="3 3"/>
                 ${this.weapon.hasTracer ? `<polyline points="${points.join(' ')}" fill="none" stroke="${style.smokeColor}" stroke-width="${4 + 16 * style.smokeWidth}" opacity="${style.smokeOpacity}"/>` : ''}
                 <polyline points="${points.join(' ')}" fill="none" stroke="${style.lineColor}" stroke-width="${1.5 + style.lineWidth*6}" />
-                <g fill="#a5b3c5" font-size="10"><text x="8" y="142">0 m</text><text x="252" y="142" text-anchor="end">${distance.toFixed(1)} m</text></g>
+                <g fill="var(--vp-muted)" font-size="10"><text x="8" y="142">0 m</text><text x="252" y="142" text-anchor="end">${distance.toFixed(1)} m</text></g>
             </svg>`;
         this.container.querySelector('#awc-ballistic-stats').innerHTML = `
             <div>Velocidad<br><span>${speed.toFixed(1)} m/s</span></div>
@@ -1238,6 +914,7 @@ export class AdvancedWeaponConfigPanel {
         if (!this.scene) {
             this.init3DPreview();
         } else {
+            this.syncPreviewGrid();
             this.loadModelPreview();
             this.resizePreview();
             if (!this.animationFrameId) this.animatePreview();

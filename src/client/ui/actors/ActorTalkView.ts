@@ -1,30 +1,8 @@
 import type { TalkView } from '../../../../server/shared/actorTalk';
-import { ensureViperTheme } from '../viperTheme';
+import { injectVpSystemStyles } from '@viper/ui-components';
 
 /** `half` = half the width of the character on screen, to stand beside it when there is no room above. */
 export interface ScreenPoint { x: number; y: number; visible: boolean; half?: number }
-
-const STYLE_ID = 'viper-actor-talk-style';
-const CSS = `
-.vat-bubble,.vat-prompt,.vat-dialog { position:fixed; z-index:9000; box-sizing:border-box; color:var(--viper-text); background:var(--viper-surface); border:1px solid var(--viper-accent); border-radius:var(--viper-radius-md); font-family:var(--viper-font-ui); box-shadow:0 8px 24px rgba(0,0,0,.4); }
-.vat-bubble { z-index:8900; top:0; left:0; max-width:calc(100vw - 24px); padding:8px 12px; overflow-wrap:anywhere; transition:opacity 180ms; pointer-events:none; }
-.vat-name { font-family:var(--viper-font-display); font-weight:700; color:var(--viper-accent); }
-.vat-prompt { bottom:calc(112px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); min-height:44px; padding:8px 16px; cursor:pointer; }
-.vat-dialog { bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:min(680px, calc(100vw - 24px)); max-height:60vh; display:flex; flex-direction:column; padding:16px; gap:10px; }
-.vat-dialog.vat-menu { width:min(340px, calc(100vw - 24px)); left:calc(50% + 24px); top:50%; bottom:auto; transform:translateY(-50%); }
-.vat-dialog.vat-over { width:min(340px, calc(100vw - 24px)); max-height:46vh; padding:12px; }
-body.viper-actor-shot :is(#inventory-container, #crosshair, #chat-hint) { visibility:hidden !important; }
-.vat-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.vat-content { overflow-y:auto; min-height:0; }
-.vat-message { font-size:16px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:12px; }
-.vat-choices { display:flex; flex-direction:column; gap:8px; }
-.vat-button { min-height:44px; border:1px solid rgba(148,163,184,.35); border-radius:var(--viper-radius-sm); color:var(--viper-text); background:var(--viper-bg); font:15px var(--viper-font-ui); text-align:left; padding:8px 12px; cursor:pointer; }
-.vat-button:hover { border-color:var(--viper-accent); }
-.vat-button:focus-visible,.vat-prompt:focus-visible { outline:2px solid var(--viper-accent); outline-offset:2px; }
-@media(min-width:1000px) { body.viper-actor-open .vat-dialog:not(.vat-menu),body.viper-actor-open .vat-prompt { left:calc((100% - var(--va-panel, 0px)) / 2); max-width:calc(100vw - var(--va-panel, 0px) - 24px); } body.viper-actor-open .vat-dialog.vat-menu { left:calc((100% - var(--va-panel, 0px)) / 2 + 24px); } }
-@media(max-width:699px) { .vat-dialog.vat-menu { left:50%; top:auto; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%); } }
-@media(prefers-reduced-motion:reduce) { .vat-bubble { transition:none; } }
-`;
 
 type Bubble = { node: HTMLDivElement; name: HTMLDivElement; text: HTMLDivElement; timer: ReturnType<typeof setTimeout> | null };
 
@@ -40,13 +18,7 @@ export class ActorTalkView {
   private disposed = false;
 
   constructor(private readonly host: HTMLElement = document.body) {
-    ensureViperTheme();
-    if (!document.getElementById(STYLE_ID)) {
-      const style = document.createElement('style');
-      style.id = STYLE_ID;
-      style.textContent = CSS;
-      document.head.appendChild(style);
-    }
+    injectVpSystemStyles();
   }
 
   setBubble(id: string, name: string, text: string): void {

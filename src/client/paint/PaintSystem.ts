@@ -6,7 +6,6 @@ import { shotLiquid } from "../../../server/shared/shotLiquid";
 import type { Projectile } from "../weapons/Projectile";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { paintBounds, type Rectangle } from "./PaintBounds";
-import { drawPaintWidget } from "./PaintHUD";
 import { PaintTiles } from "./PaintTiles";
 import { PAINT_AREA, updateAreaVisual } from "./PaintArea";
 
@@ -268,14 +267,8 @@ export class PaintSystem {
           for (const id of new Set([...this.grid.totals.keys(), ...this.exposure.scores.keys()]))
             if (!rows.some((r: any) => r.id === id))
               rows.push({ id, name: id, color: "#9ca3af", area: this.roleArea(id) });
-          // Keep each role anchored to its original end even when the lead changes.
-          drawPaintWidget(
-            widget,
-            hud.settings,
-            rows,
-            this.hasAreas || this.grid.totals.size || this.exposure.scores.size ? this.paintableArea : 0,
-            own,
-          );
+          const totalArea = this.hasAreas || this.grid.totals.size || this.exposure.scores.size ? this.paintableArea : 0;
+          hud.updatePaintScore(rows, totalArea, own);
         }
       }
     }

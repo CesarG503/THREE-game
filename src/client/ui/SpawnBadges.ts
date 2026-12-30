@@ -1,3 +1,4 @@
+import { createVpBadge } from "@viper/ui-components"
 import { teamColor } from "../../../server/shared/PaintGrid"
 import { spawnGroups, spawnRole } from "../platform/matchProfiles"
 
@@ -5,10 +6,8 @@ const palette=["#8fbaff","#69e3c7","#ffba77","#c3a2ff","#fa99b5","#9bd87b"]
 export const groupTint=(index:number)=>palette[index%palette.length]??"#adbccc"
 
 function badge(label:string,color:string,cls:string){
-  const tag=document.createElement("span")
-  tag.className="rs-badge "+cls
+  const tag=createVpBadge({text:label,size:"compact",accent:color,className:"rs-badge "+cls})
   tag.style.setProperty("--badge",color)
-  tag.textContent=label
   return tag
 }
 export function groupBadge(settings:any,id:string){

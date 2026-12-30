@@ -9,7 +9,6 @@ import {
 } from "./CheckpointCircuit";
 import type { CheckpointSystem } from "./CheckpointSystem";
 
-const control = "min-width:0;background:#222a30;color:#e8f3f1;border:1px solid #455458;border-radius:5px;padding:6px;font:inherit;";
 function row(parent: HTMLElement) {
     const el = document.createElement("div");
     el.style.cssText = "display:flex;align-items:center;gap:5px;min-width:0";
@@ -20,8 +19,7 @@ function row(parent: HTMLElement) {
 function button(parent: HTMLElement, title: string, action: () => void, active = false) {
     const el = document.createElement("button");
     el.type = "button";
-    el.style.cssText = control + "cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" +
-        (active ? "background:#105c50;border-color:#49d6b1;color:white;" : "");
+    el.className = "vp-btn vp-btn--xs " + (active ? "vp-btn--accent" : "vp-btn--secondary");
     el.textContent = el.title = title;
     el.onclick = action;
     parent.append(el);
@@ -30,13 +28,13 @@ function button(parent: HTMLElement, title: string, action: () => void, active =
 
 function field(parent: HTMLElement, label: string, value: string, change: (v: string) => void, choices?: string[][]) {
     const wrapper = document.createElement("label");
-    wrapper.style.cssText = "display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;color:#bad0cc";
+    wrapper.style.cssText = "display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;color:var(--vp-text)";
     wrapper.append(label);
     const el = choices ? document.createElement("select") : document.createElement("input");
     if (el instanceof HTMLSelectElement) {
         for (const [id, title] of choices!) el.add(new Option(title, id));
     } else el.maxLength = 64;
-    el.style.cssText = control;
+    el.className = choices ? "vp-select" : "vp-input";
     el.value = value;
     el.onchange = () => change(el.value.trim());
     wrapper.append(el);
@@ -50,7 +48,7 @@ function check(parent: HTMLElement, label: string, checked: boolean, change: (v:
     const el = document.createElement("input");
     el.type = "checkbox";
     el.checked = checked;
-    el.style.accentColor = "#47dcb0";
+    el.className = "vp-check";
     el.onchange = () => change(el.checked);
     wrap.append(el, label);
     parent.append(wrap);
@@ -80,7 +78,7 @@ export class CheckpointEditor {
         const active = points.filter(p => p.userData.logicProperties.checkpointEnabled);
         const box = document.createElement("section");
         box.setAttribute("aria-label", "Puntos de control");
-        box.style.cssText = "display:flex;flex:none;flex-direction:column;gap:8px;color:#ebf6f3;font:12px/1.35 system-ui;text-align:left";
+        box.className = "vp-logic-stack";
         container.append(box);
 
         const select = (p: Point, in3D = inspector) => {
@@ -123,7 +121,7 @@ export class CheckpointEditor {
         };
         const header = row(box);
         const title = document.createElement("strong");
-        title.style.cssText = "flex:1;overflow-wrap:anywhere;color:#61e7c3";
+        title.style.cssText = "flex:1;overflow-wrap:anywhere;color:var(--vp-green)";
         title.textContent = `${props.circuitName} · ${active.length} ${active.length === 1 ? "activo" : "activos"}`;
         header.append(title);
         const linkedRoad = props.roadId && game.resolveObject3D(props.roadId);
@@ -287,7 +285,7 @@ export class CheckpointEditor {
                     menu.refreshLogicList();
             if (system.testing.size) system.refresh();
                 }
-            }).style.color = "#ff9f95";
+            }).style.color = "var(--vp-red)";
         };
         const drawCircuit = () => {
             const circuitInput = field(content, "Nombre del circuito", props.circuitName, v => {
@@ -336,7 +334,7 @@ export class CheckpointEditor {
                     const line = document.createElement("div");
                     line.textContent = `${player.position}.º · ${player.name} · ${player.laps} ${player.laps === 1 ? "vuelta" : "vueltas"} · ${player.finished ? (player.position === 1 ? "Victoria" : "Meta") : player.visited.length + "/" + required.length + " puntos"}`;
                     const detail = document.createElement("small");
-                    detail.style.cssText = "display:block;color:#9ddacc";
+                    detail.style.cssText = "display:block;color:var(--vp-cyan)";
                     detail.textContent = required.map(p => `${p.userData.logicProperties.name} × ${player.passes[p.userData.uuid]}`).join(" · ");
                     line.append(detail);
                     if (player.lapTimesMs.length) {
@@ -370,7 +368,10 @@ export class CheckpointEditor {
         const pages = [drawPoint, drawCircuit, drawPlayers];
         const buttons = ["Punto", "Circuito", "Jugadores"].map((name, i) => {
             const b = button(tabs, name, () => {
-                buttons.forEach(item => item.style.background = item === b ? "#105c50" : "#222a30");
+                buttons.forEach(item => {
+                    item.classList.toggle("vp-btn--accent", item === b);
+                    item.classList.toggle("vp-btn--secondary", item !== b);
+                });
                 content.replaceChildren();
                 pages[i]!();
             }, i === 0);

@@ -1,7 +1,6 @@
 import { radiusGuide, areaDefaults, containingAreas, AREA_TITLE } from "../placement/RandomArea"
 import { matchSignals } from "../platform/matchSignals"
 import { signalPicker } from "./MatchSignalPicker"
-import "./RandomAreaPanel.css"
 
 function element<K extends keyof HTMLElementTagNameMap>(tag:K, text = "") {
   const node = document.createElement(tag)

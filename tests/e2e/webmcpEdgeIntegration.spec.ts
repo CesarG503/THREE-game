@@ -10,6 +10,7 @@ test("Edge WebMCP descubre, edita por revisión y revoca herramientas del Studio
 		browser = await chromium.launch({ executablePath: EDGE, args: ["--enable-features=WebMCP", "--enable-unsafe-swiftshader"] });
 		page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 		await page.route("**/webmcp-edge-check", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><body><div id="studio" style="height:100vh"></div><script type="module">
+			import "/packages/ui-theme-vanilla/src/install.ts";
 			import { DeathScreenEditor } from "/src/client/ui/DeathScreenEditor.ts";
 			import { createDefaultExperienceModes } from "/src/client/types/experienceMode.types.ts";
 			import preset from "/src/client/ui/studio/presets/reconstruccion.json";

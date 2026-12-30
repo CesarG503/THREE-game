@@ -1,22 +1,37 @@
+import {
+  createVpButton,
+  createVpCallout,
+  injectVpSystemStyles,
+  type VpButtonSize,
+  type VpButtonVariant,
+} from "@viper/ui-components"
+import type { VpIconName } from "@viper/ui-engine/core"
 import { groupBadge, roleBadge } from "./SpawnBadges"
 import type { Spawn } from "../../../server/shared/playRoom"
 import { groupId, profileSlots, teamSlots, spawnGroups, playableRoads, matchPresets, teamPreset, type MatchProfile, type MatchPreset } from "../platform/matchProfiles"
 import { profileFlow } from "../platform/profileFlow"
 import { spawns } from "../platform/roomMaps"
 
-const node=<K extends keyof HTMLElementTagNameMap>(type:K,text="")=>{
+const node=<K extends keyof HTMLElementTagNameMap>(type:K,text="",cls="")=>{
   const el=document.createElement(type)
+  if(cls) el.className=cls
   el.textContent=text
   return el
 }
-function action(label:string,run:()=>void){
-  const b=node("button",label)
-  b.type="button"
-  b.onclick=run
-  return b
+function action(label:string,run:()=>void,opts:{variant?:VpButtonVariant;size?:VpButtonSize;icon?:VpIconName;accent?:string;className?:string;ariaLabel?:string}={}){
+  return createVpButton({
+    label,
+    onClick:run,
+    variant:opts.variant??"secondary",
+    size:opts.size??"xs",
+    icon:opts.icon,
+    accent:opts.accent,
+    className:opts.className,
+    ariaLabel:opts.ariaLabel,
+  })
 }
 function select(label:string,value:string,options:string[][],change:(value:string)=>void){
-  const picker=node("select")
+  const picker=node("select","","vp-select")
   picker.setAttribute("aria-label",label)
   for(const [id,name] of options) picker.add(new Option(name,id))
   picker.value=value
@@ -24,7 +39,7 @@ function select(label:string,value:string,options:string[][],change:(value:strin
   return picker
 }
 function input(label:string,value:string,change:(value:string)=>void){
-  const field=node("input")
+  const field=node("input","","vp-input")
   field.value=value
   field.maxLength=60
   field.setAttribute("aria-label",label)
@@ -33,14 +48,14 @@ function input(label:string,value:string,change:(value:string)=>void){
 }
 
 export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,group?:{id:string;current?:string;select:(id:string)=>void;section?:"rules"|"seats";editFlow?:(id:string)=>void}){
+  injectVpSystemStyles()
   const g=panel.game,spaces=g.roomMaps
   const {logicProperties:p,uuid}=group?{logicProperties:{profileId:group.current},uuid:""}:obj.userData
   const settings=panel.logicSystem.gameConfig.serverSettings
   const profiles:MatchProfile[]=settings.matchProfiles??[]
   const current=profiles.find(m=>m.id===p.profileId)
   const owner=group?.id??groupId(current)
-  const box=node("div")
-  box.className="rs-profile"
+  const box=node("div","","rs-profile")
   const add=(profile:MatchProfile)=>{
     if(!profile)return
     const name=profile.name
@@ -55,41 +70,46 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   const seats=group?.section==="seats"
   const rules=group?.section==="rules"
   if(!seats || !current){
-    box.append(node("small","NUEVA CONFIGURACIÓN"))
-    const picker=node("div")
-    picker.className="rs-catalog"
+    box.append(node("small","NUEVA CONFIGURACIÓN","rs-eyebrow"))
+    const picker=node("div","","rs-catalog")
     let source=owner
     const roads=playableRoads(map)
     let roadId=roads[0]?.uuid
-    const tabs=node("div")
-    tabs.className="rs-presets"
+    const tabs=node("div","","vp-tabs rs-presets")
     tabs.setAttribute("role","tablist")
     tabs.setAttribute("aria-label","Tipos de partida")
-    const tools=node("div")
-    tools.className="rs-cards"
+    const tools=node("div","","rs-cards")
     const groups=spawnGroups(settings)
     const byGroup=spawns(map.objects,map.playerConfig?.assignments).filter(b=>!b.fallback)
     let category:string=current?.preset && matchPresets[current.preset]?.[0] || "VS"
     const refresh=()=>{
       tools.replaceChildren()
       const count=byGroup.filter(b=>groupId(b)===source).length
-      for(const tab of Array.from(tabs.children))tab.setAttribute("aria-selected",String(tab.textContent===category))
+      for(const tab of Array.from(tabs.children)){
+        const selected=tab.textContent===category
+        tab.setAttribute("aria-selected",String(selected))
+        tab.classList.toggle("is-active",selected)
+      }
       if(category==="Carreras" || category==="Otros"){
         if(roads.length){
-          const label=node("label","Pista")
-          label.append(select("Pista para la partida",roadId,roads.map((o,i)=>[o.uuid,o.logicProperties.name||o.customName||"Pista "+(i+1)]),v=>roadId=v))
+          const label=node("label","","vp-field rs-field")
+          label.append(node("span","Pista","vp-field-label"),select("Pista para la partida",roadId,roads.map((o,i)=>[o.uuid,o.logicProperties.name||o.customName||"Pista "+(i+1)]),v=>roadId=v))
           tools.append(label)
-        }else if(category==="Carreras")tools.append(node("span","Añade una pista al mapa principal para correr."))
+        }else if(category==="Carreras")tools.append(node("span","Añade una pista al mapa principal para correr.","vp-field-hint"))
       }
       for(const id of Object.keys(matchPresets) as MatchPreset[]){
         const [kind,title,goal,n]=matchPresets[id]
         if(kind!==category && !(category==="Carreras" && id==="single") && !(group && category==="VS" && id==="points"))continue
         if(id==="points" && profiles.some(m=>groupId(m)===source && m.onePerPoint))continue
-        const preset=action("+ "+title,()=>add(spaces.createProfile(id,source,roadId)))
-        preset.setAttribute("aria-label","+ "+title)
+        const preset=action("+ "+title,()=>add(spaces.createProfile(id,source,roadId)),{
+          variant:"secondary",
+          size:"sm",
+          className:"rs-preset-card",
+          ariaLabel:"+ "+title,
+        })
         const players=n || (id==="points"?count:0)
         const hint=id==="single"?(roads.length?"Completa las vueltas de la pista":"Exploración libre"):goal
-        preset.append(node("span",(players?players+(players===1?" plaza":" plazas")+" · ":"")+hint))
+        preset.append(node("span",(players?players+(players===1?" plaza":" plazas")+" · ":"")+hint,"vp-field-hint"))
         if(kind==="Carreras" && !roads.length || id==="points" && !count)preset.disabled=true
         if(rules && teamPreset(id) && count<2){
           preset.disabled=true
@@ -97,16 +117,18 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
         }
         tools.append(preset)
       }
-      if(!rules && count<2)tools.append(node("span","Si faltan bases se añadirán al grupo, sin mover las existentes."))
+      if(!rules && count<2)tools.append(node("span","Si faltan bases se añadirán al grupo, sin mover las existentes.","vp-field-hint"))
     }
     if(!group && groups.length>1){
-      const label=node("label","Grupo de spawn")
-      label.append(select("Grupo de la plantilla",source,groups.map(g=>[g.id,g.name]),v=>{source=v;refresh()}))
+      const label=node("label","","vp-field rs-field")
+      label.append(node("span","Grupo de spawn","vp-field-label"),select("Grupo de la plantilla",source,groups.map(g=>[g.id,g.name]),v=>{source=v;refresh()}))
       picker.append(label)
     }
     for(const name of ["Supervivencia","VS","Shooters","Carreras","Otros"]){
-      const tab=action(name,()=>{category=name;refresh()})
+      const tab=node("button",name,"vp-tab")
+      tab.type="button"
       tab.setAttribute("role","tab")
+      tab.onclick=()=>{category=name;refresh()}
       tabs.append(tab)
     }
     refresh()
@@ -118,7 +140,7 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
     const preview=action(full?"Vista normal":"Ver zona llena",()=>{
       spaces.previewFull=full?undefined:uuid
       panel.renderServerSettings()
-    })
+    },{variant:full?"accent":"secondary",size:"sm",icon:"eye"})
     preview.setAttribute("aria-pressed",String(full))
     box.append(preview)
   }
@@ -126,17 +148,19 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
 
   const used=(map.lobby?.objects??[]).filter((o:any)=>o.type==="spawn_point" && o.logicProperties?.profileId===current.id)
   const line=(title:string,el:HTMLElement)=>{
-    const label=node("label",title)
-    label.append(el)
+    const label=node("label","","vp-field rs-field")
+    label.append(node("span",title,"vp-field-label"),el)
     box.append(label)
   }
   const info=(text:string,alert=false)=>{
-    const note=node("p",text)
-    note.className=alert?"rs-alert":"rs-note"
-    box.append(note)
+    if(alert){
+      box.append(createVpCallout({text,tone:"warning",className:"rs-alert"}))
+      return
+    }
+    box.append(node("p",text,"vp-field-hint rs-note"))
   }
   if(!seats){
-    box.append(node("small","REGLAS DE LA PARTIDA"))
+    box.append(node("small","REGLAS DE LA PARTIDA","rs-eyebrow"))
     if(current.raceRoadId){
       const road=playableRoads(map).find(o=>o.uuid===current.raceRoadId)
       const laps=road?.logicProperties.checkpoints?.lapsToWin||1
@@ -170,18 +194,16 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   const slots=profileSlots(current,bases)
   const total=slots.reduce((n,row)=>n+row.capacity,0)
   const manager=g.playerConfigManager,roles=manager.profiles
-  const heading=node("div")
-  heading.className="rs-base-heading"
-  heading.append(node("small","BASES Y ROLES · "+total+" PLAZAS"),groupBadge(settings,owner))
+  const heading=node("div","","rs-base-heading")
+  heading.append(node("small","BASES Y ROLES · "+total+" PLAZAS","rs-eyebrow"),groupBadge(settings,owner))
   box.append(heading)
 
   const editableName=(target:HTMLElement,base:Spawn|undefined,index:number)=>{
-    const wrap=node("div")
-    wrap.className="rs-name"
+    const wrap=node("div","","rs-name")
     wrap.append(target)
     if(!base)return wrap
     const edit=()=>{
-      const field=node("input")
+      const field=node("input","","vp-input")
       field.type="text"
       field.dataset.ownsEscape="true"
       field.maxLength=80
@@ -203,9 +225,14 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       field.focus()
       field.select()
     }
-    const pen=action("✎",edit)
-    pen.title="Renombrar en el mapa y en todas las configuraciones"
-    pen.setAttribute("aria-label","Renombrar spawn "+index)
+    const pen=createVpButton({
+      icon:"edit",
+      variant:"icon",
+      size:"xs",
+      title:"Renombrar en el mapa y en todas las configuraciones",
+      ariaLabel:"Renombrar spawn "+index,
+      onClick:edit,
+    })
     target.ondblclick=edit
     wrap.append(pen)
     return wrap
@@ -214,10 +241,9 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
     info("Un jugador por punto activo. El equipo y el rol se toman de cada punto. Al cambiar el grupo, se actualiza el reparto en el lobby.")
     if(!total)info("Esta zona necesita al menos un punto activo que no sea de reserva.",true)
     if(!rules && total){
-      const list=node("div")
-      list.className="rs-point-list"
+      const list=node("div","","rs-point-list")
       for(const [i,slot] of slots.entries()){
-        const row=node("div")
+        const row=node("div","","vp-card rs-point-row")
         const base=bases.find(b=>b.id===slot.spawnId)!
         row.append(node("span",String(i+1).padStart(2,"0")),editableName(node("strong",base.name),base,i+1),
           node("span",slot.team||"Sin equipo"),roleBadge(manager,slot.role))
@@ -228,7 +254,7 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
         delete current.onePerPoint
         if(current.name==="Uno por punto")current.name="Reparto manual"
         save()
-      }))
+      },{variant:"secondary",size:"sm",icon:"sliders"}))
       info("Al personalizar, se fija la lista de puntos de esta configuración.")
     }
   }else if(!rules){
@@ -242,15 +268,14 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       const auto=action("Repartir por roles · "+total/2+" vs "+total/2,()=>{
         current.slots=teamSlots(active,total/2,manager)
         save()
-      })
+      },{variant:"tinted",accent:"var(--vp-cyan)",size:"sm",icon:"shuffle"})
       auto.title="Reemplazar el reparto de esta configuración y conservar sus secuencias"
       box.append(auto)
     }
     const free=bases.filter(b=>!b.fallback && !slots.some(s=>s.spawnId===b.id))
     for(const [i,slot] of slots.entries()){
       const base=bases.find(b=>b.id===slot.spawnId)
-      const row=node("div")
-      row.className="rs-base"
+      const row=node("div","","vp-card rs-base")
       const choices=bases.filter(b=>b===base || free.includes(b)).map(b=>[b.id,b.name])
       if(!base) choices.unshift([slot.spawnId,"Falta el spawn"])
       const n=i+1
@@ -266,8 +291,8 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
       const roleOptions=[["","Predeterminado"],...roles.map((r:any)=>[r.id,r.name])]
       if(slot.role && !roles.some((r:any)=>r.id===slot.role)) roleOptions.unshift([slot.role,"Falta el rol"])
       const control=(title:string,el:HTMLElement)=>{
-        const label=node("label",title)
-        label.append(el)
+        const label=node("label","","vp-field rs-base-field")
+        label.append(node("span",title,"vp-field-label"),el)
         row.append(label)
       }
       const picker=select("Spawn de base "+n,slot.spawnId,choices,v=>{
@@ -278,26 +303,29 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
         slot.team=chosen.team
         save()
       })
-      const name=node("div")
-      name.className="rs-spawn-field"
-      name.append("Spawn",editableName(picker,base,n))
+      const name=node("div","","vp-field rs-spawn-field")
+      name.append(node("span","Spawn","vp-field-label"),editableName(picker,base,n))
       row.append(name)
       control("Plazas",capacity)
       control("Equipo",team)
       const role=select("Rol de base "+n,slot.role,roleOptions,v=>{slot.role=v;save()})
-      const roleField=node("span")
-      roleField.className="rs-role-field"
+      const roleField=node("span","","rs-role-field")
       const dot=roleBadge(manager,slot.role)
       dot.textContent=""
       dot.setAttribute("aria-hidden","true")
       roleField.append(dot,role)
       control("Rol",roleField)
-      const remove=action("×",()=>{slots.splice(i,1);save()})
-      remove.setAttribute("aria-label","Quitar base "+n)
-      remove.disabled=slots.length===1
+      const remove=createVpButton({
+        icon:"close",
+        variant:"danger",
+        size:"xs",
+        className:"rs-base-remove",
+        ariaLabel:"Quitar base "+n,
+        disabled:slots.length===1,
+        onClick:()=>{slots.splice(i,1);save()},
+      })
       row.append(remove)
-      const origin=node("div")
-      origin.className="rs-origin"
+      const origin=node("div","","rs-origin")
       if(base){
         const original=node("span","Mapa · "+(base.zone?"Zona":"Punto")+" · "+base.capacity+(base.capacity===1?" plaza":" plazas")+" · "+(base.team||"Sin equipo"))
         original.title="Orden "+base.order+" · X "+base.position.x.toFixed(1)+" · Z "+base.position.z.toFixed(1)
@@ -306,10 +334,9 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
           const restore=action("Restaurar",()=>{
             Object.assign(slot,{role:base.role,team:base.team,capacity:base.capacity})
             save()
-          })
+          },{variant:"secondary",size:"xs",icon:"undo",ariaLabel:"Restaurar base "+n})
           restore.disabled=total-slot.capacity+base.capacity>1024
           restore.title="Recuperar plazas, equipo y rol del mapa"
-          restore.setAttribute("aria-label","Restaurar base "+n)
           origin.append(restore)
         }
       }
@@ -335,17 +362,18 @@ export function matchProfileSettings(panel:any,obj:any,map:any,save:()=>void,gro
   if(seats)return box
   const inherited=flow.blocks.filter(b=>flow.base.has(b.id)).length
   info("Secuencias · "+inherited+" del mapa principal y "+(flow.blocks.length-inherited)+" de esta configuración. Los cambios aquí son locales.")
-  const actions=node("div")
-  actions.className="rs-presets"
-  actions.append(action("Editar secuencias · "+flow.blocks.length,()=>group?.editFlow?group.editFlow(current.id):panel.editProfile(current.id,!!group)),
-    action("Duplicar",()=>add({...structuredClone(current),onePerPoint:false,slots:structuredClone(slots),id:crypto.randomUUID()})))
+  const actions=node("div","","rs-presets")
+  actions.append(
+    action("Editar secuencias · "+flow.blocks.length,()=>group?.editFlow?group.editFlow(current.id):panel.editProfile(current.id,!!group),{variant:"accent",size:"sm",icon:"layers"}),
+    action("Duplicar",()=>add({...structuredClone(current),onePerPoint:false,slots:structuredClone(slots),id:crypto.randomUUID()}),{variant:"secondary",size:"sm",icon:"copy"}),
+  )
   if(used.length===(group?0:1))actions.append(action("Eliminar",()=>{
     if(!confirm("¿Eliminar "+current.name+" y sus secuencias? Se conservarán los spawns."))return
     settings.matchProfiles=profiles.filter(m=>m!==current)
     delete p.profileId
     group?.select("")
     save()
-  }))
+  },{variant:"danger",size:"sm",icon:"delete"}))
   box.append(actions)
   return box
 }

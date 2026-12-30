@@ -96,7 +96,7 @@ export class ActorStudio {
 		if (!object && hit.floor) entries.push(["Agregar un personaje acá", () => this.addActor(hit.floor!)]);
 		if (object) entries.push(["Duplicar (Ctrl+D)", () => this.game.editorExplorer?.handleDuplicate()], ["Borrar (Supr)", () => this.game.editorExplorer?.handleDeleteSelection()]);
 		if (!entries.length) return;
-		const menu = document.createElement("div"); menu.className = "st-context-menu"; menu.setAttribute("role", "menu");
+		const menu = document.createElement("div"); menu.className = "st-context-menu vp-surface"; menu.setAttribute("role", "menu");
 		for (const [label, action] of entries) { const item = button(label, () => { this.closeContext(); action(); }); item.setAttribute("role", "menuitem"); menu.append(item); }
 		document.body.append(menu); this.contextMenu = menu;
 		const rect = canvas.getBoundingClientRect(), box = menu.getBoundingClientRect();

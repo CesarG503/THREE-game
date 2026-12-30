@@ -329,62 +329,39 @@ export class StudioBackgroundManager {
 		container.innerHTML = "";
 
 		const wrap = document.createElement("div");
-		wrap.style.cssText = "display: flex; flex-direction: column; gap: 14px; padding: 12px;";
+		wrap.className = "sbm-panel";
 
 		// Quick Gallery Modal Launcher
 		const galleryBtn = document.createElement("button");
 		galleryBtn.type = "button";
-		galleryBtn.style.cssText = `
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			gap: 8px;
-			width: 100%;
-			padding: 8px 12px;
-			background: ${StudioTokens.colors.surface3};
-			color: ${StudioTokens.colors.accent};
-			border: 1px solid ${StudioTokens.colors.accentBorder};
-			border-radius: ${StudioTokens.radii.sm};
-			font-size: ${StudioTokens.typography.sizeSm};
-			font-weight: 600;
-			cursor: pointer;
-			transition: ${StudioTokens.transitions.fast};
-		`;
+		galleryBtn.className = "sbm-gallery-btn";
 		galleryBtn.innerHTML = `${renderStudioIcon("palette", 14, StudioTokens.colors.accent)} <span>Explorar Galería Completa</span>`;
 		galleryBtn.onclick = () => this.openGalleryModal(currentBg, onApply);
 		wrap.appendChild(galleryBtn);
 
 		// Section: Personalizador Profundo
 		const customBox = document.createElement("div");
-		customBox.style.cssText = `
-			background: ${StudioTokens.colors.surface2};
-			border: 1px solid ${StudioTokens.colors.borderSubtle};
-			border-radius: ${StudioTokens.radii.sm};
-			padding: 10px;
-			display: flex;
-			flex-direction: column;
-			gap: 10px;
-		`;
+		customBox.className = "sbm-box";
 
 		const customTitle = document.createElement("span");
+		customTitle.className = "sbm-section-title";
 		customTitle.textContent = "PERSONALIZADOR DEL FONDO ACTIVO";
-		customTitle.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.accent}; letter-spacing: 0.5px;`;
 		customBox.appendChild(customTitle);
 
 		// 1. Overlay Darkness Slider
 		const overlayWrap = document.createElement("div");
-		overlayWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		overlayWrap.className = "sbm-control";
 		const overlayLabelRow = document.createElement("div");
-		overlayLabelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: " + StudioTokens.colors.textSecondary;
+		overlayLabelRow.className = "sbm-label-row";
 		const curOpacityPct = Math.round((currentBg.overlayOpacity ?? 0.6) * 100);
-		overlayLabelRow.innerHTML = `<span>Oscurecimiento Overlay</span><span id="bg_overlay_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curOpacityPct}%</span>`;
+		overlayLabelRow.innerHTML = `<span>Oscurecimiento Overlay</span><span id="bg_overlay_val" class="sbm-value">${curOpacityPct}%</span>`;
 		
 		const overlaySlider = document.createElement("input");
 		overlaySlider.type = "range";
+		overlaySlider.className = "sbm-range";
 		overlaySlider.min = "0";
 		overlaySlider.max = "100";
 		overlaySlider.value = String(curOpacityPct);
-		overlaySlider.style.cssText = "width: 100%; cursor: pointer;";
 		overlaySlider.oninput = () => {
 			const val = parseInt(overlaySlider.value, 10);
 			const disp = overlayWrap.querySelector("#bg_overlay_val");
@@ -397,18 +374,18 @@ export class StudioBackgroundManager {
 
 		// 2. Backdrop Blur Slider
 		const blurWrap = document.createElement("div");
-		blurWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		blurWrap.className = "sbm-control";
 		const blurLabelRow = document.createElement("div");
-		blurLabelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: " + StudioTokens.colors.textSecondary;
+		blurLabelRow.className = "sbm-label-row";
 		const curBlur = currentBg.backdropBlur ?? 0;
-		blurLabelRow.innerHTML = `<span>Desenfoque (Blur)</span><span id="bg_blur_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curBlur}px</span>`;
+		blurLabelRow.innerHTML = `<span>Desenfoque (Blur)</span><span id="bg_blur_val" class="sbm-value">${curBlur}px</span>`;
 
 		const blurSlider = document.createElement("input");
 		blurSlider.type = "range";
+		blurSlider.className = "sbm-range";
 		blurSlider.min = "0";
 		blurSlider.max = "20";
 		blurSlider.value = String(curBlur);
-		blurSlider.style.cssText = "width: 100%; cursor: pointer;";
 		blurSlider.oninput = () => {
 			const val = parseInt(blurSlider.value, 10);
 			const disp = blurWrap.querySelector("#bg_blur_val");
@@ -421,18 +398,18 @@ export class StudioBackgroundManager {
 
 		// 3. Desaturation Slider
 		const desatWrap = document.createElement("div");
-		desatWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		desatWrap.className = "sbm-control";
 		const desatLabelRow = document.createElement("div");
-		desatLabelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: " + StudioTokens.colors.textSecondary;
+		desatLabelRow.className = "sbm-label-row";
 		const curDesat = currentBg.desaturation ?? 0;
-		desatLabelRow.innerHTML = `<span>Desaturación (Grises)</span><span id="bg_desat_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curDesat}%</span>`;
+		desatLabelRow.innerHTML = `<span>Desaturación (Grises)</span><span id="bg_desat_val" class="sbm-value">${curDesat}%</span>`;
 
 		const desatSlider = document.createElement("input");
 		desatSlider.type = "range";
+		desatSlider.className = "sbm-range";
 		desatSlider.min = "0";
 		desatSlider.max = "100";
 		desatSlider.value = String(curDesat);
-		desatSlider.style.cssText = "width: 100%; cursor: pointer;";
 		desatSlider.oninput = () => {
 			const val = parseInt(desatSlider.value, 10);
 			const disp = desatWrap.querySelector("#bg_desat_val");
@@ -445,20 +422,11 @@ export class StudioBackgroundManager {
 
 		// 4. Image Fit / Encuadre
 		const fitWrap = document.createElement("div");
-		fitWrap.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+		fitWrap.className = "sbm-row";
 		const fitLbl = document.createElement("span");
 		fitLbl.textContent = "Encuadre Textura";
-		fitLbl.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary};`;
 		const fitSel = document.createElement("select");
-		fitSel.style.cssText = `
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			border-radius: ${StudioTokens.radii.sm};
-			padding: 2px 6px;
-			font-size: 11px;
-			outline: none;
-		`;
+		fitSel.className = "sbm-select";
 		["cover", "contain", "fill"].forEach((f) => {
 			const opt = document.createElement("option");
 			opt.value = f;
@@ -475,17 +443,17 @@ export class StudioBackgroundManager {
 
 		// 5. Viñeta Táctica
 		const vigWrap = document.createElement("div");
-		vigWrap.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
+		vigWrap.className = "sbm-control";
 		const vigLabelRow = document.createElement("div");
-		vigLabelRow.style.cssText = "display: flex; justify-content: space-between; font-size: 11px; color: " + StudioTokens.colors.textSecondary;
+		vigLabelRow.className = "sbm-label-row";
 		const curVig = typeof currentBg.vignette === "number" ? currentBg.vignette : (currentBg.vignette ? 70 : 0);
-		vigLabelRow.innerHTML = `<span>Viñeta Táctica</span><span id="bg_vig_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curVig}%</span>`;
+		vigLabelRow.innerHTML = `<span>Viñeta Táctica</span><span id="bg_vig_val" class="sbm-value">${curVig}%</span>`;
 		const vigSlider = document.createElement("input");
 		vigSlider.type = "range";
+		vigSlider.className = "sbm-range";
 		vigSlider.min = "0";
 		vigSlider.max = "100";
 		vigSlider.value = String(curVig);
-		vigSlider.style.cssText = "width: 100%; cursor: pointer;";
 		vigSlider.oninput = () => {
 			const val = parseInt(vigSlider.value, 10);
 			const disp = vigWrap.querySelector("#bg_vig_val");
@@ -498,20 +466,11 @@ export class StudioBackgroundManager {
 
 		// 6. Patrón Procedimental
 		const patWrap = document.createElement("div");
-		patWrap.style.cssText = "display: flex; justify-content: space-between; align-items: center;";
+		patWrap.className = "sbm-row";
 		const patLbl = document.createElement("span");
 		patLbl.textContent = "Patrón Procedimental";
-		patLbl.style.cssText = `font-size: 11px; color: ${StudioTokens.colors.textSecondary};`;
 		const patSel = document.createElement("select");
-		patSel.style.cssText = `
-			background: ${StudioTokens.colors.surface1};
-			color: ${StudioTokens.colors.textPrimary};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			border-radius: ${StudioTokens.radii.sm};
-			padding: 2px 6px;
-			font-size: 11px;
-			outline: none;
-		`;
+		patSel.className = "sbm-select";
 		[
 			{ id: "none", label: "Ninguno" },
 			{ id: "scanlines", label: "Scanlines CRT" },
@@ -535,38 +494,32 @@ export class StudioBackgroundManager {
 
 		// 7. Diseñador de Gradiente Procedimental
 		const gradWrap = document.createElement("div");
-		gradWrap.style.cssText = `
-			border-top: 1px solid ${StudioTokens.colors.borderSubtle};
-			padding-top: 8px;
-			display: flex;
-			flex-direction: column;
-			gap: 6px;
-		`;
+		gradWrap.className = "sbm-grad-wrap";
 		const gradHeader = document.createElement("div");
-		gradHeader.style.cssText = "display: flex; justify-content: space-between; align-items: center; font-size: 11px;";
-		gradHeader.innerHTML = `<span style="color:${StudioTokens.colors.textPrimary}; font-weight:600;">Gradiente Dinámico</span>`;
+		gradHeader.className = "sbm-row";
+		gradHeader.innerHTML = `<span class="sbm-grad-title">Gradiente Dinámico</span>`;
 
 		const gradAngleRow = document.createElement("div");
-		gradAngleRow.style.cssText = "display: flex; justify-content: space-between; align-items: center; font-size: 11px; color:" + StudioTokens.colors.textSecondary;
+		gradAngleRow.className = "sbm-label-row";
 		const curAngle = currentBg.gradientAngle ?? 135;
-		gradAngleRow.innerHTML = `<span>Ángulo</span><span id="bg_grad_angle_val" style="font-family:${StudioTokens.typography.fontMono}; color:${StudioTokens.colors.accent};">${curAngle}°</span>`;
+		gradAngleRow.innerHTML = `<span>Ángulo</span><span id="bg_grad_angle_val" class="sbm-value">${curAngle}°</span>`;
 		const angleSlider = document.createElement("input");
 		angleSlider.type = "range";
+		angleSlider.className = "sbm-range";
 		angleSlider.min = "0";
 		angleSlider.max = "360";
 		angleSlider.value = String(curAngle);
-		angleSlider.style.cssText = "width: 100%; cursor: pointer;";
 
 		const colorsRow = document.createElement("div");
-		colorsRow.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+		colorsRow.className = "sbm-colors-row";
 		const c1Input = document.createElement("input");
 		c1Input.type = "color";
+		c1Input.className = "sbm-color-input";
 		c1Input.value = currentBg.gradientColor1 || "#060911";
-		c1Input.style.cssText = "width: 100%; height: 26px; border: 1px solid " + StudioTokens.colors.borderNormal + "; border-radius: 4px; background: transparent; cursor: pointer;";
 		const c2Input = document.createElement("input");
 		c2Input.type = "color";
+		c2Input.className = "sbm-color-input";
 		c2Input.value = currentBg.gradientColor2 || "#00d2ff";
-		c2Input.style.cssText = "width: 100%; height: 26px; border: 1px solid " + StudioTokens.colors.borderNormal + "; border-radius: 4px; background: transparent; cursor: pointer;";
 
 		const updateGrad = () => {
 			const angle = parseInt(angleSlider.value, 10);
@@ -594,12 +547,12 @@ export class StudioBackgroundManager {
 
 		// Section: Presets Rápidos
 		const presetsTitle = document.createElement("span");
+		presetsTitle.className = "sbm-section-title is-muted";
 		presetsTitle.textContent = "PRESETS DESTACADOS";
-		presetsTitle.style.cssText = `font-size: 10px; font-weight: 700; color: ${StudioTokens.colors.textMuted}; letter-spacing: 0.5px;`;
 		wrap.appendChild(presetsTitle);
 
 		const cardsGrid = document.createElement("div");
-		cardsGrid.style.cssText = "display: grid; grid-template-columns: 1fr 1fr; gap: 8px;";
+		cardsGrid.className = "sbm-quick-grid";
 
 		// Show 8 diverse representative presets in quick cards
 		const quickPresets = [
@@ -615,39 +568,12 @@ export class StudioBackgroundManager {
 
 		quickPresets.forEach((p) => {
 			const card = document.createElement("div");
-			card.style.cssText = `
-				height: 70px;
-				background: ${p.thumbnail};
-				background-size: cover;
-				background-position: center;
-				border: 1px solid ${StudioTokens.colors.borderSubtle};
-				border-radius: ${StudioTokens.radii.sm};
-				cursor: pointer;
-				position: relative;
-				overflow: hidden;
-				display: flex;
-				align-items: flex-end;
-				padding: 5px;
-				box-sizing: border-box;
-				transition: ${StudioTokens.transitions.fast};
-			`;
-			card.onmouseenter = () => { card.style.borderColor = StudioTokens.colors.accent; };
-			card.onmouseleave = () => { card.style.borderColor = StudioTokens.colors.borderSubtle; };
+			card.className = "sbm-quick-card";
+			card.style.background = p.thumbnail;
 
 			const lbl = document.createElement("span");
+			lbl.className = "sbm-quick-label";
 			lbl.textContent = p.name;
-			lbl.style.cssText = `
-				font-size: 9px;
-				font-weight: 600;
-				color: #fff;
-				background: rgba(9, 11, 14, 0.85);
-				padding: 2px 5px;
-				border-radius: 3px;
-				white-space: nowrap;
-				overflow: hidden;
-				text-overflow: ellipsis;
-				width: 100%;
-			`;
 			card.appendChild(lbl);
 
 			card.onclick = () => {
@@ -677,61 +603,22 @@ export class StudioBackgroundManager {
 
 		const modalOverlay = document.createElement("div");
 		modalOverlay.className = "studio-gallery-modal-overlay";
-		modalOverlay.style.cssText = `
-			position: fixed;
-			inset: 0;
-			background: rgba(0, 0, 0, 0.78);
-			backdrop-filter: blur(8px);
-			z-index: 10000000;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			padding: 24px;
-		`;
 
 		const modal = document.createElement("div");
-		modal.style.cssText = `
-			width: 900px;
-			max-width: 95vw;
-			height: 640px;
-			max-height: 90vh;
-			background: ${StudioTokens.colors.surface1};
-			border: 1px solid ${StudioTokens.colors.borderNormal};
-			border-radius: ${StudioTokens.radii.lg};
-			box-shadow: ${StudioTokens.shadows.dropdown};
-			display: flex;
-			flex-direction: column;
-			overflow: hidden;
-		`;
+		modal.className = "sbm-modal";
 
 		// Header
 		const header = document.createElement("div");
-		header.style.cssText = `
-			padding: 14px 20px;
-			background: ${StudioTokens.colors.surface2};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-		`;
+		header.className = "sbm-modal-header";
 		header.innerHTML = `
-			<div style="display:flex; align-items:center; gap:8px;">
+			<div class="sbm-modal-title-row">
 				${renderStudioIcon("palette", 16, StudioTokens.colors.accent)}
-				<strong style="color:${StudioTokens.colors.textPrimary}; font-size:${StudioTokens.typography.sizeLg};">Galería de Fondos Oficiales e Internos</strong>
+				<strong class="sbm-modal-title">Galería de Fondos Oficiales e Internos</strong>
 			</div>
 		`;
 		const closeBtn = document.createElement("button");
 		closeBtn.type = "button";
-		closeBtn.style.cssText = `
-			background: transparent;
-			border: none;
-			color: ${StudioTokens.colors.textSecondary};
-			cursor: pointer;
-			padding: 4px;
-			border-radius: ${StudioTokens.radii.sm};
-			display: flex;
-			align-items: center;
-		`;
+		closeBtn.className = "sbm-close-btn";
 		closeBtn.innerHTML = renderStudioIcon("x", 16);
 		closeBtn.onclick = () => modalOverlay.remove();
 		header.appendChild(closeBtn);
@@ -739,15 +626,7 @@ export class StudioBackgroundManager {
 
 		// Category Tabs Bar
 		const tabsBar = document.createElement("div");
-		tabsBar.style.cssText = `
-			padding: 8px 16px;
-			background: ${StudioTokens.colors.surface1};
-			border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-			display: flex;
-			gap: 6px;
-			overflow-x: auto;
-			scrollbar-width: none;
-		`;
+		tabsBar.className = "sbm-tabs";
 
 		let activeTab: string = "all";
 
@@ -768,15 +647,7 @@ export class StudioBackgroundManager {
 		];
 
 		const gridContainer = document.createElement("div");
-		gridContainer.style.cssText = `
-			flex: 1;
-			overflow-y: auto;
-			padding: 16px;
-			display: grid;
-			grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-			grid-gap: 14px;
-			background: ${StudioTokens.colors.surfaceBase};
-		`;
+		gridContainer.className = "sbm-grid";
 
 		const renderGrid = () => {
 			gridContainer.innerHTML = "";
@@ -809,41 +680,21 @@ export class StudioBackgroundManager {
 
 			filtered.forEach((preset) => {
 				const card = document.createElement("div");
-				card.style.cssText = `
-					background: ${StudioTokens.colors.surface2};
-					border: 1px solid ${StudioTokens.colors.borderSubtle};
-					border-radius: ${StudioTokens.radii.md};
-					overflow: hidden;
-					cursor: pointer;
-					transition: ${StudioTokens.transitions.fast};
-					display: flex;
-					flex-direction: column;
-				`;
-				card.onmouseenter = () => {
-					card.style.borderColor = StudioTokens.colors.accent;
-					card.style.transform = "translateY(-2px)";
-				};
-				card.onmouseleave = () => {
-					card.style.borderColor = StudioTokens.colors.borderSubtle;
-					card.style.transform = "translateY(0)";
-				};
+				card.className = "sbm-card";
 
 				const thumb = document.createElement("div");
-				thumb.style.cssText = `
-					height: 105px;
-					width: 100%;
-					background: ${preset.thumbnail};
-					background-size: cover;
-					background-position: center;
-					border-bottom: 1px solid ${StudioTokens.colors.borderSubtle};
-				`;
+				thumb.className = "sbm-thumb";
+				thumb.style.background = preset.thumbnail;
 
 				const info = document.createElement("div");
-				info.style.cssText = "padding: 8px 10px; display: flex; flex-direction: column; gap: 2px;";
-				info.innerHTML = `
-					<span style="font-size:${StudioTokens.typography.sizeSm}; font-weight:600; color:${StudioTokens.colors.textPrimary}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${preset.name}</span>
-					<span style="font-size:10px; color:${StudioTokens.colors.textMuted}; text-transform:uppercase;">${preset.genre}</span>
-				`;
+				info.className = "sbm-card-info";
+				const nameEl = document.createElement("span");
+				nameEl.className = "sbm-card-name";
+				nameEl.textContent = preset.name;
+				const genreEl = document.createElement("span");
+				genreEl.className = "sbm-card-genre";
+				genreEl.textContent = preset.genre;
+				info.append(nameEl, genreEl);
 
 				card.append(thumb, info);
 				card.onclick = () => {
@@ -862,25 +713,12 @@ export class StudioBackgroundManager {
 		tabs.forEach((t) => {
 			const b = document.createElement("button");
 			b.type = "button";
+			b.className = activeTab === t.id ? "sbm-tab is-active" : "sbm-tab";
 			b.textContent = t.label;
-			b.style.cssText = `
-				padding: 4px 10px;
-				font-size: 11px;
-				border-radius: ${StudioTokens.radii.sm};
-				border: 1px solid ${activeTab === t.id ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle};
-				background: ${activeTab === t.id ? StudioTokens.colors.surface3 : "transparent"};
-				color: ${activeTab === t.id ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary};
-				cursor: pointer;
-				white-space: nowrap;
-				transition: ${StudioTokens.transitions.fast};
-			`;
 			b.onclick = () => {
 				activeTab = t.id;
 				tabsBar.querySelectorAll("button").forEach((btn, idx) => {
-					const isA = tabs[idx].id === activeTab;
-					btn.style.borderColor = isA ? StudioTokens.colors.accent : StudioTokens.colors.borderSubtle;
-					btn.style.background = isA ? StudioTokens.colors.surface3 : "transparent";
-					btn.style.color = isA ? StudioTokens.colors.accent : StudioTokens.colors.textSecondary;
+					btn.classList.toggle("is-active", tabs[idx].id === activeTab);
 				});
 				renderGrid();
 			};

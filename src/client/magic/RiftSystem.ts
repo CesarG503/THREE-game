@@ -29,7 +29,7 @@ import { RiftLens } from './RiftShaders';
 import { RiftRemnants } from './RiftFracture';
 import { RiftPhysics } from './RiftPhysics';
 import { RiftGround } from './RiftGround';
-import { flatSurface, makeChannel } from './RiftChannel';
+import { ChannelMaterials, flatSurface, makeChannel } from './RiftChannel';
 import { baseHeight, instanceId, ImpactPreparation } from './ImpactPreparation';
 
 import { structuralBreaks, RiftDebris, type Break } from './RiftStructures';
@@ -53,6 +53,7 @@ export class RiftSystem {
   private cuts: RiftCast[] = [];
   climateAreas: ClimateArea[] = [];
   private live = new Map<string, Live>();
+  private channelMaterials?: ChannelMaterials;
   private disposeChannel?: () => void;
   private broken = new Map<T.Object3D, { visible: boolean; restore: () => void }>();
   private ready = 0;
@@ -327,20 +328,44 @@ export class RiftSystem {
     this.preparation?.dispose();
     this.preparation = undefined;
   }
+  trailSequence(id: string) {
+    const prefix = id + '-scar-0-';
+    for (let i = this.cuts.length - 1; i >= 0; i--)
+      if (this.cuts[i]!.id.startsWith(prefix)) return Number(this.cuts[i]!.id.slice(prefix.length));
+    return 0;
+  }
   prepareImpact(cut: RiftCast, now: number) {
     const when = cut.time + RIFT_IMPACT_MS;
     if (now >= when || document.hidden || this.skipPrediction === cut.id || !this.g.groundGroup) return;
     const pending = this.preparation;
-    if (pending && pending.when < when && pending.when + 500 > now) return;
+    // Keep earlier work while its packet is in flight. An early release
+    // cancels any future growth that this same vortex had been predicting.
+    if (
+      pending &&
+      pending.when < when &&
+      pending.when + 500 > now &&
+      !(pending.when > now && pending.planned?.vortex === cut.vortex)
+    )
+      return;
     try {
       if (
         !pending ||
-        pending.cut.at(-1) !== cut ||
+        pending.planned !== cut ||
         (pending.terrain && pending.terrain.source !== this.g.proceduralTerrain.field)
       ) {
         this.discardPreparation();
-        const next = [...this.cuts, cut].slice(-MAX_RIFTS);
-        this.preparation = new ImpactPreparation(this.g, this.ground, next, when);
+        const next = this.cuts.slice();
+        const index = next.findIndex((c) => c.id === cut.id);
+        if (index < 0) next.push(cut);
+        else next[index] = cut; // a growing opening replaces its earlier stage
+        this.preparation = new ImpactPreparation(
+          this.g,
+          this.ground,
+          next.slice(-MAX_RIFTS),
+          when,
+          cut,
+          (this.channelMaterials ??= new ChannelMaterials()),
+        );
       }
       this.preparation?.step();
     } catch (error) {
@@ -350,10 +375,10 @@ export class RiftSystem {
     }
   }
   preparedChannel(id: string) {
-    if (this.preparation?.cut.at(-1)?.vortex === id) return this.preparation.channel?.root;
+    if (this.preparation?.planned?.vortex === id) return this.preparation.channel?.root;
   }
   cancelImpact(id: string) {
-    if (this.preparation?.cut.at(-1)?.vortex === id) this.discardPreparation();
+    if (this.preparation?.planned?.vortex === id) this.discardPreparation();
   }
   vortexShake(power: number) {
     this.shake.power = Math.max(this.shake.power, power);
@@ -364,7 +389,9 @@ export class RiftSystem {
   addScar(cut: RiftCast) {
     this.receive({
       type: 'riftState',
-      cuts: [...this.cuts.filter((old) => old.id !== cut.id), cut].slice(-MAX_RIFTS),
+      cuts: this.hasCut(cut.id)
+        ? this.cuts.map((c) => (c.id === cut.id ? cut : c))
+        : [...this.cuts, cut].slice(-MAX_RIFTS),
       live: cut.id,
     });
   }
@@ -373,6 +400,7 @@ export class RiftSystem {
     if (state.pillars)
       for (const c of state.pillars)
         if (c.owner !== this.g.networkManager.playerId) this.g.blade?.arts.effects.play(c);
+    if (state.echoes) this.g.blade?.vortex.echo.sync(state.echoes);
     if (state.vortices) this.g.blade?.vortex.sync(state.vortices);
 
     if (!state.cuts.length) {
@@ -581,7 +609,10 @@ export class RiftSystem {
       }
     }
     this.disposeChannel?.();
-    this.disposeChannel = active.length ? (prepared?.attachChannel() ?? makeChannel(g, active)) : undefined;
+    this.disposeChannel = active.length
+      ? (prepared?.attachChannel() ??
+        makeChannel(g, active, (this.channelMaterials ??= new ChannelMaterials())))
+      : undefined;
     this.discardPreparation();
     const scene = g.sceneManager.scene;
     scene.userData.floorRevision = (scene.userData.floorRevision ?? 0) + 1;
@@ -804,6 +835,8 @@ export class RiftSystem {
   }
   dispose() {
     this.clear();
+    this.channelMaterials?.dispose();
+    this.channelMaterials = undefined;
     this.hud?.remove();
   }
 }

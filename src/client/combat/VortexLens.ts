@@ -96,6 +96,9 @@ export class VortexLens {
     u.strength.value =
       strength * T.MathUtils.smoothstep(age, 0, 680) * (1 - T.MathUtils.smoothstep(after, fade - 600, fade));
   }
+  prime(renderer: T.WebGLRenderer) {
+    renderer.compile(this.plane, this.camera);
+  }
   render(r: T.WebGLRenderer, camera: T.PerspectiveCamera) {
     if (!this.enabled || r.getRenderTarget() || r.xr.isPresenting) return;
     const u = this.uniforms;

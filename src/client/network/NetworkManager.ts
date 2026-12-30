@@ -235,7 +235,8 @@ export class NetworkManager {
             this.onRoomEvent?.(message);
             return;
         }
-        if (this.awaitingMatch && (["fireSurface", "vortexFire", "bladeCue", "bladeHit", "daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris", "riftImpact", "riftFall"].includes(message.type) ||
+        const ownEcho = message.type === "bladeCue" && message.echo?.owner === this.playerId;
+        if (this.awaitingMatch && !ownEcho && (["fireSurface", "vortexFire", "bladeCue", "bladeHit", "daySignal", "dayState", "playerUpdate", "playerShoot", "riftState", "riftDebris", "riftImpact", "riftFall"].includes(message.type) ||
             message.type === "playerAction" && message.actionType === "spawn-effect")) return;
         switch (message.type) {
             case "matchSynced": {
@@ -785,9 +786,9 @@ export class NetworkManager {
     }
 
     /** Reports the local death. The server answers with a verified playerKilled event. Returns false when offline. */
-    sendPlayerDied(cause: string, projectileId?: string | null): boolean {
+    sendPlayerDied(cause: string, projectileId?: string | null, echo?: {echoDelay:number;echoStride:number}): boolean {
         if (!this.isConnected || !this.playerId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
-        this.socket.send(JSON.stringify({ type: "playerDied", cause, ...(projectileId ? { projectileId } : {}) }));
+        this.socket.send(JSON.stringify({ type: "playerDied", cause, ...echo, ...(projectileId ? { projectileId } : {}) }));
         return true;
     }
 

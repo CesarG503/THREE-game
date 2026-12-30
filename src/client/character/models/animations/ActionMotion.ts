@@ -104,6 +104,43 @@ export class ActionMotion {
     this.initialized = false;
   }
 
+  // Camera-directed walk. Never infer speed from a teleport, render delta
+  // or the previous death pose. Both feet settle by the last frame.
+  walk(progress: number, distance: number, sword: boolean): MotionFrame {
+    this.reset();
+    const pose = this.frame,
+      j = pose.joints,
+      bends = pose.bends;
+    const steps = Math.max(1, Math.round(distance / 0.54));
+    const phase = Math.PI * steps * progress;
+    const weight = smooth(distance, 0.08, 0.55) * smooth(progress, 0, 0.08) * (1 - smooth(progress, 0.9, 1));
+    const stride = Math.sin(phase) * weight;
+    const swing = Math.cos(phase) * weight;
+    const hip = 0.14 * stride;
+    pose.sword = sword;
+    pose.carry = 0;
+    pose.shift = 0.044 * swing;
+    pose.lift = -0.025 + 0.027 * (swing * swing - stride * stride);
+    set(j.body, 0, hip, 0);
+    set(j.torso, 0.06 + 0.04 * weight, -1.6 * hip, 0.038 * swing);
+    set(j.head, -0.12 + 0.12 * smooth(progress, 0, 0.38), 0.6 * hip, -0.025 * swing);
+    set(j.armR, -0.1 + (sword ? 0.24 : 0.45) * stride, 0.06, sword ? -0.28 : -0.14);
+    set(j.armL, -0.09 - 0.46 * stride, -0.03, 0.14);
+    bends.elbowR = sword ? 0.42 : 0.22;
+    bends.elbowL = 0.24 + 0.12 * stride;
+    set(pose.grip, 0.38, -0.6, -0.11);
+    for (const side of [1, -1]) {
+      const lift = Math.max(0, side * swing);
+      const reach = side * stride * Math.min(0.29, (0.5 * distance) / steps);
+      const h = 0.636 + pose.lift - 0.105 * lift * lift;
+      const knee = 2 * Math.acos(clamp(Math.hypot(reach, h) / 0.675, 0, 1));
+      if (side > 0) bends.kneeR = knee;
+      else bends.kneeL = knee;
+      set(side > 0 ? j.legR : j.legL, -Math.atan2(reach, h) - 0.5 * knee, 0, -0.035 * side - pose.shift);
+    }
+    return pose;
+  }
+
   sample(dt: number, s: MotionInput): MotionFrame {
     const p = this.frame,
       j = p.joints,

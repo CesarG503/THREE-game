@@ -859,10 +859,10 @@ test("an automatic race starts once with the variant finish rule, and default el
   assert.equal(check().metric,"aliveTeams")
 })
 
-test('Play accepts one to eleven loadout slots, including the new arts, RIFT and the original five-slot sword',()=>{
+test('Play accepts one to twelve loadout slots, including Eco del reloj, the new arts, RIFT and the original five-slot sword',()=>{
  const rules=roomRules(roomMap(),'v1')
- for(const count of [0,1,2,3,4,5,6,7,8,9,10,11,12]){
+ for(const count of [0,1,2,3,4,5,6,7,8,9,10,11,12,13]){
    const swordKits=[{role:'knight',slot:0,kit:{slots:Array(count).fill(null)}}]
-   assert.equal(validRules({...rules,swordKits}), count>=1&&count<=11)
+   assert.equal(validRules({...rules,swordKits}), count>=1&&count<=12)
  }
 })

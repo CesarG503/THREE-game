@@ -7,6 +7,63 @@ import { uploadRubble } from '../magic/RiftSurface';
 
 type Program = NonNullable<T.WebGLRenderer['info']['programs']>[number] & { isReady?: () => boolean };
 
+// Material variants depend on the number of lights, fog and the target
+// colour space. Compile a few representative leaves at a time, preserving
+// instancing, skinning and shader flags without ever drawing the scene.
+export function* primeScene(
+  renderer: T.WebGLRenderer,
+  scene: T.Scene,
+  camera: T.Camera,
+  extras: T.Object3D[],
+  output?: T.WebGLRenderTarget,
+) {
+  const target = new T.Scene(),
+    batch = new T.Group();
+  target.fog = scene.fog;
+  target.environment = scene.environment;
+  const leaves: T.Object3D[] = [],
+    seen = new Set<Program>();
+  const programOf = (material: T.Material) =>
+    (renderer.properties.get(material) as { currentProgram?: Program }).currentProgram;
+  const collect = (o: T.Object3D, live: boolean) => {
+    if (o instanceof T.Light) {
+      target.children.push(o);
+      return;
+    }
+    const material = (o as T.Mesh).material;
+    if (!material || Array.isArray(material)) return;
+    if (live) {
+      const program = programOf(material);
+      if (!program || seen.has(program) || seen.size >= 48) return;
+      seen.add(program);
+    }
+    const leaf = Object.create(o);
+    leaf.children = [];
+    leaves.push(leaf);
+  };
+  for (const root of extras) root.traverse((o) => collect(o, false));
+  scene.traverseVisible((o) => collect(o, true));
+  const pending = new Set<Program>();
+  for (let i = 0; i < leaves.length; i += 4) {
+    batch.children = leaves.slice(i, i + 4);
+    const previous = renderer.getRenderTarget();
+    try {
+      if (output) renderer.setRenderTarget(output);
+      for (const material of renderer.compile(batch, camera, target)) {
+        const program = programOf(material);
+        if (program) pending.add(program);
+      }
+    } finally {
+      if (output) renderer.setRenderTarget(previous);
+    }
+    yield;
+  }
+  for (const program of pending) {
+    if (program.program && program.isReady?.() !== false) program.getUniforms();
+    yield;
+  }
+}
+
 // Three links programs on compile, but uniform and attribute reflection is
 // lazy. Spread that first-use work over the shot, never render a preview.
 export class DescentWarmup {

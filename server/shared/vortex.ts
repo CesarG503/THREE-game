@@ -94,6 +94,7 @@ export type Descent = {
 };
 export type Vortex = {
   descent?: Descent;
+  pillar?: { damage: number; destroy: boolean; props: boolean };
   id: string;
   owner: string;
   origin: Vector3;
@@ -188,7 +189,7 @@ export function aimVortex(v: Vortex, target?: Vector3) {
 // A tap can queue a throw before the minimum lift time. Freeze both ends
 // of the arc on release, even while the caster is finishing that animation.
 export function aimingVortex(v: Vortex, now: number) {
-  return !v.descent && now < v.launch && (!v.options.hold || v.launch === HELD);
+  return !v.descent && !v.pillar && now < v.launch && (!v.options.hold || v.launch === HELD);
 }
 export function followCaster(v: Vortex, p: Vector3, now: number) {
   if (!aimingVortex(v, now) || ![p.x, p.y, p.z].every(Number.isFinite)) return;
@@ -227,10 +228,11 @@ export function throwVortex(v: Vortex, now: number, dx: number, dz: number, elev
   v.dz = dz;
   return true;
 }
-export const landingTime = (v: Vortex) => v.launch + (v.descent?.duration ?? FLIGHT_MS);
+export const landingTime = (v: Vortex) => v.launch + (v.pillar ? 0 : (v.descent?.duration ?? FLIGHT_MS));
 export const blastTime = (v: Vortex) => landingTime(v) + Math.round(v.options.pause * 1000);
 export const endTime = (v: Vortex) => blastTime(v) + Math.max(2150, v.options.fire * 1000 + 600);
 export function vortexPoint(v: Vortex, now: number) {
+  if (v.pillar) return v.origin;
   if (v.descent) {
     // Sample the exported #89 sword tip during emergence and final dive.
     const s = 6.25 * Math.max(0, Math.min(1, (now - v.stamp) / v.descent.duration));
@@ -284,19 +286,22 @@ export function vortexHit(v: Vortex, now: number, p: Vector3, blast: boolean) {
   if (!f) return;
   return {
     damage: Math.max(
-      1,
-      Math.round(v.factor * (blast ? 110 * (0.22 + 0.78 * f.strength) : 2 + 4 * f.strength)),
+      v.pillar ? 0 : 1,
+      Math.round(
+        v.factor * (blast ? (v.pillar?.damage ?? 110) * (0.22 + 0.78 * f.strength) : 2 + 4 * f.strength),
+      ),
     ),
     impulse: { x: f.x, y: f.y, z: f.z },
   };
 }
 // Expand the same opening at most twice. Never append per-frame terrain edits.
+export const CRACK_TIMES = [460, 1320, 2400] as const;
 export function crackStage(v: Vortex, now: number) {
   const t = Math.min(v.launch, now) - v.stamp;
-  return t >= 2400 ? 3 : t >= 1320 ? 2 : t >= 460 ? 1 : 0;
+  return t >= CRACK_TIMES[2] ? 3 : t >= CRACK_TIMES[1] ? 2 : t >= CRACK_TIMES[0] ? 1 : 0;
 }
 export function scarTime(v: Vortex, phase: number) {
-  return phase === 0 ? v.stamp + 460 : phase === 1 ? v.launch + 620 : blastTime(v);
+  return phase === 0 ? v.stamp + CRACK_TIMES[0] : phase === 1 ? v.launch + 620 : blastTime(v);
 }
 export function vortexScar(v: Vortex, phase: number, stage = 3): RiftCast {
   const path = phase === 1,
@@ -315,8 +320,8 @@ export function vortexScar(v: Vortex, phase: number, stage = 3): RiftCast {
       rockForce: o.rockForce,
       scree: o.scree,
       destruction: o.destruction === 1 ? 1 : 2,
-      breakProps: true,
-      structuralGravity: true,
+      breakProps: v.pillar?.props ?? true,
+      structuralGravity: v.pillar?.props ?? true,
       keepRemnants: false,
       fallPhysics: false,
       debrisPhysics: false,
@@ -337,7 +342,7 @@ export function vortexScar(v: Vortex, phase: number, stage = 3): RiftCast {
     tilt: 0,
     width,
     length,
-    depth: o.depth * growth * (final ? 1.7 : 1),
+    depth: o.depth * growth * (final && !v.pillar ? 1.7 : 1),
     round: !path,
   };
 }

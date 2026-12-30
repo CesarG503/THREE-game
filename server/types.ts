@@ -174,6 +174,8 @@ export interface PlayerHitMessage extends BaseMessage {
 /** The sender's character died locally. The server builds the kill event. */
 export interface PlayerDiedMessage extends BaseMessage {
   type: "playerDied"
+  echoDelay?: number
+  echoStride?: number
   cause: string
   projectileId?: string
 }

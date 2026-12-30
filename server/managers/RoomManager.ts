@@ -284,6 +284,7 @@ export class RoomManager {
     room?.delete(playerId)
     sockets?.delete(playerId)
     this.transferRiftPhysics(roomId,playerId)
+    this.rifts.get(roomId)?.echoes.delete(playerId)
     this.combat.removePlayer(roomId, playerId)
     this.sessions.get(roomId)?.leave(playerId)
     const actors = this.actorRooms.get(roomId)
@@ -336,6 +337,7 @@ export class RoomManager {
     for(const {id,name,ws} of party) {
       players.delete(id)
       sockets.delete(id)
+      this.rifts.get(from)?.echoes.delete(id)
       this.combat.removePlayer(from,id)
       this.actorRooms.get(from)?.leave(id)
       ws.roomId=to
@@ -406,7 +408,10 @@ export class RoomManager {
     const payload = JSON.stringify(message)
     for (const [id, client] of sockets) {
       if (editorsOnly && !client.editor) continue
-      if (client.matchHidden && (message.type === "vortexFire" || message.type === "bladeCue" || message.type === "bladeHit" || message.type === "riftFall" || message.type === "riftDebris" || message.type === "riftState" || message.type === "daySignal" || message.type === "dayState" ||
+      // A clock return changes the owner's life and position even when the tab
+      // is hidden. Other viewers recover the current phase on their next sync.
+      const ownEcho = message.type === "bladeCue" && message.echo?.owner === id
+      if (client.matchHidden && !ownEcho && (message.type === "vortexFire" || message.type === "bladeCue" || message.type === "bladeHit" || message.type === "riftFall" || message.type === "riftDebris" || message.type === "riftState" || message.type === "daySignal" || message.type === "dayState" ||
         message.type === "playerUpdate" || message.type === "playerShoot" ||
         message.type === "playerAction" && message.actionType === "spawn-effect")) continue
       if (id !== excludeId && client.readyState === WebSocket.OPEN) {

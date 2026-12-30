@@ -1,4 +1,4 @@
-import { DescentWarmup } from './DescentWarmup';
+import { DescentWarmup, primeScene } from './DescentWarmup';
 import { VortexCracks } from './VortexCracks';
 import { VortexBlast, type EmberPool } from './VortexBlast';
 import * as T from 'three';
@@ -79,11 +79,12 @@ export class VortexVisual {
   constructor(
     private art: Art,
     private game: any,
-    v: Vortex,
+    v: Vortex | number,
     private pool: EmberPool,
   ) {
-    this.size = Math.min(3.5, v.radius * 0.161);
-    if (v.descent) {
+    // A numeric radius reserves one detached instance for the next cast.
+    this.size = Math.min(3.5, (typeof v === 'number' ? v : v.radius) * 0.161);
+    if (typeof v !== 'number' && v.descent) {
       this.sword = art[4].default({ size: v.descent.scale, blastScale: Math.min(2, v.radius / 16) });
       const group = this.sword.group;
       group.position.copy(v.origin);
@@ -93,7 +94,7 @@ export class VortexVisual {
       group.traverse((o: T.Object3D) => {
         if ((o as T.Light).isLight) o.visible = false;
       });
-    } else {
+    } else if (typeof v === 'number' || !v.pillar) {
       this.hole = art[0].default({ size: this.size, detail: 0.82, density: 0.58, color: '#ffbf79' });
       this.hole.group.rotation.z = -0.11;
       this.hole.group.traverse((o: T.Object3D) => (o.frustumCulled = false));
@@ -123,10 +124,22 @@ export class VortexVisual {
     ctx.fillRect(0, 0, 128, 128);
     this.glow.material.map = new T.CanvasTexture(canvas);
     this.glow.renderOrder = 6;
-    this.root.name = v.descent ? 'Fire God Sword Descent' : 'Vórtice astral';
+    this.root.name = this.sword ? 'Fire God Sword Descent' : this.hole ? 'Vórtice astral' : 'Hellfire Pillar';
     this.root.add(this.rocks, this.arcs, this.light, this.glow);
     this.root.traverse(unpickable);
-    game.sceneManager.scene.add(this.root);
+    if (typeof v !== 'number') this.attach();
+  }
+  attach() {
+    this.game.sceneManager.scene.add(this.root);
+    return this;
+  }
+  *prime(markers: T.Object3D[], input: T.WebGLRenderTarget) {
+    const { renderer, scene, camera } = this.game.sceneManager;
+    // Post-processing and reflections render to a linear target. The
+    // display shader alone cannot be reused there, even for the same mesh.
+    const extras = [this.root, ...markers];
+    yield* primeScene(renderer, scene, camera, extras, input);
+    yield* primeScene(renderer, scene, camera, extras);
   }
   absorb(parts: Break[], now: number) {
     for (const part of parts) {
@@ -184,7 +197,7 @@ export class VortexVisual {
     const growth = T.MathUtils.smoothstep(s, 0, 0.65) * (1 - T.MathUtils.smoothstep(after, -0.17, 0.02));
     const live = after < 0,
       flash = Math.exp(-Math.abs(after) * 4);
-    if (live && v.descent && after < -0.2 && s > 0.24 && this.game.sceneManager.renderer?.compile) {
+    if (live && after < -0.2 && s > 0.24 && this.game.sceneManager.renderer?.compile) {
       this.warm ??= new DescentWarmup(
         this.game,
         v,
@@ -285,7 +298,7 @@ export class VortexVisual {
       this.rubble.instanceColor!.needsUpdate = true;
     }
     this.cracks.mesh.visible = false;
-    this.rocks.visible = after < 1.5 && (!v.descent || !live);
+    this.rocks.visible = after < 1.5 && (!!this.hole || !live);
     if (this.rocks.visible) {
       const stage = crackStage(v, now);
       const ring = v.options.ground * (travel > 0 ? 1 : [0.37, 0.48, 0.76, 1][stage]!);
@@ -325,7 +338,7 @@ export class VortexVisual {
       }
       this.rocks.instanceMatrix.needsUpdate = true;
     }
-    this.arcs.visible = live && !v.descent;
+    this.arcs.visible = live && !!this.hole;
     if (!this.arcs.visible) return;
     const pos = this.arcs.geometry.getAttribute('position') as T.BufferAttribute;
     let j = 0;

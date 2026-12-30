@@ -5,6 +5,7 @@ import {
   jumpPoint,
   makeArt,
   pillarTrail,
+  pillarFinish,
   advancePillar,
   artEnd,
   type Art,
@@ -210,6 +211,10 @@ export class BladeArts {
       }
       const remaining = artEnd(a) - age;
       if (remaining <= 0) {
+        if (this.offline) {
+          const finish = pillarFinish(c, a, this.offline.point);
+          if (finish) g.blade.vortex.localFinish(finish);
+        }
         this.air = undefined;
         this.offline = undefined;
         this.release();

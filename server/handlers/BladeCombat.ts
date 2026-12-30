@@ -1,3 +1,5 @@
+import { castEcho } from './ClockEcho.js';
+import { watchingEcho } from '../shared/clockEcho.js';
 import {
   isArt,
   makeArt,
@@ -7,6 +9,7 @@ import {
   artEnd,
   advancePillar,
   pillarTrail,
+  pillarFinish,
   pillarTouches,
   contactPhase,
   type Art,
@@ -144,6 +147,8 @@ export function descentFloor({ room, roomId, playerId, ws }: HandlerContext, dat
   room.broadcast(roomId, { ...vortexCue(v, now), tracking: true });
 }
 export function descentLocked(room: HandlerContext['room'], roomId: string, id: string, now = Date.now()) {
+  const echoes = room.rifts?.get(roomId)?.echoes;
+  if (echoes?.size) for (const e of echoes.values()) if (watchingEcho(e, id, now)) return true;
   const active = room.rifts?.get(roomId)?.vortices;
   if (active?.size) for (const v of active.values()) if (watchingDescent(v, id, now)) return true;
   return false;
@@ -239,6 +244,11 @@ export function bladeAction(
     }
     if (data.release || scars.vortices.size >= 8 || (v && scars.vortices.has(v.id))) return;
   }
+  if (move === 'echo') {
+    const echoes = room.rifts?.get(roomId)?.echoes;
+    if (!echoes || echoes.has(playerId) || ![p.position.x, p.position.y, p.position.z].every(Number.isFinite))
+      return;
+  }
   if (move === 'descent') {
     const scars = room.rifts?.get(roomId);
     if (
@@ -304,6 +314,10 @@ export function bladeAction(
     grade,
     roll: move === 'dash' && data.roll === true,
   };
+  if (move === 'echo') {
+    castEcho({ ws, roomId, playerId, room }, cue, current.echo, damage);
+    return;
+  }
   if (move === 'descent') {
     const roster = room
       .getRoomPlayers(roomId)
@@ -477,7 +491,7 @@ function vortexCue(v: Vortex, stamp: number, cancelled = false): BladeCue {
     id: v.id,
     stamp,
     step: 1,
-    move: v.descent ? 'descent' : 'vortex',
+    move: v.pillar ? 'pillar' : v.descent ? 'descent' : 'vortex',
     origin: v.origin,
     dx: v.dx,
     dz: v.dz,
@@ -498,8 +512,8 @@ export function shielded(room: HandlerContext['room'], roomId: string, id: strin
 // a suspended process resumes at the current wave instead of replaying hits.
 function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, state: State) {
   const scars = room.rifts.get(roomId)!;
-  let phase = v.descent ? 2 : 1,
-    flying = !!v.descent,
+  let phase = v.pillar && !v.pillar.destroy ? 3 : v.descent || v.pillar ? 2 : 1,
+    flying = !!(v.descent || v.pillar),
     lastWave = -1;
   const trail = newTrail();
   function tick() {
@@ -540,7 +554,7 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
       flying = true;
       room.broadcast(roomId, { ...vortexCue(v, now), tracking: true });
     }
-    const cut = v.descent ? undefined : trailScar(v, now, trail);
+    const cut = v.descent || v.pillar ? undefined : trailScar(v, now, trail);
     if (cut) {
       const update = scars.scar(cut, now);
       if (update) room.broadcast(roomId, update);
@@ -558,7 +572,7 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
       if (update) room.broadcast(roomId, update);
     }
     const wave = Math.floor((now - v.stamp) / PULSE_MS) + (blast ? 1 : 0);
-    if (wave > lastWave && (!v.descent || blast)) {
+    if (wave > lastWave && ((!v.descent && !v.pillar) || blast)) {
       lastWave = wave;
       const session = room.sessions.get(roomId);
       for (const p of room.getRoomPlayers(roomId)) {
@@ -573,12 +587,12 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
           continue;
         const hit = vortexHit(v, now, p.position, blast);
         if (!hit) continue;
-        if (!room.combat.recordVortexHit(roomId, p.id, v, wave, hit.damage)) continue;
+        if (hit.damage && !room.combat.recordVortexHit(roomId, p.id, v, wave, hit.damage)) continue;
         room.sendToPlayer(roomId, p.id, {
           type: 'bladeHit',
           owner: playerId,
           id: v.id,
-          move: v.descent ? 'descent' : 'vortex',
+          move: v.pillar ? 'pillar' : v.descent ? 'descent' : 'vortex',
           step: 1,
           stamp: now,
           victim: p.id,
@@ -612,7 +626,7 @@ function startVortex({ ws, room, roomId, playerId }: HandlerContext, v: Vortex, 
     const next = Math.min(scarTime(v, phase), v.stamp + (wave + 1) * PULSE_MS);
     setTimeout(tick, Math.max(10, Math.min(100, next - now))).unref();
   }
-  setTimeout(tick, 90).unref();
+  setTimeout(tick, v.pillar ? Math.max(0, Math.min(90, blastTime(v) - Date.now())) : 90).unref();
 }
 
 // The room already knows the impact, radius, owner and tuning. As with RIFT
@@ -651,7 +665,7 @@ export function acceptFire({ ws, room, roomId, playerId }: HandlerContext, data:
         type: 'bladeHit',
         owner: f.owner,
         id: f.id,
-        move: f.descent ? 'descent' : 'vortex',
+        move: f.pillar ? 'pillar' : f.descent ? 'descent' : 'vortex',
         step: 1,
         stamp: now,
         victim: p.id,
@@ -780,6 +794,14 @@ function startArt({ ws, room, roomId, playerId }: HandlerContext, c: BladeCue, a
       previous = age;
     }
     if (age >= artEnd(a)) {
+      if (a.kind === 'pillar' && scars && scars.vortices.size < 8) {
+        const finish = pillarFinish(c, a, trail.point);
+        if (finish) {
+          scars.vortices.set(finish.id, finish);
+          room.broadcast(roomId, vortexCue(finish, now));
+          startVortex({ ws, room, roomId, playerId }, finish, state);
+        }
+      }
       if (state.airborne === c) state.airborne = undefined;
       scars?.pillars?.delete(c.id);
     }

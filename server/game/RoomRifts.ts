@@ -30,6 +30,7 @@ export class RoomRifts {
   readonly fire = new RoomFire();
   private falls = new RoomFalls();
   readonly pillars=new Map<string,import('../shared/sword.js').BladeCue>();
+  readonly echoes = new Map<string, import('../shared/clockEcho.js').ClockEcho>();
   readonly vortices = new Map<string, import('../shared/vortex.js').Vortex>();
   private reserveRocks(cut: RiftCast, now: number) {
     if (!throwsRocks(cut)) return;
@@ -110,6 +111,7 @@ export class RoomRifts {
       type: 'riftState',
       ...(!live && this.pastAreas.length ? { pastAreas: this.pastAreas.slice() } : {}),
       cuts: this.history.slice(),
+      ...(!live ? { echoes: [...this.echoes.values()] } : {}),
       vortices: [...this.vortices.values()],
       ...(!live && this.pillars.size ? {pillars:[...this.pillars.values()]}:{}),
       live,
@@ -321,6 +323,7 @@ export class RoomRifts {
   }
   clear() {
     this.fire.clear();
+    this.echoes.clear();
     this.vortices.clear();
     this.pillars.clear();
     this.history = [];

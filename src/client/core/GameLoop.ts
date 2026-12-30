@@ -554,7 +554,7 @@ export function animate(this: any) {
 	}
 
 	const recovering = this.checkpointSystem?.recovery?.update(rawDt, this.checkpointSystem.testing);
-    if (this.blade?.vortex?.frozen && !this.character.isDead && !recovering) {
+    if (this.blade?.vortex?.frozen && (!this.character.isDead || this.blade.vortex.echo.returning) && !recovering) {
       // Only the participants stop. Physics debris, VFX and the room clock keep running.
       this.character.verticalVelocity=0;
       this.character.momentum.set(0,0,0);

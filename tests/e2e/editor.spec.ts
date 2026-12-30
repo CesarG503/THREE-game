@@ -7795,7 +7795,7 @@ test('three new sword arts share the real editor, controller, combat clock and t
     await kit.getByRole('slider',{name:'Distancia de salto'}).fill('11')
     await kit.getByRole('button',{name:'Hellfire Pillar · B'}).click()
     await kit.getByRole('slider',{name:'Distancia de la mira'}).fill('8')
-    await kit.getByRole('button',{name:'Destrucción',exact:true}).click()
+    await kit.getByRole('button',{name:'Terreno',exact:true}).click()
     await kit.getByRole('slider',{name:'Profundidad',exact:true}).fill('1.8')
     await page.screenshot({path:testInfo.outputPath('panel.png')})
     await page.getByRole('button',{name:'Equipar',exact:true}).click()
@@ -8008,6 +8008,191 @@ test('Fire God Sword Descent locks witnesses, follows the server target and leav
     },v.origin)
     expect(bottom.y).toBeLessThan(0)
     expect(bottom.clearance).toBeCloseTo(.5,1)
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Eco del reloj returns the fallen caster to the seal and releases both witnesses after a single hit',async({page,context},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  const other=await context.newPage()
+  try{
+    await connect(page);await openEditor(other);await connect(other)
+    for(const tab of [page,other]){
+      tab.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID_OPERATION|No se pudo cargar Eco/i.test(m.text()))errors.push(m.text().slice(0,550))})
+      await tab.evaluate(owner=>{
+        const g=(window as any).game,c=g.character,m=g.constructionMenu
+        if(m.isVisible)m.toggle()
+        const p={x:owner?0:4,y:.07,z:0}
+        c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+        c.noClip=false;c.isFlying=false;c.setStats({maxHealth:500});c.currentHealth=500
+        const push=c.applyImpulse.bind(c)
+        g.echoPush=0
+        c.applyImpulse=(v:any)=>{g.echoPush++;push(v)}
+      },tab===page)
+    }
+    await page.evaluate(()=>(window as any).game.constructionMenu.toggle())
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    await kit.getByRole('button',{name:'+ Eco del reloj'}).click()
+    await expect(kit.getByLabel('Radio del pilar')).toHaveValue('8')
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()})
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'&&g.networkManager.remotePlayers.size===1})
+    await page.keyboard.press('u')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.echo.remaining(Date.now())>0,undefined,{timeout:4000})
+    const mark=()=>room.rifts.get('E2E')!.snapshot().echoes![0]!
+    expect(mark().start).toBeUndefined()
+    expect(await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character
+      c.takeDamage(15)
+      g.blade.press('cut')
+      return [g.blade.vortex.frozen,c.currentHealth,!!g.blade.clock.ready.cut]
+    })).toEqual([false,485,true])
+    await page.waitForTimeout(1250)
+    await page.screenshot({path:testInfo.outputPath('eco-marca.png')})
+    await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character,p={x:-9,y:.07,z:0}
+      c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+    })
+    await page.waitForTimeout(250)
+    await page.evaluate(()=>(window as any).game.character.takeDamage(550))
+    await expect.poll(()=>mark()?.start,{timeout:1500}).toBeTruthy()
+    expect(await page.evaluate(()=>(window as any).game.character.isDead)).toBe(true)
+    await other.waitForFunction(()=>document.body.classList.contains('player-cinematic'))
+    expect(mark().witnesses?.length).toBe(2)
+    expect(await page.evaluate(()=>document.body.classList.contains('player-cinematic'))).toBe(true)
+    await other.keyboard.down('w')
+    await other.waitForFunction(()=>(window as any).game.character.currentHealth<500,undefined,{timeout:4000})
+    await other.screenshot({path:testInfo.outputPath('eco-pilar.png')})
+    expect(await other.evaluate(()=>(window as any).game.character.getPosition().z)).toBeCloseTo(0,0)
+    await other.keyboard.up('w')
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.getPosition().length()<3 && g.character.isDead},undefined,{timeout:4000})
+    await page.waitForFunction(()=>((window as any).game.character.polygonModelSkin.motion.cinematicWalk?.progress??0)>.32,undefined,{timeout:1800})
+    const gait=await other.evaluate(()=>{
+      const actor:any=Array.from((window as any).game.networkManager.remotePlayers.values())[0]
+      const skin=actor.polygonModelSkin
+      return [skin.isVisible,!!skin.motion.frame,skin.motion.cinematicWalk?.distance]
+    })
+    expect(gait).toEqual([true,true,mark().stride])
+    await page.screenshot({path:testInfo.outputPath('eco-regreso.png')})
+    await expect.poll(()=>mark()?.revived,{intervals:[50],timeout:2000}).toBe(true)
+    expect(mark().stride).toBeGreaterThan(1)
+    await other.waitForFunction(()=>!document.body.classList.contains('player-cinematic'),undefined,{timeout:3500})
+    expect(await page.evaluate(()=>!!(window as any).game.character.polygonModelSkin.motion.cinematicWalk)).toBe(false)
+    expect(await other.evaluate(()=>{const g=(window as any).game;return [g.character.currentHealth,g.echoPush,g.blade.vortex.frozen,g.character.getPosition().x>4.1]})).toEqual([435,1,false,true])
+    expect(await page.evaluate(()=>{const g=(window as any).game,c=g.character;return [c.currentHealth,!c.isDead,!g.deathManager.isProcessingDeath,c.getPosition().length()<3.25,g.blade.vortex.frozen]})).toEqual([500,true,true,true,false])
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Eco del reloj restores a suspended caster without replaying the cinematic or taking another life',async({page})=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  try {
+    await connect(page)
+    const id=await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character,m=g.constructionMenu
+      if(m.isVisible)m.toggle()
+      c.noClip=false;c.isFlying=false
+      const sword=m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone()
+      sword.blade.slots.push({skill:'echo',mode:'off'})
+      sword.blade.keys.push('KeyU')
+      g.inventoryManager.setItem(6,sword)
+      g.inventoryManager.selectSlot(6)
+      const p={x:8,y:.07,z:12}
+      c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+      g.deathManager.remainingLives=2
+      return g.networkManager.playerId
+    })
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'})
+    await page.keyboard.press('u')
+    await page.waitForFunction(()=>(window as any).game.blade.vortex.echo.active)
+    await page.evaluate(()=>{
+      const g=(window as any).game
+      // Pause local visual updates and ask the server to suppress ordinary traffic.
+      const echo=g.blade.vortex.echo
+      g.resumeClock=echo.update.bind(echo)
+      echo.update=()=>{}
+      g.character.takeDamage(10000)
+      g.networkManager.syncMatch(true)
+    })
+    const socket=room.getSocket('E2E',id)!
+    await expect.poll(()=>socket.matchHidden).toBe(true)
+    await expect.poll(()=>room.combat.isDead('E2E',id)).toBe(true)
+    await expect.poll(()=>room.rifts.get('E2E')!.echoes.size,{timeout:15500}).toBe(0)
+    expect(room.combat.isDead('E2E',id)).toBe(false)
+    await page.evaluate(()=>{
+      const g=(window as any).game
+      g.blade.vortex.echo.update=g.resumeClock
+      g.networkManager.syncMatch(false)
+    })
+    await page.waitForFunction(()=>{const g=(window as any).game;return !g.networkManager.awaitingMatch&&!g.blade.vortex.echo.active&&!g.blade.vortex.cinematic})
+    expect(await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character,p=c.getPosition()
+      return [g.deathManager.remainingLives,c.isDead,g.deathManager.isProcessingDeath,c.currentHealth===c.maxHealth,
+        Math.hypot(p.x-8,p.z-12)<3.1,document.body.classList.contains('player-cinematic')]
+    })).toEqual([2,false,false,true,true,false])
+    expect(errors).toEqual([])
+  } finally {close()}
+})
+
+test('Hellfire Pillar shares impact controls but keeps its own crater, fire and ride',async({page},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID_OPERATION|preparar la técnica/i.test(m.text()))errors.push(m.text().slice(0,550))})
+  try {
+    await connect(page)
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    const tab=(name:string)=>kit.getByRole('button',{name,exact:true}).click()
+    const range=(name:string)=>kit.getByRole('slider',{name,exact:true})
+    await kit.getByRole('button',{name:/Añadir las 3 técnicas/}).click()
+    await tab('Hellfire Pillar · B')
+    await tab('Terreno')
+    const enabled=kit.getByLabel('Estallido al terminar el recorrido')
+    await expect(enabled).not.toBeChecked()
+    await enabled.click()
+    await range('Profundidad').fill('1.8')
+    await range('Profundidad del cráter').fill('5.5')
+    await tab('Estallido')
+    await range('Pausa al impactar').fill('1')
+    await range('Daño del estallido').fill('49')
+    await tab('Gravedad')
+    await range('Radio de atracción').fill('12')
+    await tab('Fuego')
+    await range('Fuego temporal').fill('4')
+    await tab('Aspecto')
+    await tab('Ilustrado')
+    await tab('Clima')
+    await tab('Terreno')
+    await expect(range('Profundidad del cráter')).toHaveValue('5.5')
+    await page.screenshot({path:testInfo.outputPath('hellfire-panel.png')})
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    const depth=await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character
+      const p={x:0,y:.15,z:0};c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+      c.noClip=false;c.isFlying=false
+      if(g.constructionMenu.isVisible)g.constructionMenu.toggle()
+      g.cameraController.phi=.15
+      const k=g.inventoryManager.getCurrentItem().blade
+      return [k.vortex.depth,k.descent.options.depth,k.arts.pillar.impact.depth]
+    })
+    expect(depth).toEqual([4,4,5.5])
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'})
+    await page.keyboard.press('b')
+    const snap=()=>room.rifts.get('E2E')!.snapshot()
+    await expect.poll(()=>snap().vortices?.[0]?.pillar?.damage,{intervals:[100],timeout:4500}).toBe(49)
+    expect(snap().vortices![0]!.radius).toBe(12)
+    await expect.poll(()=>snap().fires?.[0]?.pillar,{timeout:3500}).toBeTruthy()
+    const f=snap().fires![0]!
+    expect(f.end-f.start).toBe(4000)
+    expect(f.look.fireStyle).toBe('stylized')
+    const cuts=snap().cuts
+    expect(cuts.filter(c=>c.vortex).map(c=>c.depth)).toEqual([5.5])
+    expect(cuts.filter(c=>c.pillar).map(c=>c.depth)).toContain(1.8)
+    await page.waitForTimeout(450)
+    await page.screenshot({path:testInfo.outputPath('hellfire-remate.png')})
     expect(errors).toEqual([])
   }finally{close()}
 })

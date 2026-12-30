@@ -1296,3 +1296,35 @@ test('Descent prepares procedural sectors without moving the live floor or colli
     world.free();
   }
 });
+
+test('Vortex reuses crater materials across growing cuts and discards mismatched predictions', async () => {
+  const { ImpactPreparation } = await load('src/client/magic/ImpactPreparation');
+  const { ChannelMaterials } = await load('src/client/magic/RiftChannel');
+  const scene=new THREE.Scene(), groundGroup=new THREE.Group();
+  const floor=new THREE.Mesh(new THREE.BoxGeometry(100,1,100));
+  floor.userData.mapObjectType='environment_ground';
+  groundGroup.add(floor);
+  scene.add(groundGroup);
+  const g={sceneManager:{scene},groundGroup,environmentConfig:{},proceduralTerrain:{settings:{enabled:false}}};
+  const materials=new ChannelMaterials();
+  let releases=0;
+  for(const mat of [materials.pieces,materials.walls])mat.addEventListener('dispose',()=>releases++);
+  for(const width of [5,10]){
+    const cut={...cast({destruction:2,breakProps:true}),vortex:'v',width};
+    const plan=new ImpactPreparation(g,new RiftGround(g),[cut],9000,cut,materials);
+    try {
+      for(let i=0;i<300&&!plan.complete;i++)plan.step();
+      assert.ok(plan.complete);
+      assert.ok(plan.channel.root.children.some(child=>child.material===materials.pieces));
+      assert.equal(plan.matches([{...cut,width:width+1}]),false);
+      assert.equal(plan.matches([{...cut,x:cut.x+1}]),false);
+      const moved=[{...cut,y:cut.y+.1}];
+      assert.equal(plan.matches(moved),true);
+      assert.equal(plan.breaks(moved),undefined);
+    } finally { plan.dispose(); }
+    assert.equal(releases,0);
+    assert.equal(scene.children.length,1);
+  }
+  materials.dispose();
+  assert.equal(releases,2);
+});

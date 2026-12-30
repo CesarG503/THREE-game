@@ -1,6 +1,7 @@
 import { impactPanel, rockPanel } from './ImpactPanel';
 import { vortexControls, vortexOptions, type VortexOptions } from '../../../server/shared/vortex';
-import type { SkillKit } from '../../../server/shared/sword';
+import { artFields, pillarOptions, type ArtOptions } from '../../../server/shared/bladeArts';
+import { skillTabs, skillCheck, skillRange, skillReset } from './SkillPanel';
 
 type Param = keyof typeof vortexControls;
 const sections: [string, [Param, string, string][], string][] = [
@@ -76,82 +77,127 @@ const sections: [string, [Param, string, string][], string][] = [
   ['Clima', [], ''],
 ];
 
-export function vortexSettings(kit: SkillKit, key: string, descent = false) {
+type ImpactProfile = {
+  title: string;
+  options: VortexOptions;
+  flightKey?: string;
+  pillar?: ArtOptions['pillar'];
+  hints?: Record<string, string>;
+};
+const rideControls = [
+  'height',
+  'aim',
+  'range',
+  'length',
+  'radius',
+  'travel',
+  'damage',
+  'push',
+  'cooldown',
+] as const;
+export function impactSettings({ title, options: o, flightKey, pillar: p, hints }: ImpactProfile) {
   const box = document.createElement('section');
   box.className = 'vortex-tuning';
-  const o = descent ? kit.descent.options : kit.vortex;
-  const tabs = document.createElement('div'),
-    fields = document.createElement('div');
-  tabs.style.cssText =
-    'display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 10px;border-top:1px solid #475571;padding-top:12px';
-  box.append(tabs, fields);
-  const wheel = key.startsWith('Wheel');
+  const wheel = flightKey?.startsWith('Wheel');
   if (wheel) o.hold = false;
-  const buttons = sections.map(([title], idx) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = title;
-    b.hidden = descent && idx === 0;
-    b.style.cssText = 'flex:1;padding:5px 6px;font-size:12px;outline:none';
-    b.onclick = () => show(idx);
-    tabs.append(b);
-    return b;
-  });
-  function show(index: number) {
-    buttons.forEach((b, i) => {
-      b.setAttribute('aria-pressed', String(i === index));
-      b.style.background = i === index ? '#ffcf8a' : '#1d2940';
-      b.style.color = i === index ? '#37230c' : '#dce6fa';
-    });
-    const [, items, hint] = sections[index]!;
-    fields.replaceChildren();
-    if (sections[index]![0] === 'Clima') {
+  const titles = sections.map(([label]) => label).slice(flightKey ? 0 : 1);
+  if (p) titles.unshift('Recorrido');
+  skillTabs(box, titles, (section, fields, refresh) => {
+    const note = (text: string) => {
+      const hint = document.createElement('small');
+      hint.textContent = text;
+      fields.append(hint);
+    };
+    const defaults = p ? pillarOptions() : vortexOptions();
+    const custom: Array<keyof typeof artFields.pillar> = [];
+    function slider(key: keyof typeof artFields.pillar) {
+      if (!p) return;
+      custom.push(key);
+      skillRange(fields, artFields.pillar[key], p[key], (n) => (p[key] = n));
+    }
+    if (p) {
+      skillCheck(fields, 'Estallido al terminar el recorrido', p.burst, (on) => {
+        p.burst = on;
+        refresh();
+      });
+      if (section === 'Recorrido') {
+        note(
+          'Sube sobre la columna y dirige el barrido con la cámara. Cada rival recibe un golpe por recorrido.',
+        );
+        rideControls.forEach(slider);
+        skillReset(fields, section, () => {
+          for (const id of rideControls) p[id] = artFields.pillar[id][5];
+          refresh();
+        });
+        return;
+      }
+      if (!p.burst && section !== 'Terreno') {
+        note('Activa el estallido para ajustar el remate. La columna y la zanja funcionan por separado.');
+        return;
+      }
+      if (section === 'Gravedad') slider('field');
+      if (section === 'Estallido') slider('burstDamage');
+      if (section === 'Terreno') {
+        skillCheck(fields, 'Abrir una grieta como RIFT', p.destroy, (on) => {
+          p.destroy = on;
+          refresh();
+        });
+        if (!p.destroy) {
+          note(
+            'El suelo y las construcciones quedan intactos. El fuego y el empuje del remate siguen disponibles.',
+          );
+          return;
+        }
+        skillCheck(fields, 'Romper construcciones y prefabs', p.props, (on) => {
+          p.props = on;
+          refresh();
+        });
+        slider('depth');
+      }
+      if (section === 'Clima' && !p.destroy) {
+        note('Activa la grieta en Terreno para crear clima alrededor del cráter.');
+        return;
+      }
+    }
+    if (section === 'Clima') {
       fields.append(impactPanel(o, true));
       return;
     }
-    const values = new Map<Param, () => void>();
-    if (index === 0) {
-      const l = document.createElement('label'),
-        check = document.createElement('input');
-      l.style.gridTemplateColumns = '1fr 20px';
-      check.type = 'checkbox';
-      check.checked = o.hold;
-      check.disabled = wheel;
-      check.onchange = () => {
-        o.hold = check.checked;
-        show(0);
-      };
-      l.append('Mantener sin límite hasta soltar', check);
-      fields.append(l);
+    const [, params, hint] = sections.find(([label]) => label === section)!;
+    const items = params.filter(
+      ([id]) =>
+        !p ||
+        (id !== 'rockCount' &&
+          (p.burst || !['ground', 'structures', 'core', 'depth'].includes(id)) &&
+          (p.props || !['structures', 'core'].includes(id))),
+    );
+    if (section === 'Vuelo') {
+      const input = skillCheck(fields, 'Mantener sin límite hasta soltar', o.hold, (on) => {
+        o.hold = on;
+        refresh();
+      });
+      input.disabled = !!wheel;
     }
-    if (index === 2) {
+    if (section === 'Terreno') {
       const select = document.createElement('select');
-      select.setAttribute('aria-label', descent ? 'Espada divina · Destrucción' : 'Vórtice · Destrucción');
+      select.setAttribute('aria-label', title + ' · Destrucción');
       select.add(new Option('Destrucción 1 · Clásica', '1'));
       select.add(new Option('Destrucción 2 · Fracturada', '2'));
+      if (p) o.destruction = p.rough ? 2 : 1;
       select.value = String(o.destruction);
       select.onchange = () => {
         o.destruction = Number(select.value);
-        show(index);
+        if (p) p.rough = o.destruction === 2;
+        refresh();
       };
       fields.append(select);
+      if (p?.rough) slider('rocks');
     }
-    if (index === 4) {
-      for (const [key, label] of [
-        ['fireStructures', 'Propagar a construcciones'],
-        ['fireSelf', 'Dañar también al lanzador'],
-      ] as const) {
-        const l = document.createElement('label'),
-          check = document.createElement('input');
-        l.style.gridTemplateColumns = '1fr 20px';
-        check.type = 'checkbox';
-        check.checked = o[key];
-        check.onchange = () => (o[key] = check.checked);
-        l.append(label, check);
-        fields.append(l);
-      }
+    if (section === 'Fuego') {
+      skillCheck(fields, 'Propagar a construcciones', o.fireStructures, (on) => (o.fireStructures = on));
+      skillCheck(fields, 'Dañar también al lanzador', o.fireSelf, (on) => (o.fireSelf = on));
     }
-    if (index === 5) {
+    if (section === 'Aspecto') {
       const group = document.createElement('div');
       group.style.cssText = 'display:flex;gap:6px;margin:8px 0 12px';
       group.setAttribute('aria-label', 'Estilo de fuego');
@@ -172,77 +218,59 @@ export function vortexSettings(kit: SkillKit, key: string, descent = false) {
           ')';
         btn.onclick = () => {
           o.fireStyle = value;
-          show(index);
+          refresh();
         };
         group.append(btn);
       }
       fields.append(group);
     }
+
+    let core: ReturnType<typeof skillRange> | undefined;
     for (const [id, name, unit] of items) {
       if (id === 'fireMix' && o.fireStyle !== 'hybrid') continue;
-      if (o.destruction !== 2 && ['scree', 'rockForce', 'rockCount'].includes(id)) continue;
-      const [min, max, step] = vortexControls[id];
-      const label = document.createElement('label'),
-        input = document.createElement('input'),
-        value = document.createElement('b');
-      label.style.gridTemplateColumns = 'minmax(94px,1.3fr) minmax(44px,1fr) 68px';
-      input.type = 'range';
-      input.setAttribute('aria-label', name);
-      input.min = String(min);
-      input.step = String(step);
-      if (id === 'charge' && o.hold) {
-        input.disabled = true;
-        label.style.opacity = '.6';
-      }
-      value.style.cssText = 'text-align:right;font-variant-numeric:tabular-nums;color:#ffdcaa';
-      values.set(id, () => {
-        input.max = String(id === 'core' ? Math.min(o.structures, max) : max);
-        input.value = String(o[id]);
-        value.textContent = input.disabled ? '∞' : o[id] + ' ' + unit;
+      if (o.destruction !== 2 && ['scree', 'rockCount', 'rockForce'].includes(id)) continue;
+      const label = p && id === 'depth' ? 'Profundidad del cráter' : name;
+      const update = skillRange(fields, [label, unit, ...vortexControls[id]], o[id], (value) => {
+        o[id] = value;
+        if (id === 'structures') {
+          o.core = Math.min(o.core, value);
+          core?.(o.core, Math.min(vortexControls.core[1], value));
+        }
       });
-      input.oninput = () => {
-        o[id] = input.valueAsNumber;
-        if (id === 'structures') o.core = Math.min(o.core, o.structures);
-        values.forEach((fn) => fn());
-      };
-      label.append(name, input, value);
-      fields.append(label);
+      if (id === 'core') {
+        core = update;
+        update(o.core, Math.min(o.structures, vortexControls.core[1]));
+      }
+      if (id === 'charge' && o.hold) update(o.charge, undefined, true);
     }
-    values.forEach((fn) => fn());
-    if (index === 2 && o.destruction === 2) fields.append(rockPanel(o));
-    const note = document.createElement('small'),
-      reset = document.createElement('button');
-    note.textContent =
-      index === 0 && wheel
+    if (section === 'Terreno' && o.destruction === 2) fields.append(rockPanel(o));
+    note(
+      section === 'Vuelo' && wheel
         ? 'Para mantener la carga, asigna una tecla o un botón en lugar de la rueda.'
-        : index === 0 && o.hold
-          ? 'WASD para volar, salto para subir y agacharse para bajar. Suéltalo para lanzar hacia donde miras tras la carga mínima de 0,85 s.'
-          : hint;
-    reset.type = 'button';
-    reset.textContent = 'Restablecer ' + sections[index]![0].toLowerCase();
-    reset.style.fontSize = '11px';
-    reset.onclick = () => {
-      const defaults: VortexOptions = vortexOptions();
+        : section === 'Vuelo' && o.hold
+          ? 'WASD para volar, salto para subir y agacharse para bajar. Suelta para lanzar tras la carga mínima de 0,85 s.'
+          : (hints?.[section] ?? hint),
+    );
+    skillReset(fields, section, () => {
       for (const [id] of items) o[id] = defaults[id];
-      if (index === 0) o.hold = false;
-      if (index === 5) o.fireStyle = defaults.fireStyle;
-      if (index === 2) {
+      if (p) for (const id of custom) p[id] = artFields.pillar[id][5];
+      if (section === 'Vuelo') o.hold = false;
+      if (section === 'Aspecto') o.fireStyle = defaults.fireStyle;
+      if (section === 'Terreno') {
         o.destruction = defaults.destruction;
         o.rocks = defaults.rocks;
+        if (p) {
+          p.rough = true;
+          p.props = true;
+          p.rocks = artFields.pillar.rocks[5];
+        }
       }
-      if (index === 4) {
+      if (section === 'Fuego') {
         o.fireStructures = defaults.fireStructures;
         o.fireSelf = defaults.fireSelf;
       }
-      show(index);
-    };
-    if (descent && index === 1)
-      note.textContent =
-        'La gravedad afecta a los objetos durante la caída. Los jugadores de la escena permanecen inmóviles hasta el estallido.';
-    if (descent && index === 3)
-      note.textContent = 'La pausa separa el momento en que la espada se clava del estallido final.';
-    fields.append(note, reset);
-  }
-  show(descent ? 1 : 0);
+      refresh();
+    });
+  });
   return box;
 }

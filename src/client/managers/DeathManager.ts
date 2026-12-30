@@ -34,6 +34,7 @@ export class DeathManager {
 	public isSpectator = false;
 	public spectatorTargetId: string | null = null;
 	public currentSpectatorPerspective: "first_person" | "third_person" = "third_person";
+	private lifeSpent = false;
 	private previousCameraMode: any = null;
 	private previousIsFirstPerson: boolean | null = null;
 	private previousCameraControllerSmoothing: number | null = null;
@@ -229,6 +230,7 @@ export class DeathManager {
 			}
 		}
 
+		this.lifeSpent = false;
 		let willRespawn = true;
 		if (mode.respawnPolicy === "none" || mode.respawnPolicy === "spectator") {
 			willRespawn = false;
@@ -236,6 +238,7 @@ export class DeathManager {
 			willRespawn = false;
 		} else if (this.remainingLives > 0) {
 			this.remainingLives--;
+			this.lifeSpent = true;
 		}
 
 		// Emit events to game and logic systems
@@ -281,7 +284,8 @@ export class DeathManager {
 		this.startDeathExperience(deathState);
 
 		// Online: report the death; the server answers with verified killer data. Wait briefly for it.
-		const reported = this.game?.networkManager?.sendPlayerDied?.(context.cause, projectileId) === true;
+		const echo = this.game.blade?.vortex?.echo?.onDeath(delay, mode.deathScreen?.experience);
+		const reported = this.game?.networkManager?.sendPlayerDied?.(context.cause, projectileId, echo) === true;
 		if (reported && VERIFIED_KILL_WAIT_MS > 0) {
 			this.cancelPendingPresentation();
 			this.pendingDeathPresentation = {
@@ -345,6 +349,9 @@ export class DeathManager {
 	private presentDeath(deathState: DeathState) {
 		this.cancelPendingPresentation();
 		if (this.lastDeathState !== deathState) return; // superseded (respawned meanwhile)
+		// The role animation runs normally. Echo owns the return instead of the
+		// death menu, checkpoint timer or spectator transition.
+		if (this.game.blade?.vortex?.echo?.returning) return;
 		const mode = deathState.activeMode;
 		const willRespawn = deathState.willRespawn;
 		const delay = deathState.respawnDelay;
@@ -399,6 +406,7 @@ export class DeathManager {
 	 * Returns true if the player is allowed to respawn right now, based on mode settings and countdown.
 	 */
 	public canRespawnNow(): boolean {
+		if (this.game.blade?.vortex?.echo?.returning) return false;
 		const mode = this.getActiveMode();
 		if (mode.respawnPolicy === "none" || mode.respawnPolicy === "spectator") {
 			return false;
@@ -462,10 +470,22 @@ export class DeathManager {
 		}
 	}
 
-	/**
-	 * Respawns the player according to policy and checkpoint.
-	 */
-	public executeRespawn(options?: { forceStart?: boolean; force?: boolean; fromTimer?: boolean }) {
+	/** Keep the role animation until the shared scene takes over. */
+	public holdForEcho(transition = false) {
+		if (!this.isProcessingDeath) return;
+		this.clearTimer();
+		this.cancelPendingPresentation();
+		if (transition) this.stopDeathExperience();
+		this.deathScreen.hide();
+	}
+
+	public cancelEcho() {
+		if (this.lastDeathState && this.isProcessingDeath) this.presentDeath(this.lastDeathState);
+	}
+
+	/** Respawn from a checkpoint, a new round or the confirmed clock exit. */
+	public executeRespawn(options?: { forceStart?: boolean; force?: boolean; fromTimer?: boolean; echo?: THREE.Vector3 }) {
+		if (!options?.echo && this.game.blade?.vortex?.echo?.returning) return;
 		if (!options?.forceStart && !options?.force && !options?.fromTimer && !this.canRespawnNow()) {
 			return;
 		}
@@ -482,12 +502,14 @@ export class DeathManager {
 		this.lastDeathState = null;
 		const character = this.game?.character;
 		if (!character) return;
-		this.game?.networkManager?.sendPlayerRespawn?.();
+		if (!options?.echo) this.game?.networkManager?.sendPlayerRespawn?.();
 		this.game?.roomDay?.respawn?.();
 
-		const race = this.game.checkpointSystem?.recovery?.takeRespawn?.(!!options?.forceStart);
+		const race = this.game.checkpointSystem?.recovery?.takeRespawn?.(!!options?.forceStart || !!options?.echo);
 		let targetPos: THREE.Vector3;
-		if (race) {
+		if (options?.echo) {
+			targetPos = options.echo;
+		} else if (race) {
 			targetPos = race.position;
 		} else if (options?.forceStart || mode.respawnPolicy === "start") {
 			targetPos = character.startPosition.clone();
@@ -514,11 +536,16 @@ export class DeathManager {
 			}
 			respawned = true;
 		}
-		if (respawned && race) race.finish();
+		if (respawned && options?.echo) {
+			if (this.lifeSpent && this.remainingLives !== null) this.remainingLives++;
+			this.lifeSpent = false;
+			character.verticalVelocity = 0;
+			character.momentum?.set(0,0,0);
+		} else if (respawned && race) race.finish();
 		else if (respawned && (options?.forceStart || mode.respawnPolicy !== "checkpoint" || !this.currentCheckpoint)) {
 			this.game.playSession?.respawnVehicle?.();
 		}
-		if (respawned) equipInitialInventory(this.game, true);
+		if (respawned && !options?.echo) equipInitialInventory(this.game, true);
 		if (respawned) character.startRespawnProtection?.(mode.respawnProtection);
 		if (respawned) this.game?.observerCamera?.onRaceEvent?.("spawn");
 
@@ -855,6 +882,8 @@ export class DeathManager {
 	 * Resets lives and state on round or mode reset.
 	 */
 	public reset() {
+		this.cancelPendingPresentation();
+		this.lastDeathState = null;
 		this.stopDeathExperience();
 		this.clearTimer();
 		this.isProcessingDeath = false;

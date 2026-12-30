@@ -1,3 +1,4 @@
+import { createVortex, vortexOptions, type VortexOptions } from './vortex.js';
 import type { Vector3 } from '../types.js';
 import type { BladeCue, BladeStep } from './sword.js';
 import { riftSettings, riftStart, RIFT_IMPACT_MS, type RiftCast } from './rift.js';
@@ -43,6 +44,8 @@ export const artFields = {
     depth: ['Profundidad', 'm', 0.1, 12, 0.1, 2.5],
     rocks: ['Escombros físicos', '', 0, 24, 1, 10],
     cooldown: ['Recarga', 's', 4, 60, 0.5, 15],
+    field: ['Radio de atracción', 'm', 3, 30, 1, 8],
+    burstDamage: ['Daño del estallido', 'PV', 0, 300, 1, 35],
   },
 } as const;
 export type ArtName = keyof typeof artFields;
@@ -50,10 +53,31 @@ type Values<K extends ArtName> = { -readonly [P in keyof (typeof artFields)[K]]:
 export type ArtOptions = {
   flying: Values<'flying'>;
   wave: Values<'wave'>;
-  pillar: Values<'pillar'> & { destroy: boolean; props: boolean; rough: boolean };
+  pillar: Values<'pillar'> & {
+    destroy: boolean;
+    props: boolean;
+    rough: boolean;
+    burst: boolean;
+    impact: VortexOptions;
+  };
 };
 export const isArt = (name: string): name is ArtName =>
   name === 'flying' || name === 'wave' || name === 'pillar';
+// Preserve legacy trench depth (tenths of a metre) and the original total
+// rock budget. The optional finisher uses the same settings as other impacts.
+export function pillarOptions(raw?: Partial<VortexOptions>) {
+  return vortexOptions({
+    ground: 4,
+    structures: 5,
+    core: 2,
+    pull: 75,
+    pause: 0.55,
+    fire: 3,
+    fireSpread: 3,
+    shake: 48,
+    ...raw,
+  });
+}
 export function artOptions(input?: Partial<ArtOptions>): ArtOptions {
   function read<K extends ArtName>(key: K): Values<K> {
     const values = input?.[key] as Record<string, unknown> | undefined;
@@ -76,6 +100,8 @@ export function artOptions(input?: Partial<ArtOptions>): ArtOptions {
       destroy: input?.pillar?.destroy !== false,
       props: input?.pillar?.props !== false,
       rough: input?.pillar?.rough !== false,
+      burst: input?.pillar?.burst === true,
+      impact: pillarOptions(input?.pillar?.impact),
     },
   };
 }
@@ -183,6 +209,24 @@ export function artDamage(a: Art, step: BladeStep, phase: number) {
 }
 type Pillar = Extract<Art, { kind: 'pillar' }>;
 
+// The room derives this stationary impact from the last validated segment.
+// It is neither a new player action nor a second moving projectile.
+export function pillarFinish(c: BladeCue, a: Pillar, point: Vector3) {
+  const o = a.o;
+  if (!o.burst) return;
+  const v = createVortex(c, o.field, o.impact);
+  v.id = c.id + '-finish';
+  v.origin = { ...point };
+  v.baseY = v.landingY = point.y;
+  v.stamp = v.launch = c.stamp + artEnd(a);
+  v.targeted = true;
+  v.distance = 0;
+  v.pillar = { damage: o.burstDamage, destroy: o.destroy, props: o.props };
+  v.options.destruction = o.rough ? 2 : 1;
+  v.options.rockCount = Math.floor(o.rocks / 3);
+  return v;
+}
+
 // Follow actual capsule positions (including turns and obstructions), not the
 // initial crosshair. Budget displacement by elapsed travel, never by packet count.
 export function pillarTrail(origin: Vector3) {
@@ -219,8 +263,9 @@ export function advancePillar(
       const dx = len > 0.001 ? (to.x - anchor.x) / len : c.dx,
         dz = len > 0.001 ? (to.z - anchor.z) / len : c.dz;
       const pad = o.radius * 0.88;
+      const total = o.burst ? o.rocks - Math.floor(o.rocks / 3) : o.rocks;
       const rocks =
-        Math.floor(o.rocks * (final ? 1 : (stage + 1) / count)) - Math.floor((o.rocks * stage) / count);
+        Math.floor(total * (final ? 1 : (stage + 1) / count)) - Math.floor((total * stage) / count);
       cut = {
         ...riftSettings({
           damage: 0,
@@ -228,6 +273,9 @@ export function advancePillar(
           depth: o.depth,
           width: o.radius * 2,
           rockCount: rocks,
+          rockForce: o.impact.rockForce,
+          rocks: o.impact.rocks,
+          scree: o.impact.scree,
           breakProps: o.props,
           structuralGravity: o.props,
           shake: 22,

@@ -401,7 +401,10 @@ export class Game {
 		this.paintSystem = new PaintSystem(this);
 		this.networkManager.onPaint = message => this.paintSystem.receive(message);
 		this.networkManager.particleSystem = this.character.particleSystem;
-		this.networkManager.onPlayerLeft = id => this.checkpointSystem.leave(id);
+		this.networkManager.onPlayerLeft = id => {
+			this.blade?.vortex.echo.remove(id);
+			this.checkpointSystem.leave(id);
+		};
 		this.platformSession = attachPlatformSession(this);
 
 		if (this.gameMode === "editor") {

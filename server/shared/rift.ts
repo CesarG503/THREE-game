@@ -219,6 +219,7 @@ export type RiftSync = {
   pastAreas?: import('./impactEnvironment.js').ClimateArea[];
   fires?: import('./vortexFire.js').FireField[];
   pillars?: import('./sword.js').BladeCue[];
+  echoes?: import('./clockEcho.js').ClockEcho[];
   vortices?: import('./vortex.js').Vortex[];
   cuts: RiftCast[];
   live?: string;

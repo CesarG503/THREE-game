@@ -1,7 +1,7 @@
 import type * as T from 'three';
 import type { RiftCast } from '../../../server/shared/rift';
 import type { FutureTerrain } from '../terrain/ProceduralTerrain';
-import { prepareChannel, type PreparedChannel } from './RiftChannel';
+import { prepareChannel, type ChannelMaterials, type PreparedChannel } from './RiftChannel';
 import type { PreparedGround, RiftGround } from './RiftGround';
 import { constructionTypes, planBreaks, type Break } from './RiftStructures';
 
@@ -18,12 +18,14 @@ export function baseHeight(terrain: any, x: number, z: number) {
 
 // A packet may transfer debris ownership or limit rock count without moving
 // the crater. Only compare inputs to the geometry and the support graph.
-function signature(cuts: RiftCast[]) {
+function signature(cuts: RiftCast[], procedural: boolean) {
   return JSON.stringify(
     cuts.map((c) => [
       c.id,
       c.x,
-      c.y,
+      // On flat maps height only affects structural support, never the
+      // projected opening. The caster bobs vertically during absorption.
+      c.vortex && !procedural ? undefined : c.y,
       c.z,
       c.dx,
       c.dz,
@@ -105,13 +107,18 @@ export class ImpactPreparation {
     ground: RiftGround,
     readonly cut: RiftCast[],
     readonly when: number,
+    readonly planned = cut.at(-1),
+    private materials?: ChannelMaterials,
   ) {
-    this.key = signature(cut);
+    this.key = signature(cut, g.proceduralTerrain.settings.enabled);
     this.field = g.proceduralTerrain.field;
     this.work = this.build(ground);
   }
   matches(cuts: RiftCast[]) {
-    return this.field === this.g.proceduralTerrain.field && this.key === signature(cuts);
+    return (
+      this.field === this.g.proceduralTerrain.field &&
+      this.key === signature(cuts, this.g.proceduralTerrain.settings.enabled)
+    );
   }
   step() {
     if (this.complete) return;
@@ -130,8 +137,18 @@ export class ImpactPreparation {
     else yield* ground.prepare(this.cut, this.floors);
     yield;
     const terrain = this.terrain ?? t;
-    this.channel = yield* prepareChannel(g, this.cut, terrain);
+    this.channel = yield* prepareChannel(g, this.cut, terrain, this.materials);
     yield;
+    const manager = g.sceneManager;
+    if (manager.renderer?.compile && manager.camera) {
+      const materials = manager.renderer.compile(this.channel.root, manager.camera, manager.scene);
+      yield;
+      for (const material of materials) {
+        const p = manager.renderer.properties.get(material).currentProgram;
+        if (p?.program && p.isReady?.() !== false) p.getUniforms();
+        yield;
+      }
+    }
     const { scene } = g.sceneManager;
     this.unchanged = buildings(g);
     yield;
@@ -144,7 +161,7 @@ export class ImpactPreparation {
     if (this.terrain) yield* t.prepareVolumes(this.terrain);
   }
   breaks(cuts: RiftCast[]) {
-    if (!this.parts || !this.unchanged?.()) return;
+    if (!this.parts || cuts.some((cut, i) => cut.y !== this.cut[i]?.y) || !this.unchanged?.()) return;
     const byId = new Map(cuts.map((c) => [c.id, c]));
     for (const part of this.parts) {
       part.owner = byId.get(part.owner.id)!;

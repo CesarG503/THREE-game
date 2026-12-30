@@ -122,6 +122,10 @@ export class BladeCombat {
     }
     if (this.holdKey && this.holdKey === code) this.released = true;
   }
+  interruptForScene() {
+    this.cancel();
+    this.g.rifts.cancel();
+  }
   private cancel() {
     if (this.riftKey) {
       this.g.rifts.cancel();
@@ -325,6 +329,10 @@ export class BladeCombat {
       grade,
       factor,
     };
+    if (move === 'echo') {
+      if (!g.networkManager?.isConnected) this.vortex.echo.local(cue, kit.echo);
+      return;
+    }
     if (move === 'dash') this.dash = { dir, start: now, roll };
     else if (move !== 'guard') g.character.cancelProtectionOnAttack?.();
     if (art) {
@@ -425,14 +433,21 @@ export class BladeCombat {
     this.effects.swing(a);
   }
   receive(event: BladeCue | BladeHit) {
+    if (event.type === 'bladeCue' && event.echo) {
+      this.vortex.echo.receive(event.echo);
+      return;
+    }
     if (event.type === 'bladeCue' && event.vortex) {
+      if (event.vortex.pillar) {
+        this.vortex.receive(event.vortex, event.cancelled);
+        return;
+      }
       if (event.vortex.descent) {
         this.vortex.receive(event.vortex, event.cancelled);
         if (event.tracking) return;
         if (!event.cancelled && event.owner === this.own) this.vortex.sampleFloor(event.vortex);
         if (!event.cancelled && this.vortex.frozen) {
-          this.cancel();
-          this.g.rifts.cancel();
+          this.interruptForScene();
         }
         if (!event.cancelled && this.now() - event.stamp < 900) this.animate(event);
         return;
@@ -484,7 +499,11 @@ export class BladeCombat {
       }
       return;
     }
-    if (document.hidden || this.now() - event.stamp > 900) return;
+    if (
+      (document.hidden || this.now() - event.stamp > 900) &&
+      !(event.type === 'bladeHit' && event.move === 'echo' && event.damage > 0)
+    )
+      return;
     const g = this.g,
       own = this.own;
     if (event.type === 'bladeCue') {
@@ -522,9 +541,15 @@ export class BladeCombat {
       !g.character.noClip &&
       this.now() - event.stamp < 450 &&
       !this.vortex.charging
-    )
-      g.character.applyImpulse(new T.Vector3().copy(impulse));
-    if (victim && !g.character.isDead && !g.character.noClip) {
+    ) {
+      const force = new T.Vector3().copy(impulse);
+      const ride = g.vehicleSystem;
+      if (event.move === 'echo' && ride?.mounted) {
+        // The driver owns vehicle physics. Passengers share the same push.
+        if (ride.isDriver) ride.applyImpulse(ride.mounted, force);
+      } else g.character.applyImpulse(force);
+    }
+    if (event.damage > 0 && victim && !g.character.isDead && !g.character.noClip) {
       g.character.takeDamage(
         event.damage,
         event.id.endsWith('-burn') && attacker
@@ -533,17 +558,28 @@ export class BladeCombat {
               shooterPlayerId: event.owner,
               weaponId: SWORD_ID,
               weaponLabel:
-                event.move === 'descent'
-                  ? 'Fire God Sword Descent'
-                  : event.move === 'vortex'
-                    ? 'Vórtice astral'
-                    : 'Defensa astral',
+                event.move === 'pillar'
+                  ? 'Hellfire Pillar'
+                  : event.move === 'echo'
+                    ? 'Eco del reloj'
+                    : event.move === 'descent'
+                      ? 'Fire God Sword Descent'
+                      : event.move === 'vortex'
+                        ? 'Vórtice astral'
+                        : 'Defensa astral',
               projectileId: event.id,
               headshot: false,
             },
       );
     }
-    if (event.move === 'descent' || event.move === 'vortex' || this.now() - event.stamp > 420) return;
+    if (
+      event.move === 'echo' ||
+      (event.move === 'pillar' && (event.id.endsWith('-finish') || event.id.endsWith('-burn'))) ||
+      event.move === 'descent' ||
+      event.move === 'vortex' ||
+      this.now() - event.stamp > 420
+    )
+      return;
     const a = this.motion.get(event.owner)?.cue;
     this.effects.hit(pos, event.stamp, a ? Math.atan2(a.dx, a.dz) : 0);
     if ((!attacker && !victim) || event.id === this.lastFeedback) return;
@@ -859,8 +895,18 @@ export class BladeCombat {
       );
       void this.effects.preload();
     }
-    if (equipped?.blade.slots.some((s) => s.skill === 'vortex' || s.skill === 'descent'))
+    if (equipped?.blade.slots.some((s) => s.skill === 'echo')) this.vortex.echo.preload();
+    if (
+      equipped?.blade.slots.some(
+        (s) =>
+          s.skill === 'vortex' ||
+          s.skill === 'descent' ||
+          (s.skill === 'pillar' && equipped.blade.arts.pillar.burst),
+      )
+    )
       this.vortex.preload();
+    if (equipped?.blade.slots.some((s) => s.skill === 'vortex'))
+      this.vortex.prepareEquipped(equipped.blade.vortexRadius);
     this.bind();
     this.arts.update(now, available ? equipped?.blade.arts : undefined);
     if (!available) {
@@ -900,7 +946,15 @@ export class BladeCombat {
       }
       if (this.riftKey && !g.rifts.charging) this.riftKey = undefined;
       this.clock.ready.rift = g.rifts.readyAt;
-      this.hud?.show(now, equipped!.blade, this.clock, cast, !!this.riftKey, this.arts.title);
+      this.hud?.show(
+        now,
+        equipped!.blade,
+        this.clock,
+        cast,
+        !!this.riftKey,
+        this.arts.title,
+        this.vortex.echo.remaining(now),
+      );
       this.send();
       for (const a of this.pending.values()) {
         const age = now - a.stamp;

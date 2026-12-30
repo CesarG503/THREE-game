@@ -363,6 +363,7 @@ export class RemotePlayer {
     }
 
     update(dt: number, skipDetailedAnimation = false) {
+        if (this.polygonModelSkin.motion.cinematicWalk) skipDetailedAnimation = false;
         const ride = this.state.motorbike;
         const isRiding = Boolean(ride && [ride.speed, ride.steering, ride.lean, ride.riderLean].every(Number.isFinite));
 

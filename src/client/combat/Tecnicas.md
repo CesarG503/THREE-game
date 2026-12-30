@@ -34,11 +34,17 @@ Pulsa **B** una vez. [Hellfire Pillar #77](https://00gamedevs.com/en/effects/hel
 
 | Panel | Valores iniciales |
 |---|---|
-| Ascenso y mira | Altura de 7 m, ascenso de 450 ms y alcance de mira de 18 m. |
-| Fuego | Recorrido de 24 m en 2,1 s con radio de 3 m. Hace 75 de daño una vez por rival. Recarga de 15 s al terminar. |
-| Destrucción | Zanja de 2,5 m de profundidad con diez escombros físicos en total. Puedes conservar las construcciones, usar los bordes clásicos o apagar la fractura. |
+| Recorrido | Altura de 7 m, ascenso de 450 ms y mira de 18 m. Recorres 24 m en 2,1 s. La columna mide 3 m de radio y hace 75 de daño una vez por rival. La recarga de 15 s empieza al terminar. |
+| Gravedad | El remate atrae a los rivales y objetos en un radio de 8 m durante la pausa. Con la pausa en cero, explota directamente. |
+| Terreno | La zanja tiene 2,5 m de profundidad. El cráter final tiene su propio control de profundidad. Puedes proteger las construcciones, cambiar el tipo de destrucción o apagar ambas excavaciones. |
+| Estallido | Tras 0,55 s de pausa, el remate hace hasta 35 de daño base por distancia. Ajusta impulso, temblor y distorsión por separado. |
+| Fuego | Las llamas duran 3 s y se pueden extender hasta 3 m adicionales. Puedes apagar el fuego con duración 0 o dejarlo visual con daño 0. |
+| Aspecto | Llamas realistas, ilustradas o híbridas con ajustes de humo, brasas y viento. |
+| Clima | Activa un clima local en el cráter final y ajusta su duración y desvanecimiento. Requiere la grieta. |
 
-La sala sigue las posiciones del jinete y une tramos superpuestos de la zanja. El fuego termina con el recorrido. La grieta comparte la física de RIFT y conserva su propia recarga. Las espadas anteriores conservan el tiempo de apuntado como duración del ascenso, con un máximo de 1,5 s.
+**Estallido al terminar el recorrido** viene desmarcado. Así, las espadas actuales siguen abriendo su zanja y la columna se apaga al acabar el trayecto. Al marcarlo, la sala coloca el remate en el último tramo que recorrió el jugador. Puedes combinar el golpe de la columna y el estallido, cada uno con su propio daño. Los ajustes del remate se conservan al desmarcarlo.
+
+En Destrucción 2 hay diez escombros físicos de partida. Al activar el remate se reserva un tercio para el cráter, redondeando hacia abajo. La grieta usa la física de RIFT y conserva su propia recarga. Las espadas anteriores conservan el tiempo de apuntado como duración del ascenso, con un máximo de 1,5 s.
 
 ### Y · Fire God Sword Descent
 
@@ -49,6 +55,25 @@ Al pulsar, la sala selecciona al rival vivo más cercano dentro del radio. Quien
 De fábrica, el radio de escena es de 50 m, el descenso dura 4,5 s, la pausa dura 0,45 s y la recarga es de 30 s. El radio base de daño mide 16 m desde la espada. Al explotar aumenta un 35 % y aplica una vez hasta 110 de daño base con caída por distancia. El fuego puede herir después, con su propio intervalo. Los ajustes de **Gravedad**, **Terreno**, **Estallido**, **Fuego**, **Aspecto** y **Clima** se guardan por separado para esta habilidad.
 
 El efecto [Fire God Sword Descent #89](https://00gamedevs.com/en/effects/fire-god-sword/) conserva el aviso MIT del autor en el archivo de la exportación. El tiempo visual de caída y la explosión siguen el reloj de la sala.
+
+### U · Eco del reloj
+
+Abre **E → Librería de Objetos → Espada · Defensa astral → + Eco del reloj**. Si añades una ranura, se propone **U**. Si reutilizas una vacía, conserva su tecla. El icono indica la asignación y los segundos restantes de la marca.
+
+Pulsa una vez para dejar [Magic Clock Summon #110](https://00gamedevs.com/en/effects/magic-clock-summon/) en tu posición durante **12 s**. Puedes moverte, seguir el combo, cambiar de arma, hacer y recibir daño. Si sigues vivo al vencer el plazo, el sello desaparece. La recarga empieza al marcar.
+
+Si mueres a tiempo, primero se ejecuta la animación de muerte del rol. La espera se ajusta a sus fases y dura entre 0,9 y 8 s. Al terminar, la sala elige a los jugadores cercanos al sello e incluye siempre al lanzador. La cámara toma el control y el HUD se oculta temporalmente. Los demás jugadores pueden continuar la partida.
+
+| Tiempo desde que empieza la escena | Acción |
+|---|---|
+| 0 s | Las chispas se concentran sobre la marca. |
+| 1,45 s | [Dark Pillar Burst #80](https://00gamedevs.com/en/effects/dark-pillar-burst/) golpea el suelo y hace daño una vez a quienes estén cerca, salvo al lanzador. |
+| 4,45 s | Tras tres segundos dentro del pilar, el personaje sale caminando en la dirección de la invocación. El recorrido de hasta 2,6 m se acorta ante una pared o un desnivel. |
+| 6,65 s | Revive con la salud completa, su inventario y sus recargas. El regreso no gasta una vida adicional del rol. |
+| 6,97 s | La onda empuja a los demás participantes y devuelve el control. |
+| 7,79 s | La cámara termina de volver y se recupera la visibilidad del HUD de cada rol. |
+
+Desde la ranura puedes ajustar el radio de la escena y la onda (50 m), el radio del pilar (8 m), el empuje máximo (16 m/s), el daño base (65) y la recarga (45 s). Los dos últimos controles usan porcentajes. El radio del pilar queda dentro del radio de la escena. La muerte cuenta para las reglas de la partida y el regreso se cancela si termina la ronda.
 
 ## Otros efectos que ya usa la espada
 
@@ -66,7 +91,6 @@ Son propuestas de juego basadas en el [catálogo de efectos de 00GameDevs](https
 
 | Habilidad propuesta | Efectos | Cómo se jugaría | Cómo contrarrestarla |
 |---|---|---|---|
-| **Eco del reloj** | [Magic Clock Summon #110](https://00gamedevs.com/en/effects/magic-clock-summon/) | Marca tu posición durante tres segundos. Pulsa otra vez para volver a ella. Conservas el daño recibido y las recargas. | Vigila el símbolo y prepara un golpe de área en el regreso. |
 | **Ciclón ascendente** | [Energy Tornado #108](https://00gamedevs.com/en/effects/energy-tornado/) | Eleva brevemente a quienes estén en el centro. El usuario puede saltar para encadenar el corte descendente de X. | Sal del círculo durante la carga o usa una carrera lateral. |
 | **Mil tajos** | [Thousand Slashes #83](https://00gamedevs.com/en/effects/thousand-slashes/) | Tres aciertos de ritmo abren una ventana de remate. Dos pulsos de daño y un corte final atraviesan el área marcada. | Interrumpe la preparación o sal por detrás. |
 | **Guardia de espejo** | [Energy Shield #104](https://00gamedevs.com/en/effects/energy-shield/) | Un bloqueo preciso refleja el primer proyectil frontal. Un bloqueo tardío solo reduce daño. | Amaga el disparo o ataca por el flanco. |

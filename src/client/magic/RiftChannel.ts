@@ -22,10 +22,27 @@ export function flatSurface(cuts: RiftCast[], x: number, z: number) {
   }
   return y;
 }
-export function makeChannel(g: any, input: RiftCast | RiftCast[]) {
-  return finish(prepareChannel(g, Array.isArray(input) ? input : [input])).attach();
+// The crater and its replacement share the same PBR programs. A discarded
+// preview releases geometry, never the materials still used by the world.
+export class ChannelMaterials {
+  readonly pieces = rubbleMaterial(0xffffff);
+  readonly walls = rubbleMaterial(0xffffff, true);
+  dispose() {
+    this.pieces.dispose();
+    this.walls.dispose();
+  }
 }
-export function* prepareChannel(g: any, cuts: RiftCast[], terrain = g.proceduralTerrain) {
+export function makeChannel(g: any, input: RiftCast | RiftCast[], materials?: ChannelMaterials) {
+  return finish(
+    prepareChannel(g, Array.isArray(input) ? input : [input], g.proceduralTerrain, materials),
+  ).attach();
+}
+export function* prepareChannel(
+  g: any,
+  cuts: RiftCast[],
+  terrain = g.proceduralTerrain,
+  materials?: ChannelMaterials,
+) {
   const { walls } = yield* prepareBasin(g, cuts);
   const procedural = terrain.settings.enabled;
   yield;
@@ -152,7 +169,7 @@ export function* prepareChannel(g: any, cuts: RiftCast[], terrain = g.procedural
   const sample = procedural ? terrainSurfaceSampler(terrain.field, terrain.bounds) : null;
   const pieces = new T.InstancedMesh(
     new T.DodecahedronGeometry(1),
-    rubbleMaterial(0xffffff),
+    materials?.pieces ?? rubbleMaterial(0xffffff),
     cuts.reduce((sum, c) => sum + extra(c) + bankCount(c) + 2 * Math.ceil(c.length * 1.6), 0),
   );
   // The pieces have never reached the renderer before attach. Only release
@@ -276,7 +293,7 @@ export function* prepareChannel(g: any, cuts: RiftCast[], terrain = g.procedural
     root.add(pieces);
   } else {
     pieces.geometry.dispose();
-    pieces.material.dispose();
+    if (!materials) pieces.material.dispose();
     pieces.dispose();
   }
   pieces.userData.riftDecoration = true;
@@ -286,7 +303,7 @@ export function* prepareChannel(g: any, cuts: RiftCast[], terrain = g.procedural
     const geo = buffer(pos, idx);
     geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    const rock = new T.Mesh(geo, rubbleMaterial(0xffffff, true));
+    const rock = new T.Mesh(geo, materials?.walls ?? rubbleMaterial(0xffffff, true));
     rock.receiveShadow = true;
     root.add(rock);
     rock.userData.riftWalls = () => collider;
@@ -302,7 +319,7 @@ export function* prepareChannel(g: any, cuts: RiftCast[], terrain = g.procedural
     root.children.forEach((obj: T.Mesh) => {
       if (obj instanceof T.InstancedMesh) obj.dispose();
       obj.geometry.dispose();
-      (obj.material as T.Material).dispose();
+      if (!materials) (obj.material as T.Material).dispose();
     });
   };
   return {

@@ -1,3 +1,5 @@
+import { primeScene } from './DescentWarmup';
+import { ClockEchoSystem } from './ClockEchoSystem';
 import R from '@dimforge/rapier3d-compat';
 import { DescentCamera, RETURN_MS } from './DescentCamera';
 import { GroundFire } from './GroundFire';
@@ -15,6 +17,8 @@ import {
   type DescentSettings,
   throwVortex,
   scarTime,
+  CRACK_TIMES,
+  crackStage,
   vortexScar,
   MIN_CHARGE,
   HELD,
@@ -29,12 +33,14 @@ import {
   type VortexOptions,
   type Vortex,
 } from '../../../server/shared/vortex';
+import { RIFT_IMPACT_MS } from '../../../server/shared/rift';
 import type { Break } from '../magic/RiftStructures';
 import { loadArt, VortexVisual, type Art } from './VortexVisual';
 
 type Cast = {
   v: Vortex;
   preview?: ReturnType<typeof vortexScar>;
+  plannedAt?: number;
   local: boolean;
   ignited?: boolean;
   impact?: boolean;
@@ -46,9 +52,11 @@ type Cast = {
 };
 
 export class VortexSystem {
+  readonly echo: ClockEchoSystem;
   readonly fire: GroundFire;
   private cameraShot = new DescentCamera();
   get frozen() {
+    if (this.echo.frozen) return true;
     if (!this.casts.size) return false;
     const now = this.now();
     for (const { v } of this.casts.values()) if (watchingDescent(v, this.own, now)) return true;
@@ -73,14 +81,18 @@ export class VortexSystem {
     this.g.hud?.setCinematic?.(enabled);
   }
   beforeRender() {
-    if (!this.casts.size && !this.cinematic) return;
+    if (!this.casts.size && !this.cinematic && !this.echo.active) return;
     const now = this.now();
     const v = this.shotAt(now);
-    this.showShot(!!v);
+    const echo =
+      !this.g.sceneManager.renderer?.xr?.isPresenting && this.echo.beforeRender(now, this.reduced.matches);
+    this.showShot(!!v || !!echo);
+    if (echo) return;
     if (v) this.cameraShot.apply(this.g.sceneManager.camera, v, now, this.reduced.matches);
   }
   afterRender() {
     this.cameraShot.restore();
+    this.echo.afterRender();
   }
   sampleFloor(v: Vortex, local = false) {
     const { x, y, z } = v.origin;
@@ -124,6 +136,7 @@ export class VortexSystem {
   private lastFlash = -Infinity;
   private active?: { id: string; stage: 'release' | 'end'; elapsed: number; center: T.Vector3 };
   constructor(private g: any) {
+    this.echo = new ClockEchoSystem(g);
     this.fire = new GroundFire(g);
     g.sceneManager.worldEffect = this.render;
     this.unhook = g.sceneManager.addOverlayPass({
@@ -142,6 +155,62 @@ export class VortexSystem {
         console.warn('No se pudo cargar el vórtice', error);
       }));
   }
+  private spare?: { radius: number; visual: VortexVisual };
+  private priming?: Generator<void>;
+  private idle?: number;
+  private launchPrimed = false;
+  private launchWarm?: { id: string; work: Generator<void> };
+  private disposed = false;
+  private get pool() {
+    return (this.embers ??= new EmberPool(this.g.character.particleSystem.batchRenderer));
+  }
+  // At most one spare, only for an equipped sword, never during a live cast.
+  prepareEquipped(radius: number) {
+    if (
+      !this.art ||
+      this.disposed ||
+      typeof window === 'undefined' ||
+      this.idle !== undefined ||
+      this.casts.size ||
+      document.hidden ||
+      !this.g.sceneManager.renderer?.compile ||
+      !window.requestIdleCallback
+    )
+      return;
+    if (this.spare?.radius === radius && !this.priming) return;
+    this.idle = window.requestIdleCallback(() => {
+      this.idle = undefined;
+      if (this.disposed || this.casts.size || document.hidden) return;
+      try {
+        if (this.spare?.radius !== radius) {
+          this.spare?.visual.dispose();
+          this.spare = undefined;
+          const visual = new VortexVisual(this.art!, this.g, radius, this.pool);
+          this.spare = { radius, visual };
+          this.marker ??= new VortexTarget(this.g);
+          this.input ??= new T.WebGLRenderTarget(1, 1);
+          this.priming = visual.prime(this.marker.warmupMeshes, this.input);
+          return;
+        }
+        if (this.priming?.next().done) {
+          this.priming = undefined;
+          this.lens.prime(this.g.sceneManager.renderer);
+        }
+      } catch (error) {
+        this.priming = undefined;
+        console.warn('El vórtice se preparará al lanzar', error);
+      }
+    });
+  }
+  private visual(v: Vortex) {
+    if (!v.descent && !v.pillar && this.spare?.radius === v.radius) {
+      const visual = this.spare.visual;
+      this.spare = undefined;
+      this.priming = undefined;
+      return visual.attach();
+    }
+    return new VortexVisual(this.art!, this.g, v, this.pool);
+  }
   private get own() {
     return this.g.networkManager?.playerId ?? 'self';
   }
@@ -150,19 +219,19 @@ export class VortexSystem {
   }
   private held(now: number) {
     for (const c of this.casts.values())
-      if (!c.v.descent && c.v.owner === this.own && now < c.v.launch) return c;
+      if (!c.v.descent && !c.v.pillar && c.v.owner === this.own && now < c.v.launch) return c;
   }
   get framingFloor() {
     const now = this.now();
     for (const { v } of this.casts.values())
-      if (!v.descent && v.owner === this.own && now >= v.launch && now < blastTime(v) + 2100)
+      if (!v.descent && !v.pillar && v.owner === this.own && now >= v.launch && now < blastTime(v) + 2100)
         return v.origin.y - 0.78;
   }
   get framing() {
     if (!this.casts.size || this.reduced.matches || this.g.character?.isDead) return false;
     const now = this.now();
     for (const { v } of this.casts.values())
-      if (!v.descent && v.owner === this.own && now < blastTime(v) + 2100) return true;
+      if (!v.descent && !v.pillar && v.owner === this.own && now < blastTime(v) + 2100) return true;
     return false;
   }
   charge(now: number) {
@@ -186,6 +255,11 @@ export class VortexSystem {
     this.receive(v);
     this.casts.get(v.id)!.local = true;
   }
+  localFinish(v: Vortex) {
+    this.receive(v);
+    const cast = this.casts.get(v.id);
+    if (cast) cast.local = true;
+  }
   receive(v: Vortex, cancelled = false, sync = false) {
     const c = this.casts.get(v.id);
     if (cancelled) {
@@ -193,22 +267,29 @@ export class VortexSystem {
       return;
     }
     if (c) {
-      if (v.descent && v.landingY !== c.v.landingY) c.preview = undefined;
+      if (
+        v.launch !== c.v.launch ||
+        v.landingY !== c.v.landingY ||
+        v.distance !== c.v.distance ||
+        v.dx !== c.v.dx ||
+        v.dz !== c.v.dz
+      )
+        c.preview = undefined;
       c.v = v;
       return;
     }
-    if (this.now() > blastTime(v) && !v.descent) return;
+    if (this.now() > blastTime(v) + (v.pillar ? 900 : 0) && !v.descent) return;
     if (this.now() > endTime(v)) return;
     void this.preload();
     this.casts.set(v.id, {
       v,
       local: false,
       gravity: new VortexGravity(),
-      phase: v.descent ? 2 : 1,
+      phase: v.pillar && !v.pillar.destroy ? 3 : v.descent || v.pillar ? 2 : 1,
       trail: newTrail(),
       silentUntil: sync ? this.now() : 0,
     });
-    if (!v.descent && v.owner === this.own) {
+    if (!v.descent && !v.pillar && v.owner === this.own) {
       this.drift.set(0, 0, 0);
       this.altitude = 0;
     }
@@ -312,6 +393,7 @@ export class VortexSystem {
   }
   private remove(id: string) {
     this.g.rifts?.cancelImpact?.(id);
+    if (this.launchWarm?.id === id) this.launchWarm = undefined;
     this.casts.get(id)?.visual?.dispose();
     if (this.casts.get(id)?.v.owner === this.own) this.marker?.hide();
     this.casts.delete(id);
@@ -323,17 +405,85 @@ export class VortexSystem {
     for (const id of this.casts.keys()) this.remove(id);
     this.active = undefined;
     this.lastFlash = -Infinity;
+    this.echo.clear();
     this.fire.clear();
+  }
+  // Release uses a linear render target. Prime those shaders independently
+  // of the normal camera pass, just once per renderer, during the ascent.
+  private primeLaunch(v: Vortex, now: number) {
+    const { renderer, scene, camera } = this.g.sceneManager;
+    if (
+      this.reduced.matches ||
+      this.g.impacts?.enabled === false ||
+      !renderer?.compile ||
+      renderer.xr?.isPresenting
+    )
+      return;
+    if (!this.launchWarm && !this.launchPrimed && now - v.stamp > 680 && now < v.launch - 220) {
+      renderer.getDrawingBufferSize(this.size);
+      this.input ??= new T.WebGLRenderTarget(1, 1);
+      this.input.setSize(this.size.x, this.size.y);
+      this.launchWarm = { id: v.id, work: primeScene(renderer, scene, camera, [], this.input) };
+    }
+    if (this.launchWarm?.id !== v.id) return;
+    try {
+      if (now >= v.launch - 100 || this.launchWarm.work.next().done) {
+        this.launchWarm = undefined;
+        this.launchPrimed = true;
+      }
+    } catch (error) {
+      this.launchWarm = undefined;
+      this.launchPrimed = true;
+      console.warn('Se preparará el efecto durante el lanzamiento', error);
+    }
+  }
+  private nextImpact(c: Cast, now: number) {
+    const v = c.v,
+      stage = crackStage(v, now);
+    if (v.pillar && !v.pillar.destroy) return;
+    const phase = v.descent || v.pillar ? 2 : now < v.launch ? 0 : now < scarTime(v, 1) ? 1 : 2;
+    const offset = CRACK_TIMES.at(stage);
+    if (phase === 0 && (offset === undefined || v.stamp + offset > v.launch)) return;
+    const when = phase ? scarTime(v, phase) : v.stamp + offset!;
+    if (now >= when) return;
+    // New coordinates during flight supersede the speculative cut. Throttle
+    // re-planning while steering, then validate against the exact room packet.
+    if (
+      !c.preview ||
+      c.preview.time !== when - RIFT_IMPACT_MS ||
+      (phase === 0 && now - (c.plannedAt ?? 0) > 140)
+    ) {
+      const cut = vortexScar(v, phase, stage + 1);
+      if (!phase) {
+        cut.time = when - RIFT_IMPACT_MS;
+        const seq = c.local ? c.trail.seq : this.g.rifts.trailSequence?.(v.id);
+        if (seq) cut.id += '-' + seq;
+      }
+      const p = c.preview;
+      if (
+        !p ||
+        p.time !== cut.time ||
+        p.id !== cut.id ||
+        p.x !== cut.x ||
+        p.z !== cut.z ||
+        p.dx !== cut.dx ||
+        p.dz !== cut.dz
+      )
+        c.preview = cut;
+      c.plannedAt = now;
+    }
+    return c.preview;
   }
   update(now: number) {
     this.active = undefined;
     this.lens.enabled = false;
     this.marker?.hide();
+    this.echo.update(now);
     this.fire.update(now);
     if (!this.casts.size) return;
     const g = this.g,
       cam = g.sceneManager.camera;
-    let prediction: Cast | undefined;
+    let prediction: Cast['preview'];
     let closest = Infinity,
       lens = Infinity,
       shown = 0;
@@ -341,8 +491,6 @@ export class VortexSystem {
       const v = c.v,
         travel = now - v.launch,
         after = now - blastTime(v);
-      if (v.descent && after < 0 && travel > 120 && (!prediction || blastTime(prediction.v) > blastTime(v)))
-        prediction = c;
       if (aimingVortex(v, now) && v.owner === this.own) {
         followCaster(v, g.character.getPosition(), now);
         (this.marker ??= new VortexTarget(g)).show(v, now);
@@ -350,8 +498,12 @@ export class VortexSystem {
         const p = g.networkManager.remotePlayers.get(v.owner)?.currentPosition;
         if (p) followCaster(v, p, now);
       }
+      if (after < 0 && now - v.stamp > 65 && !document.hidden && g.rifts?.prepareImpact) {
+        const next = this.nextImpact(c, now);
+        if (next && (!prediction || next.time < prediction.time)) prediction = next;
+      }
       if (c.local) {
-        const cut = v.descent ? undefined : trailScar(v, now, c.trail);
+        const cut = v.descent || v.pillar ? undefined : trailScar(v, now, c.trail);
         if (cut) g.rifts.addScar(cut);
         while (c.phase < 3 && now >= scarTime(v, c.phase)) g.rifts.addScar(vortexScar(v, c.phase++));
       }
@@ -360,7 +512,7 @@ export class VortexSystem {
         v.owner === this.own &&
         after >= 100 &&
         after < v.options.fire * 1000 &&
-        g.rifts.hasCut(v.id + '-scar-2')
+        ((v.pillar && !v.pillar.destroy) || g.rifts.hasCut(v.id + '-scar-2'))
       ) {
         this.fire.ignite(v, c.local);
         c.ignited = true;
@@ -383,16 +535,27 @@ export class VortexSystem {
         continue;
       }
       shown++;
-      const visual = (c.visual ??= new VortexVisual(
-        this.art,
-        g,
-        v,
-        (this.embers ??= new EmberPool(g.character.particleSystem.batchRenderer)),
-      ));
+      const visual = (c.visual ??= this.visual(v));
       visual.update(v, now);
+      if (!v.descent && !v.pillar && !this.launchPrimed) this.primeLaunch(v, now);
       if (
-        v.descent &&
-        travel > 650 &&
+        !v.descent &&
+        !v.pillar &&
+        !this.releaseFX &&
+        now - v.stamp > 240 &&
+        travel < -120 &&
+        !this.reduced.matches &&
+        g.impacts?.enabled !== false &&
+        g.sceneManager.renderer?.compileAsync
+      ) {
+        const fx = (this.releaseFX = this.art[2].default({ intensity: 0.84 }));
+        fx.renderToScreen = true;
+        const renderer = g.sceneManager.renderer;
+        renderer.getDrawingBufferSize(this.size);
+        void fx.prewarm(renderer, this.size.x, this.size.y).catch(() => {});
+      }
+      if (
+        now - v.stamp > 650 &&
         after < -180 &&
         !this.reduced.matches &&
         g.impacts?.enabled !== false &&
@@ -401,6 +564,8 @@ export class VortexSystem {
       ) {
         const fx = (this.endFX = this.art[3].default({ strength: 0.85 }));
         visual.prepareOverlay(fx);
+        if (!v.descent && g.sceneManager.renderer.compileAsync)
+          void fx.prewarm(g.sceneManager.renderer, cam).catch(() => {});
       }
       const d = watching && after < RETURN_MS ? 10 : visual.point.distanceTo(cam.position);
       if (d > 58 || this.reduced.matches) continue;
@@ -413,7 +578,7 @@ export class VortexSystem {
       );
       if (
         d < lens &&
-        (!v.descent || after > -120) &&
+        (!(v.descent || v.pillar) || after > -120) &&
         (after < 1100 || (v.options.heat && after < v.options.fire * 1000 && d < 48))
       ) {
         this.lens.focus(
@@ -451,7 +616,7 @@ export class VortexSystem {
           );
         }
       }
-      const release = !v.descent && travel >= 0 && travel < 320 && c.silentUntil < v.launch;
+      const release = !v.descent && !v.pillar && travel >= 0 && travel < 320 && c.silentUntil < v.launch;
       const lead = v.descent ? 0 : 125;
       const end = after >= -lead && after < (v.descent ? 250 : 95) && c.silentUntil < blastTime(v) - lead;
       if (!release && !end) continue;
@@ -465,7 +630,7 @@ export class VortexSystem {
         center: visual.point,
       };
     }
-    if (prediction) g.rifts?.prepareImpact?.((prediction.preview ??= vortexScar(prediction.v, 2)), now);
+    if (prediction) g.rifts.prepareImpact(prediction, now);
   }
   // Exclusive world render for the two short impact passes. HUD and game
   // clocks keep running. Never render a second world behind the full-screen pass.
@@ -519,8 +684,14 @@ export class VortexSystem {
     this.clear();
     if (this.g.sceneManager.worldEffect === this.render) this.g.sceneManager.worldEffect = undefined;
     this.unhook();
+    this.disposed = true;
+    if (this.idle !== undefined) window.cancelIdleCallback(this.idle);
+    this.priming = undefined;
+    this.spare?.visual.dispose();
+    this.spare = undefined;
     this.embers?.dispose();
     this.marker?.dispose();
+    this.echo.dispose();
     this.lens.dispose();
     this.input?.dispose();
     this.releaseFX?.dispose();

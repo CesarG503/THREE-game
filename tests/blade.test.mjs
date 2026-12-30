@@ -213,8 +213,8 @@ test('custom kit bounds controls, keeps old swords intact and chains without byp
  assert.equal(advanceBlade(clock,kit,'cut',1700).step,2)
  assert.equal(clock.runUntil,1000+RUN_MS)
  const invalid=skillKit({slots:Array(15).fill({skill:'vortex'}),keys:['KeyQ','KeyQ','Escape','KeyW','WheelDown','Mouse3'],vortexRadius:900})
- assert.equal(invalid.slots.length,11)
- assert.equal(new Set(invalid.keys).size,11)
+ assert.equal(invalid.slots.length,12)
+ assert.equal(new Set(invalid.keys).size,12)
  assert.equal(invalid.keys.includes('KeyW'),false)
  assert.equal(invalid.keys.includes('Escape'),false)
  assert.equal(invalid.slots.filter(s=>s.skill).length,1)
@@ -690,4 +690,220 @@ test('room locks only the cast audience and applies the descent blast once, with
  assert.equal(scars.vortices.size,0)
  assert.equal(events.filter(e=>e.type==='bladeHit' && e.victim==='b').length,1)
  assert.equal(events.filter(e=>e.type==='bladeHit' && e.victim==='c').length,0)
+})
+
+test('clock mark lasts exactly twelve seconds, does not intercept combos and snapshots its original location',async t=>{
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const {echoDeath}=await load('server/handlers/ClockEcho')
+ const {descentLocked}=await load('server/handlers/BladeCombat')
+ const {ctx,events,players}=fight()
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:20000})
+ const room=ctx.room,scars=new RoomRifts()
+ room.rifts=new Map([['arena',scars]])
+ const kit=skillKit({slots:[{skill:'echo'},{skill:'cut'}],echo:{radius:3,field:100,push:-3}})
+ assert.deepEqual(kit.echo,{radius:5,field:5,push:0})
+ const clock=bladeClock()
+ assert.equal(advanceBlade(clock,kit,'cut',1).step,1)
+ assert.equal(advanceBlade(clock,kit,'echo',350).kind,'cast')
+ assert.equal(advanceBlade(clock,kit,'cut',351).step,2)
+ assert.equal(advanceBlade(clock,kit,'echo',1100),undefined)
+ const input={move:'echo',uid:'test',kit,dx:0,dz:-1}
+ bladeAction(ctx,false,input)
+ bladeAction(ctx,false,input)
+ assert.equal(events.length,1)
+ players.get('a').position.x=81
+ t.mock.timers.tick(11999)
+ assert.equal(scars.snapshot().echoes[0].origin.x,0)
+ assert.equal(scars.snapshot().echoes[0].start,undefined)
+ assert.ok(!descentLocked(room,'arena','a'))
+ t.mock.timers.tick(1)
+ room.combat.recordDeath('arena','a',{cause:'damage'}, {},()=>true)
+ echoDeath(ctx,0,2,()=>{})
+ t.mock.timers.tick(9000)
+ assert.deepEqual(scars.snapshot().echoes,[])
+ assert.ok(room.combat.isDead('arena','a'))
+ assert.equal(events.length,1)
+})
+
+test('fatal clock mark survives expiry, respects the death phase and releases exactly one wave',async t=>{
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const {echoDeath}=await load('server/handlers/ClockEcho')
+ const {descentLocked}=await load('server/handlers/BladeCombat')
+ const {PILLAR_MS,REVIVE_MS,WAVE_MS,END_MS}=await load('server/shared/clockEcho')
+ const {ctx,events,players}=fight()
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:50000})
+ const room=ctx.room,scars=new RoomRifts()
+ room.rifts=new Map([['arena',scars]])
+ room.sendToPlayer=(_,id,event)=>events.push(event)
+ room.getRoomPlayers=()=>Array.from(players,([id,p])=>({id,...p}))
+ room.updatePlayer=(_,id,patch)=>Object.assign(players.get(id),patch)
+ players.get('c').position.z=60
+ players.get('b').state.motorbike={seat:'driver'}
+ const kit=skillKit({slots:[{skill:'echo'}]})
+ bladeAction(ctx,false,{move:'echo',uid:'test',kit,dx:0,dz:-1})
+ t.mock.timers.tick(11998)
+ echoDeath(ctx,1000,2,()=>{})
+ assert.equal(scars.echoes.get('a').start,undefined)
+ players.get('a').position.x=100
+ room.combat.recordDeath('arena','a',{cause:'damage'}, {},()=>true)
+ echoDeath(ctx,1750,800,()=>{})
+ echoDeath(ctx,1000,2,()=>{})
+ t.mock.timers.tick(1749)
+ assert.ok(!descentLocked(room,'arena','b'))
+ t.mock.timers.tick(1)
+ const snap=JSON.parse(JSON.stringify(scars.snapshot().echoes[0]))
+ assert.equal(snap.stride,2.6)
+ assert.deepEqual(snap.witnesses,['a','b','d','e'])
+ assert.ok(descentLocked(room,'arena','b'))
+ assert.ok(!descentLocked(room,'arena','c'))
+ t.mock.timers.tick(PILLAR_MS)
+ const hits=()=>events.filter(e=>e.type==='bladeHit' && e.damage>0)
+ assert.deepEqual(hits().map(e=>e.victim),['b','e'])
+ assert.equal(hits()[0].damage,65)
+ assert.equal(room.combat.recordDeath('arena','e',{cause:'damage',projectileId:snap.id},{},()=>true).weaponLabel,'Eco del reloj')
+ t.mock.timers.tick(REVIVE_MS-PILLAR_MS-1)
+ assert.ok(room.combat.isDead('arena','a'))
+ t.mock.timers.tick(1)
+ assert.ok(!room.combat.isDead('arena','a'))
+ assert.deepEqual(players.get('a').position,{x:0,y:0,z:-2.6})
+ t.mock.timers.tick(WAVE_MS-REVIVE_MS)
+ assert.ok(!descentLocked(room,'arena','b'))
+ assert.deepEqual(events.filter(e=>e.impulse).map(e=>e.victim),['b','d'])
+ assert.equal(events.filter(e=>e.type==='playerRespawned').length,1)
+ t.mock.timers.tick(END_MS)
+ assert.equal(scars.echoes.size,0)
+ assert.equal(hits().length,2)
+})
+
+test('clearing the room during a clock return invalidates pending impacts and respawns',async t=>{
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const {echoDeath}=await load('server/handlers/ClockEcho')
+ const {ctx,events}=fight()
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:20000})
+ const scars=new RoomRifts()
+ ctx.room.rifts=new Map([['arena',scars]])
+ bladeAction(ctx,false,{uid:'test',move:'echo',kit:skillKit({slots:[{skill:'echo'}]}),dx:1,dz:0})
+ ctx.room.combat.recordDeath('arena','a',{cause:'fall'}, {},()=>true)
+ echoDeath(ctx,1000,1,()=>{})
+ const count=events.length
+ scars.clear()
+ t.mock.timers.tick(25000)
+ assert.equal(events.length,count)
+ assert.equal(scars.echoes.size,0)
+})
+
+test('offline clock keeps the role death phase, returns once and handles a blocked exit',async()=>{
+ const {ClockEchoSystem}=await load('src/client/combat/ClockEchoSystem')
+ const {REVIVE_MS,END_MS}=await load('server/shared/clockEcho')
+ const kit=skillKit()
+ let now=1000,restores=0,interrupts=0,stopped=0
+ const actor={
+   isDead:true,rigidBody:{setTranslation(){},setNextKinematicTranslation(){}},
+   getActiveModelGroup(){},updateModelVisuals(){}
+ }
+ const game={networkManager:{serverNow:()=>now},character:actor,
+   deathManager:{holdForEcho(){stopped++},executeRespawn({echo}){
+     restores++;actor.isDead=false;assert.equal(echo.x,7)
+   }},blade:{interruptForScene(){interrupts++}}}
+ const clock=new ClockEchoSystem(game)
+ clock.preload=()=>{}
+ clock.local({id:'local',owner:'self',stamp:now,origin:{x:7,y:0,z:1},dx:1,dz:0},kit.echo)
+ assert.equal(clock.remaining(now),12000)
+ assert.equal(clock.frozen,false)
+ now+=4100
+ const role={phases:[{advance:{kind:'time',durationMs:1600}},{advance:{kind:'input'},tracks:[{enabled:true,startTime:100,duration:500}]}]}
+ assert.deepEqual(clock.onDeath(0,role),{echoDelay:2200,echoStride:0})
+ assert.equal(clock.returning,true)
+ assert.equal(clock.frozen,false)
+ now+=2200
+ clock.update(now)
+ assert.equal(stopped,1)
+ assert.equal(interrupts,1)
+ assert.equal(clock.frozen,true)
+ clock.update(now+REVIVE_MS-1)
+ assert.equal(restores,0)
+ clock.update(now+REVIVE_MS)
+ clock.update(now+REVIVE_MS+1)
+ assert.equal(restores,1)
+ assert.equal(clock.returning,false)
+ now+=END_MS
+ clock.update(now)
+ assert.equal(clock.active,false)
+ assert.equal(clock.frozen,false)
+})
+
+test('Eco holds the pillar before a distance-driven, alternating walk with a stationary fallback',async()=>{
+ const {walkProgress,WALK_MS,PILLAR_MS,REVIVE_MS}=await load('server/shared/clockEcho')
+ const {ActionMotion}=await load('src/client/character/models/animations/ActionMotion')
+ assert.equal(WALK_MS-PILLAR_MS,3000)
+ assert.equal(walkProgress(WALK_MS),0)
+ assert.equal(walkProgress(REVIVE_MS),1)
+ let last=0
+ for(let age=WALK_MS;age<=REVIVE_MS;age+=10){
+   const p=walkProgress(age)
+   assert.ok(p>=last&&p<=1)
+   last=p
+ }
+ const animator=new ActionMotion()
+ const stride=p=>{
+   const {legR,legL}=animator.walk(p,2.6,true).joints
+   return legR.x-legL.x
+ }
+ assert.ok(stride(.1)*stride(.3)<0)
+ const still=animator.walk(.3,0,true)
+ assert.equal(still.joints.legR.x,still.joints.legL.x)
+ assert.equal(still.shift,0)
+})
+
+test('Hellfire options persist independently of both other impact profiles and default to the old ride',()=>{
+ const kit=artKit(),p=kit.arts.pillar
+ assert.equal(p.burst,false)
+ p.impact.depth=6.5
+ p.depth=1.8
+ p.burst=true
+ p.impact.fireDamage=99999
+ p.field=1200
+ const copy=skillKit(JSON.parse(JSON.stringify(kit)))
+ assert.equal(copy.arts.pillar.impact.depth,6.5)
+ assert.equal(copy.arts.pillar.depth,1.8)
+ assert.equal(copy.arts.pillar.field,30)
+ assert.ok(copy.arts.pillar.impact.fireDamage<99999)
+ assert.equal(copy.arts.pillar.burst,true)
+ assert.deepEqual(copy.vortex,artKit().vortex)
+ assert.deepEqual(copy.descent,artKit().descent)
+})
+
+test('the room commits one optional Hellfire finisher per ride and respects terrain and damage toggles',async t=>{
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:10000})
+ const advance=ms=>{for(let i=0;i<ms;i+=10)t.mock.timers.tick(10)}
+ for(const destroy of [true,false]){
+   const {ctx,players,events}=fight(),scars=new RoomRifts(),cuts=[]
+   ctx.room.getRoomPlayers=()=>Array.from(players,([id,p])=>({id,...p}))
+   ctx.room.sendToPlayer=(_,id,event)=>events.push(event)
+   ctx.room.rifts=new Map([['arena',scars]])
+   scars.scar=cut=>{cuts.push(cut)}
+   const kit=artKit(),p=kit.arts.pillar
+   p.burst=true;p.destroy=destroy;p.props=false;p.burstDamage=destroy?40:0
+   p.impact.pause=.5;p.impact.depth=5.5;p.impact.fire=0
+   bladeAction(ctx,false,{uid:'test',move:'pillar',kit,dx:0,dz:-1,target:ground})
+   const id=events[0].id+'-finish'
+   advance(2650)
+   const v=scars.snapshot().vortices[0]
+   assert.equal(v.id,id)
+   assert.equal(v.pillar.destroy,destroy)
+   assert.equal(v.options.pause,.5)
+   assert.ok(!cuts.some(c=>c.vortex))
+   advance(3000)
+   assert.equal(scars.vortices.size,0)
+   const hits=events.filter(e=>e.id===id&&e.type==='bladeHit'&&e.victim==='b')
+   assert.equal(hits.length,1)
+   assert.equal(hits[0].move,'pillar')
+   assert.equal(hits[0].damage>0,destroy)
+   assert.ok(hits[0].impulse.z<0)
+   assert.equal(cuts.filter(c=>c.vortex).length,destroy?1:0)
+   assert.ok(cuts.every(c=>!c.breakProps))
+   if(destroy)assert.equal(cuts.at(-1).depth,5.5)
+   else assert.equal(cuts.length,0)
+ }
 })

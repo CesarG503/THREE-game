@@ -1,7 +1,7 @@
 import { isArt } from '../../../server/shared/bladeArts';
 import { artSettings } from './ArtSettings';
 import { riftPanel } from './RiftPanel';
-import { vortexSettings } from './VortexSettings';
+import { impactSettings } from './VortexSettings';
 import {
   keyLabel,
   validBinding,
@@ -28,12 +28,13 @@ export function skillSlots(menu: any, item: SwordItem) {
  .blade-kit input{width:100%;accent-color:#83dfed;min-width:0}
  .blade-kit small{display:block;color:#a8bbd5;font-size:12px;margin:8px 0}
  .blade-kit [data-row]{display:flex;gap:22px 13px;flex-wrap:wrap;padding:16px 0 20px;justify-content:center}
- .blade-kit [aria-pressed=true]{outline:2px solid #8bffed;outline-offset:4px}
+ .blade-kit [data-row] [aria-pressed=true]{outline:2px solid #8bffed;outline-offset:4px}
  .blade-kit summary{color:#8de4f0;cursor:pointer;font-weight:600;padding:6px 0}
  .blade-kit footer{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
  </style>
  <header>HABILIDADES <div><button data-less type="button" title="Quitar última ranura">−</button> <span data-count></span> <button data-more type="button" title="Añadir ranura">+</button></div> <button type="button" data-reset>Restablecer</button></header>
  <div data-row></div>
+ <button type="button" data-echo style="width:100%;color:#9eeaff;margin-bottom:6px">+ Eco del reloj</button>
  <button type="button" data-descent style="width:100%;color:#ffbd83;margin-bottom:6px">+ Fire God Sword Descent</button>
  <button type="button" data-arts style="width:100%;color:#9ce8ff;margin-bottom:6px">+ Añadir las 3 técnicas de espada</button>
  <label>Activar con<button type="button" data-key></button></label>
@@ -109,17 +110,19 @@ export function skillSlots(menu: any, item: SwordItem) {
   };
   const addArts = root.querySelector<HTMLButtonElement>('[data-arts]')!;
   const addDescent = root.querySelector<HTMLButtonElement>('[data-descent]')!;
-  addDescent.onclick = () => {
+  const addEcho = root.querySelector<HTMLButtonElement>('[data-echo]')!;
+  addDescent.onclick = () => addSpecial('descent', 'KeyY');
+  addEcho.onclick = () => addSpecial('echo', 'KeyU');
+  function addSpecial(skill: 'descent' | 'echo', code: string) {
     index = kit.slots.findIndex((s) => !s.skill);
     if (index < 0) {
       index = kit.slots.length;
-      kit.keys = bindings([...kit.keys, 'KeyY'], index + 1);
+      kit.keys = bindings([...kit.keys, code], index + 1);
     }
-    kit.slots[index] = { skill: 'descent', mode: 'off' };
-    info.textContent =
-      'La espada busca al rival más cercano dentro del radio. Sin rival, cae en tu posición.';
+    kit.slots[index] = { skill, mode: 'off' };
+    info.textContent = skills[skill][3];
     render();
-  };
+  }
   const arts = ['flying', 'wave', 'pillar'] as const;
   addArts.onclick = () => {
     let selected = -1;
@@ -226,11 +229,13 @@ export function skillSlots(menu: any, item: SwordItem) {
     };
     l.append(label, slider, n);
     tune.append(l);
+    return slider;
   }
   function render() {
     recording?.abort();
     index = Math.min(kit.slots.length - 1, index);
     const missing = arts.filter((id) => !kit.slots.some((s) => s.skill === id));
+    addEcho.hidden = kit.slots.some((s) => s.skill === 'echo');
     addDescent.hidden = kit.slots.some((s) => s.skill === 'descent');
     addArts.hidden = !missing.length;
     addArts.textContent =
@@ -260,14 +265,44 @@ export function skillSlots(menu: any, item: SwordItem) {
       box.checked = settings.chain;
       box.onchange = () => (settings.chain = box.checked);
       l.append('Permitir otros combos durante la habilidad', box);
-      if (idNow !== 'descent') tune.append(l);
+      if (idNow !== 'descent' && idNow !== 'echo') tune.append(l);
       if (idNow === 'rift') tune.append(riftPanel(menu, kit, true));
-      else if (isArt(idNow)) tune.append(artSettings(idNow, kit.arts));
+      else if (idNow === 'pillar') {
+        const p = kit.arts.pillar;
+        tune.append(
+          impactSettings({
+            title: 'Hellfire Pillar',
+            options: p.impact,
+            pillar: p,
+            hints: {
+              Gravedad: 'El remate atrae a jugadores y objetos al extremo del recorrido durante la pausa.',
+              Terreno:
+                'La profundidad de la zanja se ajusta por separado. Si activas el remate, un tercio de los escombros se reserva para el cráter final.',
+              Estallido:
+                'El estallido ocurre al final del recorrido. Su daño se calcula por distancia y se suma al golpe de la columna.',
+            },
+          }),
+        );
+      } else if (isArt(idNow)) tune.append(artSettings(idNow, kit.arts));
       else control('Recarga', 60, 250, ' %', settings.cooldown, (n) => (settings.cooldown = n));
       if (idNow !== 'dash' && idNow !== 'rift' && !isArt(idNow))
         control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
       if (idNow === 'dash') control('Velocidad', 60, 150, ' %', kit.runSpeed, (n) => (kit.runSpeed = n));
       if (idNow === 'guard') control('Empuje', 0, 14, ' m/s', kit.push, (n) => (kit.push = n));
+      if (idNow === 'echo') {
+        const e = kit.echo;
+        const header = document.createElement('small');
+        header.style.color = '#9eeaff';
+        header.textContent = 'Marca · 12 s   /   Pilar · 65 de daño base   /   Recarga · 45 s base';
+        tune.append(header);
+        const radius = control('Radio de la escena', 5, 120, ' m', e.radius, (n) => {
+          e.radius = n;
+          e.field = Math.min(n, e.field);
+        });
+        radius.onchange = render;
+        control('Radio del pilar', 1, Math.min(e.radius, 25), ' m', e.field, (n) => (e.field = n));
+        control('Empuje de la onda', 0, 35, ' m/s', e.push, (n) => (e.push = n));
+      }
       if (idNow === 'descent') {
         const d = kit.descent;
         const header = document.createElement('small');
@@ -279,11 +314,21 @@ export function skillSlots(menu: any, item: SwordItem) {
         control('Duración de la caída', 1800, 9000, ' ms', d.duration, (n) => (d.duration = n));
         control('Tamaño de la espada', 50, 175, ' %', d.scale, (n) => (d.scale = n));
         control('Radio de atracción', 6, 30, ' m', d.field, (n) => (d.field = n));
-        tune.append(vortexSettings(kit, kit.keys[index]!, true));
+        tune.append(
+          impactSettings({
+            title: 'Espada divina',
+            options: d.options,
+            hints: {
+              Gravedad:
+                'La gravedad afecta a los objetos durante la caída. Los jugadores de la escena permanecen inmóviles hasta el estallido.',
+              Estallido: 'La pausa separa el momento en que la espada se clava del estallido final.',
+            },
+          }),
+        );
       }
       if (idNow === 'vortex') {
         control('Radio de atracción', 6, 30, ' m', kit.vortexRadius, (n) => (kit.vortexRadius = n));
-        tune.append(vortexSettings(kit, kit.keys[index]!));
+        tune.append(impactSettings({ title: 'Vórtice', options: kit.vortex, flightKey: kit.keys[index]! }));
       }
     }
     previewList.replaceChildren();

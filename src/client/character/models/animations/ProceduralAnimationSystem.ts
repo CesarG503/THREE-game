@@ -20,6 +20,7 @@ export class AvatarMotion {
   frame?: MotionFrame;
   contact?: Contact;
   attack?: SwordMotion;
+  cinematicWalk?: { progress: number; distance: number };
   autoSword = true;
   needsPose = false; // Static GLBs have no locomotion clips of their own.
   private resetSkin = false;
@@ -51,6 +52,11 @@ export class AvatarMotion {
     running: boolean,
   ) {
     const sword = skin.heldItem?.id === SWORD_ID;
+    if (this.cinematicWalk) {
+      const { progress, distance } = this.cinematicWalk;
+      this.frame = (this.solver ??= new ActionMotion()).walk(progress, distance, sword);
+      return;
+    }
     if (!sword) this.attack = undefined;
     // Keep view models, jetpacks and dedicated gun/RIFT aim rigs authoritative.
     if (

@@ -63,6 +63,12 @@ export const skills = {
     'M4 5L23 18L17 21L27 25L21 29L39 41L29 27L36 24L24 20L28 17ZM4 36L14 25L17 29ZM40 4L32 17L28 12Z',
     'Mantén para orientar la grieta y suelta para abrirla. Comparte la recarga con RIFT.',
   ],
+  echo: [
+    'Eco del reloj',
+    '#97eaff',
+    'M22 2A20 20 0 1 1 21.99 2ZM22 6A16 16 0 1 0 22.01 6ZM20 9H24V21L32 26L30 29L20 23ZM9 20H13V24H9ZM31 20H35V24H31ZM20 31H24V35H20Z',
+    'Marca tu posición y sigue luchando. Si mueres en 12 s, el pilar te devuelve a la marca y una onda aparta a los demás.',
+  ],
   descent: [
     'Fire God Sword Descent',
     '#ff884d',
@@ -132,7 +138,15 @@ export class BladeHUD {
     this.root.style.display = 'none';
     this.until = 0;
   }
-  show(now: number, kit: SkillKit, state: BladeClock, charging?: Vortex, holdingRift = false, artTitle = '') {
+  show(
+    now: number,
+    kit: SkillKit,
+    state: BladeClock,
+    charging?: Vortex,
+    holdingRift = false,
+    artTitle = '',
+    echoMs = 0,
+  ) {
     this.root.style.display = 'flex';
     if (
       this.kit !== kit ||
@@ -205,19 +219,22 @@ export class BladeHUD {
         text = b.querySelector('span')!;
       const ms = skill ? (state.ready[skill] ?? 0) - now : 0;
       const active =
+        (skill === 'echo' && echoMs > 0) ||
         (holdingRift && skill === 'rift') ||
         (charging && skill === 'vortex') ||
         (skill === 'dash' && running) ||
         skill === w?.skill;
       b.style.outline = active ? '2px solid #8ffff4' : '';
       const v =
-        active && (skill === 'dash' || skill === 'vortex')
-          ? '▶'
-          : skill === 'guard' && active
-            ? '◆'
-            : ms > 0 && skill !== 'cut'
-              ? (Math.ceil(ms / 100) * 0.1).toFixed(1)
-              : '';
+        skill === 'echo' && echoMs > 0
+          ? String(Math.ceil(echoMs / 1000))
+          : active && (skill === 'dash' || skill === 'vortex')
+            ? '▶'
+            : skill === 'guard' && active
+              ? '◆'
+              : ms > 0 && skill !== 'cut'
+                ? (Math.ceil(ms / 100) * 0.1).toFixed(1)
+                : '';
       if (text.textContent === v) return;
       text.textContent = v;
       text.style.background =

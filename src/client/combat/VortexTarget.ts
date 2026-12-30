@@ -76,6 +76,9 @@ export class VortexTarget {
     this.path.raycast = () => {};
     g.sceneManager.scene.add(this.marker, this.path);
   }
+  get warmupMeshes() {
+    return [this.marker, this.path];
+  }
   pick(dx: number, dz: number, o: Pick<VortexOptions, 'range'>) {
     const g = this.g,
       camera = g.sceneManager.camera,

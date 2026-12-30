@@ -1,4 +1,5 @@
 import { SWORD_ID } from "../shared/sword.js"
+import { echoDeath } from "./ClockEcho.js"
 import { descentFloor, descentLocked, acceptFire, shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
@@ -238,12 +239,15 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     if (!event) return
     cancelBlade(ws,room)
     room.sessions?.get(roomId)?.position(playerId)
+    echoDeath({roomId,playerId,room,ws},msg.echoDelay,msg.echoStride,peer=>cancelBlade(peer,room))
     room.broadcast(roomId, event, null) // include the victim
     const matchUpdate = room.recordMatchKill(roomId, event.killerId, event.victimId)
     if (matchUpdate) room.broadcast(roomId, matchUpdate, null)
   })
 
   router.register<PlayerRespawnMessage>("playerRespawn", ({ roomId, playerId, room }) => {
+    const echo=room.rifts?.get(roomId)?.echoes.get(playerId)
+    if(echo?.start!==undefined && !echo.revived)return
     room.days?.get(roomId)?.respawn(playerId)
     if (!room.combat.recordRespawn(roomId, playerId)) return
     room.broadcast(roomId, { type: "playerRespawned", playerId }, null)

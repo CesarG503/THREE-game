@@ -256,6 +256,8 @@ export interface VehicleJoint {
 	node?: string;
 	/** What it turns around. */
 	pivot: Vec3;
+	/** Where it touches or holds: a hoof, a claw. It is what one takes to pose it. Without it, its far end. */
+	tip?: Vec3;
 	/** Joint it hangs from. */
 	parent?: string;
 }
@@ -593,7 +595,7 @@ export function normalizeVehicle(raw: any): VehicleDefinition {
 		return { id: linkId(l.id), ...(l.name ? { name: text(l.name, 40) } : {}), ...(l.node ? { node: text(l.node, 160) } : {}), source: one(l.source, VEHICLE_LINK_SOURCES, "steering"), motion, axis: one(l.axis, ["x", "y", "z"] as const, "y"), pivot: vec(l.pivot, [0, 0, 0], -20, 20), from: num(l.from, 0, low, limit), to: num(l.to, motion === "turn" ? 90 : 1, low, limit), ...(typeof l.min === "number" && Number.isFinite(l.min) ? { min: num(l.min, 0, -1e6, 1e6) } : {}), ...(typeof l.max === "number" && Number.isFinite(l.max) ? { max: num(l.max, 1, -1e6, 1e6) } : {}), ...use };
 	});
 	const taken = ["steering", ...rotors.map((x) => x.id), ...doors.map((x) => x.id), ...links.map((x) => x.id)], jointId = ids("parte", taken);
-	const joints = list(raw?.joints, VEHICLE_LIMITS.joints).map((j): VehicleJoint => ({ id: jointId(j.id), ...(j.name ? { name: text(j.name, 40) } : {}), ...(j.node ? { node: text(j.node, 160) } : {}), pivot: vec(j.pivot, [0, 0, 0], -20, 20), ...(j.parent ? { parent: text(j.parent, 40) } : {}) }));
+	const joints = list(raw?.joints, VEHICLE_LIMITS.joints).map((j): VehicleJoint => ({ id: jointId(j.id), ...(j.name ? { name: text(j.name, 40) } : {}), ...(j.node ? { node: text(j.node, 160) } : {}), pivot: vec(j.pivot, [0, 0, 0], -20, 20), ...(Array.isArray(j.tip) ? { tip: vec(j.tip, [0, 0, 0], -20, 20) } : {}), ...(j.parent ? { parent: text(j.parent, 40) } : {}) }));
 	// A joint hangs from an earlier one or from nothing: there is no way to write a circle.
 	joints.forEach((j, i) => { if (j.parent && !joints.slice(0, i).some((x) => x.id === j.parent)) delete j.parent; });
 	const segmentId = ids("tramo", [...taken, ...joints.map((x) => x.id)]), segments = list(raw?.chain?.segments, VEHICLE_LIMITS.segments).map((x) => ({ id: segmentId(x.id), ...(x.name ? { name: text(x.name, 40) } : {}), ...(x.node ? { node: text(x.node, 160) } : {}), at: num(x.at, 0, -20, 60) })).sort((a, b) => a.at - b.at);

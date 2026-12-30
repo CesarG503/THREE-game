@@ -5,7 +5,7 @@ import { settleRoom } from "../../vehicles/vehicleRoom";
 import { settleCameras } from "../../vehicles/importCameras";
 import { guessFacing, type Facing } from "../../vehicles/modelFront";
 import * as THREE from "three";
-import { familyProfiles, onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type VehicleMotion, type VehiclePart, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
+import { familyProfiles, onSprings, VEHICLE_FAMILIES, VEHICLE_LIMITS, vehicleBlockers, type Vec3, type VehicleController, type VehicleDefinition, type VehicleLook, type MotionPose, type VehicleMotion, type VehiclePart, type VehicleSeatId, type VehicleSignal } from "../../../../server/shared/vehicleContract";
 import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../editor/scene/SceneViewCamera";
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
@@ -14,7 +14,7 @@ import { apiFetch, getAssetFileBlob, uploadAsset } from "../../platform/api";
 import { getStoredAuth } from "../../platform/auth";
 import { TestDrive } from "../../vehicles/TestDrive";
 import { analyzeModel, inBasket, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
-import { applyHandle, toolsFor, type RigTool } from "./VehicleHandles";
+import { applyHandle, toolsFor, type HandleSpec, type RigTool } from "./VehicleHandles";
 import { findNode, placeModel, readModelTree, readVehicleFile, suggestRig, rememberModel, loadVehicleFile, wheelsInBody, freeModel } from "../../vehicles/VehicleModel";
 import { baseRefs, inspectImport, prepareWheelImport, readImportModel, separatedWheelRefs, settleSeats, unsupportedMaterialsNotice, type ImportVariant } from "../../vehicles/modelPieces";
 import { vehicleFloor } from "../../vehicles/vehicleDefinition";
@@ -27,9 +27,10 @@ import { REST, VehicleStage, type GizmoMode, type GizmoMove, type RigAid } from 
 import { modelNotes, vehicleIssues, type VehicleIssue } from "./vehicleChecks";
 import { familyName } from "./vehicleHome";
 import { USE_NAMES } from "../../vehicles/vehicleComfort";
-import { addMotion, articulate, clippingText, dropChain, dropJoint, fitSeat, followInLine, jointTurn, motionsFromClips, moveSeat, rideShow, setJoint, STATE_NAMES, statesOf } from "./vehicleExpression";
+import { addMotion, addPose, articulate, clippingText, dropChain, dropJoint, dropPose, fitSeat, followInLine, jointName, jointTurn, motionsFromClips, moveSeat, rideShow, setJoint, STATE_NAMES, statesOf } from "./vehicleExpression";
 import { clearRole, lightAcross, partPiece, setRole, type Piece, type PieceRole } from "./pieceRoles";
 import { VehicleStudioView } from "./VehicleStudioView";
+import { movePoint, placePoint, poseHere, reach, startMotion, tipOf, togglePiece, type MotionStart, type ReachBone } from "./rigPoints";
 import { chosenGroup, touched } from "../../../../server/shared/vehicleGroups";
 import { longBody, longBodyMost, repeatAround, type LongBody } from "../../vehicles/vehicleRepeat";
 import { isCabin, lightAhead, lightCabin, type CabinMood } from "../../vehicles/vehicleLighting";
@@ -241,7 +242,7 @@ export class VehicleStudio {
 			const valid = this.selection && this.exists(this.selection); if (!valid) { if (this.lampPreview) this.previewLamp("head", false); this.selection = null; }
 			const { size, look, wheels, rotors, craft, chassis, doors, links, joints, motions, chain } = this.shown.definition, shape = JSON.stringify([size, look, wheels, rotors, doors, links, joints, motions, chain, craft?.kind === "hull" ? [craft.draft, chassis] : 0]);
 			if (shape !== this.shape) { this.shape = shape; const { body } = this.stage; this.stage.body = "solid"; this.stage.veil(null); this.stage.show(this.shown.definition); this.stage.body = body; if (body !== "solid" || this.isolated) this.stage.veil(this.isolated); }
-			this.showMotion();
+			this.stage.measureJoints(this.shown.definition); this.showMotion();
 			if (!this.trial) this.drive?.tune(this.draft.document);
 		}
 		if (this.guidesDirty && !this.driving) { this.guidesDirty = false; const bare = !!this.peek || this.demo || this.hudShare !== null, door = !bare && this.selection?.kind === "door" ? this.selection.ids[0] : null; this.stage.plain(bare); if (!this.demo) this.stage.showDoor(this.shown.definition, null); this.stage.guides(this.shown.definition, this.hudShare !== null && this.definition.cameras.find((c) => c.id === this.through)?.kind === "chase" ? new Set<RigAid>(["seats"]) : bare ? new Set() : this.inside ? new Set([...this.aids].filter((aid) => aid !== "seats")) : this.aids, bare ? null : this.selection, this.tool?.id); if (door) this.stage.showDoor(this.shown.definition, door); this.placeGizmo(); }
@@ -253,7 +254,7 @@ export class VehicleStudio {
 
 	// ---- view state ----
 	setArea(area: StudioArea) {
-		this.home = false; if (this.area !== area) { this.previewLamp("head", false); this.ui?.quiet(); if (this.inside) this.lookInside(false); } this.area = area; if (area !== "cameras") this.lookThrough(null);
+		this.home = false; if (this.area !== area) { this.previewLamp("head", false); this.ui?.quiet(); if (this.inside) this.lookInside(false); } this.area = area; if (area !== "cameras") this.lookThrough(null); if (this.pointing) this.point(null);
 		const fits: Record<StudioArea, string[]> = { design: ["part", "node"], rig: ["wheel", "chassis", "com", "rotor", "propeller", "door", "light", "link", "joint", "motion", "chain"], drive: [], seats: ["seat"], cameras: ["camera"] };
 		if (this.selection && !fits[area].includes(this.selection.kind)) this.selection = null;
 		if (area === "seats" && !this.selection && this.definition.seats[0]) this.selection = { kind: "seat", ids: [this.definition.seats[0].id] };
@@ -289,7 +290,7 @@ export class VehicleStudio {
 	select(kind: VehicleSelection["kind"] | null, id = "", add = false) {
 		if (this.selection?.kind === "light" && (kind !== "light" || this.selection.ids[0] !== id)) this.previewLamp("head", false);
 		// From one wheel to another the tool stays in the hand.
-		if (kind && kind !== this.selection?.kind) this.toolId = kind === "motion" ? "turn" : "place";
+		if (kind && kind !== this.selection?.kind) this.toolId = "place";
 		if (kind !== "motion" || this.selection?.ids[0] !== id) { this.poseAt = 0; this.motionOn = false; }
 		if (!kind) this.selection = null;
 		else if (add && this.selection?.kind === kind && (kind === "part" || kind === "node")) { const ids = this.selection.ids.includes(id) ? this.selection.ids.filter((x) => x !== id) : [...this.selection.ids, id]; this.selection = ids.length ? { kind, ids } : null; }
@@ -326,7 +327,7 @@ export class VehicleStudio {
 	/** On the vehicle, what the panel is about: still in a pose, or playing. Nothing of this is saved. */
 	private showMotion() {
 		if (!this.stage) return; const { motion } = this; if (motion?.play.kind === "poses") this.poseAt = Math.min(this.poseAt, motion.play.keys.length - 1);
-		this.stage.posed = this.posedJoint;
+		this.stage.posed = this.motionOn ? null : this.posedJoint;
 		this.stage.motion(!motion || this.demo ? null : motion.play.kind === "poses" && !this.motionOn ? { pose: motion.play.keys[this.poseAt]?.joints ?? {} } : { play: motion.id }); this.wake();
 	}
 	pickPose(at: number) { this.poseAt = at; this.motionOn = false; this.showMotion(); this.guidesDirty = this.uiDirty = true; }
@@ -338,6 +339,64 @@ export class VehicleStudio {
 		const { look } = this.definition;
 		if (look.kind === "parts") return look.parts.filter((p) => ids.includes(p.id)).map((p) => ({ ...partPiece(p), name: p.name }));
 		return ids.flatMap((id) => { const n = this.modelTree.find((x) => x.ref === id); return n ? [{ id, min: n.box.min, max: n.box.max, name: look.kind === "glb" ? look.names?.[id] ?? n.name : n.name }] : []; });
+	}
+	/** Choosing on the vehicle where a piece turns, or which pieces go with a joint. */
+	pointing: "point" | "pieces" | null = null;
+	point(on: "point" | "pieces" | null) { this.pointing = on; if (on === "point") { this.selection = null; } this.canvas.style.cursor = on ? "crosshair" : ""; this.guidesDirty = this.uiDirty = true; }
+	private jointPieces(id: string): Piece[] { const { look, joints } = this.definition; return this.piecesOf(look.kind === "parts" ? look.parts.filter((p) => p.follows === id).map((p) => p.id) : [joints?.find((j) => j.id === id)?.node ?? ""]); }
+	jointTip(id: string): Vec3 { const joint = this.definition.joints!.find((j) => j.id === id)!; return tipOf(this.definition, joint, this.jointPieces(id)); }
+	private putPoint(kind: "part" | "node", id: string, ray: THREE.Ray) {
+		const [piece] = this.piecesOf([id]); if (!piece) return; const side = kind === "part" && this.draft.parts.find((p) => p.id === id), box = new THREE.Box3(new THREE.Vector3(...piece.min), new THREE.Vector3(...piece.max)), middle = box.getCenter(new THREE.Vector3());
+		// The other half of a piece drawn on both sides is not in its box.
+		if (side && side.mirror && ray.distanceSqToPoint(middle) > ray.distanceSqToPoint(middle.clone().setX(-middle.x))) middle.setX(-middle.x);
+		// In the thickness of the piece, not on its skin: that is where things turn.
+		const at = ray.closestPointToPoint(middle, new THREE.Vector3()), holder = kind === "node" ? this.definition.joints?.filter((j) => j.node && j.node !== id && this.within(id, j.node)).slice(-1)[0]?.id : undefined;
+		const point = roundVec((Math.abs(at.x) < 0.04 && Math.abs(middle.x) < 0.04 ? at.setX(0) : at).toArray() as Vec3); let done: ReturnType<typeof placePoint> = {}; this.draft.edit((x) => { done = placePoint(x.definition, piece, point, this.symmetry, holder); });
+		if (done.why) this.ui?.toast(done.why); if (done.joint) { if (!done.why) this.point(null); this.select("joint", done.joint); }
+	}
+	startMotion(start: MotionStart, joint?: string) {
+		const play = startMotion(this.definition, start, (j) => this.jointTip(j.id), joint ?? this.poseJoint ?? this.definition.joints?.[0]?.id);
+		if (!play) { this.ui?.toast(start === "walk" ? "Para caminar hacen falta al menos dos patas que lleguen al piso, cada una con su punto de giro." : "Primero elegí la pieza."); return; }
+		if (this.motion?.play.kind === "poses") { const { id } = this.motion; this.draft.edit((x) => { x.definition.motions!.find((m) => m.id === id)!.play = play; }); } else { this.addMotion(play); if (joint) this.pickJoint(joint); }
+		this.poseAt = 0; this.playMotion(true);
+	}
+	private poses(change: (play: Extract<VehicleMotion["play"], { kind: "poses" }>) => void, key = "") { const id = this.motion?.id; this.draft.edit((x) => { const m = x.definition.motions?.find((y) => y.id === id); if (m?.play.kind === "poses") change(m.play); }, key); }
+	/** The line of time was touched between two poses. */
+	poseHere(t: number) { let at = -1; this.poses((p) => { at = poseHere(p, t); }); if (at < 0) this.ui?.toast(`Un movimiento admite hasta ${VEHICLE_LIMITS.keys} poses.`); else this.pickPose(at); }
+	private copied: Record<string, MotionPose> | null = null;
+	/** The same keys as in the emote studio. */
+	private motionKey(code: string, command: boolean): boolean {
+		const play = this.motion?.play; if (play?.kind !== "poses" || this.area !== "rig") return false; const n = play.keys.length;
+		if (command) {
+			if (code === "KeyC") { this.copied = structuredClone(play.keys[this.poseAt]?.joints ?? {}); this.ui?.toast("Pose copiada. Pegala en otra con Ctrl+V."); return true; }
+			if (code === "KeyV" && this.copied) { const { copied } = this; this.poses((p) => { p.keys[this.poseAt].joints = structuredClone(copied); }); this.pickPose(this.poseAt); return true; }
+			if (code === "KeyD") { let at = this.poseAt; this.poses((p) => { at = addPose(p, this.poseAt); }); this.pickPose(at); return true; }
+			return false;
+		}
+		if (code === "Space") { this.playMotion(!this.motionOn); return true; }
+		if (code === "ArrowLeft" || code === "ArrowRight") { this.pickPose((this.poseAt + (code === "ArrowRight" ? 1 : n - 1)) % n); return true; }
+		if ((code === "Delete" || code === "Backspace") && n > 1) { let at = this.poseAt; this.poses((p) => { at = dropPose(p, this.poseAt); }); this.pickPose(at); return true; }
+		return false;
+	}
+	/** The points of what is chosen: those of one joint, or the end of every piece that can be posed. */
+	private rigSpecs(): HandleSpec[] {
+		const d = this.definition, s = this.selection, spec = (id: string, kind: "pivot" | "tip", label: string, at: Vec3, color: string): HandleSpec => ({ id, kind, label, at, move: { type: "free" }, color, value: "" });
+		if (s?.kind === "joint" && d.joints?.some((j) => j.id === s.ids[0])) { const id = s.ids[0], j = d.joints.find((x) => x.id === id)!; return [spec("pivot", "pivot", "Gira acá", j.pivot, "#ff8fd0"), spec("tip", "tip", "Toca o agarra acá", this.jointTip(id), "#5fd4ff")]; }
+		if (s?.kind === "motion" && this.motion?.play.kind === "poses" && !this.motionOn) return (d.joints ?? []).map((j) => ({ ...spec(`tip:${j.id}`, "tip", jointName(d, j.id), this.stage!.carried(j.id, this.jointTip(j.id)), j.id === this.posedJoint ? "#ffffff" : "#5fd4ff"), quiet: true }));
+		return [];
+	}
+	/** How everything stood when a point was taken: each move is measured from there. */
+	private taken: { before: VehicleDefinition; bones: ReachBone[]; tip: THREE.Vector3 } | null = null;
+	private pullPoint(id: string, delta: Vec3, before: VehicleDefinition, free: boolean, alone: boolean) {
+		const s = this.selection!, step = (v: Vec3) => (free ? v : v.map((n) => Math.round(n * 100) / 100)) as Vec3;
+		if (s.kind === "joint") { const j = before.joints!.find((x) => x.id === s.ids[0])!, which = id as "pivot" | "tip", from = which === "pivot" ? j.pivot : (this.taken?.before === before ? this.taken : this.taken = { before, bones: [], tip: new THREE.Vector3(...this.jointTip(j.id)) }).tip.toArray(); this.draft.edit((x) => movePoint(x.definition, before, j.id, which, step(from.map((n, i) => n + delta[i]) as Vec3), this.symmetry), `grip:${id}`); return; }
+		const joint = id.slice(4), motion = before.motions?.find((m) => m.id === s.ids[0]); if (motion?.play.kind !== "poses") return; const { play } = motion, poseAt = this.poseAt;
+		if (this.taken?.before !== before) {
+			const row = [joint], up = before.joints!.find((j) => j.id === joint)?.parent; if (up) row.unshift(up); this.poseJoint = joint;
+			this.taken = { before, tip: new THREE.Vector3(...this.stage!.carried(joint, this.jointTip(joint))), bones: row.flatMap((x) => { const at = this.stage!.jointAt(x); return at ? [{ id: x, pivot: new THREE.Vector3(...at.position), quaternion: at.quaternion, pose: play.keys[poseAt]?.joints[x] }] : []; }) };
+		}
+		const { bones, tip } = this.taken, turned = reach(alone ? bones.slice(-1) : bones, tip, tip.clone().add(new THREE.Vector3(...delta)));
+		this.poses((p) => { for (const bone of bones) { const old = play.keys[poseAt]?.joints[bone.id] ?? {}; setJoint(p, poseAt, bone.id, turned[bone.id] ? { ...old, r: turned[bone.id] } : old); } }, `grip:${id}`);
 	}
 	articulate(ids: string[]) {
 		const pieces = this.piecesOf(ids), taken = new Set(this.definition.wheels.flatMap((w) => w.node ?? [])); if (pieces.some((p) => taken.has(p.id))) { this.ui?.toast("Esa pieza ya gira como rueda."); return; }
@@ -437,11 +496,17 @@ export class VehicleStudio {
 	private pick(clientX: number, clientY: number, add: boolean) {
 		if (this.home || this.through || this.demo) return;
 		const rect = this.canvas.getBoundingClientRect(), hit = this.stage!.pick((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2, this.lens!, this.definition.look.kind);
+		if (this.pointing && this.area === "rig") {
+			if (hit?.kind !== "part" && hit?.kind !== "node") { if (this.pointing === "point" && hit?.kind === "joint") { this.point(null); this.select("joint", hit.ids[0]); } return; }
+			if (this.pointing === "pieces" && this.selection?.kind === "joint") { const [joint] = this.selection.ids; if (hit.kind === "part") this.draft.edit((x) => togglePiece(x.definition, joint, hit.ids[0])); return; }
+			this.putPoint(hit.kind, hit.ids[0], this.stage!.rayAt((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2, this.lens!)); return;
+		}
 		if (!hit) { if (!add) this.select(null); return; }
 		let id = hit.ids[0];
 		// While posing, touching a piece takes it in the hand.
 		if (this.selection?.kind === "motion" && this.area === "rig") { const part = hit.kind === "part" ? this.draft.parts.find((p) => p.id === id)?.follows : undefined, joint = this.definition.joints?.find((j) => hit.kind === "joint" ? j.id === id : j.id === part || (hit.kind === "node" && (j.node === id || this.within(id, j.node)))); if (joint) this.pickJoint(joint.id); return; }
 		if (hit.kind === "wheel") { id = this.definition.wheels.find((w) => w.id === id)?.id ?? this.definition.wheels[Number(id)]?.id; if (this.area === "drive") return; this.area = "rig"; }
+		else if (hit.kind === "part" && this.area === "rig") { const joint = this.draft.parts.find((p) => p.id === id)?.follows; if (joint && this.definition.joints?.some((j) => j.id === joint)) this.select("joint", joint); return; }
 		else if ((hit.kind === "part" || hit.kind === "node") && this.area !== "design") { if (this.area !== "rig" || hit.kind !== "node") return; }
 		const { look } = this.definition;
 		if (hit.kind === "part" && look.kind === "parts") { this.selectParts(touched(look, this.selection?.kind === "part" ? this.selection.ids : [], id), add); return; }
@@ -466,7 +531,7 @@ export class VehicleStudio {
 		if (s.kind === "camera") { const c = d.cameras.find((x) => x.id === s.ids[0]); return c?.kind === "mount" ? { position: c.position, quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(c.pitch * Math.PI / 180, c.yaw * Math.PI / 180, 0, "YXZ")) } : null; }
 		return null;
 	}
-	private placeGizmo() { const off = !!this.through || this.home || this.demo || this.inside || !!this.liveSeat; const { tool } = this; this.stage!.grip(off ? null : this.definition, this.selection, tool?.kinds ?? []); this.stage!.attach(off || !tool?.gizmo ? null : this.selectionPlace(), this.mode, this.selection?.kind === "part" && this.selection.ids.length === 1 ? "local" : "world", this.snap); }
+	private placeGizmo() { const off = !!this.through || this.home || this.demo || this.inside || !!this.liveSeat; const { tool } = this; this.stage!.grip(off ? null : this.definition, this.selection, tool?.kinds ?? [], off ? [] : this.rigSpecs()); this.stage!.attach(off || !tool?.gizmo ? null : this.selectionPlace(), this.mode, this.selection?.kind === "part" && this.selection.ids.length === 1 ? "local" : "world", this.snap); }
 	private dragged(move: GizmoMove) {
 		const s = this.selection; if (!s) return;
 		const before = this.before ??= this.definition, key = `drag:${s.kind}`;
@@ -506,6 +571,7 @@ export class VehicleStudio {
 	/** One measure, straight on the vehicle. Shift moves freely; Alt, both sides at once. */
 	private gripped(id: string, moved: { delta: Vec3; angle: number }, event: PointerEvent) {
 		const s = this.selection, before = this.before; if (!s || !before) return;
+		if (s.kind === "joint" || s.kind === "motion") { this.pullPoint(id, moved.delta, before, !this.snap || event.shiftKey, event.altKey); this.apply(); return; }
 		this.draft.edit(({ definition }) => applyHandle(definition, before, s, id, moved, { snap: this.snap && !event.shiftKey, symmetry: this.symmetry, fromCenter: event.altKey }, this.model ?? undefined), `grip:${id}`);
 		this.apply();
 	}
@@ -945,6 +1011,8 @@ export class VehicleStudio {
 		if (this.peek) { if (code === "Escape") { this.closePeek(); return true; } if (!command && code === "KeyP") { this.startDrive(); return true; } if (!command && code === "KeyF") { this.frameAll(); return true; } return !command && !["Tab", "Enter", "Space"].includes(code); }
 		if (this.home) { if (code === "Escape") { this.showHome(false); return true; } return !command && code !== "Tab" && code !== "Enter" && code !== "Space"; }
 		if (this.view3d!.flying && this.view3d!.handleKey(event)) return true;
+		if (code === "Escape" && this.pointing) { this.point(null); return true; }
+		if (this.motionKey(code, command)) return true;
 		if (code === "Escape") { if (this.through) this.lookThrough(null); else if (this.selection) this.select(null); else void this.leave(); return true; }
 		if (command && code === "KeyD") { this.duplicate(); return true; }
 		if (command && code === "KeyG" && this.area === "design" && this.definition.look.kind === "parts") { if (!event.repeat) { if (event.shiftKey) this.ungroupSelection(); else this.groupSelection(); } return true; }

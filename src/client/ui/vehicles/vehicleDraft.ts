@@ -180,6 +180,10 @@ export class VehicleDraft {
 			for (const door of def.doors ?? []) door.hinge = v(door.hinge);
 			for (const light of def.lights ?? []) light.position = v(light.position);
 			for (const link of def.links ?? []) { link.pivot = v(link.pivot); if (link.motion === "slide") { link.from = round(link.from * k); link.to = round(link.to * k); } }
+			// What turns grows with the body: its points, how far it slides in a pose and how long its steps are.
+			for (const j of def.joints ?? []) { j.pivot = v(j.pivot); if (j.tip) j.tip = v(j.tip); }
+			if (def.chain) { for (const s of def.chain.segments) s.at = round(s.at * k); def.chain.sway = round(def.chain.sway * k); }
+			for (const m of def.motions ?? []) { if (m.stride) m.stride = round(m.stride * k); if (m.play.kind === "wave") { m.play.height = round(m.play.height * k); m.play.length = round(m.play.length * k); } else if (m.play.kind === "poses") for (const key of m.play.keys) for (const pose of Object.values(key.joints)) if (pose.p) pose.p = v(pose.p); }
 			if (def.tracks) def.tracks.width = round(def.tracks.width * k);
 			for (const c of def.cameras) c.position = v(c.position);
 			if (def.look.kind === "parts") for (const p of def.look.parts) { p.position = v(p.position); p.size = v(p.size); if (p.bevel) p.bevel = round(p.bevel * k); }

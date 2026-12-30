@@ -96,7 +96,7 @@ export class VehicleStage {
 	show(definition: VehicleDefinition) {
 		const size = { x: definition.size[0], y: definition.size[1], z: definition.size[2] };
 		if (!this.visual) {
-			this.visual = createVehicleModel(size, definition); this.visual.onLoad = (error) => { this.tree = this.visual?.model ? readModelTree(this.visual.model) : []; this.callbacks.loaded(error); };
+			this.visual = createVehicleModel(size, definition); this.visual.onLoad = (error) => { this.tree = this.visual?.model ? this.visual.pieces ?? readModelTree(this.visual.model) : []; this.callbacks.loaded(error); };
 			this.scene.add(this.visual);
 		} else { this.visual.setDefinition(definition); this.visual.resizeMotorbike(size); }
 		if (this.cut) this.slice(); if (definition.look.kind !== "glb") this.tree = []; this.visual.setLinks(REST);
@@ -206,10 +206,17 @@ export class VehicleStage {
 	private jointNode(id: string) { let found: THREE.Object3D | null = null; this.visual?.traverse((o) => { if (o.userData.rig?.[0] === "joint" && o.userData.rig[1] === id) found = o; }); return found as THREE.Object3D | null; }
 	/** Where a joint is now, as posed. */
 	jointAt(id: string): { position: Vec3; quaternion: THREE.Quaternion } | null { const node = this.jointNode(id); if (!node) return null; node.updateWorldMatrix(true, false); return { position: node.getWorldPosition(new THREE.Vector3()).toArray() as Vec3, quaternion: node.getWorldQuaternion(new THREE.Quaternion()) }; }
+	private rests = new Map<string, THREE.Matrix4>();
+	/** How every joint stands at rest, to know later where a point of it went. */
+	measureJoints(definition: VehicleDefinition) { this.rests.clear(); if (!definition.joints?.length || !this.visual) return; this.motion(null); for (const { id } of definition.joints) { const node = this.jointNode(id); if (node) { node.updateWorldMatrix(true, false); this.rests.set(id, node.matrixWorld.clone().invert()); } } }
+	/** Where a point that goes with a joint is now, as posed. */
+	carried(id: string, point: Vec3): Vec3 { const node = this.jointNode(id), rest = this.rests.get(id); if (!node || !rest) return point; node.updateWorldMatrix(true, false); return new THREE.Vector3(...point).applyMatrix4(rest).applyMatrix4(node.matrixWorld).toArray() as Vec3; }
+	/** The ray under the pointer. */
+	rayAt(x: number, y: number, camera: THREE.Camera): THREE.Ray { this.raycaster.setFromCamera(new THREE.Vector2(x, y), camera); return this.raycaster.ray.clone(); }
 	/** A step in the vehicle, as the joint sees it. */
 	jointStep(id: string, by: THREE.Vector3): Vec3 { const parent = this.jointNode(id)?.parent; return (parent ? by.clone().applyQuaternion(parent.getWorldQuaternion(new THREE.Quaternion()).invert()) : by).toArray() as Vec3; }
 	/** Plays a motion, stays in a pose, or goes back to how everything rests. */
-	motion(show: { play: string } | { pose: Record<string, MotionPose> } | null) { const v = this.visual; v?.holdPose?.(show && "pose" in show ? show.pose : null); v?.previewMotion?.(show && "play" in show ? show.play : null); }
+	motion(show: { play: string } | { pose: Record<string, MotionPose> } | null) { const v = this.visual, pose = show && "pose" in show ? show.pose : null; if (!pose) v?.holdPose?.(null); v?.previewMotion?.(show && "play" in show ? show.play : null); if (pose) v?.holdPose?.(pose); }
 
 	/** Faint box around what the pointer is over in the list. */
 	hint(definition: VehicleDefinition, kind: "part" | "node" | null, id: string | string[]) {
@@ -249,7 +256,7 @@ export class VehicleStage {
 	/** Where a grip and an arrow meet, the grip wins. */
 	yieldGizmo(on: boolean) { if (this.grabbed) return; this.gizmo.enabled = !on; if (on) this.gizmo.axis = null; }
 	/** Grips of the chosen thing; none while looking through a camera or trying it. */
-	grip(definition: VehicleDefinition | null, selection: VehicleSelection | null, kinds: readonly HandleKind[]) { this.grips.set(definition ? handlesFor(definition, selection, this.visual?.model ?? undefined).filter((h) => kinds.includes(h.kind)) : []); }
+	grip(definition: VehicleDefinition | null, selection: VehicleSelection | null, kinds: readonly HandleKind[], points: HandleSpec[] = []) { this.grips.set(definition ? [...handlesFor(definition, selection, this.visual?.model ?? undefined), ...points].filter((h) => kinds.includes(h.kind)) : []); }
 	/** Only for the eye: what is saved keeps every piece. */
 	veil(isolated: ReadonlySet<string> | null) {
 		this.visual?.traverse((node: any) => {

@@ -44,6 +44,8 @@ export interface VehicleVisual extends MotorbikeVisual {
 	model: THREE.Object3D | null;
 	/** Called every time a file finishes loading, or fails. */
 	onLoad?: (error?: string) => void;
+	/** The pieces of the file as they came, for whoever edits it. */
+	pieces?: ModelTreeNode[];
 }
 
 type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
@@ -386,6 +388,8 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 				});
 				const indexNodes = (node: THREE.Object3D, path: number[]) => { nodeAnchors.set(nodeRef(path, node.name), node); node.children.forEach((child, i) => indexNodes(child, [...path, i])); }; indexNodes(model, []);
 				body.add(model); root.model = model; marker.removeFromParent();
+				// Read before anything hangs from a pivot: a piece is found by its place in the file, and rigging moves it.
+				root.pieces = root.onLoad ? readModelTree(model) : undefined;
 				buildWheels();
 				loadedClips = source.animations; buildGlbMotions(model, loadedClips);
 				captureAnchors(); buildLife(); wireAnimate(); batchSource = source; batch();

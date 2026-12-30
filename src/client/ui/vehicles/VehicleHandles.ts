@@ -6,11 +6,13 @@ import { riderPoints } from "../../vehicles/riderFit";
 import { LIMB_NAMES, LIMBS, placeLimb, type Limb } from "./vehicleExpression";
 import { length as metres } from "./vehicleUi";
 
-export type HandleKind = "radius" | "width" | "bump" | "droop" | "face" | "yaw" | "exit" | "entry" | "fov" | "distance" | "target" | "height" | "axis" | "draft" | "hinge" | "angle" | "limb";
+export type HandleKind = "radius" | "width" | "bump" | "droop" | "face" | "yaw" | "exit" | "entry" | "fov" | "distance" | "target" | "height" | "axis" | "draft" | "hinge" | "angle" | "limb" | "pivot" | "tip";
 export interface HandleSpec {
  id: string; kind: HandleKind; label: string; at: Vec3;
  move: { type: "line"; direction: Vec3 } | { type: "plane"; normal: Vec3 } | { type: "arc"; center: Vec3; direction: Vec3 } | { type: "free" };
  color: string; value: string;
+ /** One of many: its name shows only under the pointer. */
+ quiet?: boolean;
 }
 /** One thing at a time over the vehicle: what is dragged now, and nothing else. `gizmo` are the arrows; `kinds`, the grips. */
 export interface RigTool { id: "place" | "turn" | "size" | "extra"; key: "W" | "E" | "R" | "T"; label: string; hint: string; gizmo?: "translate" | "rotate" | "scale"; kinds: HandleKind[] }
@@ -28,9 +30,9 @@ export function toolsFor(d: VehicleDefinition, s: VehicleSelection | null): RigT
  if (s.kind === "door") return [place("Bisagra", "Llevala al borde que no se mueve."), { id: "turn", key: "E", label: "Apertura", hint: "Arrastrá el punto hasta donde se abre.", kinds: ["angle"] }];
  if (s.kind === "light") return [place("Lugar"), { id: "turn", key: "E", label: "Dirección", hint: `Arrastrá un aro para apuntar la luz. ${STEPS}`, gizmo: "rotate", kinds: [] }];
  if (s.kind === "link") return [place("Punto de giro", "Llevalo a donde la pieza está sujeta."), { id: "turn", key: "E", label: "Eje", hint: "Tocá el eje alrededor del que se mueve.", kinds: ["axis"] }];
- if (s.kind === "joint") return [place("Punto de giro", "Llevalo a donde la pieza está unida: el hombro, la cadera, la base de la cola.")];
+ if (s.kind === "joint") return [{ id: "place", key: "W", label: "Puntos", hint: `Rosa: dónde gira. Celeste: dónde toca o agarra. Arrastralos. ${STEPS}`, kinds: ["pivot", "tip"] }, { ...place("Con flechas", "Llevá el punto de giro a donde la pieza está unida: el hombro, la cadera, la base de la cola."), id: "extra", key: "T" }];
  if (s.kind === "chain") return [];
- if (s.kind === "motion") { const m = d.motions?.find((x) => x.id === s.ids[0]); return m?.play.kind === "poses" && d.joints?.length ? [{ id: "turn", key: "E", label: "Girar", hint: "Tocá una pieza que se articula y arrastrá un aro. Queda en la pose elegida.", gizmo: "rotate", kinds: [] }, place("Mover", "Arrastrá una flecha: la pieza se corre solo en esta pose.")] : []; }
+ if (s.kind === "motion") { const m = d.motions?.find((x) => x.id === s.ids[0]); return m?.play.kind === "poses" && d.joints?.length ? [{ id: "place", key: "W", label: "Puntos", hint: "Arrastrá un punto y la pieza lo sigue, con la que la sostiene. Con Alt se mueve ella sola.", kinds: ["tip"] }, { id: "turn", key: "E", label: "Girar", hint: "Tocá una pieza que se articula y arrastrá un aro. Queda en la pose elegida.", gizmo: "rotate", kinds: [] }, { ...place("Correr", "Arrastrá una flecha: la pieza se corre solo en esta pose."), id: "extra", key: "T" }] : []; }
  return s.kind === "node" ? [] : [place()];
 }
 const axes: Vec3[] = [[1,0,0],[0,1,0],[0,0,1]], colors = { wheel: "#35d3ff", chassis: "#ff9d3c", seat: "#5fe08a", camera: "#c58bff", rotor: "#ff7fa8", water: "#4aa8ff" };

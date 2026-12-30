@@ -31,7 +31,7 @@ export function quarterTurn(d: VehicleDefinition, around: "x" | "y" = "y"): void
 		if (around === "y") light.yaw = ((light.yaw + 90 + 540) % 360) - 180;
 		else { const way = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(light.pitch), THREE.MathUtils.degToRad(light.yaw), 0, "YXZ")).applyQuaternion(turn); light.pitch = tidy(THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(way.y, -1, 1))), 1); if (Math.hypot(way.x, way.z) > 1e-3) light.yaw = tidy(THREE.MathUtils.radToDeg(Math.atan2(-way.x, -way.z)), 1); }
 	}
-	for (const j of d.joints ?? []) j.pivot = q(j.pivot);
+	for (const j of d.joints ?? []) { j.pivot = q(j.pivot); if (j.tip) j.tip = q(j.tip); }
 	for (const { play } of d.motions ?? []) if (play.kind === "poses") for (const key of play.keys) for (const pose of Object.values(key.joints)) {
 		if (pose.p) pose.p = q(pose.p); if (pose.r) pose.r = degrees(new THREE.Euler().setFromQuaternion(turn.clone().multiply(new THREE.Quaternion().setFromEuler(radians(pose.r))).multiply(back)));
 	}

@@ -103,12 +103,12 @@ export function hangsFrom(min: Vec3, max: Vec3, center: Vec3): Vec3 {
 	at[long] = Math.abs(max[long] - center[long]) < Math.abs(min[long] - center[long]) ? max[long] : min[long]; return roundVec(at);
 }
 /** Makes pieces turn on their own, together. What was drawn on both sides becomes one for each side. */
-export function articulate(d: VehicleDefinition, pieces: readonly (Piece & { name?: string })[]): string | null {
+export function articulate(d: VehicleDefinition, pieces: readonly (Piece & { name?: string })[], at?: Vec3): string | null {
 	if (!pieces.length) return null; const { look } = d, list = d.joints ?? [];
 	const both = look.kind === "parts" && pieces.every((p) => p.mirror); if (list.length + (both ? 2 : 1) > VEHICLE_LIMITS.joints) return null;
 	if (look.kind === "parts" && both && look.parts.length + pieces.length > VEHICLE_LIMITS.parts) return null;
 	const pick = (from: readonly { min: Vec3; max: Vec3 }[]) => { const min = [0, 1, 2].map((i) => Math.min(...from.map((p) => p.min[i]))) as Vec3, max = [0, 1, 2].map((i) => Math.max(...from.map((p) => p.max[i]))) as Vec3; return hangsFrom(min, max, d.chassis.center); };
-	const pivot = pick(pieces), base = (pieces[0].name || "Pieza").slice(0, 32), id = free([...list, ...(d.links ?? []), ...(d.doors ?? []), ...(d.rotors ?? [])], "parte");
+	const pivot = at ? roundVec(at) : pick(pieces), base = (pieces[0].name || "Pieza").slice(0, 32), id = free([...list, ...(d.links ?? []), ...(d.doors ?? []), ...(d.rotors ?? [])], "parte");
 	d.joints = [...list, { id, name: both ? `${base} ${pivot[0] < 0 ? "izq." : "der."}` : base, pivot, ...(look.kind === "glb" ? { node: pieces[0].id } : {}) }];
 	if (look.kind !== "parts") return id;
 	const chosen = new Set(pieces.map((p) => p.id)), own = look.parts.filter((p) => chosen.has(p.id));
@@ -126,8 +126,9 @@ export function jointName(d: VehicleDefinition, id: string): string {
 	return `${name}${deep ? j.pivot[2] < mid ? " del." : " tras." : ""}${side}`;
 }
 export function dropJoint(d: VehicleDefinition, id: string): void {
-	d.joints = d.joints?.filter((j) => j.id !== id); for (const j of d.joints ?? []) if (j.parent === id) delete j.parent; if (!d.joints?.length) delete d.joints;
-	if (d.look.kind === "parts") for (const p of d.look.parts) if (p.follows === id) delete p.follows;
+	// Without its knee a leg is whole again: what hung from it goes back to what held it.
+	const up = d.joints?.find((j) => j.id === id)?.parent; d.joints = d.joints?.filter((j) => j.id !== id); for (const j of d.joints ?? []) if (j.parent === id) { if (up) j.parent = up; else delete j.parent; } if (!d.joints?.length) delete d.joints;
+	if (d.look.kind === "parts") for (const p of d.look.parts) if (p.follows === id) { if (up) p.follows = up; else delete p.follows; }
 	for (const s of d.seats) if (s.anchor === id) delete s.anchor;
 	for (const m of d.motions ?? []) { if (m.play.kind === "poses") for (const key of m.play.keys) delete key.joints[id]; else if (m.play.kind === "wave" && m.play.joint === id) delete m.play.joint; }
 }
@@ -171,12 +172,13 @@ export function addMotion(d: VehicleDefinition, play: VehicleMotion["play"]): st
 export const newPoses = (): VehicleMotion["play"] => ({ kind: "poses", duration: 1, style: "smooth", keys: [{ t: 0, joints: {} }, { t: 0.5, joints: {} }] });
 export const newWave = (d: VehicleDefinition): VehicleMotion["play"] => ({ kind: "wave", height: Number(THREE.MathUtils.clamp(d.size[2] * 0.03, 0.03, 0.2).toFixed(2)), length: Number(Math.max(0.4, d.size[2] * 0.6).toFixed(2)) });
 type Poses = Extract<VehicleMotion["play"], { kind: "poses" }>;
-/** The poses always share the time evenly: whoever makes them thinks in poses, not in seconds. */
+/** Until somebody moves one on the line, the poses share the time evenly: whoever makes them thinks in poses, not in seconds. */
+const shared = (play: Poses) => play.keys.every((k, i) => Math.abs(k.t - play.duration * i / play.keys.length) < 0.004);
 export function spread(play: Poses): void { play.keys.forEach((key, i) => { key.t = Number((play.duration * i / play.keys.length).toFixed(3)); }); }
 /** The same poses at the same pace, in more or less time. */
 export function stretch(play: Poses, duration: number): void { const k = duration / play.duration; play.duration = duration; for (const key of play.keys) key.t = Number(Math.min(duration, key.t * k).toFixed(3)); }
-export function addPose(play: Poses, after: number): number { if (play.keys.length >= VEHICLE_LIMITS.keys) return after; play.keys.splice(after + 1, 0, { t: 0, joints: structuredClone(play.keys[after]?.joints ?? {}) }); spread(play); return after + 1; }
-export function dropPose(play: Poses, at: number): number { if (play.keys.length < 2) return at; play.keys.splice(at, 1); spread(play); return Math.min(at, play.keys.length - 1); }
+export function addPose(play: Poses, after: number): number { if (play.keys.length >= VEHICLE_LIMITS.keys) return after; const even = shared(play), from = play.keys[after]?.t ?? 0, to = play.keys[after + 1]?.t ?? play.duration; play.keys.splice(after + 1, 0, { t: Number(((from + to) / 2).toFixed(3)), joints: structuredClone(play.keys[after]?.joints ?? {}) }); if (even) spread(play); return after + 1; }
+export function dropPose(play: Poses, at: number): number { if (play.keys.length < 2) return at; const even = shared(play); play.keys.splice(at, 1); if (even) spread(play); return Math.min(at, play.keys.length - 1); }
 export function setJoint(play: Poses, at: number, joint: string, pose: MotionPose): void {
 	const joints = play.keys[at]?.joints; if (!joints) return; const r = pose.r?.map((n) => Number(THREE.MathUtils.clamp(n, -720, 720).toFixed(1))) as Vec3 | undefined, p = pose.p && roundVec(pose.p);
 	if (!r?.some(Boolean) && !p?.some(Boolean)) delete joints[joint]; else joints[joint] = { ...(r?.some(Boolean) ? { r } : {}), ...(p?.some(Boolean) ? { p } : {}) };

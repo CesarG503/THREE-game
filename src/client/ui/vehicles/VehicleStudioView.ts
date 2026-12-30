@@ -105,14 +105,14 @@ export class VehicleStudioView {
 			if (!this.quick.hidden) rerender(this.quick, () => this.quickPanel());
 		}
 		if (!this.bar.hidden) rerender(this.bar, () => this.tools());
-		const tip = this.bar.hidden || s.demo || s.through ? "" : s.tool?.hint ?? (s.selection ? "" : TIPS[s.area] ?? ""); this.tip.hidden = !tip; this.tip.textContent = tip;
+		const tip = this.bar.hidden || s.demo || s.through ? "" : s.pointing === "point" ? "Tocá el vehículo justo donde la pieza tiene que girar. Si ya gira, ahí se dobla, como una rodilla." : s.pointing === "pieces" ? "Tocá una pieza para sumarla o sacarla. Escape termina." : s.tool?.hint ?? (s.selection ? "" : TIPS[s.area] ?? ""); this.tip.hidden = !tip; this.tip.textContent = tip;
 		if (!s.driving && this.line) { this.customDash?.destroy(); this.customDash = null; this.customDashKey = ""; this.line = this.shocks = null; clearTimeout(this.helpTimer); this.dash.replaceChildren(); }
 		this.busy.textContent = s.busy; this.busy.hidden = !s.busy;
 	}
 	/** What each grip changes, written beside it. Six faces share three names: only the nearest of each says it, and whatever is touched always does. */
 	labels(places: { spec: HandleSpec; x: number; y: number; on: boolean }[]) {
 		const wide = this.grips.clientWidth, high = this.grips.clientHeight, said = new Set<string>(), taken: [number, number, number][] = []; let used = 0;
-		for (const { spec, x, y, on } of [...places].sort((a, b) => Number(b.on) - Number(a.on) || b.y - a.y)) {
+		for (const { spec, x, y, on } of places.filter((x) => x.on || !x.spec.quiet).sort((a, b) => Number(b.on) - Number(a.on) || b.y - a.y)) {
 			if (x < 0 || y < 0 || x > wide || y > high || (said.has(spec.label) && !on)) continue; said.add(spec.label);
 			const text = [spec.label, spec.value].filter(Boolean).join(" "), across = text.length * 7.2 + 18; let left = x + 16 + across > wide - 8 ? x - 16 - across : x + 16, top = Math.min(high - 30, Math.max(8, y - 13)); left = Math.max(8, left);
 			for (let tries = 0; tries < 6 && taken.some(([l, t, w]) => Math.abs(t - top) < 27 && left < l + w && l < left + across); tries++) top += 28;

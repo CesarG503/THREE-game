@@ -920,7 +920,7 @@ export class CameraController {
   /** The skin of an animated vehicle has to be posed vertex by vertex for every ray: tens of milliseconds each frame next to a few mounts. */
   private isAnimatedMount(object: THREE.Object3D): boolean {
     if (!(object as THREE.SkinnedMesh).isSkinnedMesh && !(object as THREE.Mesh).morphTargetInfluences) return false;
-    for (let parent = object.parent; parent; parent = parent.parent) if (parent.userData.type === 'motorbike') return true;
+    for (let parent = object.parent; parent; parent = parent.parent) if (parent.userData.type === 'motorbike' || parent.userData.mapObjectType === 'motorbike') return true;
     return false;
   }
 

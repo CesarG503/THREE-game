@@ -178,3 +178,16 @@ test('observer director handles the real race signal names', async () => {
     assert.equal(seen.status, 'Automático: punto de control');
   } finally { await server.close(); }
 });
+
+test('the skin of an animated mount of a map is not looked at triangle by triangle, and its fixed pieces still are', async () => {
+  const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
+  try {
+    const THREE = await import('three'), { CameraController } = await server.ssrLoadModule('/src/client/camera/CameraController.ts');
+    for (const mark of [{ mapObjectType: 'motorbike' }, { type: 'motorbike' }]) {
+      const controller = new CameraController(new THREE.PerspectiveCamera(), target()), scene = new THREE.Scene(), mount = new THREE.Group(), geometry = new THREE.BoxGeometry(); mount.userData = mark;
+      geometry.morphAttributes.position = [geometry.attributes.position.clone()]; const skin = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial()), saddle = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()); assert.ok(skin.morphTargetInfluences);
+      mount.add(skin, saddle); const statue = skin.clone(); scene.add(mount, statue); controller.refreshCollidables(scene, 10);
+      assert.deepEqual([skin, saddle, statue].map((o) => controller.collidableCache.includes(o)), [false, true, true], JSON.stringify(mark));
+    }
+  } finally { await server.close(); }
+});

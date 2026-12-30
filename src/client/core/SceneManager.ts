@@ -65,6 +65,8 @@ export class SceneManager {
   private deathSkyOverride: string | null = null;
   private skyboxRequestId: number;
   /** Called right after the map is drawn, with the renderer still in that state. */
+  /** Left out of the next picture, such as a vehicle whose materials are still being made. */
+  readonly heldBack = new Set<THREE.Object3D>();
   readonly afterDraw = new Set<(renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void>();
   private renderUpdaters = new Set<(timeSeconds: number) => void>();
   /** 3D layers drawn over the world, under the DOM HUD (death-experience emblems). */
@@ -861,8 +863,12 @@ export class SceneManager {
       still.skips = (camera) => kept.skips(camera);
     }
     if (this.vehiclesAge++ % 10 === 0) this.vehicles = [...byKind(this.scene.children, "motorbike")];
-    this.parked.update(this.vehicles.filter((vehicle) => vehicle.parent === this.scene));
-    this.mapZones.render(this.camera, this.mapDistance, () => this.renderWorld(skipWorldRender));
+    this.parked.update(this.vehicles.filter((vehicle) => vehicle.parent === this.scene && !this.heldBack.has(vehicle)));
+    this.mapZones.render(this.camera, this.mapDistance, () => {
+      // Hidden only here: before, the zones would take it for something nobody looks at and unload its model.
+      const held = [...this.heldBack].filter((object) => object.visible); for (const object of held) object.visible = false;
+      try { this.renderWorld(skipWorldRender); } finally { for (const object of held) object.visible = true; }
+    });
     this.overlayPasses.forEach((pass) => pass.render(this.renderer, this.camera.aspect));
   }
 

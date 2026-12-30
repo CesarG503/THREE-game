@@ -21,7 +21,8 @@ type Bounds = {
   cell?: number;
 };
 type Activate = (signal: AbortSignal) => void;
-type Resource = { activate: Activate; controller?: AbortController; lastUsed: number };
+type Area = { box: THREE.Box3; cell?: number; transform: THREE.Matrix4 };
+type Resource = { activate: Activate; controller?: AbortController; lastUsed: number; /** The room it took, loaded, when it was let go. */ left?: Area };
 const managers = new WeakMap<THREE.Scene, MapVisualZones>();
 
 // Scenes used for thumbnails and standalone tools have no streaming loop.
@@ -94,7 +95,7 @@ export class MapVisualZones {
     return state;
   }
 
-  private wanted(state: Bounds, distance: number) {
+  private wanted(state: Pick<Bounds, "box" | "cell">, distance: number) {
     const key = state.cell;
     let box = state.box;
     if (key !== undefined) {
@@ -175,10 +176,13 @@ export class MapVisualZones {
           this.wanted(this.box(child), distance));
       }
       for (const resource of entries.values()) {
-        if (wanted) {
+        // Loaded and unloaded it may measure differently: what was let go for being out of view must not come back for its smaller stand-in, over and over.
+        const back = wanted && (resource.controller || !resource.left?.transform.equals(state.transform) || this.wanted(resource.left, distance));
+        if (back) {
           resource.lastUsed = now;
           if (!resource.controller) queue.push({ resource, distance: state.box.distanceToPoint(this.eye) });
         } else if (resource.controller && now - resource.lastUsed > KEEP_MS) {
+          resource.left = { box: state.box.clone(), cell: state.cell, transform: state.transform.clone() };
           resource.controller.abort();
           resource.controller = undefined;
         }

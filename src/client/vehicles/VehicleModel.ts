@@ -50,7 +50,7 @@ type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
 const sources = new Map<string, Promise<THREE.Group>>(), dead = new Set<string>();
 /** One read of each file. The copies share its geometry and textures. */
 export function loadVehicleFile(look: Pick<GlbLook, "assetId" | "path">): Promise<THREE.Group> {
-	const key = look.assetId ? `asset:${look.assetId}` : look.path!;
+	const key = fileKey(look);
 	let source = sources.get(key);
 	if (!source) {
 		source = (async () => {
@@ -63,10 +63,20 @@ export function loadVehicleFile(look: Pick<GlbLook, "assetId" | "path">): Promis
 	return source;
 }
 /** One already read here does not have to come back from the server to be driven. */
-export function rememberModel(look: Pick<GlbLook, "assetId" | "path">, source: THREE.Group) { keep(look.assetId ? `asset:${look.assetId}` : look.path!, Promise.resolve(source)); }
+export function rememberModel(look: Pick<GlbLook, "assetId" | "path">, source: THREE.Group) { keep(fileKey(look), Promise.resolve(source)); }
 function keep(key: string, source: Promise<THREE.Group>) {
-	sources.set(key, source); if (sources.size <= 12) return;
-	const [oldest, model] = sources.entries().next().value!; sources.delete(oldest); model.then(freeModel, () => {});
+	sources.set(key, source); trim();
+}
+const fileKey = (look: Pick<GlbLook, "assetId" | "path">) => look.assetId ? `asset:${look.assetId}` : look.path!;
+const users = new Map<string, number>();
+/** The oldest go first, never one that is on the map: freed there, it would be sent to the card again in the next picture. */
+function trim() {
+	for (const [key, model] of sources) { if (sources.size <= 12) return; if (users.has(key)) continue; sources.delete(key); model.then(freeModel, () => {}); }
+}
+/** Keeps a file while a vehicle of the map shows it. Returns how to let go, which works once. */
+export function holdModel(look: Pick<GlbLook, "assetId" | "path">): () => void {
+	const key = fileKey(look); let held = true; users.set(key, (users.get(key) ?? 0) + 1);
+	return () => { if (!held) return; held = false; const left = users.get(key)! - 1; if (left) users.set(key, left); else { users.delete(key); trim(); } };
 }
 /** Gives the graphics card its memory back. A copy that is still on the map uploads its pieces again by itself. */
 export function freeModel(source: THREE.Object3D) {
@@ -141,7 +151,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	let doors: THREE.Group[] = [], lamps: { mesh: THREE.Mesh; signal: VehicleSignal; levels: readonly (THREE.Material | THREE.Material[])[] }[] = [], lit: VehicleLamps = { on: false, braking: false, turbo: false };
 	let rotors: { pivot: THREE.Group; disc: THREE.Mesh }[] = [];
 	let joints = new Map<string, THREE.Object3D>(), segments = new Map<string, THREE.Object3D>(), motions: VehicleMotions | null = null, chain: VehicleChainPath | null = null;
-	let ownGeometries: THREE.BufferGeometry[] = [], releaseBatch = () => {};
+	let ownGeometries: THREE.BufferGeometry[] = [], releaseBatch = () => {}, letGo = () => {};
 	let batchSource: THREE.Object3D | null = null;
 	let life: BodyLife | null = null;
 	const buildLife = () => { life?.dispose(); life = definition.life && root.model && definition.look.kind === "glb" ? new BodyLife(definition.life, root, fitted, root.model) : null; };
@@ -317,7 +327,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	};
 	const buildBody = () => {
 		const current = ++generation, look = definition.look;
-		releaseBatch(); releaseBatch = () => {}; batchSource = null;
+		releaseBatch(); releaseBatch = () => {}; batchSource = null; letGo(); letGo = () => {};
 		disposeLinks(links); links = []; linkPivots = [];
 		life?.dispose(); life = null; motions?.dispose(); glbRig = []; loadedClips = []; ownGeometries.forEach(g => g.dispose()); ownGeometries = []; body.clear(); marker.removeFromParent(); bike = null; steering = null; root.model = null; joints = new Map(); segments = new Map(); anchors.clear(); nodeAnchors.clear(); motions = null; chain = null; root.animate = undefined; buildRotors();
 		root.userData.visualChain = !!definition.chain?.segments.length;
@@ -364,6 +374,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 		}
 		root.add(marker); marker.material.color.setHex(0x4d91aa);
 		zoneResource(scene, root, "model", (signal) => {
+			if (scene) { const release = letGo = holdModel(look); signal.addEventListener("abort", release, { once: true }); }
 			void loadVehicleFile(look).then((source) => {
 				if (signal.aborted || generation !== current) return;
 				const now = definition.look as GlbLook, model = placeModel(source, now);
@@ -454,7 +465,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	root.anchorMatrix = (id, out) => { const entry = anchors.get(id); if (!entry) return false; root.updateWorldMatrix(true, true); out.copy(root.matrixWorld).invert().multiply(entry.node.matrixWorld).multiply(entry.rest); return true; };
 	root.lifeMatrix = (at, out) => { if (!life) return false; const p = life.move(lifeAt.fromArray(at)); out.makeTranslation((p.x - at[0]) * fitted.scale.x, (p.y - at[1]) * fitted.scale.y, (p.z - at[2]) * fitted.scale.z); return true; };
 	root.setLinks = (state) => { linkState = { values: { ...state.values }, ...(state.ranges ? { ranges: Object.fromEntries(Object.entries(state.ranges).map(([key, range]) => [key, range && [...range]])) } : {}) }; aplicar(links, linkState); };
-	root.addEventListener("removed", () => { generation++; releaseBatch(); releaseBatch = () => {}; batchSource = null; disposeLinks(links); life?.dispose(); life = null; motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });
+	root.addEventListener("removed", () => { generation++; letGo(); releaseBatch(); releaseBatch = () => {}; batchSource = null; disposeLinks(links); life?.dispose(); life = null; motions?.dispose(); ownGeometries.forEach(g => g.dispose()); ownGeometries = []; });
 	root.openDoor = (id, amount) => {
 		const i = definition.doors?.findIndex((d) => d.id === id) ?? -1; if (i < 0 || !doors[i]) return false;
 		const { axis, angle } = definition.doors![i]; doors[i].rotation[axis] = angle * Math.PI / 180 * amount; return true;

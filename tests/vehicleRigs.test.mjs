@@ -89,6 +89,13 @@ test('only the last models stay in memory, and the oldest gives its pieces back'
  let freed = []; for (let i = 0; i < 14; i++) { const g = new THREE.Group(), m = box('body', [1,1,1], [0,0,0]); m.material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() }); m.geometry.addEventListener('dispose', () => freed.push(i)); m.material.map.addEventListener('dispose', () => freed.push(i)); g.add(m); model.rememberModel({ assetId: `mem-${i}` }, g); }
  await new Promise((r) => setTimeout(r, 5)); assert.deepEqual(freed, [0,0,1,1]);
 });
+test('a model on the map is not taken from the card however many come after, and goes when the last one lets go', async () => {
+ const freed = []; const add = (i) => { const g = new THREE.Group(), m = box('body', [1,1,1], [0,0,0]); m.geometry.addEventListener('dispose', () => freed.push(i)); g.add(m); model.rememberModel({ assetId: `use-${i}` }, g); };
+ add(0); const one = model.holdModel({ assetId: 'use-0' }), two = model.holdModel({ assetId: 'use-0' }); for (let i = 1; i < 20; i++) add(i);
+ const wait = () => new Promise((r) => setTimeout(r, 5)); await wait(); assert.ok(!freed.includes(0)); assert.ok(freed.includes(1));
+ one(); one(); for (let i = 20; i < 34; i++) add(i); await wait(); assert.ok(!freed.includes(0), 'letting go twice counts once');
+ two(); add(34); await wait(); assert.ok(freed.includes(0));
+});
 test('upright imported vehicles show the orientation control without warning normal proportions', async () => {
  const { vehicleIssues } = await server.ssrLoadModule('/src/client/ui/vehicles/vehicleChecks.ts');
  const d = structuredClone(crafts.find(t => t.id === 'auto').definition);

@@ -23,3 +23,11 @@ test("everything is visible again after each shadow, even when drawing it fails,
 	renderer.shadowMap.render([light], scene); assert.deepEqual(drawn, [1, 1, 1]); assert.equal(s.redrawn, 1); fail = true; assert.throws(() => renderer.shadowMap.render([light], scene)); assert.equal(a.root.visible, true);
 	s.dispose(); assert.equal(renderer.shadowMap.render, render);
 });
+test("a vehicle is shown when all of it is ready, the closest first, and the one being ridden always", async () => {
+	const { VehicleShaders } = await server.ssrLoadModule("/src/client/vehicles/vehicleShaders.ts"), held = new Set(), scene = new THREE.Scene(), shaders = new VehicleShaders(scene, new THREE.MeshBasicMaterial(), held), camera = new THREE.PerspectiveCamera(), order = [], programs = new Map(); let ready = false;
+	const make = (x) => { const g = new THREE.Group(); g.position.x = x; g.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()), new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); scene.add(g); return g; }, far = make(60), near = make(5), away = make(400), list = [far, near, away];
+	const renderer = { properties: { get: (m) => ({ currentProgram: programs.get(m) }) }, compile(one) { const s = new Set(); one.traverse((o) => { if (o.parent) order.push(o.parent); programs.set(o.material, { isReady: () => ready, getUniforms() {} }); s.add(o.material); }); return s; }, initTexture() {} };
+	shaders.before(camera.position, list); assert.deepEqual([held.has(near), held.has(far), held.has(away)], [true, true, false]); shaders.before(camera.position, list, near); assert.equal(held.has(near), false);
+	held.add(near); shaders.drew(renderer, camera, list); assert.equal(held.has(near), true); ready = true; let nearAt = 0, farAt = 0; for (let i = 1; i < 40; i++) { shaders.drew(renderer, camera, list); if (!nearAt && !held.has(near)) nearAt = i; if (!farAt && !held.has(far)) farAt = i; }
+	assert.ok(nearAt > 0 && nearAt < farAt, `${nearAt} ${farAt}`); assert.deepEqual(order.filter((o) => o === near || o === far), [near, near, far, far]); assert.equal(held.size, 0); shaders.dispose();
+});

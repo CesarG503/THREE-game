@@ -2,16 +2,19 @@ import * as THREE from "three";
 import { trailMaterial } from "./VehicleSpeedTrails";
 
 type Program = { isReady(): boolean; getUniforms(): unknown };
-type Insides = { properties: { get(o: object): { currentProgram?: Program } }; compile(a: THREE.Object3D, b: THREE.Camera, c: THREE.Scene): Set<THREE.Material> };
+type Insides = { properties: { get(o: object): { currentProgram?: Program; __webglTexture?: unknown; __version?: number } }; compile(a: THREE.Object3D, b: THREE.Camera, c: THREE.Scene): Set<THREE.Material> };
 
-const NEAR = 45;
+/** Further than this a vehicle is left for later: it is hardly seen. */
+const NEAR = 160;
+interface Work { meshes: THREE.Object3D[]; textures: THREE.Texture[] }
 /** A driver that does not answer in this time is not waited for any longer, in milliseconds. */
 const PATIENCE = 6000;
 /**
  * Shaders and textures of the first ride: the vehicles close by that were not in view yet, the trails, the tyre marks and, in the editor, the
  * rider who was hidden until then. The graphics driver takes hundreds of milliseconds to make each one. Asked for as soon
  * as there is a vehicle near, it makes them in the background and gets one texture per picture; asked for by the first picture that needs them, the game
- * stops just when somebody gets on.
+ * stops just when somebody gets on. Until all of a vehicle is ready it is not drawn: it appears a moment later, instead of
+ * holding everybody's picture. The closest goes first, and the one being ridden is never left out.
  */
 export class VehicleShaders {
 	private readonly queue: THREE.Object3D[] = [];
@@ -21,22 +24,43 @@ export class VehicleShaders {
 	private making: Program[] = [];
 	private since = 0;
 	private rider: THREE.Object3D | null = null;
-	constructor(private readonly scene: THREE.Scene, private readonly skid: THREE.Material) {}
+	private readonly work = new Map<THREE.Object3D, Work>();
+	/** `held` is what the scene leaves out of its next picture. */
+	constructor(private readonly scene: THREE.Scene, private readonly skid: THREE.Material, private readonly held: Set<THREE.Object3D> = new Set()) {}
+
+	/** Before the picture: a vehicle whose model has just arrived must not be drawn first and prepared later. */
+	before(at: THREE.Vector3, vehicles: readonly THREE.Object3D[], ridden: THREE.Object3D | null = null) {
+		for (const vehicle of vehicles) {
+			// Models come and go with the distance: each time one arrives, its materials are new.
+			const look = (vehicle.userData.logicProperties?.vehicle as { look?: { kind?: string } } | undefined)?.look?.kind, body = (vehicle as { model?: THREE.Object3D | null }).model ?? (look === "glb" ? null : vehicle);
+			if (!body || this.seen.has(body) || vehicle.position.distanceToSquared(at) >= NEAR * NEAR) continue;
+			const work: Work = { meshes: [], textures: [] }; if (!this.add(vehicle, work)) continue; this.seen.add(body);
+			if (work.meshes.length || work.textures.length) { this.work.set(vehicle, work); this.held.add(vehicle); }
+		}
+		for (const vehicle of this.work.keys()) if (vehicle === ridden || !vehicle.parent) this.held.delete(vehicle);
+	}
+	/** What is left of the closest one; those that are done are shown. */
+	private closest(at: THREE.Vector3): Work | null {
+		let best: Work | null = null, near = Infinity;
+		for (const [vehicle, work] of this.work) { if (!work.meshes.length && !work.textures.length) { this.work.delete(vehicle); this.held.delete(vehicle); continue; } const far = vehicle.position.distanceToSquared(at); if (far < near) { near = far; best = work; } }
+		return best;
+	}
 
 	/** Called right after the map is drawn, while the renderer still has the state its shaders depend on. */
 	drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera, vehicles: readonly THREE.Object3D[], rider?: THREE.Object3D | null) {
 		if (!vehicles.length) return;
 		if (!this.own.length) this.effects();
-		if (rider && rider !== this.rider) { this.rider = rider; this.add(rider); }
-		for (const vehicle of vehicles) if (!this.seen.has(vehicle) && vehicle.position.distanceToSquared(camera.position) < NEAR * NEAR && this.add(vehicle)) this.seen.add(vehicle);
-		const texture = this.textures.pop(); if (texture) { renderer.initTexture(texture); return; }
+		if (rider && rider !== this.rider) { this.rider = rider; this.add(rider, { meshes: this.queue, textures: this.textures }); }
+		this.before(camera.position, vehicles);
+		const { properties } = renderer as unknown as Insides, there = (t: THREE.Texture) => { const own = properties.get(t); return !!own.__webglTexture && own.__version === t.version; };
+		// The card is asked, not a list of what was done: a model that left took its textures and shaders with it.
+		for (let list = this.textures.length ? this.textures : this.closest(camera.position)?.textures; list?.length;) { const texture = list.pop()!; if (!there(texture)) { renderer.initTexture(texture); return; } }
 		// One at a time: the driver makes them in a row, and all at once would hold the picture.
 		if (!this.making.every((program) => program.isReady())) { if (performance.now() - this.since < PATIENCE) return; this.making.length = 0; }
 		// Ready is not the end: the first use still makes the driver finish it, so that happens here as well.
 		if (this.making.length) { this.making.pop()!.getUniforms(); return; }
-		if (!this.queue.length) return;
-		const { properties } = renderer as unknown as Insides; let next = this.queue.pop();
-		while (next && properties.get((next as THREE.Mesh).material as THREE.Material).currentProgram) next = this.queue.pop();
+		const queue = this.queue.length ? this.queue : this.closest(camera.position)?.meshes; if (!queue) return;
+		const next = queue.pop();
 		if (!next) return; this.since = performance.now();
 		const lights: THREE.Object3D[] = [], stage = new THREE.Scene(), one = new THREE.Object3D(), mesh = next;
 		this.scene.traverseVisible((object) => { if ((object as THREE.Light).isLight) lights.push(object); });
@@ -47,10 +71,13 @@ export class VehicleShaders {
 		for (const material of (renderer as unknown as Insides).compile(one, camera, stage)) { const { currentProgram } = properties.get(material); if (currentProgram) this.making.push(currentProgram); }
 	}
 	/** False while its model is still loading: until then there is only a wireframe box. */
-	private add(root: THREE.Object3D): boolean {
-		let found = false;
-		root.traverse((object) => { const { material, isMesh } = object as THREE.Mesh; if (!isMesh || !material || Array.isArray(material) || (material as THREE.MeshBasicMaterial).wireframe) return; found = true; if (!this.seen.has(material)) { this.seen.add(material); this.queue.push(object);
-			for (const value of Object.values(material)) if ((value as THREE.Texture | null)?.isTexture && (value as THREE.Texture).image && !this.seen.has(value)) { this.seen.add(value); this.textures.push(value); } } });
+	private add(root: THREE.Object3D, work: Work): boolean {
+		let found = false; const mine = new Set<unknown>();
+		root.traverse((object) => { const { material, geometry } = object as THREE.Mesh; if (!((object as THREE.Mesh).isMesh || (object as unknown as THREE.Line).isLine) || !material || Array.isArray(material) || (material as THREE.MeshBasicMaterial).wireframe) return; found = true; 
+			// One material on two kinds of geometry is two shaders.
+			const kind = `${material.uuid} ${Object.keys(geometry.attributes).sort()} ${Object.keys(geometry.morphAttributes)} ${(object as THREE.SkinnedMesh).isSkinnedMesh} ${object.receiveShadow}`;
+			if (!mine.has(kind)) { mine.add(kind); work.meshes.push(object);
+			for (const value of Object.values(material)) if ((value as THREE.Texture | null)?.isTexture && (value as THREE.Texture).image && !mine.has(value)) { mine.add(value); work.textures.push(value); } } });
 		return found;
 	}
 	private effects() {
@@ -58,5 +85,5 @@ export class VehicleShaders {
 		this.own.push(new THREE.Mesh(flat, this.skid), new THREE.Mesh(tinted, trailMaterial())); this.queue.push(...this.own);
 	}
 	/** Only with the game: a shader nobody uses is thrown away, and the next skid would make it again. */
-	dispose() { for (const mesh of this.own) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); } this.own.length = this.queue.length = this.textures.length = 0; }
+	dispose() { for (const mesh of this.own) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); } this.own.length = this.queue.length = this.textures.length = 0; for (const vehicle of this.work.keys()) this.held.delete(vehicle); this.work.clear(); }
 }

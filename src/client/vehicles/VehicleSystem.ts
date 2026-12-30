@@ -94,6 +94,7 @@ export class VehicleSystem {
   speedLines: SpeedLinesEffect;
   speedTrails: VehicleSpeedTrails;
   private shaders: VehicleShaders;
+  private beforeDraw?: () => void;
   private prepare: (renderer: THREE.WebGLRenderer, camera: THREE.Camera) => void;
   tronWalls: VehicleTronWall;
   stunts: VehicleStuntTracker;
@@ -132,7 +133,8 @@ export class VehicleSystem {
     const scene = game.sceneManager?.scene ?? game.scene ?? new THREE.Scene();
     this.tireTracks = new TireTrackManager(scene);
     this.speedTrails = new VehicleSpeedTrails(scene);
-    this.shaders = new VehicleShaders(scene, this.tireTracks.material(1));
+    this.shaders = new VehicleShaders(scene, this.tireTracks.material(1), game.sceneManager?.heldBack);
+    this.beforeDraw = game.sceneManager?.addRenderUpdater?.(() => this.shaders.before((game.cameraController?.camera ?? game.sceneManager.camera).position, this.bikes, this.mounted));
     this.prepare = (renderer, camera) => { const { polygonModelSkin: skin, glbModel } = game.character ?? {}; const bikes = this.bikes; this.shaders.drew(renderer, camera, bikes, skin?.model ?? glbModel?.model); this.feedback.audio.warm(bikes); };
     game.sceneManager?.afterDraw?.add(this.prepare);
     this.tronWalls = new VehicleTronWall(scene, game.world, game);
@@ -1825,7 +1827,7 @@ Durabilidad ${Math.ceil(props.durability)} / ${props.maxDurability}${isMotorbike
     this.signalEvents.abort();
     this.speedLines.dispose();
     this.speedTrails.dispose();
-    this.game.sceneManager?.afterDraw?.delete(this.prepare); this.shaders.dispose();
+    this.game.sceneManager?.afterDraw?.delete(this.prepare); this.beforeDraw?.(); this.shaders.dispose();
     this.tronWalls.dispose();
     this.tireTracks.dispose();
     this.damageEffects.dispose();

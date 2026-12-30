@@ -53,6 +53,14 @@ test('clients and preview cameras keep independent residency and restore visibil
   assert.equal(live.size,0);
 });
 
+test('what is bigger before it loads is not loaded and let go over and over at the edge of the view', () => {
+  const { add, draw, zones, scene } = client(), thing = add(0); let loads = 0; thing.position.z = -200; const big = thing.geometry = new THREE.BoxGeometry(2,2,110), small = new THREE.BoxGeometry(2,2,2);
+  zoneResource(scene, thing, 'asset', signal => { loads++; thing.geometry = small; signal.addEventListener('abort', () => { thing.geometry = big; }); });
+  for (let now = 0; now < 60000; now += 200) draw(0, now);
+  assert.equal(loads, 1); thing.position.z = -20; draw(0, 61000); draw(0, 61200); assert.equal(thing.geometry, small, 'and it loads when one gets there');
+  zones.dispose();
+});
+
 test('shared images remain until the last user leaves, while UVs and late responses stay local', async t => {
   const saved = MapAssetManager.textureLoader, requests = [];
   MapAssetManager.textureLoader = { load(url,done) { requests.push({url,done}); } };

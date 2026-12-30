@@ -1,6 +1,6 @@
 import { artOptions, isArt, type Art, type ArtOptions } from './bladeArts.js';
 import { riftSettings, type RiftSettings } from './rift.js';
-import { chargeDuration, vortexOptions, type VortexOptions } from './vortex.js';
+import { chargeDuration, vortexOptions, type DescentSettings, type VortexOptions } from './vortex.js';
 import type { Vector3 } from '../types.js';
 
 export const SWORD_ID = 'magic_astral_blade';
@@ -15,6 +15,7 @@ export const SKILLS = [
   'flying',
   'wave',
   'pillar',
+  'descent',
 ] as const;
 export type Skill = (typeof SKILLS)[number];
 export type BladeMove = Skill | 'barrage';
@@ -29,6 +30,7 @@ export const DEFAULT_KEYS = [
   'KeyX',
   'KeyC',
   'KeyB',
+  'KeyY',
 ];
 export function validBinding(code: unknown): code is string {
   return (
@@ -74,6 +76,7 @@ export type SkillKit = {
   runSpeed: number;
   vortexRadius: number;
   vortex: VortexOptions;
+  descent: DescentSettings;
   rift: RiftSettings;
   arts: ArtOptions;
 };
@@ -121,6 +124,13 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
     slots,
     keys,
     vortex,
+    descent: {
+      radius: bounded(raw?.descent?.radius, 5, 120, 50),
+      field: bounded(raw?.descent?.field, 6, 30, 16),
+      duration: bounded(raw?.descent?.duration, 1800, 9000, 4500),
+      scale: bounded(raw?.descent?.scale, 50, 175, 100),
+      options: vortexOptions({ ...raw?.descent?.options, hold: false }),
+    },
     arts: artOptions(raw?.arts),
     rift: riftSettings(raw?.rift),
     tuning: Object.fromEntries(
@@ -235,6 +245,7 @@ export const BLADE_MOVES = {
   guard: { recovery: 5000, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
   barrage: { recovery: 1450, windup: BARRAGE.start, range: BARRAGE.range, damage: 10, cos: 0, max: 8 },
   rift: { recovery: 7000, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
+  descent: { recovery: 30000, windup: 0, range: 0, damage: 110, cos: -1, max: 0 },
   vortex: { recovery: 24000, windup: 0, range: 0, damage: 110, cos: -1, max: 0 },
   dash: { recovery: 3200, windup: 0, range: 0, damage: 0, cos: 1, max: 0 },
 };
@@ -351,10 +362,16 @@ export function advanceBlade(
   s.last = skill === 'cut' ? now : -Infinity;
   const cd = cooldown(kit, requested, step);
   if (skill === 'flying') s.flying = { step, end: now + (step === 3 ? 550 : kit.arts.flying.combo) };
-  const airborne = skill === 'wave' ? kit.arts.wave.jump : skill === 'pillar' ? kit.arts.pillar.aim : 0;
+  const airborne =
+    skill === 'wave'
+      ? kit.arts.wave.jump
+      : skill === 'pillar'
+        ? kit.arts.pillar.aim + kit.arts.pillar.travel
+        : 0;
   let lock = moveLock(requested, step);
   if (airborne) lock = airborne + 120;
   else if (skill === 'flying') lock = kit.arts.flying.interval;
+  else if (skill === 'descent') lock = kit.descent.duration + kit.descent.options.pause * 1000;
   else if (skill === 'vortex') lock = chargeDuration(kit.vortex);
   else if (skill === 'cut' || skill === 'heavy') lock = cd;
   s.lock = now + (tune.chain ? Math.min(lock, Math.max(150, strike(requested, step).windup + 60)) : lock);

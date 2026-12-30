@@ -1,5 +1,5 @@
 import { SWORD_ID } from "../shared/sword.js"
-import { acceptFire, shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
+import { descentFloor, descentLocked, acceptFire, shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
 import { lobbyRoom, publishEdit, switchEditorSpace } from "./EditorSpace.js"
 import type { DayControl, MatchPulse, MatchSync } from "../shared/daySync.js"
@@ -98,6 +98,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     if (Number.isSafeInteger(msg.clockProbe)) {
       ws.send(JSON.stringify({ type: "shotClock", clockProbe: msg.clockProbe, serverTime: Date.now() }))
     }
+    if(descentLocked(room,roomId,playerId))return
     const session=room.sessions?.get(roomId)
     const seat = session?.seats.get(playerId)
     if(msg.state?.motorbike)session?.vehiclePose(msg.state.motorbike)
@@ -165,6 +166,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   // ── Shooting ───────────────────────────────────────────────────────────
 
   router.register<PlayerShootMessage>("playerShoot", ({ roomId, playerId, room }, msg) => {
+    if(descentLocked(room,roomId,playerId))return
     const startPos = safeVector(msg.startPos)
     const weaponId = sanitizeCatalogId(msg.weaponId)
     const weaponLabel = sanitizeLabel(msg.weaponLabel, DEATH_LIMITS.weaponLabelMax)
@@ -251,6 +253,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
   router.register<PlayerActionMessage>("playerAction", ({ ws, roomId, playerId, room }, msg) => {
     const data = msg.data as any
 
+    if(msg.actionType==="descentFloor"){descentFloor({ws,room,roomId,playerId},data);return}
     if(msg.actionType==="vortexFire"){acceptFire({ws,room,roomId,playerId},data);return}
     if(msg.actionType==="bladeCancel"){cancelBlade(ws,room);return}
     if(msg.actionType==="bladeStart" || msg.actionType==="bladeContact"){
@@ -295,6 +298,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       if(update)room.broadcast(roomId,update,playerId)
       return
     }
+    if(msg.actionType==="riftCast" && descentLocked(room,roomId,playerId))return
     if(msg.actionType==="riftCast" || msg.actionType==="riftReset"){
       const scars=room.rifts.get(roomId), session=room.sessions.get(roomId)
       if(!scars || ws.matchHidden)return

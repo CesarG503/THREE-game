@@ -7616,6 +7616,9 @@ test('Vortex follows the caster, locks the reticle and burns a grounded second p
       const point={x,y:y+.1,z}
       c.rigidBody.setTranslation(point,true);c.rigidBody.setNextKinematicTranslation(point);c.noClip=false;c.isFlying=false
       c.setStats({maxHealth:500});c.currentHealth=500
+      // The test teleports a victim still moving from the blast. Start the
+      // foot-contact check at rest, so knockback cannot eject it from the fire.
+      c.momentum.set(0,0,0);c.verticalVelocity=0
       g.fireHits=[]
       n.onBlade=(e:any)=>{
         if(e.type==='bladeHit'&&e.id.endsWith('-burn')){
@@ -7835,9 +7838,24 @@ test('three new sword arts share the real editor, controller, combat clock and t
     await expect.poll(()=>scars.snapshot().cuts.length).toBeGreaterThan(0)
     await page.waitForTimeout(480)
     await page.screenshot({path:testInfo.outputPath('pilar.png')})
-    await expect.poll(()=>scars.snapshot().cuts.length).toBe(3)
+    const ride=await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character.getPosition(),p=g.blade.arts.effects.pool.find((x:any)=>x.name==='pillar').fx.group.position
+      g.cameraController.theta+=Math.PI/2
+      return {x:c.x,y:c.y,z:c.z,error:Math.hypot(c.x-p.x,c.z-p.z)}
+    })
+    expect(ride.error).toBeLessThan(1.6)
+    expect(ride.y).toBeGreaterThan(5)
+    expect(Math.hypot(ride.x-landed[0],ride.z-landed[2])).toBeGreaterThan(1)
+    await expect.poll(()=>scars.snapshot().cuts.length).toBe(5)
     expect(scars.snapshot().cuts.every(c=>c.pillar&&c.depth===1.8)).toBe(true)
     await page.waitForTimeout(1350)
+    const finish=await page.evaluate(()=>{
+      const g=(window as any).game,p=g.character.getPosition()
+      return {x:p.x,y:p.y,z:p.z,depth:g.rifts.surfaceY(p.x,p.z)}
+    })
+    expect(Math.abs(finish.x-ride.x)).toBeGreaterThan(1)
+    expect(finish.depth).toBeCloseTo(-1.8,1)
+    expect(finish.y).toBeLessThan(-.3)
     expect(await page.evaluate(()=>(window as any).game.blade.arts.effects.pool.map((p:any)=>p.name))).toEqual(expect.arrayContaining(['flying','wave','pillar']))
     expect(errors).toEqual([])
   }finally{close()}
@@ -7895,4 +7913,53 @@ test('Grand Flying Slash synchronizes grounded and airborne hits without duplica
     expect(await other.evaluate(()=>{const g=(window as any).game;return [g.receivedHits.length,g.character.currentHealth]})).toEqual([2,460])
     expect(errors).toEqual([])
   }finally{await other.close();close()}
+})
+
+test('Fire God Sword Descent locks witnesses, follows the server target and leaves a single shared crater',async({page,context},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  const other=await context.newPage()
+  try{
+    await connect(page);await openEditor(other);await connect(other)
+    for(const tab of [page,other]){
+      tab.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID_OPERATION|No se pudo cargar el vórtice/i.test(m.text()))errors.push(m.text().slice(0,550))})
+      await tab.evaluate(owner=>{
+        const g=(window as any).game,c=g.character,m=g.constructionMenu
+        if(m.isVisible)m.toggle()
+        const p={x:0,y:.07,z:owner?0:12}
+        c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+        c.noClip=false;c.isFlying=false;c.setStats({maxHealth:500});c.currentHealth=500
+      },tab===page)
+    }
+    await page.evaluate(()=>(window as any).game.constructionMenu.toggle())
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    await kit.getByRole('button',{name:'+ Fire God Sword Descent'}).click()
+    await expect(kit.getByLabel('Radio de la escena')).toHaveValue('50')
+    for(const name of ['Gravedad','Terreno','Fuego','Aspecto','Clima','Estallido'])
+      await kit.getByRole('button',{name,exact:true}).click()
+    await page.screenshot({path:testInfo.outputPath('espada-panel.png')})
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(m.isVisible)m.toggle()})
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'&&g.networkManager.remotePlayers.size===1})
+    await other.waitForFunction(()=>(window as any).game.character.grounded)
+    await page.keyboard.press('y')
+    await other.waitForFunction(()=>(window as any).game.blade.vortex.frozen,undefined,{timeout:4200})
+    const v=room.rifts.get('E2E')!.snapshot().vortices![0]!
+    expect(v.origin.z).toBeCloseTo(12,0)
+    expect(v.descent?.witnesses).toHaveLength(2)
+    await other.keyboard.down('w')
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.sceneManager.scene.getObjectByName('fire-god-sword')&&[...g.blade.vortex.casts.values()].some((c:any)=>c.visual?.sword?.elapsed>=3.2)})
+    await page.screenshot({path:testInfo.outputPath('espada-cielo.png')})
+    expect(await other.evaluate(()=>(window as any).game.character.getPosition().z)).toBeCloseTo(12,0)
+    await other.keyboard.up('w')
+    await expect.poll(()=>room.rifts.get('E2E')!.snapshot().cuts.length).toBe(1)
+    await page.waitForTimeout(510)
+    await page.screenshot({path:testInfo.outputPath('espada-impacto.png')})
+    await other.waitForFunction(()=>{const g=(window as any).game;return !g.blade.vortex.frozen && g.character.currentHealth<500})
+    expect(room.rifts.get('E2E')!.snapshot().cuts[0]?.vortex).toBe(v.id)
+    await expect.poll(()=>room.rifts.get('E2E')!.snapshot().fires?.length,{timeout:3000}).toBe(1)
+    expect(await page.evaluate(()=>(window as any).game.blade.vortex.frozen)).toBe(false)
+    expect(errors).toEqual([])
+  }finally{close()}
 })

@@ -55,13 +55,19 @@ export const skills = {
     'Hellfire Pillar',
     '#ff8a4a',
     'M22 42Q1 39 9 15Q10 23 15 22Q24 13 18 2Q33 8 31 25L37 15Q46 36 25 42Q33 34 23 23Q23 30 18 32Q15 36 22 42Z',
-    'Pulsa para ascender. Dirige la mira durante la cuenta atrás. El fuego nace en el círculo y avanza por la línea.',
+    'Sube sobre la columna de fuego y gira la cámara para guiarla. El anillo marca el rumbo.',
   ],
   rift: [
     'RIFT · Fractura',
     '#89f6ff',
     'M4 5L23 18L17 21L27 25L21 29L39 41L29 27L36 24L24 20L28 17ZM4 36L14 25L17 29ZM40 4L32 17L28 12Z',
     'Mantén para orientar la grieta y suelta para abrirla. Comparte la recarga con RIFT.',
+  ],
+  descent: [
+    'Fire God Sword Descent',
+    '#ff884d',
+    'M20 1H24V9L32 5L29 12H25V31L22 40L19 31V12H15L12 5L20 9ZM12 17Q2 26 17 36L10 34L4 39L9 27ZM32 14L35 26L41 20Q41 33 27 37Q35 28 32 14ZM1 42L17 38L22 42L27 38L43 42Z',
+    'Detiene a quienes estén en el radio. La espada cae sobre el enemigo más cercano o sobre tu posición si estás solo.',
   ],
   vortex: [
     'Vórtice astral',

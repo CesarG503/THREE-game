@@ -146,9 +146,24 @@ export class VortexTarget {
     }
     return q;
   }
+  guide(p: T.Vector3, dir: T.Vector3, reach: number, radius: number, age: number) {
+    const line = this.direction.copy(dir).setY(0).normalize().multiplyScalar(reach);
+    const end = this.point.copy(p).add(line);
+    const ray = new R.Ray({ x: end.x, y: p.y + 2, z: end.z }, down);
+    const hit = this.g.world.castRayAndGetNormal(ray, 64, false, flags, undefined, this.g.character.collider);
+    this.normal.set(0, 1, 0);
+    end.y = hit ? ray.pointAt(hit.timeOfImpact).y : this.g.rifts.surfaceY(end.x, end.z);
+    if (hit) this.normal.copy(hit.normal);
+    line.negate().setY(p.y - end.y);
+    this.preview(p, end, radius, 0, age, line);
+  }
   preview(from: T.Vector3, to: T.Vector3, radius: number, height: number, age: number, trail?: T.Vector3) {
+    // Keep the steering reticle legible through the pillar's translucent flame layers.
+    this.marker.renderOrder = trail ? 2000 : 9;
+    this.path.renderOrder = trail ? 1999 : 0;
+    this.marker.material.depthTest = this.path.material.depthTest = !trail;
     this.marker.material.uniforms.ice.value = trail ? 0 : 1;
-    this.path.material.color.setHex(trail ? 0xffb750 : 0x84f3ff);
+    this.path.material.color.setHex(trail ? 0xffedac : 0x84f3ff);
     this.point.copy(to);
     this.draw(age, radius, (i) => {
       if (trail) this.pathPoint.copy(to).addScaledVector(trail, i).y += 0.09;

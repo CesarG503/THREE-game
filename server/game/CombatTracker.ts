@@ -37,6 +37,7 @@ interface DamageRecord {
   projectileId: string
   headshot: boolean
   debrisOrigin?: Vector3
+  descent?: boolean
   vortexOrigin?: Vector3
   wave?: number
 }
@@ -114,13 +115,13 @@ export class CombatTracker {
 
   // Only the room's active vortex timer calls this. A sustained field can outlive
   // a projectile and has no finite impact count. Keep just the recent kill window.
-  recordVortexHit(roomId:string, victimId:string, v:Pick<import("../shared/vortex.js").Vortex,"id"|"owner"|"origin">, wave:number, damage:number) {
+  recordVortexHit(roomId:string, victimId:string, v:Pick<import("../shared/vortex.js").Vortex,"id"|"owner"|"origin">&{descent?:{center:Vector3}}, wave:number, damage:number) {
     const state=this.room(roomId), at=this.now()
     if (state.dead.has(victimId) || victimId===v.owner || !(damage>0)) return false
     const records=(state.damage.get(victimId) ?? []).filter(r=>at-r.at<=DEATH_LIMITS.creditWindowMs)
     if (records.some(r=>r.projectileId===v.id && r.wave!==undefined && r.wave>=wave)) return false
     records.push({attackerId:v.owner,at,amount:Math.min(damage,DEATH_LIMITS.maxDamagePerHit),
-      projectileId:v.id,headshot:false,vortexOrigin:v.origin,wave})
+      projectileId:v.id,headshot:false,vortexOrigin:v.descent?.center??v.origin,descent:!!v.descent,wave})
     state.damage.set(victimId,records.slice(-64))
     return true
   }
@@ -182,7 +183,7 @@ export class CombatTracker {
 
     const killerId = killerRecord?.attackerId ?? null
     const shot = killerRecord?.vortexOrigin
-      ? {origin:killerRecord.vortexOrigin,weaponId:"magic_astral_blade",weaponLabel:"Vórtice astral"}
+      ? {origin:killerRecord.vortexOrigin,weaponId:"magic_astral_blade",weaponLabel:killerRecord.descent?"Fire God Sword Descent":"Vórtice astral"}
       : killerRecord?.debrisOrigin
       ? {origin:killerRecord.debrisOrigin,weaponId:"magic_rift",weaponLabel:"RIFT · escombros"}
       : killerRecord ? state.shots.get(killerRecord.projectileId) : undefined

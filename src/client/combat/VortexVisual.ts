@@ -1,7 +1,7 @@
 import { VortexCracks } from './VortexCracks';
 import { VortexBlast, type EmberPool } from './VortexBlast';
 import * as T from 'three';
-import { blastTime, crackStage, vortexPoint, type Vortex } from '../../../server/shared/vortex';
+import { landingTime, blastTime, crackStage, vortexPoint, type Vortex } from '../../../server/shared/vortex';
 import { shardTemplate } from '../magic/RiftFracture';
 import type { Break } from '../magic/RiftStructures';
 
@@ -11,6 +11,7 @@ export const loadArt = () =>
     import('./vendor/rolling-fireburst.js'),
     import('./vendor/impact-frame.js'),
     import('./vendor/impact-frame-2.js'),
+    import('./vendor/fire-god-sword.js'),
   ]);
 export type Art = Awaited<ReturnType<typeof loadArt>>;
 function unpickable(o: T.Object3D) {
@@ -40,7 +41,8 @@ export class VortexVisual {
   private heights = new Float32Array(96);
   private cycles = new Int32Array(96).fill(-1);
   private root = new T.Group();
-  private hole: ReturnType<Art[0]['default']>;
+  private sword?: ReturnType<Art[4]['default']>;
+  private hole?: ReturnType<Art[0]['default']>;
   private burst?: ReturnType<Art[1]['default']>;
   private rubble = new T.InstancedMesh(
     shardTemplate(true),
@@ -80,9 +82,22 @@ export class VortexVisual {
     private pool: EmberPool,
   ) {
     this.size = Math.min(3.5, v.radius * 0.161);
-    this.hole = art[0].default({ size: this.size, detail: 0.82, density: 0.58, color: '#ffbf79' });
-    this.hole.group.rotation.z = -0.11;
-    this.hole.group.traverse((o: T.Object3D) => (o.frustumCulled = false));
+    if (v.descent) {
+      this.sword = art[4].default({ size: v.descent.scale, blastScale: Math.min(2, v.radius / 16) });
+      const group = this.sword.group;
+      group.position.copy(v.origin);
+      group.rotation.y = Math.atan2(v.dx, v.dz);
+      this.root.add(group);
+      this.sword.seek(0.001);
+      group.traverse((o: T.Object3D) => {
+        if ((o as T.Light).isLight) o.visible = false;
+      });
+    } else {
+      this.hole = art[0].default({ size: this.size, detail: 0.82, density: 0.58, color: '#ffbf79' });
+      this.hole.group.rotation.z = -0.11;
+      this.hole.group.traverse((o: T.Object3D) => (o.frustumCulled = false));
+      this.root.add(this.hole.group);
+    }
     this.rubble.frustumCulled = false;
     this.rubble.count = 0;
     this.root.userData.ignorePlacementRaycast = true;
@@ -107,8 +122,8 @@ export class VortexVisual {
     ctx.fillRect(0, 0, 128, 128);
     this.glow.material.map = new T.CanvasTexture(canvas);
     this.glow.renderOrder = 6;
-    this.root.name = 'Vórtice astral';
-    this.root.add(this.hole.group, this.rocks, this.arcs, this.light, this.glow);
+    this.root.name = v.descent ? 'Fire God Sword Descent' : 'Vórtice astral';
+    this.root.add(this.rocks, this.arcs, this.light, this.glow);
     this.root.traverse(unpickable);
     game.sceneManager.scene.add(this.root);
   }
@@ -158,7 +173,19 @@ export class VortexVisual {
     const growth = T.MathUtils.smoothstep(s, 0, 0.65) * (1 - T.MathUtils.smoothstep(after, -0.17, 0.02));
     const live = after < 0,
       flash = Math.exp(-Math.abs(after) * 4);
-    this.hole.group.visible = live;
+    if (this.hole) this.hole.group.visible = live;
+    if (this.sword && v.descent && !this.sword.finished) {
+      this.sword.group.position.copy(v.origin);
+      const impact = landingTime(v),
+        blast = blastTime(v);
+      const seconds =
+        now < impact
+          ? (6.25 * (now - v.stamp)) / v.descent.duration
+          : now < blast
+            ? 6.25 + (2 * (now - impact)) / (blast - impact)
+            : 8.25 + after * 2.1;
+      this.sword.seek(seconds, this.game.sceneManager.camera);
+    }
     this.light.position.copy(t);
     this.light.color.setHex(after >= 0 && after < 0.18 ? 0xfff9ec : 0xffad5e);
     this.light.intensity = live
@@ -170,8 +197,8 @@ export class VortexVisual {
         ? 0.5 + 0.5 * T.MathUtils.smoothstep(travel, 0, 0.42)
         : 1;
     this.glow.scale.setScalar(radius * (live ? framing * 1.12 * growth : 1.55 + Math.min(1, after) * 3));
-    this.glow.material.opacity = live ? 0.69 + 0.16 * Math.cos(s * 9) : flash;
-    if (live) {
+    this.glow.material.opacity = v.descent && live ? 0 : live ? 0.69 + 0.16 * Math.cos(s * 9) : flash;
+    if (live && this.hole) {
       const group = this.hole.group;
       group.scale.setScalar(
         framing * (1 - 0.62 * compression) * (1 - T.MathUtils.smoothstep(after, -0.12, 0) * 0.96),
@@ -182,7 +209,7 @@ export class VortexVisual {
         .add(t);
       this.hole.update(Math.max(0, s - this.hole.elapsed));
       this.light.position.y -= 2;
-    } else {
+    } else if (!live) {
       this.blast ??= new VortexBlast(this.root, this.pool, v, t, this.game, after);
       this.blast.update(after);
       if (!this.burst && after < 1.75) {
@@ -238,7 +265,7 @@ export class VortexVisual {
       this.rubble.instanceColor!.needsUpdate = true;
     }
     this.cracks.mesh.visible = false;
-    this.rocks.visible = after < 1.5;
+    this.rocks.visible = after < 1.5 && (!v.descent || !live);
     if (this.rocks.visible) {
       const stage = crackStage(v, now);
       const ring = v.options.ground * (travel > 0 ? 1 : [0.37, 0.48, 0.76, 1][stage]!);
@@ -278,8 +305,8 @@ export class VortexVisual {
       }
       this.rocks.instanceMatrix.needsUpdate = true;
     }
-    this.arcs.visible = live;
-    if (!live) return;
+    this.arcs.visible = live && !v.descent;
+    if (!this.arcs.visible) return;
     const pos = this.arcs.geometry.getAttribute('position') as T.BufferAttribute;
     let j = 0;
     for (let i = 0; i < 8; i++) {
@@ -308,7 +335,8 @@ export class VortexVisual {
     this.root.removeFromParent();
     this.cracks.dispose();
     this.blast?.dispose();
-    this.hole.dispose();
+    this.hole?.dispose();
+    this.sword?.dispose();
     this.burst?.dispose();
     this.rubble.dispose();
     this.rubble.material.dispose();

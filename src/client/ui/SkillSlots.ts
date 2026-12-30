@@ -34,6 +34,7 @@ export function skillSlots(menu: any, item: SwordItem) {
  </style>
  <header>HABILIDADES <div><button data-less type="button" title="Quitar última ranura">−</button> <span data-count></span> <button data-more type="button" title="Añadir ranura">+</button></div> <button type="button" data-reset>Restablecer</button></header>
  <div data-row></div>
+ <button type="button" data-descent style="width:100%;color:#ffbd83;margin-bottom:6px">+ Fire God Sword Descent</button>
  <button type="button" data-arts style="width:100%;color:#9ce8ff;margin-bottom:6px">+ Añadir las 3 técnicas de espada</button>
  <label>Activar con<button type="button" data-key></button></label>
  <label>Habilidad<select aria-label="Habilidad de la ranura"></select></label>
@@ -107,6 +108,18 @@ export function skillSlots(menu: any, item: SwordItem) {
     render();
   };
   const addArts = root.querySelector<HTMLButtonElement>('[data-arts]')!;
+  const addDescent = root.querySelector<HTMLButtonElement>('[data-descent]')!;
+  addDescent.onclick = () => {
+    index = kit.slots.findIndex((s) => !s.skill);
+    if (index < 0) {
+      index = kit.slots.length;
+      kit.keys = bindings([...kit.keys, 'KeyY'], index + 1);
+    }
+    kit.slots[index] = { skill: 'descent', mode: 'off' };
+    info.textContent =
+      'La espada busca al rival más cercano dentro del radio. Sin rival, cae en tu posición.';
+    render();
+  };
   const arts = ['flying', 'wave', 'pillar'] as const;
   addArts.onclick = () => {
     let selected = -1;
@@ -218,6 +231,7 @@ export function skillSlots(menu: any, item: SwordItem) {
     recording?.abort();
     index = Math.min(kit.slots.length - 1, index);
     const missing = arts.filter((id) => !kit.slots.some((s) => s.skill === id));
+    addDescent.hidden = kit.slots.some((s) => s.skill === 'descent');
     addArts.hidden = !missing.length;
     addArts.textContent =
       missing.length === 3
@@ -246,7 +260,7 @@ export function skillSlots(menu: any, item: SwordItem) {
       box.checked = settings.chain;
       box.onchange = () => (settings.chain = box.checked);
       l.append('Permitir otros combos durante la habilidad', box);
-      tune.append(l);
+      if (idNow !== 'descent') tune.append(l);
       if (idNow === 'rift') tune.append(riftPanel(menu, kit, true));
       else if (isArt(idNow)) tune.append(artSettings(idNow, kit.arts));
       else control('Recarga', 60, 250, ' %', settings.cooldown, (n) => (settings.cooldown = n));
@@ -254,6 +268,19 @@ export function skillSlots(menu: any, item: SwordItem) {
         control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
       if (idNow === 'dash') control('Velocidad', 60, 150, ' %', kit.runSpeed, (n) => (kit.runSpeed = n));
       if (idNow === 'guard') control('Empuje', 0, 14, ' m/s', kit.push, (n) => (kit.push = n));
+      if (idNow === 'descent') {
+        const d = kit.descent;
+        const header = document.createElement('small');
+        header.style.color = '#ffca87';
+        header.textContent =
+          'Cinemática compartida · El radio se mide desde el lanzador. El daño se mide desde la espada.';
+        tune.append(header);
+        control('Radio de la escena', 5, 120, ' m', d.radius, (n) => (d.radius = n));
+        control('Duración de la caída', 1800, 9000, ' ms', d.duration, (n) => (d.duration = n));
+        control('Tamaño de la espada', 50, 175, ' %', d.scale, (n) => (d.scale = n));
+        control('Radio de atracción', 6, 30, ' m', d.field, (n) => (d.field = n));
+        tune.append(vortexSettings(kit, kit.keys[index]!, true));
+      }
       if (idNow === 'vortex') {
         control('Radio de atracción', 6, 30, ' m', kit.vortexRadius, (n) => (kit.vortexRadius = n));
         tune.append(vortexSettings(kit, kit.keys[index]!));

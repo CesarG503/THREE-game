@@ -1,3 +1,5 @@
+import clipping, { type Pair } from 'polygon-clipping';
+import { footprint, triangles } from './RiftBasin';
 import { partitionRoad } from '../roads/RoadSpatial';
 import * as T from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -99,6 +101,7 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
         end = riftPoint(c, c.length),
         r = c.width * (c.destruction === 2 ? 0.65 : 0.5);
       return {
+        outline: footprint(c),
         planes: c.destruction === 2 ? strips(c) : [planes(c)],
         minX: Math.min(start.x, end.x) - r,
         maxX: Math.max(start.x, end.x) + r,
@@ -116,6 +119,51 @@ export function cutFloor(source: T.BufferGeometry, cuts: RiftCast[]) {
       maxX = Math.max(a[0], b[0], c[0]);
     const minZ = Math.min(a[2], b[2], c[2]),
       maxZ = Math.max(a[2], b[2], c[2]);
+    // A single boolean subtraction for the entire visible opening. Successive
+    // half-plane splits produced hairline triangles across neighboring strips.
+    // Keep the source winding, UVs and normals via barycentric interpolation.
+    const ux = b[0] - a[0],
+      uz = b[2] - a[2],
+      vx = c[0] - a[0],
+      vz = c[2] - a[2];
+    const det = ux * vz - uz * vx;
+    if (Math.abs(det) > 1e-8) {
+      const local = edges.filter(
+        (cut) => !(maxX < cut.minX || minX > cut.maxX || maxZ < cut.minZ || minZ > cut.maxZ),
+      );
+      if (!local.length) {
+        put(a);
+        put(b);
+        put(c);
+        continue;
+      }
+      const at = ([x, z]: Pair) => {
+        const u = ((x - a[0]) * vz - (z - a[2]) * vx) / det;
+        const v = ((z - a[2]) * ux - (x - a[0]) * uz) / det;
+        const data = a.map((n, i) => n + (b[i] - n) * u + (c[i] - n) * v);
+        data[0] = x;
+        data[2] = z;
+        return data;
+      };
+      const pieces = clipping.difference(
+        [
+          [
+            [a[0], a[2]],
+            [b[0], b[2]],
+            [c[0], c[2]],
+          ],
+        ],
+        ...local.map((e) => e.outline),
+      );
+      for (const piece of pieces)
+        triangles(piece, (p, q, r) => {
+          put(at(p));
+          put(at(det < 0 ? q : r));
+          put(at(det < 0 ? r : q));
+        });
+      continue;
+    }
+    // Vertical side faces have no projected area.
     let faces = [[a, b, c]];
     for (const cut of edges) {
       if (maxX < cut.minX || minX > cut.maxX || maxZ < cut.minZ || minZ > cut.maxZ) continue;
@@ -145,8 +193,29 @@ export function meshCollider(game: any, geo: T.BufferGeometry, body?: RAPIER.Rig
   const indices = geo.index
     ? new Uint32Array(geo.index.array)
     : Uint32Array.from({ length: p.count }, (_, i) => i);
+  // Filter after Float32 conversion. Rapier can collide even with a collapsed
+  // triangle's long edge. This also covers the bottom and walls of the basin.
+  const a = new T.Vector3(),
+    b = new T.Vector3(),
+    c = new T.Vector3();
+  let count = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    a.fromBufferAttribute(p, indices[i]);
+    b.fromBufferAttribute(p, indices[i + 1]).sub(a);
+    c.fromBufferAttribute(p, indices[i + 2]).sub(a);
+    const l = Math.max(b.lengthSq(), c.lengthSq(), b.distanceToSquared(c));
+    if (b.cross(c).lengthSq() <= l * 1e-10) continue;
+    indices[count++] = indices[i];
+    indices[count++] = indices[i + 1];
+    indices[count++] = indices[i + 2];
+  }
+  if (!count) return;
   return game.world.createCollider(
-    RAPIER.ColliderDesc.trimesh(p.array as Float32Array, indices),
+    RAPIER.ColliderDesc.trimesh(
+      p.array as Float32Array,
+      indices.subarray(0, count),
+      RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+    ),
     body,
   ) as RAPIER.Collider;
 }

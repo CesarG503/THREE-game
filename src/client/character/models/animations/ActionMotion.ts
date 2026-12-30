@@ -419,7 +419,7 @@ export class ActionMotion {
     }
     if (cue.art && cue.art.kind !== "flying") {
       const wave = cue.art.kind === "wave";
-      const end = cue.art.kind === "wave" ? cue.art.o.jump : cue.art.o.aim;
+      const end = cue.art.kind === "wave" ? cue.art.o.jump : cue.art.o.aim + cue.art.o.travel;
       const raise = smooth(ms, 0, 175) * (1 - smooth(ms, end - 145, end + 20));
       const hit = smooth(ms, end - 135, end) * (1 - smooth(ms, end + 40, end + 295));
       mix(j.armR, raise, -2.82, .42, -.52);
@@ -441,7 +441,7 @@ export class ActionMotion {
       mix(p.grip, hit, 1.32, -.39, -.25);
       return;
     }
-    if(move==="vortex"){
+    if(move==="vortex" || move==="descent"){
       const weight=smooth(ms,0,310);
       mix(j.armR,weight,-2.7,.1,-.36);
       mix(j.armL,weight,-1.95,-.49,.79);

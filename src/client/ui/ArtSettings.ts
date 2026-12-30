@@ -30,7 +30,7 @@ export function artSettings(name: ArtName, all: ArtOptions) {
         ? `Cortes  ${f.damage}  ›  ${f.damage}  ›  ${f.finisher}     ·     ${f.cooldown} s de recarga`
         : name === 'wave'
           ? `Caída  ${w.damage}   +   Onda  ${w.echo}     ·     ${w.blades} hojas   ·   ${w.cooldown} s`
-          : `Mira  ${p.aim / 1000} s   ·   Barrido  ${p.length} m   ·   ${p.destroy ? 'Con fractura' : 'Sin fractura'}`;
+          : `Ascenso  ${p.aim / 1000} s   ·   Barrido  ${p.length} m   ·   ${p.destroy ? 'Con fractura' : 'Sin fractura'}`;
   };
   caption.style.color = accent;
   summary();

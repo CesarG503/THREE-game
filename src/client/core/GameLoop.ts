@@ -554,7 +554,12 @@ export function animate(this: any) {
 	}
 
 	const recovering = this.checkpointSystem?.recovery?.update(rawDt, this.checkpointSystem.testing);
-	if (!this.vehicleSystem?.update(dt, recovering) && !recovering) {
+    if (this.blade?.vortex?.frozen && !this.character.isDead && !recovering) {
+      // Only the participants stop. Physics debris, VFX and the room clock keep running.
+      this.character.verticalVelocity=0;
+      this.character.momentum.set(0,0,0);
+      this.character.rigidBody?.setNextKinematicTranslation(this.character.getPosition());
+    } else if (!this.vehicleSystem?.update(dt, recovering) && !recovering) {
 		// Hit stop only arrests local combat motion. Keep remote interpolation,
 		// shared Rapier bodies, controls, scene shaders and UI on their clocks.
 		if (!this.impacts?.stopped) this.character.update(dt, this.inputManager, remotePlayers);
@@ -698,6 +703,7 @@ export function animate(this: any) {
 				}
 			}
 
+			this.cameraController.pillarHeight = isSpectator ? 0 : this.blade?.arts?.rideHeight ?? 0;
 			this.cameraController.vortexActive = !isSpectator && !!this.blade?.vortex.framing;
             this.cameraController.vortexFloor = this.cameraController.vortexActive ? this.blade?.vortex.framingFloor : undefined;
 			this.cameraController.pairTargetProvider ??= (from: any) => {
@@ -875,7 +881,7 @@ export function animate(this: any) {
 	this.updateCollisionLogic(rawDt);
 	if (!recovering) this.updateButtonInteraction(dt);
 
-	if (!recovering && this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {
+	if (!recovering && !this.blade?.vortex?.frozen && this.inputManager && this.inputManager.keys.attack && this.inventoryManager) {
 		const currentItem = this.inventoryManager.getCurrentItem();
 		if (currentItem instanceof this.PelotaItemClass) {
 			this.useCurrentItem(false);
@@ -1109,8 +1115,8 @@ export function animate(this: any) {
 	this.actorView?.beforeRender();
 	this.actorShots?.beforeRender();
 	this.sceneFocus?.beforeRender();
-	try { this.rifts?.beforeRender(); this.sceneManager.update(cameraPreviewCoversWorld); }
-	finally { this.rifts?.afterRender(); this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
+	try { this.blade?.vortex?.beforeRender(); this.rifts?.beforeRender(); this.sceneManager.update(cameraPreviewCoversWorld); }
+	finally { this.rifts?.afterRender(); this.blade?.vortex?.afterRender(); this.sceneFocus?.afterRender(); this.actorShots?.afterRender(); this.actorView?.afterRender(); unfadeActors?.(); unfade(); }
 	this.observerCamera?.render(rawDt);
 	this.playSession?.renderPortals();
 	this.roomMaps?.renderPortals();

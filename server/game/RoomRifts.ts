@@ -29,6 +29,7 @@ import type { Vector3 } from '../types.js';
 export class RoomRifts {
   readonly fire = new RoomFire();
   private falls = new RoomFalls();
+  readonly pillars=new Map<string,import('../shared/sword.js').BladeCue>();
   readonly vortices = new Map<string, import('../shared/vortex.js').Vortex>();
   private reserveRocks(cut: RiftCast, now: number) {
     if (!throwsRocks(cut)) return;
@@ -110,6 +111,7 @@ export class RoomRifts {
       ...(!live && this.pastAreas.length ? { pastAreas: this.pastAreas.slice() } : {}),
       cuts: this.history.slice(),
       vortices: [...this.vortices.values()],
+      ...(!live && this.pillars.size ? {pillars:[...this.pillars.values()]}:{}),
       live,
       ...(!live
         ? { fires: this.fire.snapshot(now), debris: [...this.frames.values()], falls: this.falls.snapshot() }
@@ -320,6 +322,7 @@ export class RoomRifts {
   clear() {
     this.fire.clear();
     this.vortices.clear();
+    this.pillars.clear();
     this.history = [];
     this.pastAreas = [];
     this.falls.clear();

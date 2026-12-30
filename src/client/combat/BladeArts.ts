@@ -4,8 +4,9 @@ import {
   artProgress,
   jumpPoint,
   makeArt,
-  pillarCut,
-  validTarget,
+  pillarTrail,
+  advancePillar,
+  artEnd,
   type Art,
   type ArtName,
   type ArtOptions,
@@ -19,17 +20,21 @@ export class BladeArts {
   readonly effects: ArtEffects;
   private marker?: VortexTarget;
   private air?: BladeCue;
-  private sent = 0;
+  private traveled = 0;
   private pending = 0;
   private aimStart = 0;
-  private offline?: { cue: BladeCue; stage: number };
+  private offline?: ReturnType<typeof pillarTrail>;
   private localCast = false;
-  private last = new T.Vector3();
+
   private path = new T.Vector3();
   private aimKey?: string;
   private message = '';
   get aiming() {
     return this.aimKey;
+  }
+  get rideHeight() {
+    const a = this.air?.art;
+    return a?.kind === 'pillar' ? a.o.height : 0;
   }
   get moving() {
     return !!this.air || !!this.pending;
@@ -54,7 +59,9 @@ export class BladeArts {
   }
   cancel() {
     this.release();
+    if (this.air?.art?.kind === 'pillar') this.effects.stop(this.air.id);
     this.air = undefined;
+    this.offline = undefined;
     this.pending = 0;
   }
   clear() {
@@ -89,6 +96,7 @@ export class BladeArts {
         target: p,
       });
     }
+    if (kind === 'pillar') return makeArt(kind, o, p, grounded, { target: p });
     const q = this.decal.floor(dir.x, dir.z, o[kind].range, p);
     if (!q) return;
     if (kind === 'wave') {
@@ -126,6 +134,7 @@ export class BladeArts {
   receive(c: BladeCue, own: boolean) {
     const a = c.art!;
     if (c.cancelled) {
+      this.effects.stop(c.id);
       if (own && this.air?.id === c.id) this.cancel();
       return;
     }
@@ -134,19 +143,20 @@ export class BladeArts {
       this.effects.play(c);
       return;
     }
+    if (a.kind === 'pillar') this.effects.play(c);
     if (!own) return;
     this.pending = 0;
     this.localCast = c.id.startsWith('local-');
     this.air = c;
-    this.sent = 0;
-    this.last.set(Infinity, Infinity, Infinity);
+    this.traveled = 0;
+    if (this.localCast && a.kind === 'pillar') this.offline = pillarTrail(c.origin);
   }
   steer(step: T.Vector3, now: number, dt: number) {
     const c = this.air,
       a = c?.art;
     if (!c || !a || a.kind === 'flying') return false;
     const age = now - c.stamp,
-      duration = a.kind === 'wave' ? a.o.jump : a.o.aim;
+      duration = a.kind === 'wave' ? a.o.jump : artEnd(a);
     if (age > duration + 100) return false;
     const actor = this.g.character;
     const p = actor.getPosition();
@@ -157,29 +167,22 @@ export class BladeArts {
       step.sub(p);
       if (age + dt * 1000 >= duration) step.y += actor.noClip ? 0.035 : -0.08;
     } else {
-      const t = T.MathUtils.smoothstep(age, 0, Math.min(900, duration * 0.68));
-      step.set(0, c.origin.y + a.o.height * t - p.y, 0);
+      const t = T.MathUtils.smoothstep(age + dt * 1000, 0, a.start);
+      const distance = a.o.length * artProgress(a, age + dt * 1000);
+      const advance = Math.min(Math.max(0, distance - this.traveled), dt * 65);
+      this.traveled = distance;
+      const forward = this.g.cameraController.getForwardDirection();
+      step.copy(forward).setY(0).normalize().multiplyScalar(advance);
+      step.y = c.origin.y + a.o.height * t - p.y;
     }
     // Limit correction after a dropped frame. Never teleport past a wall.
     step.clampLength(0, Math.min(0.085, dt) * 120);
     return true;
   }
-  update(now: number, kit?: ArtOptions, uid?: string) {
+  update(now: number, kit?: ArtOptions) {
     this.effects.update(now);
     if (this.pending && now > this.pending) this.pending = 0;
-    const g = this.g,
-      net = g.networkManager;
-    if (this.offline) {
-      const local = this.offline,
-        a = local.cue.art!;
-      const age = now - local.cue.stamp;
-      if (a.kind === 'pillar' && age >= a.start) {
-        if (a.o.destroy)
-          while (local.stage < 3 && artProgress(a, age) >= local.stage / 3)
-            g.rifts.addScar(pillarCut(local.cue, a, local.stage++));
-        if (!a.o.destroy || local.stage === 3) this.offline = undefined;
-      }
-    }
+    const g = this.g;
     if (!kit) return;
     if (this.aimKey) {
       const dir = g.cameraController.getForwardDirection(),
@@ -198,26 +201,23 @@ export class BladeArts {
       a = c?.art;
     if (!c || !a || a.kind === 'flying') return;
     const age = now - c.stamp;
-    if (a.kind === 'pillar' && age < a.o.aim) {
-      const dir = g.cameraController.getForwardDirection();
-      const q = this.decal.floor(dir.x, dir.z, a.o.range, new T.Vector3().copy(c.origin));
-      if (!q || !validTarget(c.origin, q, a.o.range)) {
-        this.message = 'ÚLTIMA MIRA VÁLIDA · ' + ((a.o.aim - age) * 0.001).toFixed(1) + ' s';
+    if (a.kind === 'pillar') {
+      const p = g.character.getPosition(),
+        dir = g.cameraController.getForwardDirection();
+      if (this.offline && age >= a.start) {
+        const { cut } = advancePillar(this.offline, c, a, p, age);
+        if (cut) g.rifts.addScar(cut);
+      }
+      const remaining = artEnd(a) - age;
+      if (remaining <= 0) {
+        this.air = undefined;
+        this.offline = undefined;
+        this.release();
         return;
       }
-      const d = this.path.copy(q).sub(c.origin).setY(0);
-      if (d.lengthSq() < 0.01) d.copy(dir);
-      d.normalize();
-      c.dx = d.x;
-      c.dz = d.z;
-      a.target = { x: q.x, y: q.y, z: q.z };
-      this.decal.preview(this.path, q, a.o.radius, 0, age, d.multiplyScalar(a.o.length));
-      if (net?.isConnected && now - this.sent >= 90 && this.last.distanceToSquared(q) > 0.008) {
-        net.sendPlayerAction('bladeStart', { uid, aimPillar: c.id, target: a.target });
-        this.last.copy(q);
-        this.sent = now;
-      }
-      this.message = 'DIRIGE EL PILAR · ' + ((a.o.aim - age) * 0.001).toFixed(1) + ' s';
+      const reach = Math.min(a.o.range, a.o.length * (1 - artProgress(a, age)));
+      this.decal.guide(p, dir, reach, a.o.radius, age);
+      this.message = 'DIRIGE EL PILAR · ' + (remaining * 0.001).toFixed(1) + ' s';
     } else if (a.kind === 'wave' && age < a.o.jump) {
       this.decal.preview(
         new T.Vector3().copy(c.origin),
@@ -231,8 +231,7 @@ export class BladeArts {
       this.marker?.hide();
       this.message = '';
       if (this.localCast) {
-        if (a.kind === 'pillar') this.offline = { cue: c, stage: 0 };
-        else a.target = g.character.getPosition();
+        a.target = g.character.getPosition();
         this.receive({ ...c, tracking: true }, true);
       } else if (age > a.start + 800) this.cancel();
     }

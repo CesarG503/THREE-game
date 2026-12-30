@@ -1,3 +1,5 @@
+import R from '@dimforge/rapier3d-compat';
+import { DescentCamera } from './DescentCamera';
 import { GroundFire } from './GroundFire';
 import { VortexTarget } from './VortexTarget';
 import { EmberPool } from './VortexBlast';
@@ -7,6 +9,10 @@ import * as T from 'three';
 import type { BladeCue } from '../../../server/shared/sword';
 import {
   createVortex,
+  summonSword,
+  landingTime,
+  watchingDescent,
+  type DescentSettings,
   throwVortex,
   scarTime,
   vortexScar,
@@ -30,6 +36,7 @@ type Cast = {
   v: Vortex;
   local: boolean;
   ignited?: boolean;
+  impact?: boolean;
   gravity: VortexGravity;
   phase: number;
   trail: ReturnType<typeof newTrail>;
@@ -39,6 +46,50 @@ type Cast = {
 
 export class VortexSystem {
   readonly fire: GroundFire;
+  private cameraShot = new DescentCamera();
+  get frozen() {
+    if (!this.casts.size) return false;
+    const now = this.now();
+    for (const { v } of this.casts.values()) if (watchingDescent(v, this.own, now)) return true;
+    return false;
+  }
+  beforeRender() {
+    if (!this.casts.size || this.g.sceneManager.renderer.xr?.isPresenting) return;
+    const now = this.now();
+    for (const { v } of this.casts.values()) {
+      if (!v.descent?.witnesses.includes(this.own) || now >= blastTime(v) + 1550) continue;
+      this.cameraShot.apply(this.g.sceneManager.camera, v, now, this.reduced.matches);
+      break;
+    }
+  }
+  afterRender() {
+    this.cameraShot.restore();
+  }
+  sampleFloor(v: Vortex, local = false) {
+    const { x, y, z } = v.origin;
+    const ray = new R.Ray({ x, y: y + 0.1, z }, { x: 0, y: -1, z: 0 });
+    const hit = this.g.world.castRay(
+      ray,
+      32.1,
+      true,
+      R.QueryFilterFlags.EXCLUDE_SENSORS | R.QueryFilterFlags.ONLY_FIXED,
+      undefined,
+      this.g.character.collider,
+    );
+    if (!hit) return;
+    const floor = y + 0.1 - hit.timeOfImpact;
+    if (Math.abs(y - floor) < 0.08) return;
+    if (local) v.origin.y = v.landingY = v.baseY = floor;
+    else this.g.networkManager.sendPlayerAction('descentFloor', { id: v.id, y: floor });
+  }
+  localDescent(cue: BladeCue, options: DescentSettings) {
+    const v = summonSword(cue, options, []);
+    this.sampleFloor(v, true);
+    cue.vortex = v;
+    this.receive(v);
+    const cast = this.casts.get(v.id);
+    if (cast) cast.local = true;
+  }
   private embers?: EmberPool;
   private lens = new VortexLens();
   private unhook: () => void;
@@ -81,18 +132,20 @@ export class VortexSystem {
     return this.g.networkManager?.serverNow?.() ?? Date.now();
   }
   private held(now: number) {
-    for (const c of this.casts.values()) if (c.v.owner === this.own && now < c.v.launch) return c;
+    for (const c of this.casts.values())
+      if (!c.v.descent && c.v.owner === this.own && now < c.v.launch) return c;
   }
   get framingFloor() {
     const now = this.now();
     for (const { v } of this.casts.values())
-      if (v.owner === this.own && now >= v.launch && now < blastTime(v) + 2100) return v.origin.y - 0.78;
+      if (!v.descent && v.owner === this.own && now >= v.launch && now < blastTime(v) + 2100)
+        return v.origin.y - 0.78;
   }
   get framing() {
     if (!this.casts.size || this.reduced.matches || this.g.character?.isDead) return false;
     const now = this.now();
     for (const { v } of this.casts.values())
-      if (v.owner === this.own && now < blastTime(v) + 2100) return true;
+      if (!v.descent && v.owner === this.own && now < blastTime(v) + 2100) return true;
     return false;
   }
   charge(now: number) {
@@ -126,17 +179,18 @@ export class VortexSystem {
       c.v = v;
       return;
     }
-    if (this.now() > blastTime(v)) return;
+    if (this.now() > blastTime(v) && !v.descent) return;
+    if (this.now() > endTime(v)) return;
     void this.preload();
     this.casts.set(v.id, {
       v,
       local: false,
       gravity: new VortexGravity(),
-      phase: 1,
+      phase: v.descent ? 2 : 1,
       trail: newTrail(),
       silentUntil: sync ? this.now() : 0,
     });
-    if (v.owner === this.own) {
+    if (!v.descent && v.owner === this.own) {
       this.drift.set(0, 0, 0);
       this.altitude = 0;
     }
@@ -268,12 +322,12 @@ export class VortexSystem {
       if (aimingVortex(v, now) && v.owner === this.own) {
         followCaster(v, g.character.getPosition(), now);
         (this.marker ??= new VortexTarget(g)).show(v, now);
-      } else if (travel < 0 && v.owner !== this.own) {
+      } else if (aimingVortex(v, now) && v.owner !== this.own) {
         const p = g.networkManager.remotePlayers.get(v.owner)?.currentPosition;
         if (p) followCaster(v, p, now);
       }
       if (c.local) {
-        const cut = trailScar(v, now, c.trail);
+        const cut = v.descent ? undefined : trailScar(v, now, c.trail);
         if (cut) g.rifts.addScar(cut);
         while (c.phase < 3 && now >= scarTime(v, c.phase)) g.rifts.addScar(vortexScar(v, c.phase++));
       }
@@ -292,8 +346,14 @@ export class VortexSystem {
         continue;
       }
       c.gravity.update(g.world, v, now, after);
-      const distance = cam.position.distanceTo(v.origin);
-      if (!this.art || document.hidden || distance > 160 || (shown >= 3 && v.owner !== this.own)) {
+      const watching = v.descent?.witnesses.includes(this.own);
+      const distance = watching ? 0 : cam.position.distanceTo(v.origin);
+      if (
+        !this.art ||
+        document.hidden ||
+        distance > 160 ||
+        (shown >= 3 && !watching && v.owner !== this.own)
+      ) {
         c.visual?.dispose();
         c.visual = undefined;
         continue;
@@ -306,7 +366,7 @@ export class VortexSystem {
         (this.embers ??= new EmberPool(g.character.particleSystem.batchRenderer)),
       ));
       visual.update(v, now);
-      const d = visual.point.distanceTo(cam.position);
+      const d = watching && after < 1550 ? 10 : visual.point.distanceTo(cam.position);
       if (d > 58 || this.reduced.matches) continue;
       const falloff = 1 - T.MathUtils.smoothstep(d, 10, 58);
       g.rifts.vortexShake(
@@ -315,7 +375,11 @@ export class VortexSystem {
           falloff *
           (after > 0 ? Math.exp(-after / 330) : 0.07 + 0.21 * Math.exp(-Math.abs(travel) / 190)),
       );
-      if (d < lens && (after < 1100 || (v.options.heat && after < v.options.fire * 1000 && d < 48))) {
+      if (
+        d < lens &&
+        (!v.descent || after > -120) &&
+        (after < 1100 || (v.options.heat && after < v.options.fire * 1000 && d < 48))
+      ) {
         this.lens.focus(
           visual.point,
           v.radius,
@@ -329,8 +393,26 @@ export class VortexSystem {
       const style = g.inventoryManager.getCurrentItem()?.blade;
       if (d > closest || g.impacts?.enabled === false || style?.style === 'none' || style?.intensity === 0)
         continue;
-      const release = travel >= 0 && travel < 320 && c.silentUntil < v.launch;
-      const end = after >= -125 && after < 95 && c.silentUntil < blastTime(v) - 125;
+      if (v.descent) {
+        const landing = landingTime(v);
+        if (!c.impact && now >= landing && now < landing + 260 && c.silentUntil < landing) {
+          c.impact = true;
+          g.impacts?.play(
+            {
+              stopMs: 0,
+              beats: [
+                { style: 'ink', frames: 4 },
+                { style: 'red', frames: 5, mix: 0.82 },
+                { style: 'critical', frames: 6, zoom: 0.11 },
+              ],
+            },
+            { point: visual.point.clone(), intensity: (style?.intensity ?? 0.85) * falloff, priority: 3 },
+          );
+        }
+      }
+      const release = !v.descent && travel >= 0 && travel < 320 && c.silentUntil < v.launch;
+      const lead = v.descent ? 0 : 125;
+      const end = after >= -lead && after < (v.descent ? 250 : 95) && c.silentUntil < blastTime(v) - lead;
       if (!release && !end) continue;
       const id = v.id + (end ? '-end' : '-launch');
       if (this.current !== id && now - this.lastFlash < 860) continue;
@@ -338,7 +420,7 @@ export class VortexSystem {
       this.active = {
         id: v.id,
         stage: end ? 'end' : 'release',
-        elapsed: (end ? (after + 125) * 1.82 : travel) * 0.001,
+        elapsed: (end ? (after + lead) * (v.descent ? 1.6 : 1.82) : travel) * 0.001,
         center: visual.point,
       };
     }

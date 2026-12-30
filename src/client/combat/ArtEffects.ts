@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { artEnd, IGNITE, type Art, type ArtName } from '../../../server/shared/bladeArts';
+import { artEnd, type Art, type ArtName } from '../../../server/shared/bladeArts';
 import type { BladeCue } from '../../../server/shared/sword';
 
 const sources = {
@@ -91,13 +91,32 @@ export class ArtEffects {
     }
     return loader;
   }
+  private cancelled = new WeakSet<BladeCue>();
+  private waiting = new Map<string, BladeCue>();
+  stop(id: string) {
+    const c = this.waiting.get(id);
+    if (c) this.cancelled.add(c);
+    for (const e of this.pool)
+      if (e.cue.id === id) {
+        e.fx.group.removeFromParent();
+        e.burst?.group.removeFromParent();
+      }
+  }
   play(c: BladeCue) {
+    if (this.waiting.has(c.id) || this.pool.some((e) => e.cue.id === c.id && e.fx.group.parent)) return;
+    this.waiting.set(c.id, c);
     const a = c.art!;
     const epoch = this.epoch;
     void this.preload(a.kind)
       .then((create) => {
         const now = this.g.networkManager?.serverNow?.() ?? Date.now();
-        if (epoch !== this.epoch || document.hidden || now - c.stamp > artEnd(a) + 300) return;
+        if (
+          this.cancelled.has(c) ||
+          epoch !== this.epoch ||
+          document.hidden ||
+          now - c.stamp > artEnd(a) + 300
+        )
+          return;
         const p = new T.Vector3().copy(a.kind === 'flying' ? c.origin : a.target);
         if (this.g.sceneManager.camera.position.distanceToSquared(p) > 110 ** 2) return;
         const same = this.pool.filter((e) => e.name === a.kind);
@@ -151,9 +170,7 @@ export class ArtEffects {
             burst!.group.position.copy(p);
             this.g.sceneManager.scene.add(burst!.group);
           } else {
-            group.scale.set(a.o.radius / 3, Math.sqrt(a.o.radius / 3), a.o.length / 27.6);
-            p.x += (c.dx * a.o.length) / 2;
-            p.z += (c.dz * a.o.length) / 2;
+            group.scale.set(a.o.radius / 4.7, a.o.height / 17.5, a.o.radius / 4.7);
           }
         }
         group.position.copy(p);
@@ -162,7 +179,8 @@ export class ArtEffects {
         this.g.sceneManager.scene.add(group);
         this.sample(e, now);
       })
-      .catch((error) => console.warn('No se pudo preparar la técnica de espada', error));
+      .catch((error) => console.warn('No se pudo preparar la técnica de espada', error))
+      .finally(() => this.waiting.delete(c.id));
   }
   private sample(e: Entry, now: number) {
     const { cue: c, fx, burst } = e,
@@ -179,7 +197,23 @@ export class ArtEffects {
       burst!.sample(t, a.o.radius);
       seconds = ((t - a.o.delay) / a.o.travel) * 1.55 * 0.86;
     } else if (a.kind === 'pillar') {
-      seconds = t < 0 ? 1.23 * (1 + t / IGNITE) : 1.23 + (2.83 * t) / a.o.travel;
+      const g = this.g,
+        net = g.networkManager;
+      const p =
+        c.owner === (net?.playerId ?? 'self')
+          ? g.character.getPosition()
+          : net?.remotePlayers?.get(c.owner)?.currentPosition;
+      if (p) {
+        const ground = g.proceduralTerrain?.settings.enabled
+          ? (g.proceduralTerrain.surfaceHeight(p.x, p.z) ?? c.origin.y)
+          : c.origin.y;
+        fx.group.position.set(p.x, Math.min(ground, p.y), p.z);
+        fx.group.scale.y = Math.max(0.01, (p.y - fx.group.position.y) / 17.5);
+      }
+      seconds =
+        t < 0
+          ? 1.15 + (0.58 * age) / a.start
+          : 1.73 + 1.62 * Math.min(1, t / a.o.travel) + (0.85 * Math.max(0, t - a.o.travel)) / 180;
     } else {
       const travel = artEnd(a) - a.start;
       seconds =

@@ -348,6 +348,7 @@ export class RiftSystem {
   }
   receive(state: RiftSync) {
     if (state.fires) this.g.blade?.vortex.fire.sync(state.fires);
+    if (state.pillars)for (const c of state.pillars)if(c.owner!==this.g.networkManager.playerId)this.g.blade?.arts.effects.play(c);
     if (state.vortices) this.g.blade?.vortex.sync(state.vortices);
 
     if (!state.cuts.length) {

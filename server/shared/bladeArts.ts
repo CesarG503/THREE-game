@@ -32,8 +32,8 @@ export const artFields = {
     cooldown: ['Recarga', 's', 2, 45, 0.5, 9],
   },
   pillar: {
-    height: ['Altura del salto', 'm', 1, 18, 0.5, 7],
-    aim: ['Apuntar en el aire', 'ms', 700, 4500, 100, 1800],
+    height: ['Altura sobre el pilar', 'm', 1, 18, 0.5, 7],
+    aim: ['Ascenso', 'ms', 250, 1500, 50, 450],
     range: ['Distancia de la mira', 'm', 4, 35, 1, 18],
     length: ['Recorrido del fuego', 'm', 12, 40, 1, 24],
     radius: ['Radio de la columna', 'm', 2, 7, 0.5, 3],
@@ -85,7 +85,7 @@ export type Art = (
   | { kind: 'pillar'; o: ArtOptions['pillar']; target: Vector3 }
 ) & { start: number };
 export const DRAW = 180;
-export const IGNITE = 650;
+
 export const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 export function validTarget(p: Vector3, q: Vector3, range: number) {
   return (
@@ -119,7 +119,7 @@ export function makeArt(
   const target = { x, y, z };
   return name === 'wave'
     ? { kind: name, o: options.wave, target, start: options.wave.jump }
-    : { kind: name, o: options.pillar, target, start: options.pillar.aim + IGNITE };
+    : { kind: name, o: options.pillar, target: { ...p }, start: options.pillar.aim };
 }
 export function artEnd(a: Art) {
   if (a.kind === 'flying') return a.start + (a.o.travel * a.distance) / a.o.range;
@@ -176,45 +176,95 @@ export function contactPhase(c: BladeCue, a: Art, p: Vector3, prev: number, age:
       if (d >= u * a.o.reach - 0.65 && d <= v * a.o.reach + 0.65 && Math.abs(side * co - along * si) < 1.2)
         return 1;
     }
-  } else if (y >= -2 - a.o.depth && y <= a.o.radius * 3.5) {
-    const near = Math.max(u * a.o.length, Math.min(along, v * a.o.length));
-    if (Math.hypot(side, along - near) <= a.o.radius + 0.3) return 0;
   }
 }
 export function artDamage(a: Art, step: BladeStep, phase: number) {
   return a.kind === 'wave' ? (phase === 0 ? a.o.damage : a.o.echo) : peakDamage(a, step);
 }
-export function pillarCut(c: BladeCue, a: Extract<Art, { kind: 'pillar' }>, stage: number): RiftCast {
-  const o = a.o,
-    len = o.length / 3;
-  const d = stage * len - riftStart;
-  return {
-    ...riftSettings({
-      damage: 0,
-      destruction: o.rough ? 2 : 1,
-      depth: o.depth,
-      width: o.radius * 2,
-      rockCount: Math.floor((o.rocks * (stage + 1)) / 3) - Math.floor((o.rocks * stage) / 3),
-      breakProps: o.props,
-      structuralGravity: o.props,
-      shake: 22,
-      flash: 0,
-      lightning: 0,
-      chips: 4,
-      debrisCount: 5,
-      impactDamage: 0,
-      fallDamage: 0,
-    }),
-    pillar: true,
-    id: c.id + '-fire-' + stage,
-    owner: c.owner,
-    time: c.stamp + a.start + a.o.travel * [0, 0.385, 0.615][stage]! - RIFT_IMPACT_MS,
-    x: a.target.x + c.dx * d,
-    y: a.target.y,
-    z: a.target.z + c.dz * d,
-    dx: c.dx,
-    dz: c.dz,
-    tilt: 0,
-    length: len + 0.12,
-  };
+type Pillar = Extract<Art, { kind: 'pillar' }>;
+
+// Follow actual capsule positions (including turns and obstructions), not the
+// initial crosshair. Budget displacement by elapsed travel, never by packet count.
+export function pillarTrail(origin: Vector3) {
+  return { point: { ...origin }, anchor: { ...origin }, used: 0, cuts: 0 };
+}
+export function advancePillar(
+  trail: ReturnType<typeof pillarTrail>,
+  c: BladeCue,
+  a: Pillar,
+  pos: Vector3,
+  age: number,
+) {
+  const from = trail.point,
+    o = a.o;
+  const t = artProgress(a, age),
+    available = Math.max(0, o.length * t - trail.used);
+  const x = pos.x - from.x,
+    z = pos.z - from.z,
+    d = Math.hypot(x, z);
+  const step = Number.isFinite(d) ? Math.min(available, d) : 0;
+  const to = step > 0 ? { x: from.x + (x * step) / d, y: from.y, z: from.z + (z * step) / d } : from;
+  trail.point = to;
+  trail.used += step;
+  // Five bounded terrain changes per default ride. Overlap the ends so a
+  // turn never leaves a thin wall across the trench, even on height fields.
+  const count = Math.min(7, Math.max(3, Math.ceil(o.length / 5)));
+  const final = age >= artEnd(a);
+  let cut: RiftCast | undefined;
+  if (o.destroy && trail.cuts < count && (final || t >= (trail.cuts + 1) / count)) {
+    const anchor = trail.anchor;
+    const len = Math.hypot(to.x - anchor.x, to.z - anchor.z);
+    if (len > 0.2 || !trail.cuts) {
+      const stage = trail.cuts++;
+      const dx = len > 0.001 ? (to.x - anchor.x) / len : c.dx,
+        dz = len > 0.001 ? (to.z - anchor.z) / len : c.dz;
+      const pad = o.radius * 0.88;
+      const rocks =
+        Math.floor(o.rocks * (final ? 1 : (stage + 1) / count)) - Math.floor((o.rocks * stage) / count);
+      cut = {
+        ...riftSettings({
+          damage: 0,
+          destruction: o.rough ? 2 : 1,
+          depth: o.depth,
+          width: o.radius * 2,
+          rockCount: rocks,
+          breakProps: o.props,
+          structuralGravity: o.props,
+          shake: 22,
+          flash: 0,
+          lightning: 0,
+          chips: 4,
+          debrisCount: 5,
+          impactDamage: 0,
+          fallDamage: 0,
+        }),
+        pillar: true,
+        id: c.id + '-fire-' + stage,
+        owner: c.owner,
+        time: c.stamp + age - RIFT_IMPACT_MS,
+        x: anchor.x - dx * (pad + riftStart),
+        y: anchor.y,
+        z: anchor.z - dz * (pad + riftStart),
+        dx,
+        dz,
+        tilt: 0,
+        length: len + 2 * pad,
+      };
+      trail.anchor = to;
+    }
+  }
+  return { cut, from, to };
+}
+export function pillarTouches(a: Pillar, segment: ReturnType<typeof advancePillar>, p: Vector3) {
+  const { from, to } = segment;
+  const dx = to.x - from.x,
+    dz = to.z - from.z,
+    x = p.x - from.x,
+    z = p.z - from.z;
+  const t = clamp01((x * dx + z * dz) / Math.max(0.00001, dx * dx + dz * dz));
+  return (
+    p.y >= from.y - a.o.depth - 2 &&
+    p.y <= from.y + a.o.height + 1 &&
+    Math.hypot(x - t * dx, z - t * dz) <= a.o.radius + 0.3
+  );
 }

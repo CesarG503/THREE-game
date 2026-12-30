@@ -76,7 +76,24 @@ export function vortexOptions(raw?: Partial<VortexOptions>): VortexOptions {
 export function chargeDuration(o: VortexOptions) {
   return o.hold ? HELD : Math.round(o.charge * 1000);
 }
+export type DescentSettings = {
+  radius: number;
+  duration: number;
+  scale: number;
+  field: number;
+  options: VortexOptions;
+};
+export type Witness = { id: string; position: Vector3; team?: string };
+export type Descent = {
+  center: Vector3;
+  sampled?: boolean;
+  target?: string;
+  witnesses: string[];
+  duration: number;
+  scale: number;
+};
 export type Vortex = {
+  descent?: Descent;
   id: string;
   owner: string;
   origin: Vector3;
@@ -115,6 +132,42 @@ export function createVortex(
     options,
   };
 }
+// Select once at activation. Allies watch the same shot but never win the
+// target search. The focus remains fixed even if someone leaves the room.
+export function summonSword(c: BladeCue, settings: DescentSettings, players: Witness[]) {
+  const team = players.find((p) => p.id === c.owner)?.team;
+  const witnesses: string[] = [c.owner];
+  let target: Witness | undefined,
+    best = Infinity;
+  for (const p of players) {
+    if (p.id === c.owner) continue;
+    const d = Math.hypot(p.position.x - c.origin.x, p.position.y - c.origin.y, p.position.z - c.origin.z);
+    if (!Number.isFinite(d) || d > settings.radius) continue;
+    witnesses.push(p.id);
+    if (team && team === p.team) continue;
+    if (d < best || (d === best && target && p.id < target.id)) {
+      target = p;
+      best = d;
+    }
+  }
+  const v = createVortex(c, settings.field, settings.options);
+  v.origin = { ...(target?.position ?? c.origin) };
+  v.baseY = v.landingY = v.origin.y;
+  v.distance = 0;
+  v.targeted = true;
+  v.launch = c.stamp;
+  v.descent = {
+    center: { ...c.origin },
+    target: target?.id,
+    witnesses,
+    duration: settings.duration,
+    scale: settings.scale / 100,
+  };
+  return v;
+}
+export function watchingDescent(v: Vortex, id: string, now: number) {
+  return !!v.descent && now >= v.stamp && now < blastTime(v) && v.descent.witnesses.includes(id);
+}
 // Only the camera can pick a face. Derive the launch vector from the current
 // room position, bound the pick and freeze it once the flight starts.
 export function aimVortex(v: Vortex, target?: Vector3) {
@@ -135,7 +188,7 @@ export function aimVortex(v: Vortex, target?: Vector3) {
 // A tap can queue a throw before the minimum lift time. Freeze both ends
 // of the arc on release, even while the caster is finishing that animation.
 export function aimingVortex(v: Vortex, now: number) {
-  return now < v.launch && (!v.options.hold || v.launch === HELD);
+  return !v.descent && now < v.launch && (!v.options.hold || v.launch === HELD);
 }
 export function followCaster(v: Vortex, p: Vector3, now: number) {
   if (!aimingVortex(v, now) || ![p.x, p.y, p.z].every(Number.isFinite)) return;
@@ -174,9 +227,20 @@ export function throwVortex(v: Vortex, now: number, dx: number, dz: number, elev
   v.dz = dz;
   return true;
 }
-export const blastTime = (v: Vortex) => v.launch + FLIGHT_MS + Math.round(v.options.pause * 1000);
+export const landingTime = (v: Vortex) => v.launch + (v.descent?.duration ?? FLIGHT_MS);
+export const blastTime = (v: Vortex) => landingTime(v) + Math.round(v.options.pause * 1000);
 export const endTime = (v: Vortex) => blastTime(v) + Math.max(2150, v.options.fire * 1000 + 600);
 export function vortexPoint(v: Vortex, now: number) {
+  if (v.descent) {
+    // Sample the exported #89 sword tip during emergence and final dive.
+    const s = 6.25 * Math.max(0, Math.min(1, (now - v.stamp) / v.descent.duration));
+    const u = Math.max(0, (s - 3.5) / 2.75);
+    const y =
+      s < 3
+        ? 26.5 + 24 * Math.min(1, (3 - s) / 1.05) ** 3
+        : 26.5 * (1 - (u < 0.25 ? 2 * u * u : u - 0.125) / 0.875);
+    return { x: v.origin.x, y: v.landingY + v.descent.scale * y, z: v.origin.z };
+  }
   const t = Math.max(0, Math.min(1, (now - v.launch) / FLIGHT_MS));
   return flightPoint(v, t, Math.min(now, v.launch));
 }

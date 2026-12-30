@@ -1181,3 +1181,35 @@ test('The largest landed rocks keep hulls on slopes and the collision count can 
     } finally {physics.clear();world.free();}
   }
 });
+
+test('a capsule falls through a curved Hellfire trench at every seam, without slivers or a false floor',async()=>{
+ const {artOptions,makeArt,advancePillar,pillarTrail}=await load('server/shared/bladeArts')
+ const origin={x:0,y:0,z:0},cue={origin,id:'turn',stamp:0,dx:0,dz:1,owner:'mage'}
+ const o=artOptions(),a=makeArt('pillar',o,origin,true,{target:origin})
+ const path=pillarTrail(origin),cuts=[],samples=[]
+ for(let i=1;i<=60;i++){
+   const t=i/60,d=24*t*t*(3-2*t)
+   const p={x:Math.max(0,d-12),y:7,z:Math.min(12,d)}
+   const segment=advancePillar(path,cue,a,p,a.start+t*a.o.travel)
+   if(segment.cut)cuts.push(segment.cut)
+   samples.push(p)
+ }
+ await RAPIER.init()
+ const world=new RAPIER.World({x:0,y:-9.81,z:0})
+ try{
+  const groundBody=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,-.5,0))
+  const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(50,.5,50),groundBody)
+  const groundGroup=new THREE.Group(),mesh=new THREE.Mesh(new THREE.BoxGeometry(100,1,100))
+  mesh.userData.mapObjectType='environment_ground';groundGroup.add(mesh)
+  const g={world,groundBody,groundGroup,groundColliders:[floor],sceneManager:{scene:new THREE.Scene()},environmentConfig:{shapeType:'rect'},proceduralTerrain:{settings:{enabled:false}}}
+  const carved=new RiftGround(g)
+  carved.rebuild(cuts)
+  const dispose=makeChannel(g,cuts)
+  world.step()
+  for(const p of samples){
+   const hit=world.castShape({x:p.x,y:3,z:p.z},{x:0,y:0,z:0,w:1},{x:0,y:-1,z:0},new RAPIER.Capsule(.5,.3),0,10,true)
+   assert.ok(hit&&Math.abs(hit.time_of_impact-4.7)<.025,JSON.stringify([p,hit?.time_of_impact]))
+  }
+  dispose();carved.reset()
+ }finally{world.free()}
+})

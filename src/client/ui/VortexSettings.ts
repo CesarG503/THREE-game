@@ -76,10 +76,10 @@ const sections: [string, [Param, string, string][], string][] = [
   ['Clima', [], ''],
 ];
 
-export function vortexSettings(kit: SkillKit, key: string) {
+export function vortexSettings(kit: SkillKit, key: string, descent = false) {
   const box = document.createElement('section');
   box.className = 'vortex-tuning';
-  const o = kit.vortex;
+  const o = descent ? kit.descent.options : kit.vortex;
   const tabs = document.createElement('div'),
     fields = document.createElement('div');
   tabs.style.cssText =
@@ -91,6 +91,7 @@ export function vortexSettings(kit: SkillKit, key: string) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = title;
+    b.hidden = descent && idx === 0;
     b.style.cssText = 'flex:1;padding:5px 6px;font-size:12px;outline:none';
     b.onclick = () => show(idx);
     tabs.append(b);
@@ -125,7 +126,7 @@ export function vortexSettings(kit: SkillKit, key: string) {
     }
     if (index === 2) {
       const select = document.createElement('select');
-      select.setAttribute('aria-label', 'Vórtice · Destrucción');
+      select.setAttribute('aria-label', descent ? 'Espada divina · Destrucción' : 'Vórtice · Destrucción');
       select.add(new Option('Destrucción 1 · Clásica', '1'));
       select.add(new Option('Destrucción 2 · Fracturada', '2'));
       select.value = String(o.destruction);
@@ -235,8 +236,13 @@ export function vortexSettings(kit: SkillKit, key: string) {
       }
       show(index);
     };
+    if (descent && index === 1)
+      note.textContent =
+        'La gravedad afecta a los objetos durante la caída. Los jugadores de la escena permanecen inmóviles hasta el estallido.';
+    if (descent && index === 3)
+      note.textContent = 'La pausa separa el momento en que la espada se clava del estallido final.';
     fields.append(note, reset);
   }
-  show(0);
+  show(descent ? 1 : 0);
   return box;
 }

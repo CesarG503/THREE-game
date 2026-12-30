@@ -2757,6 +2757,8 @@ three = __toESM(three, 1);
 			if (!cast) {
 				cast = new HellfirePillarVFX({
 					theme: settings.theme,
+					// The game moves this column with its rider.
+					moveEnabled: false,
 					scale: settings.size,
 					useSoftGlow: true
 				});

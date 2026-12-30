@@ -2,7 +2,7 @@
 
 ## Configurar una espada
 
-Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **−** para tener de una a diez ranuras. Elige una y pulsa **Cambiar** para asignarle una tecla, un botón del ratón o el giro de la rueda. Si otra ranura usa el mismo control, sus asignaciones se intercambian. **−** quita la última ranura. Las espadas ya guardadas conservan su distribución. Arrastra un icono sobre otro para intercambiar sus controles. Puedes dejar ranuras vacías o recuperar **Golpe fuerte** en cualquiera de ellas.
+Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **−** para tener de una a once ranuras. Elige una y pulsa **Cambiar** para asignarle una tecla, un botón del ratón o el giro de la rueda. Si otra ranura usa el mismo control, sus asignaciones se intercambian. **−** quita la última ranura. Las espadas ya guardadas conservan su distribución. Arrastra un icono sobre otro para intercambiar sus controles. Puedes dejar ranuras vacías o recuperar **Golpe fuerte** en cualquiera de ellas.
 
 **Permitir otros combos durante la habilidad** habilita el siguiente ataque tras la preparación inicial. Cada habilidad conserva su recarga. Las espadas nuevas traen esta opción activa para **Carrera astral**. Ajusta el daño, la recarga, el empuje de la defensa (0 lo desactiva), la velocidad de la carrera y el radio del vórtice desde cada icono.
 
@@ -20,6 +20,8 @@ Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **
 ## Técnicas adicionales
 
 Pulsa **Añadir las 3 técnicas de espada** o selecciona cada una por separado. Con las teclas libres, X encadena tres cortes a distancia, C traza el salto y B dirige una columna de fuego. Consulta [los controles, los ajustes de cada ataque y las propuestas para futuras habilidades](Tecnicas.md).
+
+Pulsa **+ Fire God Sword Descent** para añadir la espada divina. Si la tecla está libre, se asigna **Y**. Consulta [cómo ajustar la cinemática y la explosión](Tecnicas.md#y--fire-god-sword-descent).
 
 ## Vórtice astral
 

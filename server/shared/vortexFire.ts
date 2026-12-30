@@ -42,6 +42,7 @@ export function fireLook(o: Vortex['options'], wind?: unknown): FireLook {
   };
 }
 export type FireField = {
+  descent?: Pick<NonNullable<Vortex['descent']>, 'center'>;
   look: FireLook;
   id: string;
   owner: string;
@@ -115,6 +116,7 @@ export function buildFire(v: Vortex, samples: unknown, wind?: unknown): FireFiel
   }
   return {
     id: v.id + '-burn',
+    ...(v.descent ? { descent: { center: v.descent.center } } : {}),
     look: fireLook(o, wind),
     owner: v.owner,
     origin: { x: center.x, y: v.landingY, z: center.z },

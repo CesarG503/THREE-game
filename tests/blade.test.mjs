@@ -213,8 +213,8 @@ test('custom kit bounds controls, keeps old swords intact and chains without byp
  assert.equal(advanceBlade(clock,kit,'cut',1700).step,2)
  assert.equal(clock.runUntil,1000+RUN_MS)
  const invalid=skillKit({slots:Array(15).fill({skill:'vortex'}),keys:['KeyQ','KeyQ','Escape','KeyW','WheelDown','Mouse3'],vortexRadius:900})
- assert.equal(invalid.slots.length,10)
- assert.equal(new Set(invalid.keys).size,10)
+ assert.equal(invalid.slots.length,11)
+ assert.equal(new Set(invalid.keys).size,11)
  assert.equal(invalid.keys.includes('KeyW'),false)
  assert.equal(invalid.keys.includes('Escape'),false)
  assert.equal(invalid.slots.filter(s=>s.skill).length,1)
@@ -581,7 +581,10 @@ test('room resolves every target once per front, ignores forged contacts and can
  const {ctx,events,players,hit}=fight()
  ctx.room.getRoomPlayers=()=>Array.from(players,([id,p])=>({id,...p}))
  const cuts=[]
- ctx.room.rifts=new Map([['arena',{scar:cut=>{cuts.push(cut)}}]])
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const scars=new RoomRifts()
+ scars.scar=cut=>{cuts.push(cut)}
+ ctx.room.rifts=new Map([['arena',scars]])
  const kit=artKit()
  const cast=move=>bladeAction(ctx,false,{uid:'test',move,kit,dx:0,dz:-1,distance:18,pitch:-1,target:ground})
  players.get('a').state.isGrounded=true
@@ -601,17 +604,90 @@ test('room resolves every target once per front, ignores forged contacts and can
  assert.deepEqual(hits('wave','d'),[28])
  cast('pillar')
  advance(300)
+ assert.equal(scars.snapshot().pillars[0].id,events.at(-1).id)
  cancelBlade(ctx.ws,ctx.room)
- advance(17000)
+ assert.equal(scars.snapshot().pillars,undefined)
+ advance(18000)
  assert.equal(cuts.length,0)
  cast('pillar')
  const id=events.at(-1).id
  bladeAction(ctx,false,{uid:'test',aimPillar:id,target:{x:0,y:0,z:-3}})
- advance(5000)
+ advance(450)
+ // The replicated capsule is what drives the flame. Aim packets alone cannot hit anyone.
+ for(let i=1;i<=42;i++){
+   const t=i/42
+   players.get('a').position={x:0,y:7,z:-24*t*t*(3-2*t)}
+   advance(50)
+ }
+ advance(100)
  assert.deepEqual(hits('pillar','b'),[75])
  assert.deepEqual(hits('pillar','d'),[75])
- assert.deepEqual(hits('pillar','c'),[])
- assert.equal(cuts.length,3)
+ assert.deepEqual(hits('pillar','c'),[75])
+ assert.equal(cuts.length,5)
+ assert.equal(scars.snapshot().pillars,undefined)
  assert.equal(cuts.reduce((n,c)=>n+c.rockCount,0),kit.arts.pillar.rocks)
  assert.ok(cuts.every(c=>c.damage===0&&c.pillar&&c.breakProps&&c.destruction===2))
+})
+
+test('Fire God Sword selects from a single roster, ignores teammates and keeps the landing independent of the vortex',async()=>{
+ const {summonSword,landingTime,blastTime,vortexPoint,watchingDescent,vortexScar,followCaster,aimingVortex}=await load('server/shared/vortex')
+ const kit=skillKit()
+ kit.descent.options.ground=21
+ assert.equal(kit.vortex.ground,13)
+ const cue={owner:'a',id:'sword',origin:ground,stamp:5000,dx:0,dz:-1}
+ const positions=[['a',0,'red'],['b',4,'red'],['c',20,'blue'],['d',51,'blue'],['e',11,'blue']].map(([id,z,team])=>({id,team,position:{...ground,z}}))
+ const v=summonSword(cue,kit.descent,positions)
+ assert.equal(v.descent.target,'e')
+ // A slightly slow observer clock must never start aiming a fixed descent.
+ assert.equal(aimingVortex(v,4990),false)
+ followCaster(v,{x:0,y:0,z:-8},4990)
+ assert.equal(v.origin.z,11)
+ positions.at(-1).position.z=400
+ assert.deepEqual(v.descent.witnesses,['a','b','c','e'])
+ assert.ok(watchingDescent(v,'b',6000))
+ assert.ok(!watchingDescent(v,'d',6000))
+ assert.ok(!watchingDescent(v,'a',blastTime(v)))
+ assert.ok(vortexPoint(v,5000).y>40)
+ assert.deepEqual(vortexPoint(v,landingTime(v)),{...ground,z:11})
+ assert.deepEqual(vortexPoint(v,blastTime(v)),{...ground,z:11})
+ assert.equal(vortexScar(v,2).round,true)
+ assert.deepEqual(summonSword(cue,kit.descent,positions.slice(0,2)).origin,ground)
+})
+
+test('room locks only the cast audience and applies the descent blast once, with a single crater',async t=>{
+ const {RoomRifts}=await load('server/game/RoomRifts')
+ const {descentLocked,descentFloor}=await load('server/handlers/BladeCombat')
+ const {ctx,events,players}=fight()
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:20000})
+ const room=ctx.room,scars=new RoomRifts()
+ room.rifts=new Map([['arena',scars]])
+ room.sendToPlayer=(_,id,m)=>events.push(m)
+ room.getRoomPlayers=()=>Array.from(players,([id,p])=>({id,...p}))
+ players.get('c').position.z=70
+ const kit=skillKit({slots:[{skill:'descent'},{skill:'cut'}]})
+ kit.descent.options.pause=0
+ bladeAction(ctx,false,{uid:'test',move:'descent',kit,dx:0,dz:-1,target:players.get('c').position})
+ const v=events[0].vortex
+ assert.equal(v.descent.target,'b')
+ assert.ok(descentLocked(room,'arena','a'))
+ assert.ok(descentLocked(room,'arena','d'))
+ assert.ok(!descentLocked(room,'arena','c'))
+ // Only the caster may report one plausible floor, never a new horizontal target.
+ const {x,y,z}=v.origin
+ const floor={id:v.id,x:x+40,y:y-1,z:z-50}
+ descentFloor({...ctx,playerId:'b'},floor)
+ descentFloor(ctx,{...floor,y:y-100})
+ descentFloor(ctx,{...floor,y:NaN})
+ assert.equal(v.origin.y,y)
+ descentFloor(ctx,floor)
+ descentFloor(ctx,{...floor,y:y-2})
+ assert.deepEqual(v.origin,{x,y:y-1,z})
+ assert.equal(v.landingY,y-1)
+ assert.deepEqual(JSON.parse(JSON.stringify(scars.snapshot().vortices[0].descent)),v.descent)
+ for(let i=0;i<500;i++)t.mock.timers.tick(10)
+ assert.ok(!descentLocked(room,'arena','a'))
+ assert.equal(scars.snapshot().cuts.length,1)
+ assert.equal(scars.vortices.size,0)
+ assert.equal(events.filter(e=>e.type==='bladeHit' && e.victim==='b').length,1)
+ assert.equal(events.filter(e=>e.type==='bladeHit' && e.victim==='c').length,0)
 })

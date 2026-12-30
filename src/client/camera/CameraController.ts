@@ -104,6 +104,8 @@ export class CameraController {
   /** Nearest other subject for "pair" framing; set by the game (remote players) or the preview stage. */
   pairTargetProvider: ((from: THREE.Vector3) => THREE.Vector3 | null) | null = null;
   private profileFraming: "single" | "pair" = "single";
+  pillarHeight=0;
+  private rideBlend=0;
   vortexActive=false;
   vortexFloor?: number;
   private vortexLift=0;
@@ -368,6 +370,7 @@ export class CameraController {
   }
 
   private get framedPitch() {
+    if(this.rideBlend>.001) return THREE.MathUtils.lerp(this.phi,Math.max(.82,this.phi),this.rideBlend);
     if(!this.vortexBlend || this.vortexActive && this.vortexFloor===undefined)return this.phi;
     const pitch=THREE.MathUtils.lerp(this.phi,.04,.78*this.vortexBlend);
     return THREE.MathUtils.clamp(pitch,this.minPhi,this.maxPhi);
@@ -386,6 +389,12 @@ export class CameraController {
       }
     }
     const blend=1-Math.exp(-4*Math.min(dt,.1));
+    this.rideBlend+=((this.pillarHeight>0?1:0)-this.rideBlend)*(1-Math.exp(-7*Math.min(dt,.1)));
+    if(this.rideBlend>.001){
+      extra=Math.max(extra,Math.max(0,13+this.pillarHeight*.53-this.thirdPersonDistance)*this.rideBlend);
+      subject=this.pairMidpoint.copy(subject);
+      subject.y-=Math.min(3.5,this.pillarHeight*.18)*this.rideBlend;
+    }
     this.vortexBlend+=((this.vortexActive?1:0)-this.vortexBlend)*blend;
     const lift=this.vortexFloor===undefined ? 0 : THREE.MathUtils.clamp(this.vortexFloor-subject.y,0,10);
     const shoulder=this.vortexActive && this.vortexFloor===undefined ? 3.45 : 0;

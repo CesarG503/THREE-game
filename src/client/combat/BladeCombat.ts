@@ -209,7 +209,7 @@ export class BladeCombat {
     this.item = this.equipped;
   }
   press(move: BladeMove, releasedWave = false) {
-    if (!this.available()) return;
+    if (!this.available() || this.vortex.frozen) return;
     this.bind();
     const g = this.g,
       now = this.now(),
@@ -226,8 +226,16 @@ export class BladeCombat {
       return;
     }
     if (this.riftKey && !kit.tuning.rift.chain) return;
-    if (this.arts.aiming || (this.arts.moving && ['wave', 'pillar', 'dash', 'vortex'].includes(move))) return;
-    if ((move === 'wave' || move === 'pillar') && (this.vortex.charging || this.waitingUntil)) return;
+    if (
+      this.arts.aiming ||
+      (this.arts.moving && ['wave', 'pillar', 'dash', 'vortex', 'descent'].includes(move))
+    )
+      return;
+    if (
+      (move === 'wave' || move === 'pillar' || move === 'descent') &&
+      (this.vortex.charging || this.waitingUntil)
+    )
+      return;
     if (move === 'wave' && !releasedWave) {
       const slot = kit.slots.findIndex((s) => s.skill === 'wave');
       if (slot < 0 || now < (this.clock.ready.wave ?? 0) || (this.guarding && !kit.tuning.guard.chain))
@@ -326,6 +334,10 @@ export class BladeCombat {
       }
       this.arts.receive(cue, true);
     }
+    if (move === 'descent') {
+      if (g.networkManager?.isConnected) return;
+      this.vortex.localDescent(cue, kit.descent);
+    }
     if (move === 'vortex') {
       if (kit.vortex.hold) {
         this.holdKey = kit.keys[kit.slots.findIndex((s) => s.skill === 'vortex')];
@@ -414,6 +426,17 @@ export class BladeCombat {
   }
   receive(event: BladeCue | BladeHit) {
     if (event.type === 'bladeCue' && event.vortex) {
+      if (event.vortex.descent) {
+        this.vortex.receive(event.vortex, event.cancelled);
+        if (event.tracking) return;
+        if (!event.cancelled && event.owner === this.own) this.vortex.sampleFloor(event.vortex);
+        if (!event.cancelled && this.vortex.frozen) {
+          this.cancel();
+          this.g.rifts.cancel();
+        }
+        if (!event.cancelled && this.now() - event.stamp < 900) this.animate(event);
+        return;
+      }
       if (event.tracking) {
         this.vortex.receive(event.vortex, false, true);
         return;
@@ -509,13 +532,18 @@ export class BladeCombat {
           : {
               shooterPlayerId: event.owner,
               weaponId: SWORD_ID,
-              weaponLabel: event.move === 'vortex' ? 'Vórtice astral' : 'Defensa astral',
+              weaponLabel:
+                event.move === 'descent'
+                  ? 'Fire God Sword Descent'
+                  : event.move === 'vortex'
+                    ? 'Vórtice astral'
+                    : 'Defensa astral',
               projectileId: event.id,
               headshot: false,
             },
       );
     }
-    if (event.move === 'vortex' || this.now() - event.stamp > 420) return;
+    if (event.move === 'descent' || event.move === 'vortex' || this.now() - event.stamp > 420) return;
     const a = this.motion.get(event.owner)?.cue;
     this.effects.hit(pos, event.stamp, a ? Math.atan2(a.dx, a.dz) : 0);
     if ((!attacker && !victim) || event.id === this.lastFeedback) return;
@@ -745,11 +773,11 @@ export class BladeCombat {
           }
         }
       } else if (a.art && a.art.kind !== 'flying') {
-        const end = a.art.kind === 'wave' ? a.art.o.jump : a.art.o.aim;
+        const end = a.art.kind === 'wave' ? a.art.o.jump : a.art.o.aim + a.art.o.travel;
         raise = smooth(age, 0, 180) * (1 - smooth(age, end - 130, end + 70));
         swing = smooth(age, end - 120, end) * (1 - smooth(age, end, end + 260));
         turn = 0.55 * raise - 0.6 * swing;
-      } else if (a.move === 'vortex') {
+      } else if (a.move === 'vortex' || a.move === 'descent') {
         raise = smooth(age, 0, 270);
         cast = raise;
         block = 0.3 * raise;
@@ -831,9 +859,10 @@ export class BladeCombat {
       );
       void this.effects.preload();
     }
-    if (equipped?.blade.slots.some((s) => s.skill === 'vortex')) this.vortex.preload();
+    if (equipped?.blade.slots.some((s) => s.skill === 'vortex' || s.skill === 'descent'))
+      this.vortex.preload();
     this.bind();
-    this.arts.update(now, available ? equipped?.blade.arts : undefined, equipped?.uid);
+    this.arts.update(now, available ? equipped?.blade.arts : undefined);
     if (!available) {
       this.cancel();
       this.hud?.hide();
@@ -893,16 +922,18 @@ export class BladeCombat {
         art?.kind === 'wave'
           ? art.o.jump + 300
           : art?.kind === 'pillar'
-            ? art.o.aim + 300
-            : skill === 'vortex'
-              ? Math.max(250, (m.cue.vortex?.launch ?? m.cue.stamp + CHARGE_MS) - m.cue.stamp)
-              : skill === 'dash'
-                ? RUN_MS
-                : skill === 'guard'
-                  ? DEFENSE_MS
-                  : skill === 'barrage'
-                    ? 1450
-                    : 0;
+            ? art.o.aim + art.o.travel + 150
+            : skill === 'descent'
+              ? (m.cue.vortex?.descent?.duration ?? 4500)
+              : skill === 'vortex'
+                ? Math.max(250, (m.cue.vortex?.launch ?? m.cue.stamp + CHARGE_MS) - m.cue.stamp)
+                : skill === 'dash'
+                  ? RUN_MS
+                  : skill === 'guard'
+                    ? DEFENSE_MS
+                    : skill === 'barrage'
+                      ? 1450
+                      : 0;
       if (duration) m.age = now - m.cue.stamp;
       else if (!g.impacts.stopped || id !== this.own) m.age += perf - m.previous;
       m.previous = perf;

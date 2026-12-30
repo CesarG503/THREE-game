@@ -30,15 +30,25 @@ Un rival puede recibir los dos golpes si sigue delante del personaje. Aunque lo 
 
 ### B · Hellfire Pillar
 
-Pulsa **B** para elevarte. Mueve la cámara durante la cuenta atrás. El círculo naranja marca el origen del fuego y la línea indica hacia dónde se propagará. Al terminar el tiempo se fija el último objetivo válido y el personaje vuelve a caer. [Hellfire Pillar #77](https://00gamedevs.com/en/effects/hellfire-pillar/)
+Pulsa **B** una vez. [Hellfire Pillar #77](https://00gamedevs.com/en/effects/hellfire-pillar/) nace bajo tus pies. Gira la cámara mientras viajas para cambiar de rumbo. La línea lleva al círculo naranja y se acorta al agotarse el recorrido.
 
 | Panel | Valores iniciales |
 |---|---|
-| Ascenso y mira | Altura de 7 m, 1,8 s para apuntar y alcance de mira de 18 m. |
-| Fuego | Avanza otros 24 m en 2,1 s con radio de 3 m. Hace 75 de daño una vez por rival. Recarga de 15 s. |
-| Destrucción | La fractura avanza en tres tramos de 2,5 m de profundidad, con diez escombros físicos en total. Se pueden conservar las construcciones, usar los bordes clásicos o apagar toda la fractura. |
+| Ascenso y mira | Altura de 7 m, ascenso de 450 ms y alcance de mira de 18 m. |
+| Fuego | Recorrido de 24 m en 2,1 s con radio de 3 m. Hace 75 de daño una vez por rival. Recarga de 15 s al terminar. |
+| Destrucción | Zanja de 2,5 m de profundidad con diez escombros físicos en total. Puedes conservar las construcciones, usar los bordes clásicos o apagar la fractura. |
 
-La grieta usa la destrucción de RIFT sin gastar su recarga. El fuego del barrido termina con el efecto. Los cambios del terreno llegan también a quien entra después. Para una arena de duelos donde el suelo debe permanecer intacto, desmarca **Abrir una grieta como RIFT**.
+La sala sigue las posiciones del jinete y une tramos superpuestos de la zanja. El fuego termina con el recorrido. La grieta comparte la física de RIFT y conserva su propia recarga. Las espadas anteriores conservan el tiempo de apuntado como duración del ascenso, con un máximo de 1,5 s.
+
+### Y · Fire God Sword Descent
+
+En la espada pulsa **+ Fire God Sword Descent**. Si tienes una tecla libre se propone **Y**. Comprueba la tecla en el icono antes de equipar. Ajusta el radio de la escena de 5 a 120 m, la duración de la caída de 1,8 a 9 s y el tamaño visual de la espada del 50 al 175 %.
+
+Al pulsar, la sala selecciona al rival vivo más cercano dentro del radio. Quien esté en el mismo equipo ve la cinemática sin entrar en la selección de objetivos. Sin rivales dentro del círculo, la espada cae donde la invocaste. Quienes se encuentren en el radio al activarse permanecen inmóviles durante la caída y la pausa hasta el estallido. Fuera del círculo puedes seguir jugando.
+
+De fábrica, el radio de escena es de 50 m, el descenso dura 4,5 s, la pausa dura 0,45 s y la recarga es de 30 s. El radio base de daño mide 16 m desde la espada. Al explotar aumenta un 35 % y aplica una vez hasta 110 de daño base con caída por distancia. El fuego puede herir después, con su propio intervalo. Los ajustes de **Gravedad**, **Terreno**, **Estallido**, **Fuego**, **Aspecto** y **Clima** se guardan por separado para esta habilidad.
+
+El efecto [Fire God Sword Descent #89](https://00gamedevs.com/en/effects/fire-god-sword/) conserva el aviso MIT del autor en el archivo de la exportación. El tiempo visual de caída y la explosión siguen el reloj de la sala.
 
 ## Otros efectos que ya usa la espada
 

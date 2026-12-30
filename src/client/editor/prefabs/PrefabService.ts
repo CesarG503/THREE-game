@@ -30,6 +30,8 @@ export class PrefabService {
 				return {
 					...p,
 					data: p.data || p.currentVersion?.data || local?.data,
+					...(local?.preview && local.version === p.version && p.category === "Minecraft"
+						? {preview: local.preview, objectCount: local.objectCount} : {}),
 					storageStatus: "server" as const,
 				};
 			});
@@ -146,7 +148,7 @@ export class PrefabService {
 	static async syncPrefabToServer(identifier: string): Promise<PlatformPrefabDto> {
 		const local = this.getLocalPrefab(identifier);
 		if (!local) throw new Error("Prefab no encontrado en el almacenamiento local");
-		const data = local.currentVersion?.data;
+		const data = local.currentVersion?.data ?? local.data;
 		if (!data) throw new Error("El prefab local no contiene datos de objetos válidos");
 
 		const payload = {
@@ -164,6 +166,9 @@ export class PrefabService {
 		});
 
 		created.storageStatus = "server";
+		created.data ??= created.currentVersion?.data ?? data;
+		created.preview ??= local.preview;
+		if (local.preview) created.objectCount = local.objectCount;
 		if (created.id !== local.id) {
 			this.removeLocalPrefab(local.id);
 		}
@@ -219,11 +224,19 @@ export class PrefabService {
 
 	private static inMemoryStore: Record<string, PlatformPrefabDto> = {};
 
+	static storeImported(prefab: PlatformPrefabDto) {
+		prefab.storageStatus = "local";
+		this.saveLocalPrefab(prefab);
+		if (this.getLocalPrefab(prefab.id)) return true;
+		this.inMemoryStore[prefab.id] = prefab;
+		return false;
+	}
+
 	private static getRawLocalStore(): Record<string, PlatformPrefabDto> {
 		try {
 			if (typeof localStorage !== "undefined") {
 				const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-				return raw ? JSON.parse(raw) : {};
+				return { ...this.inMemoryStore, ...(raw ? JSON.parse(raw) : {}) };
 			}
 			return this.inMemoryStore;
 		} catch {
@@ -234,7 +247,9 @@ export class PrefabService {
 	private static setRawLocalStore(store: Record<string, PlatformPrefabDto>) {
 		try {
 			if (typeof localStorage !== "undefined") {
-				localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(store));
+				// A large session-only import must not prevent smaller prefabs from being saved.
+				const persisted = Object.fromEntries(Object.entries(store).filter(([id]) => !(id in this.inMemoryStore)));
+				localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(persisted));
 			} else {
 				this.inMemoryStore = store;
 			}
@@ -299,6 +314,7 @@ export class PrefabService {
 
 	private static removeLocalPrefab(identifier: string) {
 		const store = this.getRawLocalStore();
+		delete this.inMemoryStore[identifier];
 		delete store[identifier];
 		for (const key of Object.keys(store)) {
 			if (store[key].slug === identifier) {

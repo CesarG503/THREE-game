@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import type { Quad, Shape } from './Models';
 
 export class Batch {
+  get length() {
+    return this.index.length;
+  }
   private positions: number[] = [];
   private normals: number[] = [];
   private colors: number[] = [];

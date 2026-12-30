@@ -1,12 +1,19 @@
 import { createVpIcon, createVpItemCard } from '@viper/ui-components';
 import { MapObjectItem } from '../items/MapObjectItem';
-import { blockType, defaults, dimensions, palette, shortId, type State } from './Catalog';
+import { blockType, defaults, dimensions, palette, permeable, shortId, type State } from './Catalog';
+import { category, choices, labels as propertyLabels } from './BlockTypes';
 import { blocks, tintFor } from './BlockWorld';
 import { resource } from './Resources';
 import { thumbnail } from './Geometry';
 
-type Entry = { id: string; label: string };
-const builtins = palette.map(([id, label]) => ({ id: 'minecraft:' + id, label }));
+type Entry = { id: string; label: string; group: string };
+const builtins = palette.map(([id, label]) => ({ id: 'minecraft:' + id, label, group: category(id) }));
+const initialPage = builtins.length + 12;
+const normalize = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 export function blockPanel(menu: any) {
   const root = document.createElement('details');
   root.className = 'vp-lib-section java-blocks';
@@ -21,10 +28,12 @@ export function blockPanel(menu: any) {
       <small>El pack se guarda en este navegador. Los mapas conservan los identificadores de los bloques.</small>
       <output aria-live="polite"></output>
       <input class="vp-input" type="search" placeholder="Buscar por nombre o ID…" aria-label="Buscar bloques">
-    </div><div class="vp-lib-grid"></div>
+    </div><div class="jb-categories" role="group" aria-label="Categorías de bloques"></div>
+    <div class="vp-lib-grid"></div>
     <button type="button" class="vp-btn vp-btn--secondary vp-btn--sm" data-more>Ver más bloques</button>`;
   root.querySelector('summary')!.prepend(createVpIcon('widget', { size: 16 }));
   const grid = root.querySelector<HTMLElement>('.vp-lib-grid')!;
+  const filters = root.querySelector<HTMLElement>('.jb-categories')!;
   const status = root.querySelector('output')!;
   const [zip, dir, search] = Array.from(root.querySelectorAll('input')) as [
     HTMLInputElement,
@@ -35,7 +44,9 @@ export function blockPanel(menu: any) {
   const panel = document.createElement('div');
   panel.className = 'jb-inspector';
   let entries: Entry[] = [],
-    pageSize = 48,
+    pageSize = initialPage,
+    group = 'Todos',
+    traversable = false,
     selected: Entry | undefined,
     state: State = {},
     tint = '',
@@ -48,6 +59,7 @@ export function blockPanel(menu: any) {
       blockId: entry.id,
       blockState: entry === selected ? { ...state } : {},
       blockTint: entry === selected ? tint : tintFor(entry.id),
+      isTraversable: entry === selected ? traversable : permeable(entry.id),
     };
     const card = Array.from(grid.querySelectorAll<HTMLElement>('[data-block]')).find(
       (c) => c.dataset.block === entry.id,
@@ -71,6 +83,7 @@ export function blockPanel(menu: any) {
     if (selected?.id !== entry.id) {
       state = {};
       tint = tintFor(entry.id);
+      traversable = permeable(entry.id);
     }
     selected = entry;
     menu.container
@@ -87,11 +100,18 @@ export function blockPanel(menu: any) {
       <small>${size.x} × ${size.y} × ${size.z} · R para girar</small>
       <div class="jb-states"></div>
       <label class="vp-check-row"><input type="checkbox" class="vp-check"> Ajustar a cuadrícula</label>
+      <label class="vp-check-row"><input type="checkbox" class="vp-check" data-pass> Atravesable</label>
       <button type="button" class="vp-btn vp-btn--accent vp-btn--sm">Equipar bloque</button>
       <output aria-live="polite"></output>`;
     panel.querySelector('strong')!.textContent = entry.label;
     panel.querySelector('code')!.textContent = entry.id;
     const snap = panel.querySelector('input')!;
+    const pass = panel.querySelector<HTMLInputElement>('[data-pass]')!;
+    pass.checked = traversable;
+    pass.disabled = permeable(entry.id);
+    pass.onchange = () => {
+      traversable = pass.checked;
+    };
     snap.checked = menu.game.placementManager.snapToGrid;
     snap.onchange = () => {
       menu.game.placementManager.snapToGrid = snap.checked;
@@ -143,10 +163,12 @@ export function blockPanel(menu: any) {
     const id = shortId(entry.id);
     if (id === 'oak_door' || id === 'oak_trapdoor') options.set('open', new Set(['false', 'true']));
     if (id === 'oak_door') options.delete('half');
-    if (id === 'oak_slab') options.set('type', new Set(['bottom', 'top']));
     if (id === 'oak_stairs') options.set('half', new Set(['bottom', 'top']));
     if (id === 'snow') options.set('layers', new Set(['1', '2', '3', '4', '5', '6', '7', '8']));
+    for (const [key, values] of Object.entries(choices[id] || {}))
+      if (!options.has(key)) options.set(key, new Set(values));
     const labels: State = {
+      ...propertyLabels,
       open: 'Apertura',
       half: 'Mitad',
       type: 'Posición',
@@ -163,7 +185,7 @@ export function blockPanel(menu: any) {
       const label = document.createElement('label'),
         select = document.createElement('select');
       select.className = 'vp-select';
-      label.textContent = labels[key] || key;
+      label.textContent = id === 'oak_stairs' && key === 'shape' ? 'Forma' : labels[key] || key;
       for (const v of values) select.add(new Option(labels[v] || v, v));
       select.value = state[key] ?? defaults(id)[key] ?? select.value;
       if (select.selectedIndex < 0) select.selectedIndex = 0;
@@ -182,8 +204,16 @@ export function blockPanel(menu: any) {
     e.dataTransfer?.setData('text/plain', 'item');
   }
   function render() {
-    const q = search.value.trim().toLowerCase();
-    const list = entries.filter((e) => (e.label + ' ' + e.id).toLowerCase().includes(q));
+    const q = normalize(search.value.trim());
+    const matches = entries.filter((e) => normalize(e.label + ' ' + e.id).includes(q));
+    const list = matches.filter((e) => group === 'Todos' || e.group === group);
+    for (const button of filters.querySelectorAll('button')) {
+      const name = button.dataset.group!;
+      const count = name === 'Todos' ? matches.length : matches.filter((e) => e.group === name).length;
+      button.textContent = name + ' (' + count + ')';
+      button.setAttribute('aria-pressed', String(group === name));
+      button.className = 'vp-btn vp-btn--xs vp-btn--' + (group === name ? 'accent' : 'secondary');
+    }
     more.hidden = list.length <= pageSize;
     grid.replaceChildren();
     if (!list.length) grid.textContent = 'Sin resultados';
@@ -223,8 +253,22 @@ export function blockPanel(menu: any) {
       ...builtins,
       ...resources.extraIds
         .filter((id) => !ids.has(id))
-        .map((id) => ({ id, label: id.split(':')[1]!.replaceAll('_', ' ') })),
+        .map((id) => ({ id, label: id.split(':')[1]!.replaceAll('_', ' '), group: 'Del pack' })),
     ];
+    const groups = new Set(['Todos', ...entries.map((e) => e.group)]);
+    if (!groups.has(group)) group = 'Todos';
+    filters.replaceChildren();
+    for (const name of groups) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.group = name;
+      button.onclick = () => {
+        group = name;
+        pageSize = initialPage;
+        render();
+      };
+      filters.append(button);
+    }
     root.querySelector('[data-pack]')!.textContent = resources.name + ' · ' + entries.length + ' piezas';
     render();
     if (selected && panel.isConnected) {
@@ -254,6 +298,7 @@ export function blockPanel(menu: any) {
     const previous = world.models;
     try {
       search.value = '';
+      group = 'Todos';
       await world.install(files);
       status.textContent = files.length
         ? 'Pack aplicado. Los recursos faltantes usan Simplista.'
@@ -276,7 +321,7 @@ export function blockPanel(menu: any) {
       input.value = '';
     };
   search.oninput = () => {
-    pageSize = 48;
+    pageSize = initialPage;
     render();
   };
   more.onclick = () => {

@@ -1,6 +1,7 @@
 import { publishGarage } from "../spawnGarage";
 import { authoredState } from "../../utils/RelativeMotion";
 import { PrefabThumbnails } from "../prefabs/PrefabThumbnails";
+import { structureExamples, structurePrefab } from "../../blocks/StructureLibrary";
 import { PrefabLibrary } from "./PrefabLibrary";
 import * as THREE from "three";
 import { trackEngine } from "../../platform/telemetry";
@@ -401,7 +402,7 @@ export class EditorExplorer {
 		// Botones Prefab
 		const btnSavePrefab = createToolBtn("Prefab", "star", "Guarda el grupo seleccionado como un prefab persistente", () => this.handleSavePrefab(), "var(--vp-amber)", true);
 		const btnExport = createToolBtn("Exp", "export", "Exporta el grupo seleccionado como JSON descargable", () => this.handleExportJson(), "var(--vp-green)");
-		const btnImport = createToolBtn("Imp", "import", "Importa un archivo JSON de prefab", () => this.handleImportJson(), "var(--vp-amber)");
+		const btnImport = createToolBtn("Imp", "import", "Importa JSON, .schem o .nbt", () => this.handleImportFile(), "var(--vp-amber)");
 		btnSavePrefab.dataset.editorAction = "save-prefab";
 		btnExport.dataset.editorAction = "export";
 		btnImport.dataset.editorAction = "import";
@@ -494,12 +495,13 @@ export class EditorExplorer {
 		this.libraryContainer.hidden = true;
 
 		this.prefabLibrary = new PrefabLibrary(this.libraryContainer, {
+			importFile: () => this.handleImportFile(),
 			place: p => { void this.handleInsertPrefab(p); }, export: p => { void this.handleExportPrefabDtoJson(p); },
 			delete: p => { void this.handleDeletePrefab(p); }, reroll: p => this.rerollProceduralPrefab(p),
 			refresh: () => { void this.loadLibraryPrefabs(); }, sync: p => { void this.handleSyncPrefab(p); },
 			load: p => PrefabService.getPrefab(p.id, p.version),
 			canReroll: p => p.id.startsWith("procedural:") || variesWithSeed(p.id),
-			isBuiltIn: p => p.id.startsWith("procedural:") || isArchitecture(p.id),
+			isBuiltIn: p => p.id.startsWith("schem:") || p.id.startsWith("procedural:") || isArchitecture(p.id),
 			isSceneDrop: (x, y) => document.elementFromPoint(x, y) === this.game.sceneManager.renderer.domElement,
 			saveVersion: p => { void (async () => {
 				if (!this.selectedNodeId) { alert("Selecciona un objeto o grupo para guardar una versión."); return; }
@@ -771,7 +773,7 @@ export class EditorExplorer {
 			this.renderTree();
 		} else if (tab === "library") {
 			setHeader("package", "Biblioteca de Prefabs", "var(--vp-amber)");
-			this.loadLibraryPrefabs();
+			return this.loadLibraryPrefabs();
 		} else if (tab === "properties") {
 			setHeader("sliders", "Propiedades / Inspector", "var(--vp-purple)");
 			this.updatePropertiesView();
@@ -896,7 +898,7 @@ export class EditorExplorer {
 			case "paste": this.handlePaste(); break;
 			case "save-prefab": void this.handleSavePrefab(); break;
 			case "export": this.handleExportJson(); break;
-			case "import": this.handleImportJson(); break;
+			case "import": this.handleImportFile(); break;
 		}
 	}
 
@@ -1561,7 +1563,7 @@ export class EditorExplorer {
 
 	private editPrefab(root: HierarchyNode): void {
 		if (this.refuseLocked([root.id])) return;
-		const own = this.cachedPrefabsList.find((p) => p.id === root.metadata?.prefabId && !p.id.startsWith("procedural:") && !isArchitecture(p.id));
+		const own = this.cachedPrefabsList.find((p) => p.id === root.metadata?.prefabId && !p.id.startsWith("schem:") && !p.id.startsWith("procedural:") && !isArchitecture(p.id));
 		const linked = (saved: { id: string; version: number; name: string }) => {
 			for (const node of [root, ...this.hierarchy.getDescendants(root.id)]) if (node.metadata?.prefabInstanceId === root.metadata?.prefabInstanceId) node.metadata = { ...node.metadata, prefabId: saved.id, prefabVersion: saved.version, prefabName: saved.name };
 			this.renderTree();
@@ -2235,16 +2237,15 @@ export class EditorExplorer {
 	}
 
 	public async loadLibraryPrefabs() {
-
+		const examples = structureExamples();
+		let saved: PlatformPrefabDto[] = [];
 		try {
-			this.cachedPrefabsList = [...(await PrefabService.listPrefabs()), ...this.proceduralPrefabs()];
+			saved = await PrefabService.listPrefabs();
 		} catch (err) {
 			console.error("[Explorer] Error cargando biblioteca de prefabs:", err);
-			this.cachedPrefabsList = this.proceduralPrefabs();
-		} finally {
-
-			this.renderLibrary();
 		}
+		this.cachedPrefabsList = [...saved, ...this.proceduralPrefabs(), ...await examples];
+		this.renderLibrary();
 	}
 
 	/** Far enough ahead for the whole prefab to appear in front of the creator instead of around them. */
@@ -2306,15 +2307,25 @@ export class EditorExplorer {
 		URL.revokeObjectURL(url);
 	}
 
-	private handleImportJson() {
+	private handleImportFile() {
 		const input = document.createElement("input");
 		input.type = "file";
-		input.accept = ".json,application/json";
+		input.accept = ".schem,.nbt,.json,application/json";
 		input.onchange = async (e: any) => {
 			const file = e.target.files?.[0];
 			if (!file) return;
 
 			try {
+				if (/\.(schem|nbt)$/i.test(file.name)) {
+					const label = file.name.replace(/\.(schem|nbt)$/i, "").trim().slice(0, 80) || "Construcción";
+					const prefab = await structurePrefab(file, label, "local_prefab_" + THREE.MathUtils.generateUUID());
+					const stored = PrefabService.storeImported(prefab);
+					await this.switchTab("library");
+					this.prefabLibrary.showMinecraft();
+					this.showToast(stored ? label + " añadido a Minecraft" : "Sin espacio local. Disponible en esta sesión.");
+					await this.handleInsertPrefab(prefab);
+					return;
+				}
 				const text = await file.text();
 				const validation = PrefabSerializer.validateAndParse(text);
 

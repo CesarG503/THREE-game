@@ -1,5 +1,7 @@
 import { RANDOM_AREA } from "../placement/RandomArea";
 import { blockType } from "../blocks/Catalog";
+import { structureType } from "../blocks/StructureData";
+import { snapToStructure, structureOverlaps } from "../blocks/StructureMesh";
 import { BlockGhost } from "../blocks/BlockGhost";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
@@ -820,6 +822,7 @@ export class PlacementManager {
             }
 
             // Check against other MapObjects logic
+            if (obj.userData.mapObjectType === structureType && structureOverlaps(obj, box)) return true;
             if (obj.userData && obj.userData.isMapObject && (obj as any).geometry) {
                 // Ignore roads/tracks: they are drivable surfaces to build ON, not obstacle blocks!
                 if (this.isRoadSurface(obj) || obj.userData.mapObjectType === CHECKPOINT || obj.userData.mapObjectType === RANDOM_AREA) continue;
@@ -1494,6 +1497,9 @@ export class PlacementManager {
                         }
                     });
 
+                } else if (item.type === blockType && hit.face && hit.object.parent?.userData.mapObjectType === structureType) {
+                    const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+                    targetPos.copy(snapToStructure(hit.object.parent, hit.point, normal, realSize));
                 } else if (isMapObject && hit.face) {
                     // --- SMART SNAPPING (Block-to-Block) ---
                     const hitBox = new THREE.Box3().setFromObject(hit.object);

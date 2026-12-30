@@ -8650,7 +8650,23 @@ test('Java blocks snap like the small cube, batch exposed faces, connect and sur
   const section = page.locator('.java-blocks');
   await section.locator('summary').click();
   const stone = section.locator('[data-block="minecraft:stone"]');
-  await expect(section.locator('[data-block] img[src]')).toHaveCount(41, { timeout: 20000 });
+  const count = await page.evaluate(
+    async () => (await import('/src/client/blocks/Catalog.ts' as string)).palette.length,
+  );
+  expect(count).toBeGreaterThan(90);
+  await expect(section.locator('[data-block] img[src]')).toHaveCount(count, { timeout: 20000 });
+  await section.getByRole('button', { name: /^Decoración/ }).click();
+  await expect(stone).toHaveCount(0);
+  await section.locator('[data-block="minecraft:candle"]').click();
+  await page.locator('.jb-inspector').getByLabel('Velas').selectOption('4');
+  await page.locator('.jb-inspector').getByLabel('Encendido').selectOption('false');
+  await page.getByRole('button', { name: 'Equipar bloque' }).click();
+  expect(
+    await page.evaluate(
+      () => (window as any).game.inventoryManager.getCurrentItem().logicProperties.blockState,
+    ),
+  ).toMatchObject({ candles: '4', lit: 'false' });
+  await section.getByRole('button', { name: /^Todos/ }).click();
   await stone.click();
   await page.locator('.jb-inspector').getByLabel('Ajustar a cuadrícula').check();
   await page.getByRole('button', { name: 'Equipar bloque' }).click();
@@ -8806,13 +8822,11 @@ test('Java resource ZIP replaces a live atlas, loads custom multipart models and
       .getCurrentItem()
       .spawnObject(g.sceneManager.scene, g.world, { x: 3.5, y: 0, z: 3.5 }, 0);
   });
-  await section
-    .locator('input[accept=".zip"]')
-    .setInputFiles({
-      name: 'prueba.zip',
-      mimeType: 'application/zip',
-      buffer: await zip.generateAsync({ type: 'nodebuffer' }),
-    });
+  await section.locator('input[accept=".zip"]').setInputFiles({
+    name: 'prueba.zip',
+    mimeType: 'application/zip',
+    buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+  });
   await expect(section.locator('output')).toContainText('Pack aplicado.');
   await section.locator('[data-block="demo:prueba"]').click();
   await expect(page.locator('.jb-inspector').getByLabel('Tinte de bioma')).toBeVisible();
@@ -8872,6 +8886,7 @@ test('Java palette uses real sprites, culls across chunk boundaries and releases
       items = '/src/client/items/MapObjectItem.ts';
     const { blocks, disposeBlocks } = await import(base + 'BlockWorld.ts');
     const { palette, dimensions } = await import(base + 'Catalog.ts');
+    const { choices } = await import(base + 'BlockTypes.ts');
     const { MapObjectItem } = await import(items);
     const g = (window as any).game;
     const scene = new g.sceneManager.scene.constructor();
@@ -8880,7 +8895,14 @@ test('Java palette uses real sprites, culls across chunk boundaries and releases
     const missing = [];
     for (const [id] of palette) {
       const shape = await runtime.models.get('minecraft:' + id);
-      if (shape.faces.some((f: any) => f.tile.missing)) missing.push(id);
+      if (!shape.faces.length || shape.faces.some((f: any) => f.tile.missing)) missing.push(id);
+      for (const [key, values] of Object.entries(choices[id] || {}) as [string, string[]][]) {
+        for (const value of values) {
+          const variant = await runtime.models.get('minecraft:' + id, { [key]: value });
+          if (!variant.faces.length || variant.faces.some((f: any) => f.tile.missing))
+            missing.push(id + '[' + key + '=' + value + ']');
+        }
+      }
     }
     const stone = new MapObjectItem('stone', 'Piedra', 'java_block', '', 0xffffff, dimensions('stone'));
     stone.logicProperties = { blockId: 'minecraft:stone' };
@@ -8957,4 +8979,177 @@ test('Java palette uses real sprites, culls across chunk boundaries and releases
   expect(result.half).toEqual([576]);
   expect(result.empty).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('Java community prefabs import, preview, rotate, place the Burro and reload without expanding the hierarchy', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('dialog', async (dialog) => {
+    errors.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.editorExplorer.show();
+    g.editorExplorer.switchTab('library');
+  });
+  await page.getByRole('button', { name: /^Minecraft \(3\)/ }).click();
+  const cards = page.locator('.vp-exp-prefab-card');
+  await expect(cards).toHaveCount(3);
+  await page.screenshot({ path: info.outputPath('prefabs.png') });
+  const bar = page.locator('.vp-prefab-bar');
+  for (const name of ['puente.schem', 'fuente.nbt']) {
+    const pending = page.waitForEvent('filechooser');
+    await page.getByText('Importar .schem · .nbt', { exact: true }).click();
+    await (await pending).setFiles('public/assets/schem/' + name);
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText(name.split('.')[0]!);
+    await bar.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(bar).toBeHidden();
+  }
+  await expect(cards).toHaveCount(5);
+  await cards.filter({ hasText: 'Burro' }).getByRole('button', { name: 'Colocar' }).click();
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Girar' }).click();
+  await page.waitForFunction(() =>
+    (window as any).game.editorExplorer.prefabPlacement.group.children.some(
+      (c: any) => c.userData.structureReady,
+    ),
+  );
+  await bar.getByRole('button', { name: 'Colocar' }).click();
+  await expect(bar).toBeHidden();
+  const ready = () =>
+    page.waitForFunction(() =>
+      (window as any).game.sceneManager.scene.children.some((c: any) => c.userData.structureReady),
+    );
+  await ready();
+  const summary = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const b = g.sceneManager.scene.children.find((n: any) => n.userData.structureReady);
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xd3eafa);
+    for (const c of b.children) scene.add(new THREE.Mesh(c.geometry, c.material));
+    const camera = new THREE.OrthographicCamera(-76, 76, 57, -57, 1, 500);
+    camera.position.set(192, 57, 95);
+    camera.lookAt(0, 0, 0);
+    const sun = new THREE.DirectionalLight(0xffefdc, 2.3);
+    sun.position.set(80, 135, 55);
+    scene.add(sun, new THREE.HemisphereLight(0xe6f4ff, 0xdbc5ad, 1.55));
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(900, 675);
+    renderer.render(scene, camera);
+    const png = renderer.domElement.toDataURL().split(',')[1];
+    renderer.dispose();
+    const root = '/src/client/blocks/';
+    const { decode } = await import(root + 'StructureData.ts');
+    const { snapToStructure, structureOverlaps } = await import(root + 'StructureMesh.ts');
+    const { blocks } = await import(root + 'BlockWorld.ts');
+    const structure = b.userData.logicProperties.structure;
+    const models = blocks(g.sceneManager.scene).models;
+    const missing = [];
+    for (const { id, state } of structure.palette) {
+      const shape = await models.get(id, state, 0, true);
+      if (!shape.faces.length || shape.faces.some((f: any) => f.tile.missing)) missing.push(id);
+    }
+    const [w, h, l] = structure.size;
+    const i = decode(structure).findLastIndex((v: number) => v !== 0);
+    const cell = b.localToWorld(
+      new THREE.Vector3(
+        (i % w) + 0.5 - w / 2,
+        Math.floor(i / (w * l)) + 0.5 - h / 2,
+        (Math.floor(i / w) % l) + 0.5 - l / 2,
+      ),
+    );
+    const top = cell.clone().add(new THREE.Vector3(0.1, 0.5, 0.2));
+    const next = snapToStructure(b, top, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 1, 1));
+    const occupied = (center: any) =>
+      structureOverlaps(
+        b,
+        new THREE.Box3().setFromCenterAndSize(center, new THREE.Vector3(0.95, 0.95, 0.95)),
+      );
+    const data = JSON.parse(JSON.stringify(g.saveMap()));
+    const entries = data.objects.filter((o: any) => o.type === 'java_structure');
+    const result = {
+      entries: entries.length,
+      count: entries[0].logicProperties.structure.count,
+      colliders: b.userData.rigidBody.numColliders(),
+      offsets: [Math.abs(b.position.x % 1), Math.abs(b.position.z % 1)],
+    };
+    g.loadMap(data);
+    return {
+      ...result,
+      png,
+      missing,
+      occupied: occupied(cell),
+      above: occupied(next),
+      snap: next.distanceTo(cell.clone().add(new THREE.Vector3(0, 1, 0))),
+    };
+  });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(info.outputPath('burro.png'), Buffer.from(summary.png, 'base64'));
+  expect(summary.missing).toEqual([]);
+  expect(summary.occupied).toBe(true);
+  expect(summary.above).toBe(false);
+  expect(summary.snap).toBeLessThan(1e-6);
+  expect(summary.count).toBe(67996);
+  expect(summary.entries).toBe(1);
+  expect(summary.colliders).toBeGreaterThan(1);
+  expect(summary.offsets).toEqual([0.5, 0]);
+  await ready();
+  expect(errors).toEqual([]);
+});
+
+test('Java community imports stay local until sync and an uploaded structure can be placed', async ({
+  page,
+}) => {
+  const sent: any[] = [];
+  await page.route('**/api/prefabs', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    await route.fulfill({ json: { ...body, id: 'example-server-id', slug: 'fuente-test', version: 1 } });
+  });
+  const messages: string[] = [];
+  page.on('dialog', async (d) => {
+    messages.push(d.message());
+    await d.dismiss();
+  });
+  await page.evaluate(() => {
+    const e = (window as any).game.editorExplorer;
+    e.show();
+    e.switchTab('library');
+  });
+  const upload = page.waitForEvent('filechooser');
+  await page.getByText('Importar .schem · .nbt', { exact: true }).click();
+  await (await upload).setFiles('public/assets/schem/fuente.nbt');
+  const bar = page.locator('.vp-prefab-bar');
+  await expect(bar).toBeVisible();
+  await page.waitForFunction(() =>
+    (window as any).game.editorExplorer.prefabPlacement.group.children.some(
+      (c: any) => c.userData.structureReady,
+    ),
+  );
+  await bar.getByRole('button', { name: 'Colocar' }).click();
+  await page.waitForFunction(() =>
+    (window as any).game.sceneManager.scene.children.some((c: any) => c.userData.structureReady),
+  );
+  expect(
+    await page.evaluate(
+      () =>
+        (window as any).game.saveMap().objects.find((o: any) => o.type === 'java_structure').logicProperties
+          .structure.count,
+    ),
+  ).toBe(158);
+  await page.evaluate(() => (window as any).game.editorExplorer.switchTab('library'));
+  expect(sent).toHaveLength(0);
+  await page.getByRole('button', { name: 'Más opciones para fuente', exact: true }).click();
+  await page.getByText('Sincronizar', { exact: true }).click();
+  await expect.poll(() => messages.length).toBe(1);
+  expect(messages[0]).toContain('sincronizado con éxito');
+  expect(sent).toHaveLength(1);
+  expect(sent[0].data.objects[0].logicProperties.structure.count).toBe(158);
+  expect(sent[0].isPublished).toBe(false);
 });

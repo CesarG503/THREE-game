@@ -104,6 +104,7 @@ class Block extends THREE.Object3D {
 
 type Region = { blocks: Set<Block>; pending: Set<Block>; meshes: THREE.Mesh[] };
 export class BlockWorld {
+  structures = 0;
   models = new Models(new Resources());
   private regions = new Map<string, Region>();
   private cells = new Map<string, Block>();
@@ -134,6 +135,7 @@ export class BlockWorld {
   }
   private activate(pack: Resources) {
     this.revision++;
+    this.regions.forEach((region) => this.clear(region));
     this.models.atlas.dispose();
     this.models = new Models(pack);
     for (const block of this.records) {
@@ -197,7 +199,10 @@ export class BlockWorld {
     if (connecting(b.blockId))
       for (const side of horizontal) {
         const n = this.neighbour(b, new V(...directions[side]).applyQuaternion(b.quaternion));
-        const connected = n && !permeable(n.blockId) && (connecting(n.blockId) || n.shape?.full);
+        const connected =
+          n &&
+          !permeable(n.blockId) &&
+          (connecting(n.blockId) || n.blockId.endsWith('_fence_gate') || n.shape?.full);
         state[side] = b.blockId.endsWith('_wall') ? (connected ? 'low' : 'none') : String(!!connected);
       }
     const p = b.center;
@@ -289,7 +294,7 @@ export class BlockWorld {
       this.rebuild(key);
       if (!--remaining || performance.now() - start > 3) break;
     }
-    if (this.records.size) this.models.atlas.update(start);
+    if (this.records.size || this.structures) this.models.atlas.update(start);
   }
   dispose() {
     this.closed = true;

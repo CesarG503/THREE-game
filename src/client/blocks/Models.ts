@@ -189,13 +189,13 @@ export class Models {
       textures: { ...parent.textures, ...model.textures },
     };
   }
-  async get(name: string, properties: State = {}, seed = 0) {
+  async get(name: string, properties: State = {}, seed = 0, singleCell = false) {
     const id = shortId(name),
       state = { ...defaults(id), ...properties };
     const ref = resource(name, 'blockstates');
     const def = await this.resources.json(ref);
     const parts = [];
-    const size = dimensions(id);
+    const size = singleCell ? { y: 1, z: 1 } : dimensions(id);
     for (let i = 0; i < size.y * size.z; i++) {
       const local = { ...state };
       if (size.y === 2) local.half = i ? 'upper' : 'lower';
@@ -204,23 +204,67 @@ export class Models {
       if (!selected.length) {
         let model = 'block/' + id;
         if (name.includes(':')) model = name.replace(':', ':block/');
-        if (id === 'oak_door')
-          model += '_' + (i ? 'top' : 'bottom') + '_left' + (state.open === 'true' ? '_open' : '');
-        if (id === 'oak_trapdoor') model += state.open === 'true' ? '_open' : '_bottom';
-        if (!this.resources.has(resource(model, 'models')) && (size.y === 2 || id === 'oak_trapdoor'))
+        if (id.endsWith('_door'))
+          model +=
+            '_' +
+            (local.half === 'upper' ? 'top' : 'bottom') +
+            (local.hinge === 'right' ? '_right' : '_left') +
+            (state.open === 'true' ? '_open' : '');
+        if (id.endsWith('_trapdoor'))
+          model += state.open === 'true' ? '_open' : state.half === 'top' ? '_top' : '_bottom';
+        if (
+          !this.resources.has(resource(model, 'models')) &&
+          (id.endsWith('_door') || id.endsWith('_trapdoor'))
+        )
           model = 'block/' + id;
-        selected.push({ model });
+        const axis = local.axis;
+        const direction = ['north', 'east', 'south', 'west'].indexOf(local.facing!);
+        const turn = direction < 0 ? 0 : direction * 90;
+        let y = turn,
+          x = 0;
+        if (id.endsWith('_stairs')) y = turn - 90;
+        if (id.endsWith('_door'))
+          y = turn - 90 + (local.open === 'true' ? (local.hinge === 'right' ? -90 : 90) : 0);
+        if (id.endsWith('_sign') && properties.rotation) y = 180 + 22.5 * Number(properties.rotation);
+        // Wall fixtures in the templates have their backing plane at local -Z.
+        if (
+          id.endsWith('_wall_sign') ||
+          id.endsWith('_wall_hanging_sign') ||
+          id === 'ladder' ||
+          id.endsWith('wall_torch') ||
+          local.face === 'wall' ||
+          id === 'tripwire_hook'
+        )
+          y = turn + 180;
+        if (id.endsWith('_log') || id.endsWith('chain')) {
+          x = axis === 'y' ? 0 : 90;
+          y = axis === 'x' ? 90 : 0;
+        }
+        if (id.endsWith('rail')) y = local.shape === 'east_west' ? 90 : 0;
+        if (
+          id === 'end_rod' ||
+          id === 'lightning_rod' ||
+          id === 'pointed_dripstone' ||
+          id === 'amethyst_cluster'
+        ) {
+          const face = properties.vertical_direction || properties.facing || 'up';
+          x = face === 'up' ? 0 : face === 'down' ? 180 : 90;
+        }
+        selected.push({ model, x, y });
       }
       for (const part of selected) parts.push({ part, local, i });
     }
-    const key = JSON.stringify([name, state, parts.map((p) => p.part)]);
-    if (!this.cache.has(key)) this.cache.set(key, this.bake(id, parts));
+    const key = JSON.stringify([name, state, singleCell, parts.map((p) => p.part)]);
+    if (!this.cache.has(key)) this.cache.set(key, this.bake(id, parts, size));
     return this.cache.get(key)!;
   }
-  private async bake(id: string, parts: { part: any; local: State; i: number }[]): Promise<Shape> {
+  private async bake(
+    id: string,
+    parts: { part: any; local: State; i: number }[],
+    size: { y: number; z: number },
+  ): Promise<Shape> {
     const faces: Quad[] = [],
-      boxes: THREE.Box3[] = [],
-      size = dimensions(id);
+      boxes: THREE.Box3[] = [];
     const blend = /(glass|water|ice|slime_block|honey_block)/.test(id);
     let full = false;
     const pending: Promise<void>[] = [];

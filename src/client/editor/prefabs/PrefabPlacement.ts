@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { structureMesh } from "../../blocks/StructureMesh";
+import { structureType } from "../../blocks/StructureData";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { ACTOR_LIMITS } from "../../../../server/shared/actorContract";
 import type { DuplicateCommandPayload } from "../history/EditorCommandHistory";
@@ -56,9 +58,16 @@ export class PrefabPlacement {
 		const geometry = new THREE.BoxGeometry(1, 1, 1);
 		const material = new THREE.MeshLambertMaterial({ color: 0x9adcff, emissive: 0x16415c, transparent: true, opacity: 0.72 });
 		// Lit and writing depth, so only the nearest faces show and a house reads as a house.
-		const mesh = new THREE.InstancedMesh(geometry, material, options.payload.objectsData.length);
+		const regular=options.payload.objectsData.filter(o=>o.type!==structureType);
+		for(const o of options.payload.objectsData) if(o.type===structureType) {
+			const structure=structureMesh(this.scene,o.logicProperties.structure);
+			structure.position.set(o.pos.x,o.pos.y,o.pos.z);
+			structure.rotation.set(o.rot.x,o.rot.y,o.rot.z);
+			this.group.add(structure);
+		}
+		const mesh = new THREE.InstancedMesh(geometry, material, regular.length);
 		mesh.raycast = () => {}; mesh.userData.ignorePlacementRaycast = true;
-		options.payload.objectsData.forEach((o, i) => {
+		regular.forEach((o, i) => {
 			mesh.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(o.pos.x, o.pos.y, o.pos.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rot.x, o.rot.y, o.rot.z)), new THREE.Vector3(o.originalScale?.x ?? 1, o.originalScale?.y ?? 1, o.originalScale?.z ?? 1)));
 		});
 		this.group.add(mesh);
@@ -100,7 +109,19 @@ export class PrefabPlacement {
 	private raise(n: number) { this.height += n; this.apply(); }
 	private turn(n: number) { this.angle += n; this.apply(); this.dirty = !!this.pointer; }
 	private apply() {
-		const target = this.target.clone(); if (this.snap) { target.x = Math.round(target.x * 2) / 2; target.z = Math.round(target.z * 2) / 2; } target.y += this.height;
+		const target = this.target.clone();
+		if (this.snap) {
+			const piece=this.options.payload.objectsData[0];
+			if(piece?.type===structureType && this.options.payload.objectsData.length===1 && Math.abs(Math.sin(this.angle*2))<1e-6){
+				const swap=Math.abs(Math.sin(this.angle))>.5;
+				const halfX=piece.originalScale[swap?'z':'x']/2, halfZ=piece.originalScale[swap?'x':'z']/2;
+				target.x=Math.round(target.x-halfX)+halfX;
+				target.z=Math.round(target.z-halfZ)+halfZ;
+			}else{
+				target.x = Math.round(target.x * 2) / 2; target.z = Math.round(target.z * 2) / 2;
+			}
+		}
+		target.y += this.height;
 		this.matrix.makeTranslation(target.x, target.y, target.z).multiply(new THREE.Matrix4().makeRotationY(this.angle)).multiply(new THREE.Matrix4().makeTranslation(-this.anchor.x, -this.anchor.y, -this.anchor.z));
 		const degrees = Math.round(THREE.MathUtils.euclideanModulo(THREE.MathUtils.radToDeg(this.angle), 360)) % 360;
 		this.label.textContent = `${this.caption} · girado ${degrees}°${this.height ? ` · ${this.height > 0 ? "+" : ""}${this.height.toLocaleString("es")} m` : ""}`;
@@ -147,6 +168,11 @@ export class PrefabPlacement {
 	}
 	private checkWarnings() {
 		const messages: string[] = []; const size = this.bounds.getSize(new THREE.Vector3()); const center = this.bounds.getCenter(new THREE.Vector3()).applyMatrix4(this.matrix);
+		for (const { userData } of this.group.children) {
+			if (userData.structureError) messages.push(userData.structureError);
+			else if (userData.structureReady === false) messages.push("Preparando bloques…");
+			else if (userData.missingBlocks) messages.push("Faltan recursos de " + userData.missingBlocks + " variantes. Revisa el pack.");
+		}
 		const half = size.multiplyScalar(0.5).subScalar(0.05).max(new THREE.Vector3(0.001, 0.001, 0.001)); const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.angle);
 		let overlap = false;
 		this.game.world?.intersectionsWithShape(center, rotation, new RAPIER.Cuboid(half.x, half.y, half.z), (collider: any) => { if (collider !== this.groundCollider && collider.handle !== this.groundCollider?.handle) { overlap = true; return false; } return true; }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, (this.game.character?.rigidBody ?? this.game.character?.body));
@@ -166,12 +192,18 @@ export class PrefabPlacement {
 		return true;
 	}
 	private confirm() {
-		if (!this.active || this.confirming) return; this.confirming = true; this.warning.textContent = "Colocando…";
+		if (!this.active || this.confirming) return;
+		if (this.group.children.some(child => child.userData.structureReady === false)) {
+			this.checkWarnings();
+			return;
+		}
+		this.confirming = true; this.warning.textContent = "Colocando…";
 		requestAnimationFrame(() => requestAnimationFrame(() => { if (!this.active || !this.confirming) return; if (this.invalidContext()) { this.cancel(); return; } try { this.options.onConfirm(placePayload(this.options.payload, this.matrix)); this.finish(false); } catch (err) { console.error("[PrefabPlacement]", err); this.toast("No se pudo colocar el prefab."); this.finish(true); } }));
 	}
 	cancel() { if (this.active) this.finish(true); }
 	private finish(cancelled: boolean) {
 		this.active = false; this.confirming = false; cancelAnimationFrame(this.frame); this.abort?.abort(); this.bar.remove(); this.scene.remove(this.group);
+		for(const child of [...this.group.children]) if(child instanceof THREE.Group) child.removeFromParent();
 		this.group.traverse((o: any) => { o.geometry?.dispose(); if (Array.isArray(o.material)) o.material.forEach((m: any) => m.dispose()); else o.material?.dispose(); });
 		this.game.interaction?.end("prefab-place"); if (cancelled) this.options.onCancel();
 	}

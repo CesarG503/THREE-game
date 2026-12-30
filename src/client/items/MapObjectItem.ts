@@ -1,6 +1,8 @@
 import { portalGeometry } from "../editor/PortalSize"
 import { blockType } from "../blocks/Catalog";
 import { makeBlock } from "../blocks/BlockWorld";
+import { structureType } from "../blocks/StructureData";
+import { structureMesh } from "../blocks/StructureMesh";
 import { RANDOM_AREA, areaDefaults, radiusGuide } from "../placement/RandomArea";
 import { syncDoorBody } from "../utils/Doors";
 import { pickStandable } from "../actors/actorPath";
@@ -718,7 +720,9 @@ export class MapObjectItem extends Item {
     let object3D: any;
     const collidersDesc: any[] = [];
 
-    if(this.type===blockType){
+    if(this.type===structureType){
+      object3D=structureMesh(scene,this.logicProperties.structure,world);
+    } else if(this.type===blockType){
       object3D=makeBlock(scene,world,this,collidersDesc);
     } else if(this.type===PAINT_AREA){
       this.logicProperties={...defaultArea,...this.logicProperties};

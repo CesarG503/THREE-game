@@ -94,6 +94,7 @@ export const CONSTRUCTION_LIBRARY_CSS = `
 .java-blocks .jb-tools :is(small,output,.vp-input) { width: 100%; }
 .java-blocks .jb-tools small, .jb-inspector small { color: var(--vp-muted); line-height: 1.45; }
 .java-blocks .jb-tools output:empty, .java-blocks [hidden] { display: none; }
+.java-blocks .jb-categories { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .java-blocks .vp-lib-grid { grid-template-columns: repeat(auto-fill, minmax(100px,1fr)); }
 .java-blocks img, .jb-inspector img { image-rendering: pixelated; }
 .java-blocks [data-more] { margin-top: 12px; }

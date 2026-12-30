@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { createServer } from 'vite';
 import * as THREE from 'three';
 const server = await createServer({ configFile: false, cacheDir: 'node_modules/.cache/vite-room-test', optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
-const { roomGrid, roomBox, suggestRoom } = await server.ssrLoadModule('/src/client/vehicles/vehicleRoom.ts');
+const { roomGrid, roomBox, suggestRoom, settleRoom } = await server.ssrLoadModule('/src/client/vehicles/vehicleRoom.ts');
 after(() => server.close());
 function box(w, h, d) { return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); }
 function vessel(roof = false) {
@@ -21,3 +21,8 @@ test('closed capsule hides its occupant', () => { const r = suggestRoom(roomGrid
 test('quadruped back stays central', () => { const m = box(1,1,3), r = suggestRoom(roomGrid(m,[1,1,3]),[1,1,3],'creature'); assert.equal(r.kind,'lomo'); assert(Math.abs(r.seats[0].position[2]) <= .75); });
 test('long body keeps the rider away from its ends', () => { const m = box(1,1,8), r = suggestRoom(roomGrid(m,[1,1,8]),[1,1,8],'creature'); assert.equal(r.kind,'lomo'); assert(Math.abs(r.seats[0].position[2]) <= 2); });
 test('a carpet is left as the reference has it', () => { const m = box(2,.1,3), r = suggestRoom(roomGrid(m,[2,.1,3]),[2,.1,3],'hover'); assert(r.confidence < .7); });
+test('feet rest on the floor of a low car instead of going through it, and one with room keeps the plain posture', () => {
+ const def = (y) => ({ controller: 'wheeled', size: [2,1.5,3], seats: [{ id: 'driver', pose: 'sit', position: [0, y, 0] }] }), low = def(-.55), high = def(-.2);
+ for (const d of [low, high]) settleRoom(d, vessel(), new Set(), true);
+ const { footL, footR } = low.seats[0].body; for (const foot of [footL, footR]) assert(foot[1] > -.75 && foot[1] < -.45, String(foot)); assert.equal(high.seats[0].body?.footL, undefined);
+});

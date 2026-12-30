@@ -83,10 +83,26 @@ export function roomBox({ cell, min, dims, sums }: RoomGrid, lo: Vec3, hi: Vec3)
 	return { occupied: at(x1, y1, z1) - at(x0, y1, z1) - at(x1, y0, z1) - at(x1, y1, z0) + at(x0, y0, z1) + at(x0, y1, z0) + at(x1, y0, z0) - at(x0, y0, z0), total };
 }
 
+/** Whoever sits between the sides of a body rests the feet on its floor: a low car let them through, to the road. */
+function restFeet(seats: VehicleSeatPlace[], { cell, min, dims: [nx, ny, nz], cells, distances: d }: RoomGrid) {
+	const column = (x: number, z: number) => { const i = Math.floor((x - min[0]) / cell), k = Math.floor((z - min[2]) / cell); return i < 0 || k < 0 || i >= nx || k >= nz ? -1 : i + nx * ny * k; };
+	for (const seat of seats) {
+		if (seat.hidden || seat.yaw || (seat.pose !== "sit" && seat.pose !== "recline")) continue;
+		const [x, y, z] = seat.position, scale = seat.body?.scale ?? 1, sole = 0.1125 * scale, level = Math.floor((y - min[1]) / cell), here = column(x, z), hips = here + nx * level;
+		if (here < 0 || level < 0 || level >= ny || d[0][hips] === NONE || d[1][hips] === NONE) continue;
+		for (const [foot, side] of [["footL", -1], ["footR", 1]] as const) {
+			const at: Vec3 = [x + side * 0.12 * scale, y - 0.3 * scale, z - 0.42 * scale], base = column(at[0], at[2]); if (seat.body?.[foot] || base < 0) continue;
+			let low = 0; while (low < ny && !(cells[base + nx * low] & 1)) low++;
+			const under = min[1] + low * cell, rest = under + cell + sole;
+			if (low < ny && at[1] - sole < under && rest < y + 0.1) seat.body = { ...seat.body, [foot]: [at[0], rest, at[2]].map((v) => Number(v.toFixed(4))) as Vec3 };
+		}
+	}
+}
+
 /** Puts whoever travels where the model has room for them. Only what is sure changes the draft; the rest is told. */
 export function settleRoom(definition: Pick<VehicleDefinition, "controller" | "seats" | "size">, model: THREE.Object3D, skip: ReadonlySet<THREE.Object3D>, sure: boolean): { result: RoomResult; note?: string } {
 	const { seats, controller, size } = definition, driver = seats.find((s) => s.id === "driver"); if (!driver) return { result: { kind: "dudoso", seats: [], confidence: 0, reason: "No hay asientos." } };
-	const result = suggestRoom(roomGrid(model, size, skip), size, controller, sure ? [driver] : []), [to] = result.seats;
+	const grid = roomGrid(model, size, skip), result = suggestRoom(grid, size, controller, sure ? [driver] : []), [to] = result.seats;
 	const settle = () => {
 		const move = to.position.map((v, i) => v - driver.position[i]), beside = Math.abs(to.position[0]) > 0.05;
 		for (const seat of seats) {
@@ -97,9 +113,9 @@ export function settleRoom(definition: Pick<VehicleDefinition, "controller" | "s
 		}
 	};
 	// Too small, but still its place: better there than under the wings.
-	if (result.grow) { settle(); return { result, note: `Tiene cabina, pero una persona no entra: probá agrandarlo ${result.grow.toLocaleString("es")} veces.` }; }
-	if (!to || result.confidence < 0.7) return { result, ...(result.kind === "cerrado" ? { note: "No le encontré un lugar abierto. Si preferís que la persona vaya adentro, activá «Viaja adentro, sin verse» en el asiento." } : {}) };
-	settle();
+	if (result.grow) { settle(); restFeet(seats, grid); return { result, note: `Tiene cabina, pero una persona no entra: probá agrandarlo ${result.grow.toLocaleString("es")} veces.` }; }
+	if (!to || result.confidence < 0.7) { restFeet(seats, grid); return { result, ...(result.kind === "cerrado" ? { note: "No le encontré un lugar abierto. Si preferís que la persona vaya adentro, activá «Viaja adentro, sin verse» en el asiento." } : {}) }; }
+	settle(); restFeet(seats, grid);
 	return { result, note: `${result.reason} Revisalo.` };
 }
 

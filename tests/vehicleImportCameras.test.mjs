@@ -36,3 +36,7 @@ test('a view of the body goes over it, never through it', () => {
   const hood = d.cameras.find((c) => c.id === 'capo'); assert.ok(hood.position[1] > 0.65, hood.position.join()); assert.ok(!covered(model, hood));
 });
 test('the following camera is not touched', () => { const d = rig(); settleCameras(d, reference, new THREE.Group(), null, 2); assert.deepEqual(d.cameras[0], reference.cameras[0]); });
+test('a hood view inside an engine bay or behind the wall of a tub is raised over it', () => {
+  const model = box([1.6, 0.9, 0.05], [0, 0.2, -1.7]), d = rig(); model.updateWorldMatrix(true, true); assert.ok(!covered(model, reference.cameras[2])); settleCameras(d, reference, model, 'tina', 2);
+  const hood = d.cameras.find((c) => c.id === 'capo'); assert.ok(hood.position[1] > 0.6, hood.position.join()); assert.ok(!covered(model, hood, 1.5));
+});

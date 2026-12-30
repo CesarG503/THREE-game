@@ -4,7 +4,8 @@ import type { RoomKind } from "./vehicleRoom";
 
 /** From the seat to the eyes of a full-size person, for a pose the reference did not have. */
 const EYES: Record<string, Vec3> = { sit: [0, 0.93, -0.04], ride: [0, 0.95, -0.16], stand: [0, 0.98, -0.2] };
-const NEAR = 0.35;
+/** How far a view is looked at: from a seat, up to the hands; from the body, past an engine bay or the wall of a tub. */
+const NEAR = 0.35, AHEAD = 1.5;
 type Rig = Pick<VehicleDefinition, "cameras" | "seats">;
 
 /** The seat whose eyes a camera of the reference stands for, if it is not a view of the body. */
@@ -36,7 +37,8 @@ export function settleCameras(definition: Rig, reference: Rig, model: THREE.Obje
 		const seated = seatOf(from, reference.seats);
 		if (!seated) {
 			// A view of the body: over it when the place of the reference falls inside this one.
-			if (covered(model, camera)) { const over = [0.15, 0.3, 0.5].map((up) => ({ ...camera, position: [camera.position[0], Math.max(camera.position[1], 0) + height * up, camera.position[2]] as Vec3 })).find((c) => !covered(model, c)); if (!over) continue; camera.position = over.position; }
+			const reach = Math.abs(from.position[0]) < 0.3 ? AHEAD : NEAR;
+			if (covered(model, camera, reach)) { const over = [0.15, 0.3, 0.5].map((up) => ({ ...camera, position: [camera.position[0], Math.max(camera.position[1], 0) + height * up, camera.position[2]] as Vec3 })).find((c) => !covered(model, c, reach)); if (!over) continue; camera.position = over.position; }
 			kept.push(camera); continue;
 		}
 		const seat = definition.seats.find((s) => s.id === seated.id); if (!seat) continue;

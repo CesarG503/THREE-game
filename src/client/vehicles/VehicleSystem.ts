@@ -134,7 +134,7 @@ export class VehicleSystem {
     this.tireTracks = new TireTrackManager(scene);
     this.speedTrails = new VehicleSpeedTrails(scene);
     this.shaders = new VehicleShaders(scene, this.tireTracks.material(1), game.sceneManager?.heldBack);
-    this.beforeDraw = game.sceneManager?.addRenderUpdater?.(() => this.shaders.before((game.cameraController?.camera ?? game.sceneManager.camera).position, this.bikes, this.mounted));
+    this.beforeDraw = game.sceneManager?.addRenderUpdater?.(() => this.shaders.before(this.bikes, this.mounted));
     this.prepare = (renderer, camera) => { const { polygonModelSkin: skin, glbModel } = game.character ?? {}; const bikes = this.bikes; this.shaders.drew(renderer, camera, bikes, skin?.model ?? glbModel?.model); this.feedback.audio.warm(bikes); };
     game.sceneManager?.afterDraw?.add(this.prepare);
     this.tronWalls = new VehicleTronWall(scene, game.world, game);
@@ -502,8 +502,12 @@ export class VehicleSystem {
     return true;
   }
 
-  /** Whether a vehicle beside whoever plays is still being prepared. */
-  arriving(): boolean { const at = this.game.character?.getPosition?.(); return !!at && this.shaders.busy(at, this.bikes, 40); }
+  /** The lights the vehicles will have, before the first picture: added after it, everything is built again. */
+  settleLights() { this.shaders.rush = true; this.body.update(this.bikes, 0, null, null, this.game.sceneManager?.camera); }
+  /** Whether a vehicle beside whoever plays, or beside `at`, is still being prepared. */
+  arriving(at: THREE.Vector3 | undefined = this.game.character?.getPosition?.()): boolean { return !!at && this.shaders.busy(at, this.bikes, 40); }
+  /** The loading screen is over: from here on, one shader at a time. */
+  settled() { this.shaders.rush = false; }
   prepareRecovery(carry: boolean) {
     if (this.isDriver) this.lastDriven = this.mounted;
     if (this.mounted && !carry) this.dismount(true);

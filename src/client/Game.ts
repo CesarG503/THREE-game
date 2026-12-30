@@ -95,6 +95,8 @@ import { PrefabManager } from "./editor/prefabs/PrefabManager";
 import { EditorSelectionManager } from "./editor/selection/EditorSelectionManager";
 import { ObserverCamera } from "./observer/ObserverCamera";
 
+/** How long the loading screen stays, once the world is drawn, for the vehicles beside the player. */
+const VEHICLES_MS = 1500;
 export class Game {
 	paintSystem: PaintSystem;
 	sceneManager: any;
@@ -1451,7 +1453,7 @@ export class Game {
 			this.constructionMenu?.refreshLogicList?.();
 			// Keep the cover until the world has painted as it will be played: the skybox atlas loads
 			// asynchronously and the camera takes a few frames to reach the player. Read-only, bounded wait.
-			await this.waitForWorldSettled(1500, 5000);
+			await this.waitForWorldSettled(1500, 5000, resolveSingleMapSpawn((data as { objects?: unknown }).objects));
 			if (this.isDisposed) return;
 			if (loadingPlayer) await loadingPlayer.finish({ autoDispose: false });
 			if (this.isDisposed) return;
@@ -1509,10 +1511,11 @@ export class Game {
 		}
 	}
 
-	/** Resolves once the map's sky is in place and a few frames have rendered, or after `maxMs`. Vehicles beside the player get until `vehiclesMs`: prepared later, they stop the game. */
-	private waitForWorldSettled(maxMs: number, vehiclesMs = maxMs): Promise<void> {
+	/** Resolves once the map's sky is in place and a few frames of the world have rendered, or after `maxMs`. The first one takes seconds in a big map and
+	 * a match draws nothing until its room answers, which is asked after this: then it is drawn here, from `spawn`, so that the freeze is not what the player sees first. Vehicles beside the player get until `vehiclesMs`: prepared later, they stop the game. */
+	private waitForWorldSettled(maxMs: number, vehiclesMs = maxMs, spawn: { x: number; y: number; z: number } | null = null): Promise<void> {
 		const started = performance.now();
-		let frames = 0;
+		let frames = 0, drawn = 0, last = -1, shown = 0;
 		return new Promise<void>((resolve) => {
 			const tick = () => {
 				if (this.isDisposed) return resolve();
@@ -1520,8 +1523,16 @@ export class Game {
 				const sm: any = this.sceneManager;
 				const sky = String(sm?.activeVisualSkyType ?? "");
 				const skyReady = !sky.startsWith("skybox:") || Boolean(sm?.scene?.background?.isCubeTexture);
-				const waited = performance.now() - started, vehicles = waited < vehiclesMs && this.vehicleSystem?.arriving();
-				if (((skyReady && frames >= 4) || waited > maxMs) && !vehicles) return resolve();
+				const blocked = this.playSession?.blocked === true;
+				if (blocked && sm?.camera) {
+					if (spawn && !drawn) { sm.camera.position.set(spawn.x, spawn.y + 2.5, spawn.z + 5); sm.camera.lookAt(spawn.x, spawn.y + 1, spawn.z); }
+					if (!drawn) this.vehicleSystem?.settleLights();
+					sm.update();
+				}
+				const pictures = sm?.renderer?.info?.render?.frame ?? frames;
+				if (pictures !== last) { if (last >= 0 && !drawn++) shown = performance.now(); last = pictures; }
+				const waited = performance.now() - started, coming = waited < vehiclesMs && (drawn < 4 || performance.now() - shown < VEHICLES_MS && this.vehicleSystem?.arriving(blocked ? sm?.camera?.position : undefined));
+				if (((skyReady && frames >= 4) || waited > maxMs) && !coming) { this.vehicleSystem?.settled(); return resolve(); }
 				requestAnimationFrame(tick);
 			};
 			requestAnimationFrame(tick);

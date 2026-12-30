@@ -62,7 +62,7 @@ test("the shaders of the first ride: one at a time, a driver that never answers 
 	const programs = new Map(), renderer = { properties: { get: (m) => ({ currentProgram: programs.get(m) }) }, compile(one) { const list = new Set(); one.traverse((o) => { made.push(o); programs.set(o.material, { isReady: () => ready, getUniforms: () => first.push(o) }); list.add(o.material); }); return list; }, initTexture() {} };
 	const real = performance.now, at = (ms) => { performance.now = () => ms; }; try {
 		at(10000); for (let i = 0; i < 5; i++) shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 1); at(17000); shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 2);
-		ready = true; for (let i = 0; i < 9; i++) shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 3, "the one far away waits"); assert.equal(first.length, 2);
+		ready = true; for (let i = 0; i < 9; i++) shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 4, "the one far away goes last, and not in the picture that shows it"); assert.equal(made[3], far.children[0]); assert.equal(first.length, 3);
 	} finally { performance.now = real; }
 	shaders.dispose(); shaders.dispose(); assert.equal(gone, 1);
 });

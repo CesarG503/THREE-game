@@ -13,8 +13,6 @@ export function lightStage(scene: THREE.Scene): THREE.Scene {
 	return stage;
 }
 
-/** Further than this a vehicle is left for later: it is hardly seen. */
-const NEAR = 160;
 interface Work { meshes: THREE.Object3D[]; textures: THREE.Texture[] }
 /** A driver that does not answer in this time is not waited for any longer, in milliseconds. */
 const PATIENCE = 6000;
@@ -24,6 +22,8 @@ const BUDGET = 3;
 const PIXELS = 1024 * 1024;
 /** Shaders kept although no vehicle uses them now: thrown away with the last model of their kind, they were made again when it came back. */
 const KEEP = 96;
+/** Shaders the driver makes at the same time behind a loading screen. */
+const RUSH = 6;
 /**
  * Shaders and textures of the first ride: the vehicles close by that were not in view yet, the trails, the tyre marks and, in the editor, the
  * rider who was hidden until then. The graphics driver takes hundreds of milliseconds to make each one. Asked for as soon
@@ -42,16 +42,18 @@ export class VehicleShaders {
 	/** The vehicle whose shader is being made: it is not shown before that one is ready. */
 	private owner: Work | null = null;
 	private rider: THREE.Object3D | null = null;
+	/** Behind a loading screen nobody sees a picture that takes long: the driver gets several shaders at a time. */
+	rush = false;
 	private readonly work = new Map<THREE.Object3D, Work>();
 	/** `held` is what the scene leaves out of its next picture. */
 	constructor(private readonly scene: THREE.Scene, private readonly skid: THREE.Material, private readonly held: Set<THREE.Object3D> = new Set()) {}
 
 	/** Before the picture: a vehicle whose model has just arrived must not be drawn first and prepared later. */
-	before(at: THREE.Vector3, vehicles: readonly THREE.Object3D[], ridden: THREE.Object3D | null = null) {
+	before(vehicles: readonly THREE.Object3D[], ridden: THREE.Object3D | null = null) {
 		for (const vehicle of vehicles) {
 			// Models come and go with the distance: each time one arrives, its materials are new.
 			const look = (vehicle.userData.logicProperties?.vehicle as { look?: { kind?: string } } | undefined)?.look?.kind, body = (vehicle as { model?: THREE.Object3D | null }).model ?? (look === "glb" ? null : vehicle);
-			if (!body || this.seen.has(body) || vehicle.position.distanceToSquared(at) >= NEAR * NEAR) continue;
+			if (!body || this.seen.has(body)) continue;
 			const work: Work = { meshes: [], textures: [] }; if (!this.add(vehicle, work)) continue; this.seen.add(body);
 			if (work.meshes.length || work.textures.length) { this.work.set(vehicle, work); this.held.add(vehicle); }
 		}
@@ -60,7 +62,7 @@ export class VehicleShaders {
 	/** What is left of the closest one; those that are done are shown. */
 	private closest(at: THREE.Vector3): Work | null {
 		let best: Work | null = null, near = Infinity;
-		for (const [vehicle, work] of this.work) { if (!work.meshes.length && !work.textures.length) { if (work === this.owner && this.making.length) continue; this.work.delete(vehicle); this.held.delete(vehicle); continue; } const far = vehicle.position.distanceToSquared(at); if (far < near) { near = far; best = work; } }
+		for (const [vehicle, work] of this.work) { if (!work.meshes.length && !work.textures.length) { if ((this.rush || work === this.owner) && this.making.length) continue; this.work.delete(vehicle); this.held.delete(vehicle); continue; } const far = vehicle.position.distanceToSquared(at); if (far < near) { near = far; best = work; } }
 		return best;
 	}
 
@@ -84,7 +86,7 @@ export class VehicleShaders {
 		if (!vehicles.length) return;
 		if (!this.own.length) this.effects();
 		if (rider && rider !== this.rider) { this.rider = rider; this.add(rider, { meshes: this.queue, textures: this.textures }); }
-		this.before(camera.position, vehicles);
+		this.before(vehicles);
 		const { properties } = renderer as unknown as Insides, there = (t: THREE.Texture) => { const own = properties.get(t); return !!own.__webglTexture && own.__version === t.version; };
 		const until = performance.now() + BUDGET; let stage: THREE.Scene | null = null, sent = 0;
 		do {
@@ -95,16 +97,17 @@ export class VehicleShaders {
 				if (sent >= PIXELS || performance.now() >= until) return;
 			}
 			// One at a time: the driver makes them in a row, and all at once would hold the picture.
-			if (!this.making.every((program) => program.isReady())) { if (performance.now() - this.since < PATIENCE) return; this.making.length = 0; }
+			if (!(this.rush && this.making.length < RUSH) && !this.making.every((program) => program.isReady())) { if (performance.now() - this.since < PATIENCE) return; this.making.length = 0; }
 			// Ready is not the end: the first use still makes the driver finish it, so that happens here as well.
-			if (this.making.length) { const program = this.making.pop()!; program.getUniforms(); this.keep(program); continue; }
+			const done = this.making.findIndex((program) => program.isReady());
+			if (done >= 0) { const [program] = this.making.splice(done, 1) as [Program]; program.getUniforms(); this.keep(program); continue; }
 			const own = this.queue.length ? null : this.closest(camera.position), next = (own?.meshes ?? this.queue).pop();
 			if (!next) { if (own) continue; return; }
 			this.since = performance.now(); this.owner = own; stage ??= lightStage(this.scene);
 			const one = new THREE.Object3D(), made = renderer.info?.programs?.length; one.traverse = (visit) => { visit(next); };
 			for (const material of (renderer as unknown as Insides).compile(one, camera, stage)) { const { currentProgram } = properties.get(material); if (currentProgram) this.making.push(currentProgram); }
 			// A new shader is the driver's work for the pictures to come; one that was there goes on.
-			if (made === undefined || renderer.info.programs!.length > made) return;
+			if (made === undefined || renderer.info.programs!.length > made) { if (this.rush && this.making.length < RUSH) continue; return; }
 		} while (performance.now() < until);
 	}
 	/** False while its model is still loading: until then there is only a wireframe box. */

@@ -1,9 +1,11 @@
 import { normalizeVehicleHud, type VehicleHud, type VehicleHudLayout, type VehicleHudPiece } from '../../../../server/shared/vehicleHud';
-import type { DashData } from '../../vehicles/VehicleDash';
+import type { VehicleDefinition } from '../../../../server/shared/vehicleContract';
+import { hudFits, hudLacks, hudSample } from '../../vehicles/vehicleHudSelection';
 import { button, el, field, segmented, select, slider, textField } from '../actors/actorUi';
 import { HUDLayoutSystem } from '../modules/HUDLayoutSystem';
 import { dropPiece, HUD_DATA_NAMES, HUD_PRESET_NAMES, HUD_PRESET_PIECES, pieceName, VehicleHudView, type HudMetrics } from '../modules/VehicleHudView';
 
+export type HudTab = 'outside' | 'interior' | 'passenger';
 type Tab = 'outside' | 'interior' | 'passenger';
 const percent = (v: number) => `${Math.round(v * 100)} %`;
 const KINDS = [{ id: 'dial', label: 'Dial' }, { id: 'barra', label: 'Barra' }, { id: 'numero', label: 'Número' }, { id: 'texto', label: 'Texto' }] as const;
@@ -28,13 +30,14 @@ export function hudPresetArt(preset: VehicleHudLayout['preset']) {
 }
 
 /** Design the instruments over the vehicle itself. Nothing reaches the draft until «Guardar», and then as one step. */
-export function openVehicleHudDesigner(initial: VehicleHud, onSave: (hud: VehicleHud) => void, creature = false) {
+export function openVehicleHudDesigner(initial: VehicleHud, onSave: (hud: VehicleHud) => void, vehicle: { definition: VehicleDefinition; logic: Record<string, any> }, onView?: (tab: HudTab | null, share: number) => void) {
+	const { definition, logic } = vehicle, creature = definition.controller === 'creature', lacks = (data: VehicleHudPiece['data']) => hudLacks(definition, logic, data);
 	const draft: VehicleHud = structuredClone(initial), host = document.getElementById('viper-vehicle-studio') ?? document.body, before = document.activeElement as HTMLElement | null;
 	const left = el('div', { class: 'vv-side vv-left' }), right = el('div', { class: 'vv-side vv-right' }), canvas = el('div', { class: 'vhd-canvas' }), area = el('div', { class: 'vhd-area' }, canvas);
 	/** The canvas is a screen of 1280 × 720 seen smaller. */
 	const metrics = (): HudMetrics => { const width = canvas.clientWidth || 1280, k = width / 1280; return { width, height: canvas.clientHeight || 720, edge: 22 * k, scale: k, top: 55 * k, bottom: 100 * k }; };
 	let tab: Tab = 'outside', selected = -1, view: VehicleHudView | undefined, past: string[] = [], last = JSON.stringify(draft);
-	const values: DashData = { speed: 90, maxSpeed: 180, fuel: 60, maxFuel: 100, turbo: 0.5, durability: 80, maxDurability: 100, durabilityEnabled: true, jetpack: false, altitude: 42, heading: 45, power: 0.7, status: 'EN VUELO', ...(creature ? { family: 'creature' as const } : {}) };
+	const values = hudSample(definition, logic), top = values.maxSpeed!, strong = values.maxDurability!;
 	const system = new HUDLayoutSystem(canvas);
 	const layout = (): VehicleHudLayout => tab === 'outside' ? draft : draft[tab] ?? { preset: tab === 'passenger' ? 'ninguno' : draft.preset, pieces: tab === 'passenger' ? [] : draft.pieces };
 	/** The first change to a style turns it into pieces of one's own. */
@@ -49,6 +52,7 @@ export function openVehicleHudDesigner(initial: VehicleHud, onSave: (hud: Vehicl
 		view?.destroy(); view = new VehicleHudView(layout(), metrics); canvas.append(view.element); view.update(values); (system as any).elements.clear();
 		view.boxes.forEach((box, i) => {
 			box.classList.add('vhd-box'); box.classList.toggle('on', i === selected); box.dataset.piece = String(i); if (box.hidden) return;
+			const item = (layout().pieces.length ? layout().pieces : HUD_PRESET_PIECES[layout().preset])[i], fixed = item.type === 'imagen' || (item.type === 'texto' && !!item.text), why = fixed ? null : lacks(item.data); box.classList.toggle('vhd-lack', !!why); if (why) box.title = `Al manejar no se ve. ${why}`;
 			const at = { left: box.style.left, top: box.style.top };
 			system.registerElement(box, String(i), at, (pos: { left: string; top: string }) => { const m = metrics(), l = own(); moved = true; dropPiece(l.pieces[i], { left: parseFloat(pos.left) / 100 * m.width, top: parseFloat(pos.top) / 100 * m.height }, m); });
 		});
@@ -60,20 +64,20 @@ export function openVehicleHudDesigner(initial: VehicleHud, onSave: (hud: Vehicl
 	const panels = () => {
 		const l = layout(), pieces = l.pieces.length ? l.pieces : HUD_PRESET_PIECES[l.preset], p = pieces[selected];
 		left.replaceChildren(
-			segmented<Tab>('Cuándo se ve', tab, [{ id: 'outside', label: 'Afuera' }, { id: 'interior', label: 'Cabina' }, { id: 'passenger', label: 'Pasajero' }], (id) => { tab = id; selected = -1; render(); }),
+			segmented<Tab>('Cuándo se ve', tab, [{ id: 'outside', label: 'Afuera' }, { id: 'interior', label: 'Cabina' }, { id: 'passenger', label: 'Pasajero' }], (id) => { tab = id; selected = -1; look(); render(); }),
 			el('p', { class: 'vv-hint' }, tab === 'outside' ? 'Lo que ve quien maneja con la cámara de afuera.' : tab === 'interior' ? draft.interior ? 'Solo con una cámara montada en el vehículo.' : 'Es igual al de afuera hasta que lo cambies.' : draft.passenger ? 'Lo que ve quien viaja sin manejar.' : 'Quien viaja no ve tablero. Elegí un estilo para mostrarle uno.'),
 			...(tab !== 'outside' && draft[tab] ? [button(tab === 'interior' ? 'Volver a usar el de afuera' : 'No mostrar nada', () => { delete draft[tab as 'interior' | 'passenger']; selected = -1; kept(); render(); }, { class: 'small' })] : []),
-			el('h3', {}, 'Empezar de un estilo'), hudGallery(l.preset, (preset) => { const next: VehicleHudLayout = { preset, pieces: [] }; if (tab === 'outside') Object.assign(draft, next); else draft[tab] = next; selected = -1; kept(); render(); }),
-			el('h3', {}, 'Piezas'), el('div', { class: 'vv-items' }, ...pieces.map((item, i) => el('div', { class: `vv-item ${i === selected ? 'on' : ''}` }, el('button', { key: `piece-${i}`, on: { click: () => { selected = i; render(); } } }, el('span', { class: 'vv-dot', attrs: { style: `background:${item.color}` } }), item.type === 'texto' && item.text ? item.text : `${pieceName(item, creature)} · ${KINDS.find((k) => k.id === item.type)?.label ?? 'Imagen'}`)))),
+			el('h3', {}, 'Empezar de un estilo'), hudGallery(l.pieces.length ? null : l.preset, (preset) => { const next: VehicleHudLayout = { preset, pieces: [] }; if (tab === 'outside') Object.assign(draft, next); else draft[tab] = next; selected = -1; kept(); render(); }, hudFits(definition)),
+			el('h3', {}, 'Piezas'), el('div', { class: 'vv-items' }, ...pieces.map((item, i) => el('div', { class: `vv-item ${i === selected ? 'on' : ''}` }, el('button', { key: `piece-${i}`, on: { click: () => { selected = i; render(); } } }, el('span', { class: 'vv-dot', attrs: { style: `background:${item.color}` } }), item.type === 'texto' && item.text ? item.text : `${pieceName(item, creature)} · ${KINDS.find((k) => k.id === item.type)?.label ?? 'Imagen'}`), item.type !== 'imagen' && !(item.type === 'texto' && item.text) && lacks(item.data) ? el('small', {}, 'no se ve') : null))),
 			button('Agregar pieza', () => add(), { icon: 'plus', class: 'wide' }));
-		const tests = el('div', { class: 'vv-section' }, el('h2', {}, 'Valores de prueba'), ...([['Velocidad', 'speed', 0, 180, (v: number) => `${Math.round(v)} km/h`], [creature ? 'Energía' : 'Combustible', 'fuel', 0, 100, (v: number) => `${Math.round(v)} %`], ['Turbo', 'turbo', 0, 1, percent], ['Estado', 'durability', 0, 100, (v: number) => `${Math.round(v)} %`], ['Altura', 'altitude', 0, 200, (v: number) => `${Math.round(v)} m`]] as const).map(([label, key, min, max, format]) => slider({ label, min, max, step: max > 1 ? 1 : 0.05, value: values[key] as number, format, onInput: (v) => { values[key] = v; view?.update(values); }, onCommit: () => {} })));
+		const tests = el('div', { class: 'vv-section' }, el('h2', {}, 'Valores de prueba'), ...([['Velocidad', 'velocidad', 'speed', 0, top, (v: number) => `${Math.round(v)} km/h`], [creature ? 'Energía' : 'Combustible', 'combustible', 'fuel', 0, 100, (v: number) => `${Math.round(v)} %`], ['Turbo', 'turbo', 'turbo', 0, 1, percent], ['Estado', 'durabilidad', 'durability', 0, strong, (v: number) => `${Math.round(v / strong * 100)} %`], ['Rumbo', 'rumbo', 'heading', 0, 359, (v: number) => `${Math.round(v)}°`], ['Altura', 'altitud', 'altitude', 0, 200, (v: number) => `${Math.round(v)} m`]] as const).filter(([, data]) => !lacks(data)).map(([label, , key, min, max, format]) => slider({ label, min, max, step: max > 1 ? 1 : 0.05, value: values[key] as number, format, onInput: (v) => { values[key] = v; view?.update(values); }, onCommit: () => {} })));
 		if (!p) { right.replaceChildren(el('p', { class: 'vv-hint' }, l.preset === 'clasico' && !l.pieces.length ? 'Este es el tablero de siempre. Elegí otro estilo o agregá una pieza para hacer el tuyo.' : 'Tocá una pieza para cambiarla. Arrastrala para moverla: se queda junto a la esquina más cercana en cualquier pantalla.'), tests); return; }
 		const range = (label: string, value: number, min: number, max: number, step: number, format: (v: number) => string, set: (x: VehicleHudPiece, v: number) => void) => slider({ label, value, min, max, step, format, onInput: (v) => change((x) => set(x, v), true), onCommit: () => { kept(); panels(); } });
 		const color = el('input', { key: 'piece-color', attrs: { type: 'color', 'aria-label': 'Color' } }); color.value = p.color; color.addEventListener('input', () => change((x) => { x.color = color.value; }, true)); color.addEventListener('change', () => { kept(); panels(); });
 		right.replaceChildren(el('div', { class: 'vv-section' }, el('h2', {}, pieceName(p, creature)),
 			p.type !== 'imagen' && field('Se ve como', segmented('Se ve como', p.type as typeof KINDS[number]['id'], [...KINDS], (type) => change((x) => { x.type = type; [x.width, x.height] = SHAPES[type]; if (type === 'texto' && !x.text) x.text = 'Texto'; }))),
 			p.type === 'texto' ? field('Texto', textField({ label: 'Texto', key: 'piece-text', value: p.text ?? '', max: 80, onCommit: (v) => change((x) => { if (v) x.text = v; else delete x.text; }) }), 'Vacío muestra el dato.') : false,
-			p.type !== 'imagen' && field('Muestra', select({ label: 'Muestra', key: 'piece-data', value: p.data, choices: Object.entries(HUD_DATA_NAMES).map(([value, label]) => ({ value, label: value === 'combustible' && creature ? 'Energía' : label })), onPick: (v) => change((x) => { x.data = v as VehicleHudPiece['data']; }) })),
+			p.type !== 'imagen' && field('Muestra', select({ label: 'Muestra', key: 'piece-data', value: p.data, choices: Object.entries(HUD_DATA_NAMES).map(([value, label]) => ({ value, label: `${value === 'combustible' && creature ? 'Energía' : label}${lacks(value as VehicleHudPiece['data']) ? ' (no tiene)' : ''}` })), onPick: (v) => change((x) => { x.data = v as VehicleHudPiece['data']; }) }), p.type === 'texto' && p.text ? undefined : lacks(p.data) ? `Al manejar no se ve. ${lacks(p.data)}` : p.data === 'avisos' ? 'Aparece solo cuando hay algo que avisar.' : undefined),
 			range('Tamaño', p.height, 30, 320, 2, (v) => `${Math.round(v)}`, (x, v) => { x.width = Math.max(16, Math.round(x.width * v / x.height)); x.height = v; }),
 			p.type !== 'dial' && range('Ancho', p.width, 60, 520, 5, (v) => `${Math.round(v)}`, (x, v) => { x.width = v; }),
 			field('Color', color), range('Opacidad', p.opacity, 0.2, 1, 0.05, percent, (x, v) => { x.opacity = v; }),
@@ -82,8 +86,10 @@ export function openVehicleHudDesigner(initial: VehicleHud, onSave: (hud: Vehicl
 			el('div', { class: 'vv-row' }, button('Duplicar', () => add(p)), button('Quitar', remove))), tests);
 	};
 	const render = () => { paint(); panels(); };
-	const resized = () => { const w = Math.min(area.clientWidth - 32, (area.clientHeight - 32) * 16 / 9); canvas.style.width = `${w}px`; canvas.style.height = `${w * 9 / 16}px`; paint(); };
-	const close = () => { openKeys = null; window.removeEventListener('resize', resized); system.disableEditMode(); host.classList.remove('vhd-open'); view?.destroy(); overlay.remove(); before?.focus?.(); };
+	/** Behind the instruments, the same view as at the wheel. */
+	const look = () => onView?.(tab, (canvas.clientHeight || 1) / Math.max(1, host.clientHeight));
+	const resized = () => { const w = Math.min(area.clientWidth - 32, (area.clientHeight - 32) * 16 / 9); canvas.style.width = `${w}px`; canvas.style.height = `${w * 9 / 16}px`; look(); paint(); };
+	const close = () => { openKeys = null; onView?.(null, 1); window.removeEventListener('resize', resized); system.disableEditMode(); host.classList.remove('vhd-open'); view?.destroy(); overlay.remove(); before?.focus?.(); };
 	const save = () => { const hud = normalizeVehicleHud(draft)!; close(); onSave(hud); };
 	const keys = (e: KeyboardEvent): boolean => {
 		const typing = (e.target as HTMLElement)?.matches?.('input:not([type=range]):not([type=color]), textarea, select'), arrow = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key], slides = (e.target as HTMLElement)?.matches?.('input[type=range]');
@@ -99,6 +105,8 @@ export function openVehicleHudDesigner(initial: VehicleHud, onSave: (hud: Vehicl
 		el('div', { class: 'vv-top' }, el('h2', {}, 'Diseñar el tablero'), el('span', { class: 'vv-space' }), button('Cancelar', close), button('Guardar tablero', save, { class: 'primary', key: 'hud-save' })));
 	host.append(overlay); system.enableEditMode(false); openKeys = keys; window.addEventListener('resize', resized); host.classList.add('vhd-open'); resized(); panels(); (overlay.querySelector('[role=radio].on') as HTMLElement | null)?.focus();
 }
-export function hudGallery(current: VehicleHudLayout['preset'], pick: (preset: VehicleHudLayout['preset']) => void) {
-	return el('div', { class: 'vhd-styles', attrs: { role: 'group', 'aria-label': 'Estilos de tablero' } }, ...(Object.keys(HUD_PRESET_NAMES) as VehicleHudLayout['preset'][]).map((preset) => { const b = el('button', { key: `hud-${preset}`, class: preset === current ? 'on' : '', attrs: { 'aria-pressed': String(preset === current) }, on: { click: () => pick(preset) } }, HUD_PRESET_NAMES[preset]); b.prepend(hudPresetArt(preset)); return b; }));
+/** Those made for this kind of vehicle go first. */
+export function hudGallery(current: VehicleHudLayout['preset'] | null, pick: (preset: VehicleHudLayout['preset']) => void, fits: VehicleHudLayout['preset'][]) {
+	const all = Object.keys(HUD_PRESET_NAMES) as VehicleHudLayout['preset'][], some = (label: string, list: typeof all) => el('div', { class: 'vhd-styles', attrs: { role: 'group', 'aria-label': label } }, ...list.map((preset) => { const b = el('button', { key: `hud-${preset}`, class: preset === current ? 'on' : '', attrs: { 'aria-pressed': String(preset === current) }, on: { click: () => pick(preset) } }, HUD_PRESET_NAMES[preset]); b.prepend(hudPresetArt(preset)); return b; }));
+	return el('div', {}, some('Estilos de tablero', fits), el('h3', {}, 'Pensados para otros vehículos'), some('Pensados para otros vehículos', all.filter((x) => !fits.includes(x))));
 }

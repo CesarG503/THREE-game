@@ -1743,15 +1743,15 @@ export class VehicleSystem {
     if (!bike || !definition) return undefined;
     const state = this.wheeled.craft(bike), family = vehicleFamily(bike);
     const control = this.pointerFree ? null : this.controlAt(0, 0), notice = control ? `CLIC: ${USE_NAMES[control.use!].toUpperCase()}` : operationNotice(bike, { engine: keyName(OPERATION_KEYS.engine), parking: keyName(OPERATION_KEYS.parking) });
-    if (!state) return { family: definition.controller, medium: family.medium, ...(notice ? { status: notice } : {}) };
+    const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(bike.quaternion), heading = (Math.atan2(nose.x, -nose.z) * 180 / Math.PI + 360) % 360;
+    if (!state) return { family: definition.controller, medium: family.medium, heading, ...(notice ? { status: notice } : {}) };
     let altitude: number | undefined;
     if (family.medium === 'air') {
       const down = vehicleUp(bike).negate(), hit = this.game.world.castRay(new RAPIER.Ray(bike.position, down), 400, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.game.character.collider, bike.userData.rigidBody);
       const water = this.water.heightAt(bike.position.x, bike.position.y - (hit?.timeOfImpact ?? 400), bike.position.z);
       altitude = Math.max(0, Math.min(hit?.timeOfImpact ?? Infinity, water === null ? Infinity : bike.position.y - water) - bike.userData.originalScale.y / 2);
     }
-    const heading = new THREE.Vector3(0, 0, -1).applyQuaternion(bike.quaternion);
-    return { family: definition.controller, medium: family.medium, altitude, climb: this.verticalSpeed, power: state.power, heading: (Math.atan2(heading.x, -heading.z) * 180 / Math.PI + 360) % 360,
+    return { family: definition.controller, medium: family.medium, altitude, climb: this.verticalSpeed, power: state.power, heading,
       status: notice || (definition.controller === 'boat' ? (state.driving || state.wet > 0.1 ? '' : 'FUERA DEL AGUA') : state.stalled && this.speed > 3 ? 'PÉRDIDA' : definition.controller === 'creature' ? '' : this.grounded ? 'EN TIERRA' : 'EN VUELO') };
   }
 
@@ -1764,7 +1764,8 @@ export class VehicleSystem {
       const hud = vehicleHudSelection(design, this.isPassenger, inside);
       this.game.hud.updateVehicle((this.isDriver || this.isPassenger && hud) && props && !this.game.character.isDead ? {
         speed: Math.abs(this.speed) * 3.6,
-        maxSpeed: (props.maxSpeed + props.jetpackMaxSpeedBonus) * 3.6,
+        // The end of the scale is what it can reach: the extra of a jetpack or a turbo only counts for whoever has one.
+        maxSpeed: (props.maxSpeed + (!vehicleDefinition(this.mounted!)?.craft && this.getSelectedJetpack() ? props.jetpackMaxSpeedBonus : 0) + (this.boost.of(this.mounted)?.speed ?? 0)) * 3.6,
         fuel: props.consumableUse, maxFuel: props.maxConsumableUse,
         durability: props.durability, maxDurability: props.maxDurability,
         durabilityEnabled: props.durabilityEnabled, jetpack: this.vehicleJetpackActive,

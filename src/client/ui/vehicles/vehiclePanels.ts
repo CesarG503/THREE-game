@@ -18,7 +18,8 @@ import { SHAPES, wheelName } from "./vehicleOutline";
 import { boundsOf, longBodyStart } from "../../vehicles/vehicleRepeat";
 import { CABIN_MOODS } from "../../vehicles/vehicleLighting";
 import { HUDConfigPanel } from "../HUDConfigPanel";
-import { hudGallery } from "./vehicleHudDesigner";
+import { hudFits } from "../../vehicles/vehicleHudSelection";
+import { hudGallery, type HudTab } from "./vehicleHudDesigner";
 import type { VehicleStudio } from "./VehicleStudio";
 import { fold, kmh, length, num, percent, type Child } from "./vehicleUi";
 
@@ -295,8 +296,8 @@ export class VehiclePanels {
 				button("Quitar cámara", () => s.remove(), { icon: "trash", class: "danger wide" })];
 		}
 		const feel = (change: (f: typeof d.feel) => void, key = "") => s.draft.edit((x) => change(x.definition.feel), key);
-		return [this.section("Tablero en pantalla", hudGallery(d.hud?.preset ?? "clasico", (preset) => s.draft.edit((x) => { if (preset === "clasico" && !x.definition.hud?.interior && !x.definition.hud?.passenger) delete x.definition.hud; else x.definition.hud = { ...(x.definition.hud ?? {}), preset, pieces: [] }; })),
-			!!d.hud?.pieces.length && this.hint("Tiene piezas a tu gusto. Elegir un estilo las reemplaza; Ctrl+Z las trae de vuelta."), button("Diseñar", () => HUDConfigPanel.openForVehicle({ layout: d.hud ?? { preset: "clasico", pieces: [] }, creature: d.controller === "creature", onSave: (hud: NonNullable<typeof d.hud>) => s.draft.edit(x => { x.definition.hud = hud; }) }), { class: "wide" })),
+		return [this.section("Tablero en pantalla", hudGallery(d.hud?.pieces.length ? null : d.hud?.preset ?? "clasico", (preset) => s.draft.edit((x) => { if (preset === "clasico" && !x.definition.hud?.interior && !x.definition.hud?.passenger) delete x.definition.hud; else x.definition.hud = { ...(x.definition.hud ?? {}), preset, pieces: [] }; }), hudFits(d)),
+			!!d.hud?.pieces.length && this.hint("Tiene piezas a tu gusto. Elegir un estilo las reemplaza; Ctrl+Z las trae de vuelta."), button("Diseñar", () => HUDConfigPanel.openForVehicle({ layout: d.hud ?? { preset: "clasico", pieces: [] }, vehicle: { definition: d, logic: s.draft.logic }, onView: (tab: HudTab | null, share: number) => s.frameHud(tab, share), onSave: (hud: NonNullable<typeof d.hud>) => s.draft.edit(x => { x.definition.hud = hud; }) }), { class: "wide" })),
 			this.section("Sensación de velocidad", this.range("Movimiento de cámara", d.feel.camera, [0, 1], 0.05, percent, (v) => feel((f) => { f.camera = v; }, "feel-camera")), this.range("Golpes y aterrizajes", d.feel.impacts, [0, 1], 0.05, percent, (v) => feel((f) => { f.impacts = v; }, "feel-impacts")), this.toggle(d.controller === "boat" ? "Estela y espuma" : "Polvo y humo", d.feel.dust, (on) => feel((f) => { f.dust = on; })), this.hint("Cambia lo que se percibe, no la velocidad real.")),
 			this.section("Sonido", field("Motor", select({ label: "Motor", key: "sound", value: d.feel.sound, choices: (Object.entries(SOUNDS) as [VehicleSound, string][]).map(([value, label]) => ({ value, label })), onPick: (v) => feel((f) => { f.sound = v as VehicleSound; }) })), d.feel.sound !== "none" && this.range("Tono", d.feel.soundPitch, [0.5, 2], 0.05, (v) => v < 0.85 ? "Grave" : v > 1.2 ? "Agudo" : "Normal", (v) => feel((f) => { f.soundPitch = v; }, "pitch")), this.toggle("Tiene bocina", d.feel.horn !== "none", (on) => feel((f) => { if (on) delete f.horn; else f.horn = "none"; }), `Suena con ${keyName(vehicleComfort().hornKey)}`)),
 			this.comfort()];

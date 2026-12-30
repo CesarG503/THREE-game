@@ -244,7 +244,7 @@ export class VehicleStudio {
 			this.showMotion();
 			if (!this.trial) this.drive?.tune(this.draft.document);
 		}
-		if (this.guidesDirty && !this.driving) { this.guidesDirty = false; const bare = !!this.peek || this.demo, door = !bare && this.selection?.kind === "door" ? this.selection.ids[0] : null; this.stage.plain(bare); if (!this.demo) this.stage.showDoor(this.shown.definition, null); this.stage.guides(this.shown.definition, bare ? new Set() : this.inside ? new Set([...this.aids].filter((aid) => aid !== "seats")) : this.aids, bare ? null : this.selection, this.tool?.id); if (door) this.stage.showDoor(this.shown.definition, door); this.placeGizmo(); }
+		if (this.guidesDirty && !this.driving) { this.guidesDirty = false; const bare = !!this.peek || this.demo || this.hudShare !== null, door = !bare && this.selection?.kind === "door" ? this.selection.ids[0] : null; this.stage.plain(bare); if (!this.demo) this.stage.showDoor(this.shown.definition, null); this.stage.guides(this.shown.definition, this.hudShare !== null && this.definition.cameras.find((c) => c.id === this.through)?.kind === "chase" ? new Set<RigAid>(["seats"]) : bare ? new Set() : this.inside ? new Set([...this.aids].filter((aid) => aid !== "seats")) : this.aids, bare ? null : this.selection, this.tool?.id); if (door) this.stage.showDoor(this.shown.definition, door); this.placeGizmo(); }
 	}
 	private exists({ kind, ids }: VehicleSelection) {
 		const d = this.definition, has = (list: { id: string }[]) => ids.some((id) => list.some((item) => item.id === id));
@@ -398,6 +398,15 @@ export class VehicleStudio {
 		if (!this.through && id) this.pose = this.view3d!.pose;
 		this.through = id; this.uiDirty = true;
 		if (!id && this.lens) { this.lens.fov = 60; if (this.pose) this.view3d!.setPose(this.pose); this.pose = null; }
+	}
+	/** How much of the height of the screen the picture takes while its instruments are designed; null when they are not. */
+	private hudShare: number | null = null;
+	private hudBefore: string | null = null;
+	/** Designing the instruments, the vehicle is seen with the camera it is driven with and without the marks of the editor. */
+	frameHud(tab: "outside" | "interior" | "passenger" | null, share: number) {
+		if (tab && this.hudShare === null) this.hudBefore = this.through;
+		const { cameras } = this.definition, kind = tab === "interior" ? "mount" : "chase", camera = cameras.find((c) => c.kind === kind) ?? cameras[0];
+		this.hudShare = tab ? share : null; this.lookThrough(tab ? camera?.id ?? null : this.hudBefore); this.guidesDirty = true; this.wake();
 	}
 	frameAll() { const [x, y, z] = this.shown.definition.size; this.lookThrough(null); this.view3d?.focus(new THREE.Box3(new THREE.Vector3(-x / 2, -y / 2, -z / 2), new THREE.Vector3(x / 2, y / 2, z / 2)), { margin: 1.35 }); }
 	/** The eye moves away as much as the vehicle grows: whatever was being looked at stays where it was on the screen. */
@@ -916,7 +925,8 @@ export class VehicleStudio {
 		if (!c) { this.lookThrough(null); return; }
 		if (c.kind === "mount") { lens.position.set(...c.position); lens.rotation.set(c.pitch * Math.PI / 180, c.yaw * Math.PI / 180, 0, "YXZ"); }
 		else { const away = Math.abs(c.position[2]), pitch = -c.pitch * Math.PI / 180, target = new THREE.Vector3(c.position[0], c.position[1], 0); lens.position.set(target.x, target.y + Math.sin(pitch) * away, Math.cos(pitch) * away); lens.lookAt(target); }
-		if (lens.fov !== c.fov) { lens.fov = c.fov; lens.updateProjectionMatrix(); }
+		const fov = this.hudShare ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(c.fov * Math.PI / 360) / this.hudShare)) : c.fov;
+		if (lens.fov !== fov) { lens.fov = fov; lens.updateProjectionMatrix(); }
 	}
 	handleKey(event: KeyboardEvent): boolean {
 		if (!this.active) return false;

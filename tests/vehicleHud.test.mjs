@@ -87,3 +87,16 @@ test('a piece stays where it is dropped, and by the same corner on another scree
     boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a.left + a.width <= b.left + 1 || b.left + b.width <= a.left + 1 || a.top + a.height <= b.top + 1 || b.top + b.height <= a.top + 1, `${name} ${m.width}: overlap ${JSON.stringify([a, b])}`)));
   }
 });
+
+test('the designer reads the vehicle: its own top speed, and a reason for what it does not have', async () => {
+  const { hudLacks, hudSample, hudFits } = await server.ssrLoadModule('/src/client/vehicles/vehicleHudSelection.ts');
+  const make = (id) => templates.freshVehicle(id), horse = make('caballo'), car = make('auto'), heli = make('helicoptero');
+  const seen = hudSample(horse.definition, horse.logic); assert.equal(seen.maxSpeed, Math.round(horse.logic.maxSpeed * 3.6)); assert.ok(seen.speed <= seen.maxSpeed); assert.equal(seen.family, 'creature');
+  for (const data of ['turbo', 'altitud', 'durabilidad']) assert.ok(hudLacks(horse.definition, horse.logic, data), data);
+  for (const data of ['velocidad', 'combustible', 'rumbo', 'motor']) assert.equal(hudLacks(horse.definition, horse.logic, data), null, data);
+  assert.equal(hudLacks(car.definition, car.logic, 'rumbo'), null); assert.ok(hudLacks(car.definition, car.logic, 'motor')); assert.equal(hudLacks(heli.definition, heli.logic, 'altitud'), null);
+  assert.equal(hudLacks(car.definition, { ...car.logic, durabilityEnabled: true }, 'durabilidad'), null);
+  assert.equal(hudLacks(car.definition, { ...car.logic, turbo: { mode: 'recharge' } }, 'turbo'), null); assert.ok(hudLacks(car.definition, { ...car.logic, turbo: { mode: 'fuel' } }, 'turbo'));
+  for (const t of templates.VEHICLE_TEMPLATES) { const fits = hudFits(contract.normalizeVehicle(t.definition)); assert.equal(new Set(fits).size, fits.length); }
+  assert.ok(hudFits(horse.definition).includes('criatura') && !hudFits(horse.definition).includes('barco'));
+});

@@ -76,7 +76,7 @@ function ensureStaminaHUDDefaults(hudSettings: any) {
 }
 
 export class HUDConfigPanel {
-    static openForVehicle(options) { openVehicleHudDesigner(options.layout, options.onSave, options.creature); }
+    static openForVehicle(options) { openVehicleHudDesigner(options.layout, options.onSave, options.vehicle, options.onView); }
     constructor(game, manager, onClose) {
         this.game = game;
         this.manager = manager;

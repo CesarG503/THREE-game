@@ -47,14 +47,14 @@ const CSS_TEXT = `
 .vhud-numero, .vhud-barra, .vhud-texto { background: rgba(9,14,22,.66); border-radius: calc(var(--u) * 12); }
 .vhud-numero { align-items: baseline; justify-content: flex-end; gap: calc(var(--u) * 5); padding: 0 calc(var(--u) * 12); } .vhud-numero b { font-size: calc(var(--h) * .62); line-height: var(--h); color: var(--c); } .vhud-p small { font: 600 max(var(--least, 11px), calc(var(--u) * 13)) system-ui, sans-serif; white-space: nowrap; color: #c9d4e2; }
 .vhud-barra { flex-direction: column; justify-content: center; gap: calc(var(--h) * .14); padding: 0 calc(var(--u) * 11); } .vhud-barra > div { display: flex; justify-content: space-between; } .vhud-barra i { display: block; height: max(2px, calc(var(--h) * .17)); border-radius: 9px; background: rgba(255,255,255,.2); overflow: hidden; } .vhud-barra i::before { content: ""; display: block; height: 100%; background: var(--c); transform-origin: left; transform: scaleX(var(--v, 0)); }
-.vhud-dial { flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--h) * .03); border-radius: 50%; background: radial-gradient(circle, rgba(9,14,22,.82) 55%, rgba(9,14,22,.5)); } .vhud-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; } .vhud-dial b { font-size: calc(var(--h) * .27); }
+.vhud-dial { flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--h) * .03); border-radius: 50%; background: radial-gradient(circle, rgba(9,14,22,.82) 55%, rgba(9,14,22,.5)); } .vhud-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; } .vhud-dial b { font-size: calc(var(--h) * .27); } .vhud-rumbo b { font-size: calc(var(--h) * .17); }
 .vhud-texto { align-items: center; justify-content: center; text-align: center; padding: 0 calc(var(--u) * 10); color: var(--c); font-size: calc(var(--h) * .42); overflow: hidden; }
 .vhud-imagen img { width: 100%; height: 100%; object-fit: contain; }
 .vhud-low { --c: #ff6b4a !important; }
 `;
 const node = (tag: string, name = '', text = '') => { const n = document.createElement(tag); n.className = name; n.textContent = text; return n; };
 const svg = (name: string, attrs: Record<string, string>) => { const n = document.createElementNS('http://www.w3.org/2000/svg', name); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
-type Entry = { piece: VehicleHudPiece; root: HTMLElement; value: HTMLElement; unit?: HTMLElement; label?: HTMLElement; arc?: Element; last?: string; place?: string };
+type Entry = { piece: VehicleHudPiece; root: HTMLElement; value: HTMLElement; unit?: HTMLElement; label?: HTMLElement; arc?: Element; rose?: Element; last?: string; place?: string };
 
 /** The instruments a creator designed. Its nodes are made once; an update only writes what changed. */
 export class VehicleHudView {
@@ -66,12 +66,17 @@ export class VehicleHudView {
 		if (!document.getElementById('viper-vehicle-hud-style')) { const style = node('style', '', CSS_TEXT); style.id = 'viper-vehicle-hud-style'; document.head.append(style); }
 		if (layout.preset === 'clasico' && !layout.pieces.length) { this.classic = new VehicleDash(); this.classic.element.style.cssText += ';position:absolute;right:20px;bottom:112px;'; this.element.append(this.classic.element); return; }
 		for (const p of layout.pieces.length ? layout.pieces : HUD_PRESET_PIECES[layout.preset]) {
-			const root = node('div', `vhud-p vhud-${p.type}`), value = node('b'), entry: Entry = { piece: p, root, value };
+			const root = node('div', `vhud-p vhud-${p.type} vhud-${p.data}`), value = node('b'), entry: Entry = { piece: p, root, value };
 			root.style.cssText = `--c:${p.color};opacity:${p.opacity};z-index:${p.order};font-family:${FONTS[p.font]};`;
 			if (p.type === 'dial') {
 				const ring = { cx: '50', cy: '50', r: '45', fill: 'none', 'stroke-width': '5', 'stroke-linecap': 'round', 'stroke-dasharray': `${ARC} 400`, transform: 'rotate(135 50 50)' }, art = svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
-				entry.arc = svg('circle', { ...ring, style: 'stroke:var(--c)' }); art.append(svg('circle', { ...ring, stroke: 'rgba(255,255,255,.18)' }), entry.arc); entry.unit = node('small'); entry.label = node('small'); root.append(art, value, entry.unit, entry.label);
-			} else if (p.type === 'barra') { const head = node('div'); entry.label = node('small'); entry.value = node('small'); head.append(entry.label, entry.value); root.append(head, node('i')); }
+				// A heading is not an amount: a compass turns under a mark that stays, instead of filling up.
+				if (p.data === 'rumbo') {
+					entry.rose = svg('g', {}); for (let a = 0; a < 360; a += 30) entry.rose.append(svg('line', { x1: '50', y1: '5', x2: '50', y2: a % 90 ? '9' : '7', stroke: a % 90 ? 'rgba(255,255,255,.45)' : '#fff', 'stroke-width': '1.6', transform: `rotate(${a} 50 50)` }));
+					['N', 'E', 'S', 'O'].forEach((name, i) => { const t = svg('text', { x: '50', y: '19', 'text-anchor': 'middle', 'font-size': '12', 'font-weight': '700', style: `fill:${i ? '#fff' : 'var(--c)'}`, transform: `rotate(${i * 90} 50 50)` }); t.textContent = name; entry.rose!.append(t); });
+					art.append(svg('circle', { cx: '50', cy: '50', r: '47', fill: 'none', stroke: 'rgba(255,255,255,.18)', 'stroke-width': '2' }), entry.rose, svg('path', { d: 'M50 0l5 7H45z', style: 'fill:var(--c)' }));
+				} else { entry.arc = svg('circle', { ...ring, style: 'stroke:var(--c)' }); art.append(svg('circle', { ...ring, stroke: 'rgba(255,255,255,.18)' }), entry.arc); } entry.unit = node('small'); entry.label = node('small'); root.append(art, value, entry.unit, entry.label);
+			} else if (p.type === 'barra') { const head = node('div'); entry.label = node('small'); entry.value = node('small'); head.append(entry.label, entry.value); root.append(head); if (p.data !== 'rumbo') root.append(node('i')); }
 			else if (p.type === 'imagen') { if (p.assetId) { const img = document.createElement('img'); img.src = getAssetFileUrl(p.assetId); img.alt = ''; root.append(img); } }
 			else if (p.type === 'texto') root.append(entry.value = node('span'));
 			else { entry.unit = node('small'); root.append(value, entry.unit); }
@@ -88,13 +93,14 @@ export class VehicleHudView {
 			const p = e.piece, at = placePiece(p, m), place = `${at.left}|${at.top}|${at.width}|${at.height}`;
 			if (place !== e.place) { e.place = place; const s = e.root.style; s.left = `${at.left}px`; s.top = `${at.top}px`; s.width = `${at.width}px`; s.height = `${at.height}px`; s.setProperty('--h', `${at.height}px`); s.setProperty('--u', `${m.scale}px`); }
 			const v = values[p.data], fixed = p.type === 'texto' && !!p.text, visible = p.type === 'imagen' ? !!p.assetId : fixed || v !== undefined && (typeof v !== 'number' || Number.isFinite(v)), n = typeof v === 'number' ? v : 0, part = PARTS.has(p.data);
-			const shown = !visible ? '' : fixed ? p.text! : typeof v === 'string' ? v : p.data === 'rumbo' && p.type !== 'dial' ? `${COMPASS[Math.round(n / 45) % 8]} ${Math.round(n) % 360}` : String(Math.round(part ? n * 100 : n)), unit = typeof v !== 'number' ? '' : part ? '%' : p.data === 'velocidad' ? 'km/h' : p.data === 'altitud' ? 'm' : '°';
-			const fraction = clamp(p.data === 'velocidad' ? n / Math.max(1, d.maxSpeed ?? 200) : p.data === 'rumbo' ? n / 360 : p.data === 'altitud' ? n / 200 : n, 0, 1), state = `${visible}|${shown}|${unit}|${fraction.toFixed(3)}|${creature}`;
+			const shown = !visible ? '' : fixed ? p.text! : typeof v === 'string' ? v : p.data === 'rumbo' ? `${COMPASS[Math.round(n / 45) % 8]} ${Math.round(n) % 360}°` : String(Math.round(part ? n * 100 : n)), unit = typeof v !== 'number' ? '' : part ? '%' : p.data === 'velocidad' ? 'km/h' : p.data === 'altitud' ? 'm' : '';
+			const fraction = clamp(p.data === 'velocidad' ? n / Math.max(1, d.maxSpeed ?? 200) : p.data === 'rumbo' ? 1 : p.data === 'altitud' ? n / 200 : n, 0, 1), state = `${visible}|${shown}|${unit}|${fraction.toFixed(3)}|${creature}`;
 			if (state === e.last) continue; e.last = state;
 			e.root.hidden = !visible; if (!visible) continue;
 			const write = (to: HTMLElement | undefined, text: string) => { if (to && to.textContent !== text) to.textContent = text; };
-			write(e.value, p.type === 'barra' ? `${shown}${unit === '%' ? ' %' : ` ${unit}`}` : p.type === 'texto' && !fixed && unit ? `${shown} ${unit}` : shown); write(e.unit, unit); write(e.label, pieceName(p, creature));
+			write(e.value, p.type === 'barra' ? `${shown}${unit ? ` ${unit}` : ''}` : p.type === 'texto' && !fixed && unit ? `${shown} ${unit}` : shown); write(e.unit, unit); write(e.label, pieceName(p, creature));
 			e.root.classList.toggle('vhud-low', (p.data === 'combustible' || p.data === 'durabilidad') && fraction <= 0.2);
+			e.rose?.setAttribute('transform', `rotate(${-Math.round(n)} 50 50)`);
 			if (p.type === 'barra') e.root.style.setProperty('--v', fraction.toFixed(3));
 			e.arc?.setAttribute('stroke-dasharray', `${(ARC * fraction).toFixed(1)} 400`); if (e.arc) (e.arc as SVGElement).style.opacity = fraction < 0.004 ? '0' : '1';
 		}

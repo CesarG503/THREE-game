@@ -72,7 +72,7 @@ export function groupPieces(look: GroupedLook, ids: readonly string[], name = ""
 	const homes = [...groups.map((g) => above(look, entry(look, g)?.parent)), ...parts.map((p) => pathOf(look, p))];
 	let shared = homes[0] ?? []; for (const home of homes) { let n = 0; while (n < shared.length && home[n] === shared[n]) n++; shared = shared.slice(0, n); }
 	if (shared.length + 1 + Math.max(0, ...groups.map((g) => levels(look, g))) > GROUP_DEPTH || (look.groups?.length ?? 0) >= GROUP_LIMIT) return null;
-	const id = freeGroup(look), parent = shared.at(-1), moved = new Set([...parts.map((p) => p.id), ...groups.flatMap((g) => piecesOf(look, g))]);
+	const id = freeGroup(look), parent = shared[shared.length - 1], moved = new Set([...parts.map((p) => p.id), ...groups.flatMap((g) => piecesOf(look, g))]);
 	if (parent) known(look, parent);
 	for (const g of groups) known(look, g).parent = id;
 	(look.groups ??= []).push({ id, name: name || `Grupo ${id.slice(6)}`, ...(parent ? { parent } : {}) });

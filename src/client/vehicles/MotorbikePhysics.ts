@@ -358,7 +358,11 @@ export class MotorbikePhysics {
       const desired = state.velocity.clone().multiplyScalar(h);
       // A small compressive contact keeps the sweep aware of the ground, without
       // replacing the launch velocity with a permanently zero vertical speed.
-      if (supported) desired.addScaledVector(normal, -22 * h * h);
+      // At speed the sweep lets that press sink the tires into the road, more the longer it goes on. A vehicle of the Studio
+      // is held at its tread by what its wheels measure; the original motorcycle rides as it always did.
+      const sunk = supported && contacts.length === 2 && gap < 0.02 && gap > -0.35 && bike.userData.logicProperties?.vehicle;
+      if (sunk) desired.addScaledVector(normal, (0.015 - gap) * (1 - Math.exp(-14 * h)));
+      else if (supported) desired.addScaledVector(normal, -22 * h * h);
       // The wheels find the ground before they touch it. A vehicle of the Studio
       // finishes the fall instead of gliding down; the sweep still stops it.
       if (supported && bike.userData.logicProperties?.vehicle && gap > 0.03 && gap < 1) desired.addScaledVector(normal, -(gap - 0.03) * (1 - Math.exp(-14 * h)));

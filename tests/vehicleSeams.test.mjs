@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-let server, MotorbikePhysics;
+let server, MotorbikePhysics, motorbikeCollider;
 before(async () => {
  server = await createServer({ configFile: false, cacheDir: 'node_modules/.cache/vite-seams', logLevel: 'silent', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } });
- await RAPIER.init(); ({ MotorbikePhysics } = await server.ssrLoadModule('/src/client/vehicles/MotorbikePhysics.ts'));
+ await RAPIER.init(); ({ MotorbikePhysics, motorbikeCollider } = await server.ssrLoadModule('/src/client/vehicles/MotorbikePhysics.ts'));
 });
 after(() => server?.close());
 /** Rides at full throttle for `seconds`; says the worst loss of speed between frames and where it ended. */
@@ -37,4 +37,15 @@ test('after a jump the wheels reach the floor at once, only in vehicles of the S
   bike.userData = { rigidBody: body, originalScale: new THREE.Vector3(...size), logicProperties: logic }; world.step(); const physics = new MotorbikePhysics(world); let speed = 12, vertical = 0, first = -1, floating = 0, low = 1;
   for (let i = 0; i < 180; i++) { const r = physics.step(bike, speed, vertical, 1 / 60); speed = r.speed; vertical = r.verticalSpeed; world.step(); const y = bike.position.y - 0.6; if (r.grounded && first < 0) first = i; if (first >= 0 && y > 0.05) floating++; low = Math.min(low, y); } world.free(); return { floating, low, speed }; };
  const studio = land({ vehicle: {} }), original = land({}); assert.ok(studio.floating <= 14 && studio.low > -0.01 && studio.speed > 11.5, JSON.stringify({ studio, original })); assert.ok(original.floating > studio.floating, JSON.stringify({ studio, original })); console.log(JSON.stringify({ studio, original }));
+});
+/** Lowest and last height of the tires over a road `wide` metres to each side: the wider it is, the coarser the sweep over it. */
+const tires = (size, wide) => {
+ const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bike = new THREE.Object3D(); world.timestep = 1 / 60; world.createCollider(RAPIER.ColliderDesc.cuboid(wide, 0.5, Math.max(wide, 200)).setTranslation(0, -0.5, 0), world.createRigidBody(RAPIER.RigidBodyDesc.fixed()));
+ bike.position.set(0, size[1] / 2 + 0.03, 0); const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, bike.position.y, 0)); world.createCollider(motorbikeCollider(new THREE.Vector3(...size)), body);
+ bike.userData = { rigidBody: body, originalScale: { x: size[0], y: size[1], z: size[2] }, logicProperties: { vehicle: {} } }; world.step(); const physics = new MotorbikePhysics(world); let speed = 0, vertical = 0, low = 1, end = 0;
+ for (let i = 0; i < 300; i++) { const r = physics.step(bike, Math.min(22, speed + 0.2), vertical, 1 / 60, undefined, { accelerating: true }); speed = r.speed; vertical = r.verticalSpeed; world.step(); end = bike.position.y - size[1] / 2; low = Math.min(low, end); }
+ world.free(); return { size, wide, low, end, speed };
+};
+test('the tires of a Studio motorcycle stay on the road at speed, however large its floor', () => {
+ for (const size of [[0.58, 1.12, 3], [0.85, 1.25, 2.28], [1.99, 1.16, 2.4]]) for (const wide of [6, 200, 1000]) { const r = tires(size, wide); if (process.env.VER) console.log('P', JSON.stringify(r)); assert.ok(r.low > -0.012 && r.end < 0.06 && r.speed > 20, JSON.stringify(r)); }
 });

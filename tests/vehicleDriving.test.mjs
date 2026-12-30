@@ -58,7 +58,7 @@ test("a vehicle going past does not throw the camera forward, and once it stops 
 });
 test("the shaders of the first ride: one at a time, a driver that never answers does not hold the rest, and nothing is left behind", () => {
 	const scene = new THREE.Scene(), skid = new THREE.MeshBasicMaterial(), shaders = new VehicleShaders(scene, skid), car = new THREE.Group(), camera = new THREE.PerspectiveCamera(), made = [], first = []; let ready = false, gone = 0; skid.addEventListener("dispose", () => gone++);
-	const far = new THREE.Group(); far.position.x = 200; for (const g of [car, far]) g.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+	const far = new THREE.Group(); far.position.x = 200; for (const g of [car, far]) { scene.add(g); g.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); }
 	const programs = new Map(), renderer = { properties: { get: (m) => ({ currentProgram: programs.get(m) }) }, compile(one) { const list = new Set(); one.traverse((o) => { made.push(o); programs.set(o.material, { isReady: () => ready, getUniforms: () => first.push(o) }); list.add(o.material); }); return list; }, initTexture() {} };
 	const real = performance.now, at = (ms) => { performance.now = () => ms; }; try {
 		at(10000); for (let i = 0; i < 5; i++) shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 1); at(17000); shaders.drew(renderer, camera, [car, far]); assert.equal(made.length, 2);

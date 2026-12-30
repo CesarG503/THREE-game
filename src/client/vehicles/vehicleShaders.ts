@@ -13,7 +13,7 @@ export function lightStage(scene: THREE.Scene): THREE.Scene {
 	return stage;
 }
 
-interface Work { meshes: THREE.Object3D[]; textures: THREE.Texture[] }
+interface Work { meshes: THREE.Object3D[]; textures: THREE.Texture[]; body?: THREE.Object3D }
 /** A driver that does not answer in this time is not waited for any longer, in milliseconds. */
 const PATIENCE = 6000;
 /** Milliseconds of each picture for what is already made or small. A garage shares most of its shaders: one per picture, dozens of vehicles took most of a minute to appear. */
@@ -54,10 +54,14 @@ export class VehicleShaders {
 			// Models come and go with the distance: each time one arrives, its materials are new.
 			const look = (vehicle.userData.logicProperties?.vehicle as { look?: { kind?: string } } | undefined)?.look?.kind, body = (vehicle as { model?: THREE.Object3D | null }).model ?? (look === "glb" ? null : vehicle);
 			if (!body || this.seen.has(body)) continue;
-			const work: Work = { meshes: [], textures: [] }; if (!this.add(vehicle, work)) continue; this.seen.add(body);
+			const work: Work = { meshes: [], textures: [], body }; if (!this.add(vehicle, work)) continue; this.seen.add(body);
 			if (work.meshes.length || work.textures.length) { this.work.set(vehicle, work); this.held.add(vehicle); }
 		}
-		for (const vehicle of this.work.keys()) if (vehicle === ridden || !vehicle.parent) this.held.delete(vehicle);
+		for (const [vehicle, { body }] of this.work) {
+			// Its model left before its turn: sent to the card now, nobody would ever take it out.
+			if (body !== vehicle && (vehicle as { model?: THREE.Object3D | null }).model !== body || !vehicle.parent) { this.work.delete(vehicle); this.held.delete(vehicle); }
+			else if (vehicle === ridden) this.held.delete(vehicle);
+		}
 	}
 	/** What is left of the closest one; those that are done are shown. */
 	private closest(at: THREE.Vector3): Work | null {

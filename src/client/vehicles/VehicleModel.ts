@@ -80,7 +80,8 @@ export function holdModel(look: Pick<GlbLook, "assetId" | "path">): () => void {
 }
 /** Gives the graphics card its memory back. A copy that is still on the map uploads its pieces again by itself. */
 export function freeModel(source: THREE.Object3D) {
-	source.traverse((node: any) => { if (!node.isMesh) return; node.geometry.dispose(); for (const m of Array.isArray(node.material) ? node.material : [node.material]) { for (const value of Object.values(m) as any[]) if (value?.isTexture) value.dispose(); m.dispose(); } });
+	// Edges drawn as lines and clouds of points take as much as any mesh.
+	source.traverse((node: any) => { if (!node.geometry || !node.material) return; node.geometry.dispose(); for (const m of Array.isArray(node.material) ? node.material : [node.material]) { for (const lit of glows.get(m) ?? []) if (lit !== m) lit.dispose(); for (const value of Object.values(m) as any[]) if (value?.isTexture) value.dispose(); m.dispose(); } });
 }
 /** The file must carry everything inside: an address to somewhere else is never followed. */
 export function checkVehicleModel(data: ArrayBuffer) {
@@ -378,7 +379,7 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 			void loadVehicleFile(look).then((source) => {
 				if (signal.aborted || generation !== current) return;
 				const now = definition.look as GlbLook, model = placeModel(source, now);
-				dress(model, now); shadows(model); model.traverse((node: any) => {
+				signal.addEventListener("abort", dress(model, now), { once: true }); shadows(model); model.traverse((node: any) => {
 					if (node.isMesh && !Array.isArray(node.material)) node.userData.sharedMaterial = true;
 					// Its bounds are those of the pose it was first measured in: a mount would vanish under its rider.
 					if (node.isSkinnedMesh || node.morphTargetInfluences) node.frustumCulled = false;
@@ -389,7 +390,9 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 				loadedClips = source.animations; buildGlbMotions(model, loadedClips);
 				captureAnchors(); buildLife(); wireAnimate(); batchSource = source; batch();
 				root.onLoad?.();
-				signal.addEventListener("abort", () => { if (generation !== current) return; releaseBatch(); releaseBatch = () => {}; batchSource = null; motions?.dispose(); motions = null; chain = null; root.animate = undefined; anchors.clear(); model.removeFromParent(); root.model = null; wheels.clear(); root.add(marker); }, { once: true });
+				signal.addEventListener("abort", () => { if (generation !== current) return; releaseBatch(); releaseBatch = () => {}; batchSource = null; life?.dispose(); life = null; motions?.dispose(); motions = null; chain = null; root.animate = undefined; anchors.clear(); model.removeFromParent();
+					// Each copy of an animated body has bones of its own, and the card a picture of them.
+					model.traverse((node: any) => { if (node.isSkinnedMesh) node.skeleton.dispose(); }); root.model = null; wheels.clear(); root.add(marker); }, { once: true });
 			}).catch(() => {
 				if (signal.aborted || generation !== current) return;
 				marker.material.color.setHex(0xef4444);
@@ -400,10 +403,11 @@ export function createVehicleModel(size: { x: number; y: number; z: number }, in
 	};
 	const dress = (model: THREE.Object3D, look: GlbLook) => {
 		for (const ref of look.hidden) { const node = findNode(model, ref); if (node) node.visible = false; }
-		if (!Object.keys(look.tints).length) return;
+		if (!Object.keys(look.tints).length) return () => {};
 		const own = new Map<THREE.Material, THREE.Material>();
 		modelMaterials(model).forEach((material: any, i) => { if (look.tints[i] && material.color) { const copy = material.clone(); copy.color.set(look.tints[i]); own.set(material, copy); } });
 		model.traverse((node: any) => { if (node.isMesh) node.material = Array.isArray(node.material) ? node.material.map((m: THREE.Material) => own.get(m) ?? m) : own.get(node.material) ?? node.material; });
+		return () => own.forEach((copy) => copy.dispose());
 	};
 
 	root.resizeMotorbike = (next) => {

@@ -1,4 +1,5 @@
-import { PART_SHAPES, VEHICLE_FAMILIES, VEHICLE_LIMITS, VEHICLE_SEATS, type PartShape, type Vec3, type VehicleCamera, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { PART_SHAPES, VEHICLE_FAMILIES, VEHICLE_LIMITS, VEHICLE_SEATS, type PartShape, type Vec3, type VehicleLook, type VehicleCamera, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { pathOf, pieceTree, type PieceNode } from "../../../../server/shared/vehicleGroups";
 import type { ModelTreeNode } from "../../vehicles/VehicleModel";
 import { button, el, icon } from "../actors/actorUi";
 import { SEAT_NAMES } from "./vehicleChecks";
@@ -39,6 +40,13 @@ export class VehicleOutline {
 	private search = "";
 	private limit = STEP;
 	private open = new Set<string>();
+	/** Where a stretch chosen with Shift starts. */
+	private anchor = "";
+	/** Groups opened because a piece of them was chosen on the vehicle. */
+	private shown = "";
+	private dragging: string[] | null = null;
+	/** What is dragged is one piece, even if it is the only one of its group. */
+	private alone = false;
 	private built = new WeakMap<object, Branch[]>();
 	private kept: { key: string; nodes: HTMLElement } | null = null;
 	private ids = new WeakMap<object, number>();
@@ -68,9 +76,11 @@ export class VehicleOutline {
 			this.title("Piezas", el("small", {}, `${look.parts.length} de ${VEHICLE_LIMITS.parts}`)),
 			fold("add-part", "Añadir pieza", "plus", el("div", { class: "vv-shapes" }, ...PART_SHAPES.map((shape) => { const b = el("button", { title: SHAPES[shape][0], key: `add-${shape}`, disabled: look.parts.length >= VEHICLE_LIMITS.parts, on: { click: () => { const id = s.draft.addPart(shape, [0, d.size[1] / 2 + 0.2, 0]); if (id) s.select("part", id); } } }); b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${SHAPES[shape][1]}</svg><span>${SHAPES[shape][0]}</span>`; return b; }))),
 			look.parts.length > 8 && this.finder(),
-			this.list(JSON.stringify(["parts", chosen, this.search, look.parts.map((p) => [p.id, p.name, p.shape, p.color, p.mirror])]), () => {
+			look.parts.length > 1 && el("div", { class: "vv-row" }, button("Agrupar", () => s.groupSelection(), { icon: "group", class: "small", key: "list-group", title: "Junta lo que elegiste. Ctrl+G", disabled: s.selection?.kind !== "part" || !!s.chosenGroup }), button("Desagrupar", () => s.ungroupSelection(), { icon: "ungroup", class: "small", key: "list-ungroup", title: "Separa el grupo elegido. Ctrl+Shift+G", disabled: !s.chosenGroup })),
+			this.reveal(look, chosen), this.list(JSON.stringify(["parts", chosen, this.search, [...this.open], look.groups, look.parts.map((p) => [p.id, p.name, p.shape, p.color, p.mirror, p.group])]), () => {
 				const names = new Map<string, number>(), seen = new Map<string, number>(); for (const p of look.parts) { const n = p.name || SHAPES[p.shape][0]; names.set(n, (names.get(n) ?? 0) + 1); }
-				return el("div", { class: "vv-items" }, ...look.parts.map((p) => { const n = p.name || SHAPES[p.shape][0], at = (seen.get(n) ?? 0) + 1; seen.set(n, at); return { p, name: names.get(n)! > 1 ? `${n} ${at}` : n }; }).filter(({ name }) => this.found(name)).map(({ p, name }) => this.item("part", p.id, name, p.mirror ? "×2" : "", this.dot(p.color), null, true)));
+				const called = new Map(look.parts.map((p) => { const n = p.name || SHAPES[p.shape][0], at = (seen.get(n) ?? 0) + 1; seen.set(n, at); return [p.id, names.get(n)! > 1 ? `${n} ${at}` : n]; }));
+				return this.pieces(pieceTree(look), called);
 			})];
 		if (look.kind === "glb") {
 			const tree = s.modelTree; let roots = tree.length ? this.built.get(tree) : []; if (!roots) this.built.set(tree, roots = branches(tree));
@@ -93,6 +103,46 @@ export class VehicleOutline {
 				})];
 		}
 		return [this.title("Modelo"), el("p", { class: "vv-hint" }, "Es la moto original de VIPER: se ajustan su tamaño y su manejo. Para cambiar pieza por pieza, empezá desde la Café Racer o abrí su modelo."), button("Abrir su modelo como GLB", () => void s.openGameModel("/assets/vehiculos/Motorbike.glb", d.name), { icon: "box", class: "wide" })];
+	}
+	/** What is chosen on the vehicle has to be in sight in the list. */
+	private reveal(look: Extract<VehicleLook, { kind: "parts" }>, chosen: string): null {
+		if (chosen === this.shown) return null; this.shown = chosen;
+		const ids = this.studio.selection?.kind === "part" ? this.studio.selection.ids : [], paths = look.parts.filter((p) => ids.includes(p.id)).map((p) => pathOf(look, p)); if (!paths.length) return null;
+		const group = this.studio.chosenGroup, path = group ? paths[0].slice(0, paths[0].indexOf(group)) : paths.length === 1 ? paths[0] : [];
+		for (const id of path) if (!look.groups?.find((g) => g.id === id)?.whole) this.open.add(`g:${id}`);
+		return null;
+	}
+	/** Pieces and groups as a tree. Click chooses, Ctrl adds, Shift takes the stretch, and dragging puts them in, out or in another order. */
+	private pieces(tree: PieceNode[], called: Map<string, string>): HTMLElement {
+		const s = this.studio, chosen = new Set(s.selection?.kind === "part" ? s.selection.ids : []), rows: { key: string; ids: string[] }[] = [], list = el("div", { class: "vv-items vv-tree", attrs: { role: "tree", "aria-label": "Piezas" } });
+		const choose = (key: string, ids: string[], e: MouseEvent) => {
+			const from = rows.findIndex((r) => r.key === this.anchor), to = rows.findIndex((r) => r.key === key);
+			if (e.shiftKey && from >= 0) { s.selectParts([...new Set(rows.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap((r) => r.ids))]); return; }
+			this.anchor = key; s.selectParts(ids, e.ctrlKey || e.metaKey || e.shiftKey);
+		};
+		const clear = () => list.querySelectorAll("[data-drop]").forEach((n) => n.removeAttribute("data-drop"));
+		const hits = (n: PieceNode): boolean => (n.kind === "part" ? this.found(called.get(n.part.id)!) : this.found(n.name) || n.children.some(hits));
+		const add = (n: PieceNode, depth: number, into: string | null, all: boolean) => {
+			if (!all && !hits(n)) return;
+			const group = n.kind === "group" ? n : null, ids = group ? group.ids : [(n as Extract<PieceNode, { kind: "part" }>).part.id], key = group ? `group:${group.id}` : `part:${ids[0]}`, name = group ? group.name : called.get(ids[0])!, part = n.kind === "part" ? n.part : null;
+			const open = !!group && !group.whole && (!!this.search || this.open.has(`g:${group.id}`)), on = ids.every((x) => chosen.has(x)), some = !on && ids.some((x) => chosen.has(x));
+			const fold = group && !group.whole && !this.search ? button(open ? `Plegar ${name}` : `Desplegar ${name}`, () => { if (open) this.open.delete(`g:${group.id}`); else this.open.add(`g:${group.id}`); s.refresh(); }, { icon: open ? "chevron-down" : "chevron-right", iconOnly: true, class: "ghost small", key: `fold-g-${group.id}` }) : null;
+			const main = el("button", { key, attrs: { "aria-pressed": String(on) }, on: { click: (e: MouseEvent) => choose(key, ids, e), dblclick: () => { if (group) s.renameGroup(); else s.frameSelection(); } } }, part ? this.dot(part.color) : icon(group!.whole ? "component" : open ? "folder-open" : "folder", 14), el("span", {}, name), el("small", {}, group ? group.whole ? "combinada" : String(ids.length) : part!.mirror ? "×2" : ""));
+			const row = el("div", { class: `vv-item ${on ? "on" : ""} ${some ? "some" : ""}`, attrs: { role: "treeitem", draggable: "true", ...(group && !group.whole ? { "aria-expanded": String(open) } : {}) } }, main, fold && el("span", { class: "vv-fold-end" }, fold));
+			row.style.paddingLeft = `${depth * 14}px`; row.title = group ? "Doble clic para cambiarle el nombre" : "";
+			row.addEventListener("pointerenter", () => s.hint("part", ids)); row.addEventListener("pointerleave", () => s.hint(null));
+			row.addEventListener("dragstart", (e) => { this.dragging = on ? [...chosen] : ids; this.alone = !group && this.dragging.length === 1; e.dataTransfer!.effectAllowed = "move"; e.dataTransfer!.setData("text/plain", name); s.hint(null); });
+			row.addEventListener("dragend", () => { this.dragging = null; clear(); });
+			const place = (e: DragEvent) => { const box = row.getBoundingClientRect(), y = (e.clientY - box.top) / box.height; return group && !group.whole && y > 0.25 && (y < 0.75 || open) ? "in" : y < 0.5 ? "before" : "after"; };
+			row.addEventListener("dragover", (e) => { if (!this.dragging) return; e.preventDefault(); e.stopPropagation(); clear(); if (!ids.every((x) => this.dragging!.includes(x))) row.dataset.drop = place(e); });
+			row.addEventListener("drop", (e) => { if (!this.dragging) return; e.preventDefault(); e.stopPropagation(); const at = place(e), what = this.dragging; this.dragging = null; clear(); if (ids.every((x) => what.includes(x))) return; if (at === "in") { this.open.add(`g:${group!.id}`); s.movePieces(what, group!.id, undefined, this.alone); } else s.movePieces(what, into, { to: ids, after: at === "after" }, this.alone); });
+			rows.push({ key, ids }); list.append(row);
+			if (open) for (const child of group!.children) add(child, depth + 1, group!.id, all || (!!this.search && this.found(name)));
+		};
+		for (const n of tree) add(n, 0, null, !this.search);
+		// Under the last one there is room to take something out of its group.
+		const end = el("div", { class: "vv-tree-end" }); end.addEventListener("dragover", (e) => { if (!this.dragging) return; e.preventDefault(); clear(); end.dataset.drop = "in"; }); end.addEventListener("drop", (e) => { if (!this.dragging) return; e.preventDefault(); const what = this.dragging; this.dragging = null; clear(); s.movePieces(what, null, undefined, this.alone); });
+		list.append(rows.length ? end : el("p", { class: "vv-hint" }, "Ninguna pieza se llama así.")); return list;
 	}
 	private seats(): Child[] {
 		const s = this.studio, d = s.definition, original = d.look.kind === "motorbike" && !d.seats.length;

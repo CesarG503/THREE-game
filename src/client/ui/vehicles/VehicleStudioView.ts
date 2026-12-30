@@ -127,6 +127,8 @@ export class VehicleStudioView {
 	showOrientation(yaw: number, pitch: number, view: SceneViewName) { this.gizmo.update(yaw, pitch, view); }
 	toast(text: string) { this.note.textContent = text; this.note.classList.add("on"); clearTimeout(this.noteTimer); this.noteTimer = window.setTimeout(() => this.note.classList.remove("on"), Math.max(4200, text.length * 65)); }
 
+	/** Puts the cursor in a field of the panels, once what was just chosen is drawn. */
+	focusOn(key: string) { requestAnimationFrame(() => requestAnimationFrame(() => { const field = document.querySelector<HTMLInputElement>(`#viper-vehicle-studio [data-key="${CSS.escape(key)}"]`); field?.focus(); field?.select?.(); })); }
 	quiet() { clearTimeout(this.noteTimer); this.note.classList.remove("on"); }
 
 	// ---- questions ----

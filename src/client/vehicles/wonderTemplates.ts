@@ -44,6 +44,10 @@ const horse: VehiclePart[] = [
 	p("cincha", "Cincha", "box", [0, 0.13, -0.12], [0.56, 0.58, 0.09], LEATHER, "matte"), p("cabezada", "Cabezada", "box", [0, 0.86, -1.22], [0.255, 0.04, 0.33], LEATHER, "matte", { rotation: [-36, 0, 0], follows: "cabeza" }),
 	bar("rienda", "Rienda", [0.125, 0.83, -1.28], [0.11, 0.93, -0.42], 0.022, LEATHER, "matte", { ...both, follows: "cuello" }),
 ];
+/** The horse comes in groups, as somebody would tell its parts apart. */
+const horseGroups = [{ id: "cabeza", name: "Cabeza y cuello" }, { id: "patas", name: "Patas" }, ...LEGS.map(([id, x, z]) => ({ id: `pata-${id}`, name: `Pata ${z > 0 ? "trasera" : "delantera"} ${x < 0 ? "izq." : "der."}`, parent: "patas" })), { id: "montura", name: "Montura" }];
+const horseGroup = (id: string) => (/^(muslo|cana-parte|casco)-/.test(id) ? `pata-${id.slice(-2)}` : ["cuello", "crin", "cabeza", "hocico", "lucero", "ojo", "oreja", "flequillo"].includes(id) ? "cabeza" : ["manta", "manta-borde", "montura", "estribera", "estribo", "cincha", "cabezada", "rienda"].includes(id) ? "montura" : undefined);
+for (const part of horse) { const group = horseGroup(part.id); if (group) part.group = group; }
 /** One step of a leg, by quarters: it lands ahead, passes under, lifts behind and comes back folded. */
 const stride = (reach: number, fold: number, quarters: Record<string, number>, duration: number, sway: number): MotionKey[] => [0, 1, 2, 3, 4].map((k) => {
 	const joints: MotionKey["joints"] = {};
@@ -95,7 +99,7 @@ export const WONDER_TEMPLATES: readonly VehicleTemplate[] = [
 			motions: [{ id: "ondea", name: "Ondea", when: "always", speed: 3, play: { kind: "wave", height: 0.04, length: 1.5 } }, { id: "vuela", name: "A toda velocidad", when: "run", speed: 5, play: { kind: "wave", height: 0.065, length: 1.1 } }],
 			cameras: [chase(1.7, 5.2, -12), eyes([0, 1.14, -0.3], -12)], feel: { camera: 0.4, impacts: 0.3, dust: false, sound: "magic", soundPitch: 1 } }) },
 	{ id: "caballo", name: "Caballo", hint: "Trota, galopa y salta cercos", drawing: '<path d="M24 44V31l-3-6c1-7 9-9 18-9h17l9-11 4 1 8 7-3 4-6-1-4 11-2 6v11M33 44l2-10h20l3 10M21 24c-6 0-9 5-8 13"/>', logic: logic(RIDE.drive),
-		definition: normalizeVehicle({ name: "Caballo", controller: "creature", profile: "arcade", size: [0.8, 2.1, 2.6], look: { kind: "parts", parts: horse }, chassis: { center: [0, -0.2, -0.05], size: [0.62, 1.6, 1.9] }, handling: { ...DEFAULT_HANDLING, ...RIDE.handling, mass: 420, centerOfMass: [0, -0.4, 0] }, craft: { kind: "legs", ...RIDE.craft }, wheels: [],
+		definition: normalizeVehicle({ name: "Caballo", controller: "creature", profile: "arcade", size: [0.8, 2.1, 2.6], look: { kind: "parts", parts: horse, groups: horseGroups }, chassis: { center: [0, -0.2, -0.05], size: [0.62, 1.6, 1.9] }, handling: { ...DEFAULT_HANDLING, ...RIDE.handling, mass: 420, centerOfMass: [0, -0.4, 0] }, craft: { kind: "legs", ...RIDE.craft }, wheels: [],
 			joints: [{ id: "cuello", name: "Cuello", pivot: [0, 0.34, -0.58] }, { id: "cabeza", name: "Cabeza", pivot: [0, 1.05, -0.88], parent: "cuello" }, { id: "cola", name: "Cola", pivot: [0, 0.38, 0.74] }, ...LEGS.flatMap(([id, x, z]) => [{ id: `pata-${id}`, name: "Pata", pivot: [x, 0.02, z] }, { id: `cana-${id}`, name: "Caña", pivot: [x, -0.46, z], parent: `pata-${id}` }])],
 			seats: [{ id: "driver", position: [0, 0.65, 0.04], pose: "ride", body: { lean: 3, handL: [-0.12, 0.98, -0.38], handR: [0.12, 0.98, -0.38], footL: [-0.38, 0.05, -0.14], footR: [0.38, 0.05, -0.14] } }],
 			motions: [poses("quieto", "Quieto", "idle", 4, calm), poses("suelto", "Sin jinete", "parked", 4, calm), poses("paso", "Al paso", "walk", 0.5, stride(22, 48, { ti: 0, di: 3, td: 2, dd: 1 }, 0.5, 4), { speed: 5, pace: true }), poses("galope", "Galope", "run", 1, stride(38, 78, { ti: 1, td: 0, di: 3, dd: 2 }, 1, 9), { speed: 3.7, pace: true }), poses("salto", "Salto", "jump", 0.7, leap, { once: true })],

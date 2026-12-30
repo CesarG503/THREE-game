@@ -30,6 +30,7 @@ import { USE_NAMES } from "../../vehicles/vehicleComfort";
 import { addMotion, articulate, clippingText, dropChain, dropJoint, fitSeat, followInLine, jointTurn, motionsFromClips, moveSeat, rideShow, setJoint, STATE_NAMES, statesOf } from "./vehicleExpression";
 import { clearRole, lightAcross, partPiece, setRole, type Piece, type PieceRole } from "./pieceRoles";
 import { VehicleStudioView } from "./VehicleStudioView";
+import { chosenGroup, touched } from "../../../../server/shared/vehicleGroups";
 import { longBody, longBodyMost, repeatAround, type LongBody } from "../../vehicles/vehicleRepeat";
 import { isCabin, lightAhead, lightCabin, type CabinMood } from "../../vehicles/vehicleLighting";
 
@@ -88,7 +89,7 @@ export class VehicleStudio {
 	private driveScene: THREE.Scene | null = null;
 	private events: AbortController | null = null;
 	private explorerWasVisible = false;
-	private down: { x: number; y: number; id: number } | null = null;
+	private down: { x: number; y: number; id: number; arrows: boolean } | null = null;
 	private before: VehicleDefinition | null = null;
 	private insets = "";
 	private modelDirty = false;
@@ -171,16 +172,17 @@ export class VehicleStudio {
 		window.addEventListener("pointerdown", (e) => {
 			if (!own(e)) return;
 			(document.activeElement as HTMLElement | null)?.blur?.();
-			if (this.driving) { const [x, y] = this.pointer(e); if (e.button === 0 && this.drive!.press(x, y)) { e.stopImmediatePropagation(); return; } this.down = { x: e.clientX, y: e.clientY, id: e.pointerId }; this.canvas.setPointerCapture?.(e.pointerId); e.stopImmediatePropagation(); return; }
+			if (this.driving) { const [x, y] = this.pointer(e); if (e.button === 0 && this.drive!.press(x, y)) { e.stopImmediatePropagation(); return; } this.down = { x: e.clientX, y: e.clientY, id: e.pointerId, arrows: false }; this.canvas.setPointerCapture?.(e.pointerId); e.stopImmediatePropagation(); return; }
 			if (e.button === 0 && !this.home && !this.view3d?.flying && this.stage?.grips.pointerdown(e)) { this.before = this.definition; this.canvas.style.cursor = "grabbing"; e.stopImmediatePropagation(); return; }
-			if (e.button === 0 && !this.view3d?.owns(e) && !this.stage?.overGizmo) this.down = { x: e.clientX, y: e.clientY, id: e.pointerId };
+			if (e.button === 0 && !this.view3d?.owns(e)) this.down = { x: e.clientX, y: e.clientY, id: e.pointerId, arrows: !!this.stage?.overGizmo };
 		}, options);
 		window.addEventListener("pointermove", (e) => { if (e.target === this.canvas) this.wake(2); if (!this.driving && !this.home && (this.stage?.grips.dragging || own(e)) && !e.buttons === !this.stage?.grips.dragging && this.stage?.grips.pointermove(e) && this.stage.grips.dragging) { e.stopImmediatePropagation(); return; } if (this.driving && !e.buttons && own(e)) { const [x, y] = this.pointer(e), use = this.drive!.control(x, y)?.use; this.canvas.style.cursor = use ? "pointer" : ""; this.canvas.title = use ? USE_NAMES[use] : ""; } if (this.driving && this.down?.id === e.pointerId) { this.drive!.look(e.movementX, e.movementY); e.stopImmediatePropagation(); } }, options);
 		window.addEventListener("pointerup", (e) => {
 			this.drive?.letGo();
 			if (this.stage?.grips.pointerup(e)) { this.canvas.style.cursor = ""; e.stopImmediatePropagation(); return; }
 			const down = this.down; this.down = null;
-			if (!down || this.driving || down.id !== e.pointerId || this.stage?.dragging || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+			// The arrows cover what is under them: a click that does not drag them is for the piece.
+			if (!down || this.driving || down.id !== e.pointerId || (this.stage?.dragging && !down.arrows) || Math.hypot(e.clientX - down.x, e.clientY - down.y) > (down.arrows ? 1 : 5)) return;
 			this.pick(e.clientX, e.clientY, e.shiftKey || e.ctrlKey);
 		}, options);
 		window.addEventListener("pointercancel", () => { this.down = null; this.stage?.grips.cancel(); }, options);
@@ -266,7 +268,7 @@ export class VehicleStudio {
 	redraw() { this.uiDirty = true; }
 	setTuning(open: boolean) { this.tuning = open; this.uiDirty = true; }
 	/** Shows on the vehicle what the pointer is over in the list. */
-	hint(kind: "part" | "node" | null, id = "") { this.stage?.hint(this.definition, kind, id); this.wake(); }
+	hint(kind: "part" | "node" | null, id: string | string[] = "") { this.stage?.hint(this.definition, kind, id); this.wake(); }
 	get issues(): VehicleIssue[] { return vehicleIssues(this.definition, this.modelReady ? this.modelTree : []); }
 	/** About the file that was imported, always as it is now. */
 	get notes(): string[] { return modelNotes(this.modelTree, this.definition).filter((note) => !this.readNotes.has(note)); }
@@ -301,6 +303,22 @@ export class VehicleStudio {
 	// ---- motions ----
 	/** The pose being shaped, the piece in the hand, and whether it is being played. */
 	poseAt = 0; poseJoint: string | null = null; motionOn = false;
+	/** Several pieces at once: a group, or a stretch of the list. `add` puts them with what was chosen, or takes them out when all were. */
+	selectParts(ids: string[], add = false) {
+		const was = add && this.selection?.kind === "part" ? this.selection.ids : [], all = ids.every((x) => was.includes(x)), next = all && was.length ? was.filter((x) => !ids.includes(x)) : [...was, ...ids.filter((x) => !was.includes(x))];
+		if (!next.length) { this.select(null); return; }
+		this.select("part", next[0]); this.selection = { kind: "part", ids: next }; this.guidesDirty = this.uiDirty = true;
+	}
+	get chosenGroup(): string | null { const { look } = this.definition; return look.kind === "parts" && this.selection?.kind === "part" ? chosenGroup(look, this.selection.ids) : null; }
+	groupSelection() {
+		if (this.selection?.kind !== "part") { this.ui?.toast("Elegí las piezas que querés juntar: con Ctrl sumás de a una y con Shift, un tramo de la lista."); return; }
+		if (this.chosenGroup) { this.ui?.toast("Ya es un grupo. Sumá otra pieza u otro grupo para juntarlos."); return; }
+		const { ids } = this.selection; if (!this.draft.group(ids)) { this.ui?.toast("No entran más grupos uno dentro de otro."); return; }
+		this.selection = { kind: "part", ids }; this.refresh();
+	}
+	renameGroup() { this.ui?.focusOn("group-name"); }
+	movePieces(ids: string[], into: string | null, next?: { to: string[]; after: boolean }, alone = false) { if (this.draft.movePieces(ids, into, next, alone)) { this.selection = { kind: "part", ids }; this.refresh(); } else this.ui?.toast("Ahí no puede ir: un grupo no entra en sí mismo, y hay un límite de grupos uno dentro de otro."); }
+	ungroupSelection() { const id = this.chosenGroup; if (!id) { this.ui?.toast("Elegí un grupo entero para separarlo."); return; } this.draft.ungroup(id); this.refresh(); }
 	get motion(): VehicleMotion | null { return this.selection?.kind === "motion" ? this.definition.motions?.find((m) => m.id === this.selection!.ids[0]) ?? null : null; }
 	get posedJoint(): string | null { const { joints } = this.definition, { motion } = this; return motion?.play.kind === "poses" ? (joints?.some((j) => j.id === this.poseJoint) ? this.poseJoint : joints?.[0]?.id ?? null) : null; }
 	get clipNames(): string[] { return this.stage?.visual?.clipNames?.() ?? []; }
@@ -416,6 +434,8 @@ export class VehicleStudio {
 		if (this.selection?.kind === "motion" && this.area === "rig") { const part = hit.kind === "part" ? this.draft.parts.find((p) => p.id === id)?.follows : undefined, joint = this.definition.joints?.find((j) => hit.kind === "joint" ? j.id === id : j.id === part || (hit.kind === "node" && (j.node === id || this.within(id, j.node)))); if (joint) this.pickJoint(joint.id); return; }
 		if (hit.kind === "wheel") { id = this.definition.wheels.find((w) => w.id === id)?.id ?? this.definition.wheels[Number(id)]?.id; if (this.area === "drive") return; this.area = "rig"; }
 		else if ((hit.kind === "part" || hit.kind === "node") && this.area !== "design") { if (this.area !== "rig" || hit.kind !== "node") return; }
+		const { look } = this.definition;
+		if (hit.kind === "part" && look.kind === "parts") { this.selectParts(touched(look, this.selection?.kind === "part" ? this.selection.ids : [], id), add); return; }
 		this.select(hit.kind, id, add);
 	}
 
@@ -917,6 +937,8 @@ export class VehicleStudio {
 		if (this.view3d!.flying && this.view3d!.handleKey(event)) return true;
 		if (code === "Escape") { if (this.through) this.lookThrough(null); else if (this.selection) this.select(null); else void this.leave(); return true; }
 		if (command && code === "KeyD") { this.duplicate(); return true; }
+		if (command && code === "KeyG" && this.area === "design" && this.definition.look.kind === "parts") { if (!event.repeat) { if (event.shiftKey) this.ungroupSelection(); else this.groupSelection(); } return true; }
+		if (code === "F2" && this.chosenGroup) { this.renameGroup(); return true; }
 		if (!command && !event.repeat) {
 			const tool = this.tools.find((t) => code === `Key${t.key}`); if (tool) { this.setTool(tool.id); return true; }
 			if (code === "KeyF") { this.frameSelection(); return true; } if (code === "KeyP") { this.startDrive(); return true; }

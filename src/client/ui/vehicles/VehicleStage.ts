@@ -212,10 +212,10 @@ export class VehicleStage {
 	motion(show: { play: string } | { pose: Record<string, MotionPose> } | null) { const v = this.visual; v?.holdPose?.(show && "pose" in show ? show.pose : null); v?.previewMotion?.(show && "play" in show ? show.play : null); }
 
 	/** Faint box around what the pointer is over in the list. */
-	hint(definition: VehicleDefinition, kind: "part" | "node" | null, id: string) {
+	hint(definition: VehicleDefinition, kind: "part" | "node" | null, id: string | string[]) {
 		this.hinted.clear(); if (!kind) return;
 		const add = (center: number[], size: number[], rotation: number[] = [0, 0, 0]) => { const o = new THREE.LineSegments(BOX, this.lines.wheels); o.position.fromArray(center); o.scale.fromArray(size.map((n) => Math.max(0.01, n))); o.rotation.set(...(rotation.map(THREE.MathUtils.degToRad) as Vec3)); o.renderOrder = 8; this.hinted.add(o); };
-		if (kind === "part") { const part = definition.look.kind === "parts" ? definition.look.parts.find((p) => p.id === id) : null; if (part) add(part.position, part.size, part.rotation); return; }
+		if (kind === "part") { if (definition.look.kind === "parts") for (const part of definition.look.parts) if (id.includes(part.id) && (Array.isArray(id) || id === part.id)) add(part.position, part.size, part.rotation); return; }
 		const node = this.tree.find((n) => n.ref === id); if (node) { const { min, max } = node.box; add(min.map((v, i) => (v + max[i]) / 2), min.map((v, i) => max[i] - v)); }
 	}
 	/** Moves everything the rig says that moves. A show, not physics. */

@@ -2,6 +2,7 @@ import { turnVehicle } from "../../vehicles/vehicleTurn";
 import * as THREE from "three";
 import { clearRole } from "./pieceRoles";
 import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, trackRollers, VEHICLE_FAMILIES, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
+import { changeGroup, chosenUnits, groupCopies, groupPieces, movePieces, ungroup } from "../../../../server/shared/vehicleGroups";
 import type { DriveDocument } from "../../vehicles/TestDrive";
 
 export type SelectionKind = "part" | "node" | "wheel" | "seat" | "camera" | "chassis" | "com" | "rotor" | "propeller" | "door" | "light" | "link" | "joint" | "motion" | "chain";
@@ -10,6 +11,7 @@ export type RigPlan = "keep" | "manual" | "template";
 export interface VehicleSelection { kind: SelectionKind; ids: string[] }
 export interface VehicleDocument extends DriveDocument { /** Library entry this came from: saving again makes its next version. */ prefabId?: string; /** Fields of the definition that this version does not know. They are saved back as they came. */ extra?: Record<string, unknown> }
 type GlbLook = Extract<VehicleLook, { kind: "glb" }>;
+type PartsLook = Extract<VehicleLook, { kind: "parts" }>;
 const STORE = "viper.vehicleStudio.draft", STEPS = 80, MERGE_MS = 900;
 const round = (n: number, digits = 4) => Number(n.toFixed(digits));
 export const roundVec = (v: readonly number[], digits = 4) => v.map((n) => round(n, digits)) as Vec3;
@@ -135,11 +137,17 @@ export class VehicleDraft {
 		const chosen = this.parts.filter((p) => ids.includes(p.id));
 		if (!chosen.length || this.parts.length + chosen.length > VEHICLE_LIMITS.parts) return [];
 		const made: string[] = [];
-		this.edit((d) => { const parts = (d.definition.look as any).parts as VehiclePart[]; for (const p of chosen) { const id = freeId(parts, p.shape); made.push(id); parts.push({ ...structuredClone(p), id, position: roundVec([p.position[0] + 0.1, p.position[1], p.position[2] + 0.1]) }); } });
+		this.edit((d) => { const look = d.definition.look as PartsLook, { parts } = look, whole = chosenUnits(look, ids).groups, copies = new Map<string, string>(); for (const p of chosen) { const id = freeId(parts, p.shape); made.push(id); copies.set(p.id, id); parts.push({ ...structuredClone(p), id, position: roundVec([p.position[0] + 0.1, p.position[1], p.position[2] + 0.1]) }); } groupCopies(look, whole, copies); });
 		return made;
 	}
 	removeParts(ids: string[]) { this.edit((d) => { clearRole(d.definition, ids); const look = d.definition.look as any; look.parts = look.parts.filter((p: VehiclePart) => !ids.includes(p.id)); }); }
 	editParts(ids: string[], change: (part: VehiclePart) => void, key = "") { this.edit((d) => { for (const p of (d.definition.look as any).parts ?? []) if (ids.includes(p.id)) change(p); }, key); }
+
+	private editGroups<T>(change: (look: PartsLook) => T): T | null { let out: T | null = null; if (this.definition.look.kind === "parts") this.edit((d) => { out = change(d.definition.look as PartsLook); }); return out; }
+	group(ids: string[], name = "") { return this.editGroups((look) => groupPieces(look, ids, name)); }
+	ungroup(id: string) { this.editGroups((look) => ungroup(look, id)); }
+	changeGroup(id: string, change: { name?: string; whole?: boolean }) { this.editGroups((look) => changeGroup(look, id, change)); }
+	movePieces(ids: string[], into: string | null, next?: { to: string[]; after: boolean }, alone = false) { return !!this.editGroups((look) => movePieces(look, ids, into, next, alone)); }
 
 	// ---- rig ----
 	/** Changes a wheel and, with symmetry, the one across. */

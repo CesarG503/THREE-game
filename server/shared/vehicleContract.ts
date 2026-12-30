@@ -9,6 +9,7 @@
  * - Lengths are metres in the vehicle's own space at its design `size`: the origin is the centre of that box, -Z is the front, +Y is up.
  */
 import { normalizeVehicleHud, type VehicleHud } from "./vehicleHud.js";
+import { cleanGroups, GROUP_LIMIT, type PieceGroup } from "./vehicleGroups.js";
 export type Vec3 = [number, number, number];
 export type VehicleController = "motorbike" | "wheeled" | "helicopter" | "boat" | "plane" | "tracked" | "hover" | "creature";
 /** What each family is called and where it moves. The first two are version 1 of the contract; flying and floating need version 2 tracks version 3 and what floats or walks version 4, so that a game that does not know them says so instead of driving them as a motorcycle. */
@@ -103,7 +104,7 @@ export interface VehicleDoor {
 
 export type VehicleLook =
 	| { kind: "motorbike" }
-	| { kind: "parts"; parts: VehiclePart[] }
+	| { kind: "parts"; parts: VehiclePart[]; /** How the pieces are kept together in the Studio. The vehicle looks and drives the same without them. */ groups?: PieceGroup[] }
 	| {
 		kind: "glb";
 		/** An uploaded model (MODEL asset) or one of the game's own files. Exactly one. */
@@ -510,12 +511,13 @@ export function isSupportedVehicle(raw: any): boolean {
 function normalizeLook(raw: any, moving: ReadonlySet<string>): VehicleLook {
 	if (raw?.kind === "parts") {
 		const id = ids("pieza");
-		return { kind: "parts", parts: list(raw.parts, VEHICLE_LIMITS.parts).map((p): VehiclePart => {
+		const parts = list(raw.parts, VEHICLE_LIMITS.parts).map((p): VehiclePart => {
 			const points = Array.isArray(p.points) ? p.points.slice(0, VEHICLE_LIMITS.points).filter(Array.isArray).map((q: any): [number, number] => [num(q[0], 0, -1, 1), num(q[1], 0, -1, 1)]) : [];
 			return { id: id(p.id), ...(p.name ? { name: text(p.name, 40) } : {}), shape: one(p.shape, PART_SHAPES, "box"), position: vec(p.position, [0, 0, 0], -60, 60), rotation: vec(p.rotation, [0, 0, 0], -360, 360),
 				size: vec(p.size, [0.3, 0.3, 0.3], 0.01, 20), color: color(p.color, "#43d9d0"), finish: one(p.finish, PART_FINISHES, "paint"), ...(p.mirror === true ? { mirror: true } : {}),
 				...(p.follows === "steering" || moving.has(p.follows) ? { follows: p.follows as string } : {}), ...(points.length > 2 ? { points } : {}), ...(p.bevel ? { bevel: num(p.bevel, 0, 0, 1) } : {}), ...(p.group ? { group: text(p.group, 40) } : {}), ...(VEHICLE_SIGNALS.includes(p.signal) ? { signal: p.signal as VehicleSignal } : {}) };
-		}) };
+		}), groups = cleanGroups(raw.groups, parts);
+		return { kind: "parts", parts, ...(groups.length ? { groups } : {}) };
 	}
 	if (raw?.kind === "glb") {
 		const assetId = text(raw.assetId, 80), path = isGameModel(raw.path) ? raw.path : "";
@@ -664,7 +666,7 @@ export function vehicleErrors(objects: unknown): string[] {
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void errors.push(`${path}: no es válido.`);
 		if (!isSupportedVehicle(raw) || raw.v === undefined) errors.push(`${path}: versión desconocida.`);
 		if (JSON.stringify(raw).length > VEHICLE_LIMITS.bytes) errors.push(`${path}: es demasiado grande.`);
-		for (const [name, value, max] of [["look.parts", raw.look?.parts, VEHICLE_LIMITS.parts], ["wheels", raw.wheels, VEHICLE_LIMITS.wheels], ["seats", raw.seats, VEHICLE_LIMITS.seats], ["cameras", raw.cameras, VEHICLE_LIMITS.cameras], ["rotors", raw.rotors, VEHICLE_LIMITS.rotors], ["doors", raw.doors, VEHICLE_LIMITS.doors], ["lights", raw.lights, VEHICLE_LIMITS.lights], ["links", raw.links, VEHICLE_LIMITS.links], ["joints", raw.joints, VEHICLE_LIMITS.joints], ["chain.segments", raw.chain?.segments, VEHICLE_LIMITS.segments], ["motions", raw.motions, VEHICLE_LIMITS.motions]] as const)
+		for (const [name, value, max] of [["look.parts", raw.look?.parts, VEHICLE_LIMITS.parts], ["look.groups", raw.look?.groups, GROUP_LIMIT], ["wheels", raw.wheels, VEHICLE_LIMITS.wheels], ["seats", raw.seats, VEHICLE_LIMITS.seats], ["cameras", raw.cameras, VEHICLE_LIMITS.cameras], ["rotors", raw.rotors, VEHICLE_LIMITS.rotors], ["doors", raw.doors, VEHICLE_LIMITS.doors], ["lights", raw.lights, VEHICLE_LIMITS.lights], ["links", raw.links, VEHICLE_LIMITS.links], ["joints", raw.joints, VEHICLE_LIMITS.joints], ["chain.segments", raw.chain?.segments, VEHICLE_LIMITS.segments], ["motions", raw.motions, VEHICLE_LIMITS.motions]] as const)
 			if (value !== undefined && (!Array.isArray(value) || value.length > max)) errors.push(`${path}.${name}: hasta ${max}.`);
 		if (raw.look?.path !== undefined && !isGameModel(raw.look.path)) errors.push(`${path}.look.path: el modelo tiene que ser un recurso del juego o uno subido.`);
 	});

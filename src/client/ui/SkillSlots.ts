@@ -1,3 +1,5 @@
+import { isArt } from '../../../server/shared/bladeArts';
+import { artSettings } from './ArtSettings';
 import { riftPanel } from './RiftPanel';
 import { vortexSettings } from './VortexSettings';
 import {
@@ -32,6 +34,7 @@ export function skillSlots(menu: any, item: SwordItem) {
  </style>
  <header>HABILIDADES <div><button data-less type="button" title="Quitar última ranura">−</button> <span data-count></span> <button data-more type="button" title="Añadir ranura">+</button></div> <button type="button" data-reset>Restablecer</button></header>
  <div data-row></div>
+ <button type="button" data-arts style="width:100%;color:#9ce8ff;margin-bottom:6px">+ Añadir las 3 técnicas de espada</button>
  <label>Activar con<button type="button" data-key></button></label>
  <label>Habilidad<select aria-label="Habilidad de la ranura"></select></label>
  <label>Ritmo<select aria-label="Modo de ritmo"></select></label>
@@ -101,6 +104,25 @@ export function skillSlots(menu: any, item: SwordItem) {
     index = kit.slots.length;
     kit.slots.push({ skill: next, mode: defaultMode(next) });
     kit.keys = bindings(kit.keys, kit.slots.length);
+    render();
+  };
+  const addArts = root.querySelector<HTMLButtonElement>('[data-arts]')!;
+  const arts = ['flying', 'wave', 'pillar'] as const;
+  addArts.onclick = () => {
+    let selected = -1;
+    for (const [i, skill] of arts.entries()) {
+      if (kit.slots.some((s) => s.skill === skill)) continue;
+      let pos = kit.slots.findIndex((s) => !s.skill);
+      if (pos < 0) {
+        pos = kit.slots.length;
+        const key = ['KeyX', 'KeyC', 'KeyB'][i]!;
+        kit.keys = bindings([...kit.keys, key], pos + 1);
+      }
+      kit.slots[pos] = { skill, mode: 'off' };
+      if (selected < 0) selected = pos;
+    }
+    index = Math.max(0, selected);
+    info.textContent = 'Técnicas añadidas. Selecciona cada icono para ajustar sus golpes.';
     render();
   };
   let recording: AbortController | undefined;
@@ -195,6 +217,12 @@ export function skillSlots(menu: any, item: SwordItem) {
   function render() {
     recording?.abort();
     index = Math.min(kit.slots.length - 1, index);
+    const missing = arts.filter((id) => !kit.slots.some((s) => s.skill === id));
+    addArts.hidden = !missing.length;
+    addArts.textContent =
+      missing.length === 3
+        ? '+ Añadir las 3 técnicas de espada'
+        : '+ Añadir ' + missing.map((id) => skills[id][0]).join(' y ');
     less.disabled = kit.slots.length <= 1;
     more.disabled = kit.slots.length >= SKILLS.length;
     root.querySelector('[data-count]')!.textContent = kit.slots.length + ' / ' + SKILLS.length;
@@ -220,8 +248,9 @@ export function skillSlots(menu: any, item: SwordItem) {
       l.append('Permitir otros combos durante la habilidad', box);
       tune.append(l);
       if (idNow === 'rift') tune.append(riftPanel(menu, kit, true));
+      else if (isArt(idNow)) tune.append(artSettings(idNow, kit.arts));
       else control('Recarga', 60, 250, ' %', settings.cooldown, (n) => (settings.cooldown = n));
-      if (idNow !== 'dash' && idNow !== 'rift')
+      if (idNow !== 'dash' && idNow !== 'rift' && !isArt(idNow))
         control('Daño', 10, 200, ' %', settings.damage, (n) => (settings.damage = n));
       if (idNow === 'dash') control('Velocidad', 60, 150, ' %', kit.runSpeed, (n) => (kit.runSpeed = n));
       if (idNow === 'guard') control('Empuje', 0, 14, ' m/s', kit.push, (n) => (kit.push = n));
@@ -295,11 +324,18 @@ export function skillSlots(menu: any, item: SwordItem) {
     mode.value = slot.mode;
     mode.disabled = !id || id === 'rift';
     const hint =
-      slot.mode === 'off' || id === 'guard' || (id === 'cut' && slot.mode === 'bonus')
-        ? ''
-        : ' Pulsa la misma tecla dos veces para preparar y ejecutar.';
+      id === 'wave' && slot.mode !== 'off'
+        ? ' Pulsa una vez para iniciar el ritmo y suelta la segunda pulsación en verde.'
+        : slot.mode === 'off' || id === 'guard' || (id === 'cut' && slot.mode === 'bonus')
+          ? ''
+          : ' Pulsa la misma tecla dos veces para preparar y ejecutar.';
     root.querySelector('[data-desc]')!.textContent =
-      keyLabel(kit.keys[index]!) + ' · ' + skills[id ?? 'empty'][3] + hint;
+      keyLabel(kit.keys[index]!) +
+      ' · ' +
+      (id === 'wave' && kit.keys[index]!.startsWith('Wheel')
+        ? 'La rueda salta de inmediato hacia la mira.'
+        : skills[id ?? 'empty'][3]) +
+      hint;
   }
   ability.onchange = () => {
     const skill = (ability.value || null) as Skill | null;

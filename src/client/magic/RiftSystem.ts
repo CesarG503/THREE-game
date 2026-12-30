@@ -378,14 +378,14 @@ export class RiftSystem {
     this.dirtyAt = 0;
     const own = this.g.networkManager.playerId ?? 'self';
     for (const cut of this.cuts) {
-      if (!cut.vortex && cut.owner === own) this.ready = cut.time + 1000 * cut.cooldown;
+      if (!cut.vortex && !cut.pillar && cut.owner === own) this.ready = cut.time + 1000 * cut.cooldown;
       if (
         cut.id === state.live &&
         !prior.some((old) => old.id === cut.id && old.width === cut.width) &&
         !document.hidden &&
         now - cut.time < (cut.vortex ? 3600 : 950)
       ) {
-        if (cut.vortex) {
+        if (cut.vortex || cut.pillar) {
           this.live.set(cut.id, { cut, hit: true });
           continue;
         }
@@ -685,7 +685,7 @@ export class RiftSystem {
         this.live.delete(id);
         continue;
       }
-      if (event.inert || c.vortex || ms > 4100) continue;
+      if (event.inert || c.vortex || c.pillar || ms > 4100) continue;
       if (
         !event.effect &&
         (own || shown < 4) &&

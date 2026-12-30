@@ -2,7 +2,7 @@
 
 ## Configurar una espada
 
-Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **−** para tener de una a seis ranuras. Elige una y pulsa **Cambiar** para asignarle una tecla, un botón del ratón o el giro de la rueda. Si otra ranura usa el mismo control, sus asignaciones se intercambian. **−** quita la última ranura. Las espadas ya guardadas conservan su distribución. Arrastra un icono sobre otro para intercambiar sus controles. Puedes dejar ranuras vacías o recuperar **Golpe fuerte** en cualquiera de ellas.
+Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **−** para tener de una a diez ranuras. Elige una y pulsa **Cambiar** para asignarle una tecla, un botón del ratón o el giro de la rueda. Si otra ranura usa el mismo control, sus asignaciones se intercambian. **−** quita la última ranura. Las espadas ya guardadas conservan su distribución. Arrastra un icono sobre otro para intercambiar sus controles. Puedes dejar ranuras vacías o recuperar **Golpe fuerte** en cualquiera de ellas.
 
 **Permitir otros combos durante la habilidad** habilita el siguiente ataque tras la preparación inicial. Cada habilidad conserva su recarga. Las espadas nuevas traen esta opción activa para **Carrera astral**. Ajusta el daño, la recarga, el empuje de la defensa (0 lo desactiva), la velocidad de la carrera y el radio del vórtice desde cada icono.
 
@@ -16,6 +16,10 @@ Abre **E → Librería de Objetos → Espada · Defensa astral**. Usa **+** o **
 | Mayús con W, A, S o D | Carrera astral | Corre automáticamente 2,3 s. A los lados y hacia atrás empieza con una voltereta. Puedes cambiar de dirección al correr. La recarga de 3,2 s empieza al terminar. |
 | Z | Lluvia astral | 68 de daño base en un radio de 5,5 m, centrado 3 m delante del personaje. Recarga de 11 s. |
 | V | Vórtice astral | Pulsa para ascender. Muévete con WASD y vuelve a pulsar para lanzar en la dirección horizontal de la cámara. |
+
+## Técnicas adicionales
+
+Pulsa **Añadir las 3 técnicas de espada** o selecciona cada una por separado. Con las teclas libres, X encadena tres cortes a distancia, C traza el salto y B dirige una columna de fuego. Consulta [los controles, los ajustes de cada ataque y las propuestas para futuras habilidades](Tecnicas.md).
 
 ## Vórtice astral
 
@@ -79,4 +83,4 @@ Para ataques cuerpo a cuerpo y lluvia, el lanzador consulta la visibilidad con R
 
 ## Recursos
 
-El modelo Lightweight Sword y los efectos Fierce Slash, Crimson Slash Hit, Xianxia Sword Rain, Azure Blade Barrage y [Spiraling Wind Spear](https://00gamedevs.com/en/effects/spiral-gale/) proceden de las exportaciones MIT de [00GameDevs](https://00gamedevs.com/en/). Se mantienen los avisos en cada módulo y en [la copia de licencia](../../../public/licenses/sword/00GameDevs.txt). El vórtice carga las exportaciones MIT de [Luminous Vortex Black Hole #48](https://00gamedevs.com/en/effects/black-hole/), [Impact Frame #61](https://00gamedevs.com/en/effects/impact-frame/), [Impact Frame 2 #99](https://00gamedevs.com/en/effects/impact-frame-2/) y [Rolling Flame Burst #68](https://00gamedevs.com/en/effects/rolling-fireburst/) desde la carpeta local `vendor`. Las licencias se conservan en los módulos originales.
+El modelo Lightweight Sword y los efectos Fierce Slash, Crimson Slash Hit, Xianxia Sword Rain, Azure Blade Barrage y [Spiraling Wind Spear](https://00gamedevs.com/en/effects/spiral-gale/) proceden de las exportaciones MIT de [00GameDevs](https://00gamedevs.com/en/). Se mantienen los avisos en cada módulo y en [la copia de licencia](../../../public/licenses/sword/00GameDevs.txt). El vórtice carga las exportaciones MIT de [Luminous Vortex Black Hole #48](https://00gamedevs.com/en/effects/black-hole/), [Impact Frame #61](https://00gamedevs.com/en/effects/impact-frame/), [Impact Frame 2 #99](https://00gamedevs.com/en/effects/impact-frame-2/) y [Rolling Flame Burst #68](https://00gamedevs.com/en/effects/rolling-fireburst/) desde la carpeta local `vendor`. Las licencias se conservan en los módulos originales, incluidas las exportaciones de Grand Flying Slash, Energy Sword Wave y Hellfire Pillar.

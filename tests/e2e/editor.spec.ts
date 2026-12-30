@@ -7774,3 +7774,125 @@ test('Vortex hybrid fire and settled ground fragments survive late join without 
    expect(errors).toEqual([])
  }finally{close()}
 })
+
+test('three new sword arts share the real editor, controller, combat clock and terrain',async({page},testInfo)=>{
+  const {connect,room,errors,close}=await dayTestSocket(page)
+  page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID_OPERATION|preparar la técnica/i.test(m.text()))errors.push(m.text().slice(0,550))})
+  try{
+    await connect(page)
+    await page.evaluate(()=>{const m=(window as any).game.constructionMenu;if(!m.isVisible)m.toggle()})
+    await page.getByText('Librería de Objetos',{exact:true}).click()
+    await page.getByText('Espada · Defensa astral',{exact:true}).click()
+    const kit=page.locator('.blade-kit')
+    await kit.getByRole('button',{name:/Añadir las 3 técnicas/}).click()
+    await expect(kit.getByLabel('Habilidad de la ranura')).toHaveValue('flying')
+    await kit.getByRole('button',{name:'Combo',exact:true}).click()
+    await kit.getByRole('slider',{name:'Margen del combo'}).fill('3000')
+    await kit.getByRole('button',{name:'Energy Sword Wave · C'}).click()
+    await kit.getByRole('slider',{name:'Distancia de salto'}).fill('11')
+    await kit.getByRole('button',{name:'Hellfire Pillar · B'}).click()
+    await kit.getByRole('slider',{name:'Distancia de la mira'}).fill('8')
+    await kit.getByRole('button',{name:'Destrucción',exact:true}).click()
+    await kit.getByRole('slider',{name:'Profundidad',exact:true}).fill('1.8')
+    await page.screenshot({path:testInfo.outputPath('panel.png')})
+    await page.getByRole('button',{name:'Equipar',exact:true}).click()
+    await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character,n=g.networkManager,receive=n.onBlade
+      const p={x:0,y:.15,z:0};c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+      c.noClip=false;c.isFlying=false
+      if(g.constructionMenu.isVisible)g.constructionMenu.toggle()
+      g.cameraController.phi=.15
+      g.cues=[]
+      n.onBlade=(e:any)=>{if(e.art)g.cues.push(e);receive(e)}
+    })
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'})
+    for(let i=1;i<=3;i++){
+      await page.keyboard.press('x')
+      await page.waitForFunction(i=>(window as any).game.cues.length===i,i,{timeout:4000})
+      if(i===2){
+        await page.waitForFunction(()=>(window as any).game.blade.arts.effects.pool.some((e:any)=>e.name==='flying'&&e.fx.group.visible&&e.cue.step===2&&e.elapsed>.17),undefined,{timeout:2500})
+        await page.screenshot({path:testInfo.outputPath('corte.png')})
+      }
+      await page.waitForTimeout(470)
+    }
+    await page.keyboard.press('x')
+    expect(await page.evaluate(()=>(window as any).game.cues.map((e:any)=>[e.step,e.art.pitch]))).toEqual([[1,0],[2,0],[3,0]])
+    await page.keyboard.down('c')
+    await page.waitForFunction(()=>(window as any).game.blade.arts.marker?.path.visible,undefined,{timeout:4000})
+    const target=await page.evaluate(()=>(window as any).game.blade.arts.marker.point.toArray())
+    await page.screenshot({path:testInfo.outputPath('trayectoria.png')})
+    await page.keyboard.up('c')
+    await page.waitForFunction(()=>(window as any).game.character.getPosition().y>1.2,undefined,{timeout:3000})
+    await page.waitForFunction(()=>(window as any).game.cues.some((c:any)=>c.art.kind==='wave'&&c.tracking),undefined,{timeout:4000})
+    await page.waitForTimeout(440)
+    await page.screenshot({path:testInfo.outputPath('onda.png')})
+    const landed=await page.evaluate(()=>(window as any).game.character.getPosition().toArray())
+    expect(Math.hypot(target[0]-landed[0],target[2]-landed[2])).toBeLessThan(1.5)
+    await page.keyboard.press('b')
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.getPosition().y>2&&g.blade.arts.marker.marker.visible},undefined,{timeout:3500})
+    await page.screenshot({path:testInfo.outputPath('mira.png')})
+    const scars=room.rifts.get('E2E')!
+    await expect.poll(()=>scars.snapshot().cuts.length).toBeGreaterThan(0)
+    await page.waitForTimeout(480)
+    await page.screenshot({path:testInfo.outputPath('pilar.png')})
+    await expect.poll(()=>scars.snapshot().cuts.length).toBe(3)
+    expect(scars.snapshot().cuts.every(c=>c.pillar&&c.depth===1.8)).toBe(true)
+    await page.waitForTimeout(1350)
+    expect(await page.evaluate(()=>(window as any).game.blade.arts.effects.pool.map((p:any)=>p.name))).toEqual(expect.arrayContaining(['flying','wave','pillar']))
+    expect(errors).toEqual([])
+  }finally{close()}
+})
+
+test('Grand Flying Slash synchronizes grounded and airborne hits without duplicating Crimson Slash Hit',async({page,context},testInfo)=>{
+  const {connect,errors,close}=await dayTestSocket(page)
+  const other=await context.newPage()
+  try{
+    await connect(page);await openEditor(other);await connect(other)
+    for(const tab of [page,other]){
+      tab.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|GL_INVALID_OPERATION|preparar la técnica/i.test(m.text()))errors.push(m.text().slice(0,400))})
+      await tab.evaluate(owner=>{
+        const g=(window as any).game,c=g.character,n=g.networkManager,receive=n.onBlade,m=g.constructionMenu
+        if(m.isVisible)m.toggle()
+        const p={x:0,y:.08,z:owner?0:7}
+        c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+        c.noClip=false;c.isFlying=false
+        c.setStats({maxHealth:500});c.currentHealth=500
+        g.cues=[];g.receivedHits=[]
+        n.onBlade=(e:any)=>{
+          if(e.art)g.cues.push(e)
+          if(e.type==='bladeHit'){g.receivedHits.push(e);receive(e)}
+          receive(e)
+        }
+        if(owner){
+          const sword=m.libraryItems.find((i:any)=>i.id==='magic_astral_blade').clone()
+          sword.blade.slots.push({skill:'flying',mode:'off'});sword.blade.keys.push('KeyX')
+          sword.blade.arts.flying.combo=3000
+          g.inventoryManager.setItem(6,sword);g.inventoryManager.selectSlot(6)
+          g.cameraController.phi=.65;g.cameraController.theta=0
+        }
+      },tab===page)
+    }
+    await page.waitForFunction(()=>{const g=(window as any).game;return g.character.grounded&&g.networkManager.lastWeapon==='magic_astral_blade'&&g.networkManager.remotePlayers.size===1})
+    await other.waitForFunction(()=>(window as any).game.character.grounded)
+    await page.keyboard.press('x')
+    await other.waitForFunction(()=>(window as any).game.receivedHits.length===1,undefined,{timeout:4500})
+    await other.waitForFunction(()=>(window as any).game.blade.effects.pool.some((e:any)=>e.kind==='hit'),undefined,{timeout:2000})
+    await other.screenshot({path:testInfo.outputPath('carmesi.png')})
+    expect(await other.evaluate(()=>{const g=(window as any).game;return [g.cues[0].art.pitch,g.character.currentHealth]})).toEqual([0,480])
+    await page.evaluate(()=>{
+      const g=(window as any).game,c=g.character
+      const p={x:0,y:5,z:0}
+      c.noClip=true;c.isFlying=true;c.rigidBody.setTranslation(p,true);c.rigidBody.setNextKinematicTranslation(p)
+      g.cameraController.phi=Math.atan2(5,7)
+    })
+    await page.waitForTimeout(480)
+    await page.keyboard.press('x')
+    await other.waitForFunction(()=>(window as any).game.cues.length===2,undefined,{timeout:3500})
+    const pitch=await other.evaluate(()=>(window as any).game.cues[1].art.pitch)
+    expect(pitch).toBeLessThan(-.3)
+    await other.waitForFunction(()=>(window as any).game.receivedHits.length===2,undefined,{timeout:4000})
+    await other.waitForTimeout(380)
+    expect(await other.evaluate(()=>{const g=(window as any).game;return [g.receivedHits.length,g.character.currentHealth]})).toEqual([2,460])
+    expect(errors).toEqual([])
+  }finally{await other.close();close()}
+})

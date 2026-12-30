@@ -39,6 +39,24 @@ export const skills = {
     'M20 4H25V23L30 26L25 28L22 41L19 28L14 26L20 23ZM8 8H11V18L15 20L11 22L9 32L7 22L3 20L8 18ZM33 8H36V18L41 20L37 22L35 32L33 22L29 20L33 18Z',
     'Invoca espadas en un área de 5,5 m frente a ti.',
   ],
+  flying: [
+    'Grand Flying Slash',
+    '#68efff',
+    'M3 37Q11 5 41 6Q19 11 3 37M8 41Q16 15 42 14Q22 21 8 41M11 8L14 2L16 8L22 10L16 12L14 18L11 12L5 10Z',
+    'Tres pulsaciones, tres cortes. En tierra avanzan rectos. En el aire siguen la cámara. Recarga tras el tercero.',
+  ],
+  wave: [
+    'Energy Sword Wave',
+    '#9facff',
+    'M21 36L17 12L22 2L27 12L23 36ZM16 37L4 21L3 11L11 18ZM28 37L33 18L41 11L40 21ZM3 36Q22 43 41 36Q22 50 3 36Z',
+    'Mantén para trazar el salto y suelta para caer. El primer golpe cubre el círculo y el segundo se abre hacia delante.',
+  ],
+  pillar: [
+    'Hellfire Pillar',
+    '#ff8a4a',
+    'M22 42Q1 39 9 15Q10 23 15 22Q24 13 18 2Q33 8 31 25L37 15Q46 36 25 42Q33 34 23 23Q23 30 18 32Q15 36 22 42Z',
+    'Pulsa para ascender. Dirige la mira durante la cuenta atrás. El fuego nace en el círculo y avanza por la línea.',
+  ],
   rift: [
     'RIFT · Fractura',
     '#89f6ff',
@@ -92,7 +110,7 @@ export class BladeHUD {
     private release: (key: string) => void,
   ) {
     this.root.style.cssText =
-      'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:14px;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
+      'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:20px clamp(5px,1vw,14px);flex-wrap:wrap;justify-content:center;width:max-content;max-width:90vw;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
     this.label.style.cssText =
       'position:absolute;bottom:108%;left:-28px;right:-28px;letter-spacing:1px;text-shadow:0 1px 4px #000,0 1px 8px #000;text-align:center;';
     this.root.append(this.label);
@@ -107,7 +125,7 @@ export class BladeHUD {
     this.root.style.display = 'none';
     this.until = 0;
   }
-  show(now: number, kit: SkillKit, state: BladeClock, charging?: Vortex, holdingRift = false) {
+  show(now: number, kit: SkillKit, state: BladeClock, charging?: Vortex, holdingRift = false, artTitle = '') {
     this.root.style.display = 'flex';
     if (
       this.kit !== kit ||
@@ -126,7 +144,7 @@ export class BladeHUD {
           this.press(i);
         };
         b.onlostpointercapture = () => {
-          if (skill === 'vortex' || skill === 'rift') this.release(kit.keys[i]!);
+          if (skill === 'vortex' || skill === 'rift' || skill === 'wave') this.release(kit.keys[i]!);
         };
         this.root.append(b);
         return b;
@@ -140,6 +158,8 @@ export class BladeHUD {
       : running
         ? 'CARRERA ASTRAL'
         : 'DEFENSA ASTRAL';
+    if (state.flying && now < state.flying.end)
+      title = 'CORTE AÉREO  ' + [1, 2, 3].map((i) => (i <= state.flying!.step ? '◆' : '◇')).join(' ');
     if (w) {
       const key = keyLabel(kit.keys[kit.slots.findIndex((s) => s.skill === w.skill)]!);
       if (w.skill === 'guard')
@@ -161,6 +181,7 @@ export class BladeHUD {
         'RIFT · SUELTA ' +
         keyLabel(kit.keys[kit.slots.findIndex((s) => s.skill === 'rift')]!) +
         ' PARA FRACTURAR';
+    if (artTitle) title = artTitle;
     if (this.until > now) title = this.feedback;
     if (this.label.firstChild?.nodeValue !== title)
       this.label.replaceChildren(document.createTextNode(title));
@@ -188,13 +209,13 @@ export class BladeHUD {
           : skill === 'guard' && active
             ? '◆'
             : ms > 0 && skill !== 'cut'
-              ? (ms * 0.001).toFixed(1)
+              ? (Math.ceil(ms / 100) * 0.1).toFixed(1)
               : '';
       if (text.textContent === v) return;
       text.textContent = v;
       text.style.background =
         v && skill && !active
-          ? `conic-gradient(#050420bf ${Math.min(100, (ms / cooldown(kit, skill)) * 100)}%,transparent 0)`
+          ? `conic-gradient(#050420bf ${Math.min(100, (ms / cooldown(kit, skill, skill === 'flying' ? state.flying?.step : 1)) * 100)}%,transparent 0)`
           : 'transparent';
     });
   }

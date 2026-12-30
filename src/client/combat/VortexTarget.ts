@@ -1,3 +1,4 @@
+import { jumpPoint } from '../../../server/shared/bladeArts';
 import R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
 import {
@@ -36,9 +37,9 @@ export class VortexTarget {
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,
-      uniforms: { age: { value: 0 }, size: { value: 1 } },
+      uniforms: { ice: { value: 0 }, age: { value: 0 }, size: { value: 1 } },
       vertexShader: `varying vec2 v;void main(){v=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `varying vec2 v;uniform float age,size;
+      fragmentShader: `varying vec2 v;uniform float age,size,ice;
     float ring(float d,float r,float w){return 1.-smoothstep(w,w+fwidth(d)*1.35,abs(d-r));}
     void main(){
       float d=length(v),a=atan(v.y,v.x);
@@ -50,7 +51,7 @@ export class VortexTarget {
       float pulse=ring(d,sweep,.004)*(1.-sweep);
       float alpha=.87*rim+.98*core+.76*pulse+glow+.082*(1.-smoothstep(.9,1.,d));
       if(alpha<.01)discard;
-      gl_FragColor=vec4(mix(vec3(1.,.33,.055),vec3(1.,.99,.77),clamp(core+glow,0.,1.)),min(.96,alpha));
+      gl_FragColor=vec4(mix(mix(vec3(1.,.33,.055),vec3(.12,.82,1.),ice),mix(vec3(1.,.99,.77),vec3(.84,.97,1.),ice),clamp(core+glow,0.,1.)),min(.96,alpha));
     }`,
     }),
   );
@@ -75,7 +76,7 @@ export class VortexTarget {
     this.path.raycast = () => {};
     g.sceneManager.scene.add(this.marker, this.path);
   }
-  pick(dx: number, dz: number, o: VortexOptions) {
+  pick(dx: number, dz: number, o: Pick<VortexOptions, 'range'>) {
     const g = this.g,
       camera = g.sceneManager.camera,
       p = g.character.getPosition();
@@ -123,10 +124,42 @@ export class VortexTarget {
     aimVortex(v, this.pick(v.dx, v.dz, v.options));
     this.point.set(v.origin.x + v.dx * v.distance, v.landingY, v.origin.z + v.dz * v.distance);
     const launch = Math.max(v.stamp + MIN_CHARGE, now);
+    this.draw(now - v.stamp, v.radius * 1.35, (i) => flightPoint(v, i, launch, this.pathPoint));
+  }
+  floor(dx: number, dz: number, range: number, base: T.Vector3) {
+    const q = this.pick(dx, dz, { range });
+    if (this.normal.y < 0.6) {
+      q.x -= dx * 0.65;
+      q.z -= dz * 0.65;
+    }
+    const ray = new R.Ray({ x: q.x, y: q.y + 0.8, z: q.z }, down);
+    const hit = this.g.world.castRayAndGetNormal(ray, 36, false, flags, undefined, this.g.character.collider);
+    if (!hit || hit.normal.y < 0.6) {
+      this.hide();
+      return;
+    }
+    this.normal.copy(hit.normal);
+    q.y = ray.pointAt(hit.timeOfImpact).y;
+    if (q.y < base.y - 32 || q.y > base.y + 16) {
+      this.hide();
+      return;
+    }
+    return q;
+  }
+  preview(from: T.Vector3, to: T.Vector3, radius: number, height: number, age: number, trail?: T.Vector3) {
+    this.marker.material.uniforms.ice.value = trail ? 0 : 1;
+    this.path.material.color.setHex(trail ? 0xffb750 : 0x84f3ff);
+    this.point.copy(to);
+    this.draw(age, radius, (i) => {
+      if (trail) this.pathPoint.copy(to).addScaledVector(trail, i).y += 0.09;
+      else jumpPoint(from, to, height, i, this.pathPoint);
+    });
+  }
+  private draw(age: number, radius: number, sample: (u: number) => void) {
     const { position, lineDistance } = this.path.geometry.attributes;
-    let distance = -(now - v.stamp) * 0.002;
+    let distance = -age * 0.002;
     for (let i = 0; i < 33; i++) {
-      flightPoint(v, i / 32, launch, this.pathPoint);
+      sample(i / 32);
       if (i) distance += this.pathPoint.distanceTo(this.prev);
       position!.setXYZ(i, this.pathPoint.x, this.pathPoint.y, this.pathPoint.z);
       lineDistance!.setX(i, distance);
@@ -138,9 +171,9 @@ export class VortexTarget {
     m.visible = true;
     m.position.copy(this.point).addScaledVector(this.normal, 0.048);
     m.quaternion.setFromUnitVectors(axis, this.normal);
-    m.material.uniforms.age.value = (now - v.stamp) * 0.001;
-    m.material.uniforms.size.value = v.radius * 1.35;
-    m.scale.setScalar((v.radius * 1.35) / 0.974);
+    m.material.uniforms.age.value = age * 0.001;
+    m.material.uniforms.size.value = radius;
+    m.scale.setScalar(radius / 0.974);
   }
   hide() {
     this.marker.visible = false;

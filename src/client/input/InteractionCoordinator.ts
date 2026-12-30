@@ -328,6 +328,8 @@ export class InteractionCoordinator {
       this.handleEscapeKey(event);
       return;
     }
+    // Let the sword input handler consume C only while an equipped slot owns it.
+    if (key === 'c' && this.game.blade?.hasKey?.(event.code)) return;
     if (this.game.gameMode === 'editor' && key === 'c' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       consume();
       if (event.repeat || this.overlay || this.game.cameraController?.isPaused) return;

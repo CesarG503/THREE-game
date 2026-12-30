@@ -172,7 +172,7 @@ export class BladeEffects {
     const p = new T.Vector3().copy(strikeCenter(a)),
       yaw = Math.atan2(a.dx, a.dz);
     if (p.distanceToSquared(this.g.sceneManager.camera.position) > 95 ** 2) return;
-    if (a.move === 'guard' || a.move === 'vortex') return;
+    if (a.art || a.move === 'guard' || a.move === 'vortex') return;
     if (a.move === 'barrage') {
       this.show('barrage', p, yaw, a.stamp, 2400);
       return;

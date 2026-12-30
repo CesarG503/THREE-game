@@ -1,12 +1,35 @@
+import { artOptions, isArt, type Art, type ArtOptions } from './bladeArts.js';
 import { riftSettings, type RiftSettings } from './rift.js';
 import { chargeDuration, vortexOptions, type VortexOptions } from './vortex.js';
 import type { Vector3 } from '../types.js';
 
 export const SWORD_ID = 'magic_astral_blade';
-export const SKILLS = ['cut', 'guard', 'dash', 'rain', 'heavy', 'vortex', 'rift'] as const;
+export const SKILLS = [
+  'cut',
+  'guard',
+  'dash',
+  'rain',
+  'heavy',
+  'vortex',
+  'rift',
+  'flying',
+  'wave',
+  'pillar',
+] as const;
 export type Skill = (typeof SKILLS)[number];
 export type BladeMove = Skill | 'barrage';
-export const DEFAULT_KEYS = ['Mouse0', 'Mouse2', 'ShiftLeft', 'KeyZ', 'KeyV', 'KeyG', 'KeyR'];
+export const DEFAULT_KEYS = [
+  'Mouse0',
+  'Mouse2',
+  'ShiftLeft',
+  'KeyZ',
+  'KeyV',
+  'KeyG',
+  'KeyR',
+  'KeyX',
+  'KeyC',
+  'KeyB',
+];
 export function validBinding(code: unknown): code is string {
   return (
     typeof code === 'string' &&
@@ -52,6 +75,7 @@ export type SkillKit = {
   vortexRadius: number;
   vortex: VortexOptions;
   rift: RiftSettings;
+  arts: ArtOptions;
 };
 export const DEFENSE_MS = 3000,
   RUN_MS = 2300,
@@ -97,6 +121,7 @@ export function skillKit(raw?: Partial<SkillKit> | null): SkillKit {
     slots,
     keys,
     vortex,
+    arts: artOptions(raw?.arts),
     rift: riftSettings(raw?.rift),
     tuning: Object.fromEntries(
       SKILLS.map((id) => {
@@ -137,6 +162,8 @@ export function bindings(keys: unknown, count: number) {
 }
 export function cooldown(kit: SkillKit, move: BladeMove, step: BladeStep = 1) {
   const skill = move === 'barrage' ? 'guard' : move;
+  if (move === 'flying' && step !== 3) return kit.arts.flying.interval;
+  if (isArt(move)) return kit.arts[move].cooldown * 1000;
   if (move === 'rift') return kit.rift.cooldown * 1000;
   const rule = strike(move, step);
   return Math.max(rule.windup + 80, Math.round((rule.recovery * kit.tuning[skill].cooldown) / 100));
@@ -149,6 +176,7 @@ export type BeatWindow = { skill: Skill; start: number; end: number; mode: Timin
 export type BladeClock = {
   lock: number;
   runUntil?: number;
+  flying?: { step: BladeStep; end: number };
   ready: Partial<Record<BladeMove, number>>;
   last: number;
   step: BladeStep;
@@ -174,6 +202,7 @@ export type BladeCue = {
   dx: number;
   dz: number;
   tracking?: boolean;
+  art?: Art;
   vortex?: import('./vortex.js').Vortex;
   roll?: boolean;
   cancelled?: boolean;
@@ -197,6 +226,9 @@ export type BladeHit = {
   point: Vector3;
 };
 export const BLADE_MOVES = {
+  flying: { recovery: 380, windup: 135, range: 18, damage: 20, cos: 0, max: 12 },
+  wave: { recovery: 900, windup: 750, range: 18, damage: 35, cos: -1, max: 16 },
+  pillar: { recovery: 1800, windup: 400, range: 24, damage: 75, cos: -1, max: 16 },
   cut: { recovery: 310, windup: 125, range: 3.3, damage: 18, cos: 0.23, max: 2 },
   heavy: { recovery: 940, windup: 340, range: 4, damage: 42, cos: 0.48, max: 3 },
   rain: { recovery: 11000, windup: 680, range: 5.5, damage: 68, cos: -1, max: 12 },
@@ -294,7 +326,14 @@ export function advanceBlade(
       return { kind: 'focus' };
     }
   }
-  const step = skill === 'cut' ? nextCombo(s.last, s.step, now) : 1;
+  const step: BladeStep =
+    skill === 'cut'
+      ? nextCombo(s.last, s.step, now)
+      : skill === 'flying' && s.flying && now <= s.flying.end && s.flying.step !== 3
+        ? s.flying.step === 1
+          ? 2
+          : 3
+        : 1;
   let grade: 'good' | 'miss' | undefined;
   s.window = guarding(s, now) ? s.defense : undefined;
   if (active && active.mode !== 'off') {
@@ -311,15 +350,16 @@ export function advanceBlade(
   s.step = step;
   s.last = skill === 'cut' ? now : -Infinity;
   const cd = cooldown(kit, requested, step);
-  const lock =
-    skill === 'vortex'
-      ? chargeDuration(kit.vortex)
-      : skill === 'cut' || skill === 'heavy'
-        ? cd
-        : moveLock(requested, step);
+  if (skill === 'flying') s.flying = { step, end: now + (step === 3 ? 550 : kit.arts.flying.combo) };
+  const airborne = skill === 'wave' ? kit.arts.wave.jump : skill === 'pillar' ? kit.arts.pillar.aim : 0;
+  let lock = moveLock(requested, step);
+  if (airborne) lock = airborne + 120;
+  else if (skill === 'flying') lock = kit.arts.flying.interval;
+  else if (skill === 'vortex') lock = chargeDuration(kit.vortex);
+  else if (skill === 'cut' || skill === 'heavy') lock = cd;
   s.lock = now + (tune.chain ? Math.min(lock, Math.max(150, strike(requested, step).windup + 60)) : lock);
   if (skill === 'dash') s.runUntil = now + RUN_MS;
-  s.ready[requested] = now + cd + (skill === 'dash' ? RUN_MS : 0);
+  s.ready[requested] = now + cd + (skill === 'dash' ? RUN_MS : airborne);
   if (skill === 'cut' && step !== 3 && slot.mode !== 'off') {
     s.window = {
       skill,

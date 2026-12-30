@@ -19,6 +19,8 @@ import {
 import { impactPresets, type ImpactSequence } from './ImpactFrames';
 import { CHARGE_MS, HELD, aimingVortex, blastTime } from '../../../server/shared/vortex';
 import { VortexSystem } from './VortexSystem';
+import { isArt, type Art } from '../../../server/shared/bladeArts';
+import { BladeArts } from './BladeArts';
 import { BladeHUD } from './BladeHUD';
 import { BladeEffects } from './BladeEffects';
 import { SwordItem, bladeSequence } from '../items/SwordItem';
@@ -38,6 +40,7 @@ export class BladeCombat {
   private clock = bladeClock();
   private item?: SwordItem;
   private bufferedAge?: number;
+  readonly arts: BladeArts;
   readonly vortex: VortexSystem;
   private pending = new Map<string, BladeCue>();
   private motion = new Map<string, Motion>();
@@ -51,6 +54,7 @@ export class BladeCombat {
   private lastTarget = new T.Vector3(Infinity, Infinity, Infinity);
   private waitingUntil = 0;
   private delayed?: {
+    art?: Art;
     release?: string;
     move: BladeMove;
     dx: number;
@@ -64,6 +68,7 @@ export class BladeCombat {
   constructor(private g: any) {
     this.effects = new BladeEffects(g);
     this.vortex = new VortexSystem(g);
+    this.arts = new BladeArts(g, (...args) => this.effects.hit(...args));
     const signal = g.inputEvents.signal;
     window.addEventListener('keyup', (e) => this.lift(e.code), { capture: true, signal });
     window.addEventListener('mouseup', (e) => this.lift('Mouse' + e.button), { capture: true, signal });
@@ -105,6 +110,11 @@ export class BladeCombat {
   }
   private riftKey?: string;
   private lift(code?: string) {
+    if (code && this.arts.aiming === code) {
+      this.arts.release();
+      if (this.available() && this.item === this.equipped) this.press('wave', true);
+      return;
+    }
     if (this.riftKey && code === this.riftKey) {
       this.riftKey = undefined;
       if (this.available() && this.item === this.equipped) this.g.rifts.release();
@@ -122,11 +132,20 @@ export class BladeCombat {
       this.holdKey = undefined;
       this.released = false;
     }
-    if (this.waitingUntil || this.clock.window || this.pending.size || this.dash || this.vortex.charging) {
+    if (
+      this.arts.moving ||
+      this.waitingUntil ||
+      this.clock.window ||
+      this.pending.size ||
+      this.dash ||
+      this.vortex.charging
+    ) {
       if (this.g.networkManager?.isConnected) this.g.networkManager.sendPlayerAction('bladeCancel', {});
     }
     if (this.motion.delete(this.own) || this.dash) this.effects.stopRun(this.own);
     this.waitingUntil = 0;
+    this.arts.cancel();
+    this.clock.flying = undefined;
     this.vortex.cancel();
     this.clock.runUntil = 0;
     if (this.g.character?.polygonModelSkin?.motion)
@@ -150,6 +169,7 @@ export class BladeCombat {
     this.restorePose();
     this.cancel();
     this.motion.clear();
+    this.arts.clear();
     this.g.impacts?.clear();
     this.hud?.hide();
     for (const item of this.fallback.values()) item.grip.removeFromParent();
@@ -188,7 +208,7 @@ export class BladeCombat {
     this.cancel();
     this.item = this.equipped;
   }
-  press(move: BladeMove) {
+  press(move: BladeMove, releasedWave = false) {
     if (!this.available()) return;
     this.bind();
     const g = this.g,
@@ -206,6 +226,21 @@ export class BladeCombat {
       return;
     }
     if (this.riftKey && !kit.tuning.rift.chain) return;
+    if (this.arts.aiming || (this.arts.moving && ['wave', 'pillar', 'dash', 'vortex'].includes(move))) return;
+    if ((move === 'wave' || move === 'pillar') && (this.vortex.charging || this.waitingUntil)) return;
+    if (move === 'wave' && !releasedWave) {
+      const slot = kit.slots.findIndex((s) => s.skill === 'wave');
+      if (slot < 0 || now < (this.clock.ready.wave ?? 0) || (this.guarding && !kit.tuning.guard.chain))
+        return;
+      const key = kit.keys[slot]!;
+      if (
+        !key.startsWith('Wheel') &&
+        (kit.slots[slot]!.mode === 'off' || (w?.skill === 'wave' && now < w.end))
+      ) {
+        this.arts.aim(key, now);
+        return;
+      }
+    }
     if (move === 'rift') {
       const index = kit.slots.findIndex((s) => s.skill === 'rift');
       if (index < 0 || (this.guarding && !kit.tuning.guard.chain)) return;
@@ -244,10 +279,15 @@ export class BladeCombat {
     const age =
       this.buffered && move === 'cut' && this.bufferedAge !== undefined ? this.bufferedAge : elapsed;
     this.buffered = 0;
+    const art = isArt(move) ? this.arts.prepare(move, dir, kit.arts) : undefined;
+    if (isArt(move) && !art) {
+      this.hud?.notice('BUSCA UNA SUPERFICIE LIBRE', now);
+      return;
+    }
     const action = advanceBlade(this.clock, kit, move, now, 0, age);
     if (!action) return;
     if (g.networkManager?.isConnected) {
-      this.delayed = { move, dx: dir.x, dz: dir.z, until: now + 240, roll, elapsed: age };
+      this.delayed = { move, dx: dir.x, dz: dir.z, until: now + 240, roll, elapsed: age, art };
       this.send();
     }
     if (action.kind === 'focus') return;
@@ -264,6 +304,7 @@ export class BladeCombat {
       );
     const cue: BladeCue = {
       type: 'bladeCue',
+      art,
       id: 'local-' + now,
       owner: this.own,
       origin: g.character.getPosition(),
@@ -278,6 +319,13 @@ export class BladeCombat {
     };
     if (move === 'dash') this.dash = { dir, start: now, roll };
     else if (move !== 'guard') g.character.cancelProtectionOnAttack?.();
+    if (art) {
+      if (g.networkManager?.isConnected) {
+        if (art.kind !== 'flying') this.arts.wait(now);
+        return;
+      }
+      this.arts.receive(cue, true);
+    }
     if (move === 'vortex') {
       if (kit.vortex.hold) {
         this.holdKey = kit.keys[kit.slots.findIndex((s) => s.skill === 'vortex')];
@@ -309,7 +357,13 @@ export class BladeCombat {
       ...(d.move === 'barrage' ? { clearance: this.lanes(d.dx, d.dz) } : {}),
       move: d.move,
       release: d.release,
-      target: d.move === 'vortex' ? this.vortex.pick(d.dx, d.dz, item.blade.vortex) : undefined,
+      target:
+        d.move === 'vortex'
+          ? this.vortex.pick(d.dx, d.dz, item.blade.vortex)
+          : d.art && d.art.kind !== 'flying'
+            ? d.art.target
+            : undefined,
+      ...(d.art?.kind === 'flying' ? { pitch: d.art.pitch, distance: d.art.distance } : {}),
       dx: d.dx,
       dz: d.dz,
       roll: d.roll,
@@ -321,6 +375,7 @@ export class BladeCombat {
   // No positional catch-up after backgrounding or hit stop.
   displace(v: T.Vector3, dt: number) {
     if (dt <= 0) return;
+    if (this.arts.moving && this.available() && this.arts.steer(v, this.now(), dt)) return;
     if (this.vortex.steer(v, dt)) return;
     if (this.guarding) v.multiplyScalar(0.42);
     const d = this.dash;
@@ -378,6 +433,33 @@ export class BladeCombat {
       }
       if (!event.cancelled && this.now() - event.stamp < 900) this.animate(event);
       if (!event.cancelled) return;
+    }
+    if (event.type === 'bladeCue' && event.art) {
+      const own = event.owner === this.own;
+      if (document.hidden) return;
+      if (
+        own &&
+        !event.tracking &&
+        (!this.available() || !this.equipped?.blade.slots.some((s) => s.skill === event.move))
+      )
+        return;
+      if (event.cancelled || event.tracking || this.now() - event.stamp < 900) this.arts.receive(event, own);
+      if (event.cancelled) {
+        if (this.motion.get(event.owner)?.cue.id === event.id) this.motion.delete(event.owner);
+        return;
+      }
+      if (!event.tracking && this.now() - event.stamp < 900) {
+        if (own && event.art.kind === 'flying') {
+          this.clock.flying = {
+            step: event.step,
+            end: event.stamp + (event.step === 3 ? 550 : event.art.o.combo),
+          };
+          this.clock.ready.flying =
+            event.stamp + (event.step === 3 ? event.art.o.cooldown * 1000 : event.art.o.interval);
+        }
+        this.animate(event);
+      }
+      return;
     }
     if (document.hidden || this.now() - event.stamp > 900) return;
     const g = this.g,
@@ -441,7 +523,7 @@ export class BladeCombat {
     const opt = this.equipped?.blade;
 
     const name =
-      event.move === 'rain' || event.move === 'barrage'
+      event.move === 'rain' || event.move === 'barrage' || event.move === 'wave' || event.move === 'pillar'
         ? 'magic'
         : event.move === 'heavy'
           ? 'heavy'
@@ -662,6 +744,11 @@ export class BladeCombat {
             root.position.sub(center.applyQuaternion(root.quaternion));
           }
         }
+      } else if (a.art && a.art.kind !== 'flying') {
+        const end = a.art.kind === 'wave' ? a.art.o.jump : a.art.o.aim;
+        raise = smooth(age, 0, 180) * (1 - smooth(age, end - 130, end + 70));
+        swing = smooth(age, end - 120, end) * (1 - smooth(age, end, end + 260));
+        turn = 0.55 * raise - 0.6 * swing;
       } else if (a.move === 'vortex') {
         raise = smooth(age, 0, 270);
         cast = raise;
@@ -746,6 +833,7 @@ export class BladeCombat {
     }
     if (equipped?.blade.slots.some((s) => s.skill === 'vortex')) this.vortex.preload();
     this.bind();
+    this.arts.update(now, available ? equipped?.blade.arts : undefined, equipped?.uid);
     if (!available) {
       this.cancel();
       this.hud?.hide();
@@ -783,7 +871,7 @@ export class BladeCombat {
       }
       if (this.riftKey && !g.rifts.charging) this.riftKey = undefined;
       this.clock.ready.rift = g.rifts.readyAt;
-      this.hud?.show(now, equipped!.blade, this.clock, cast, !!this.riftKey);
+      this.hud?.show(now, equipped!.blade, this.clock, cast, !!this.riftKey, this.arts.title);
       this.send();
       for (const a of this.pending.values()) {
         const age = now - a.stamp;
@@ -800,16 +888,21 @@ export class BladeCombat {
     }
     for (const [id, m] of this.motion) {
       const skill = m.cue.move;
+      const art = m.cue.art;
       const duration =
-        skill === 'vortex'
-          ? Math.max(250, (m.cue.vortex?.launch ?? m.cue.stamp + CHARGE_MS) - m.cue.stamp)
-          : skill === 'dash'
-            ? RUN_MS
-            : skill === 'guard'
-              ? DEFENSE_MS
-              : skill === 'barrage'
-                ? 1450
-                : 0;
+        art?.kind === 'wave'
+          ? art.o.jump + 300
+          : art?.kind === 'pillar'
+            ? art.o.aim + 300
+            : skill === 'vortex'
+              ? Math.max(250, (m.cue.vortex?.launch ?? m.cue.stamp + CHARGE_MS) - m.cue.stamp)
+              : skill === 'dash'
+                ? RUN_MS
+                : skill === 'guard'
+                  ? DEFENSE_MS
+                  : skill === 'barrage'
+                    ? 1450
+                    : 0;
       if (duration) m.age = now - m.cue.stamp;
       else if (!g.impacts.stopped || id !== this.own) m.age += perf - m.previous;
       m.previous = perf;
@@ -836,6 +929,7 @@ export class BladeCombat {
     this.reset();
     this.hud?.dispose();
     this.vortex.dispose();
+    this.arts.dispose();
     this.effects.dispose();
   }
 }

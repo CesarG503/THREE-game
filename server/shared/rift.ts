@@ -156,6 +156,7 @@ export function riftSettings(o?: Partial<RiftSettings>): RiftSettings {
 }
 export interface RiftCast extends RiftSettings {
   id: string;
+  pillar?: boolean;
   vortex?: string;
   vortexReach?: number;
   vortexCore?: number;

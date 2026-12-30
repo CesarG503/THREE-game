@@ -1,5 +1,18 @@
 import {
+  isArt,
+  makeArt,
+  validTarget,
+  artDamage,
+  peakDamage,
+  artEnd,
+  artProgress,
+  contactPhase,
+  pillarCut,
+  type Art,
+} from '../shared/bladeArts.js';
+import {
   SWORD_ID,
+  GUARD_FACTOR,
   SKILLS,
   BARRAGE,
   inReach,
@@ -43,6 +56,8 @@ type State = {
   kit?: SkillKit;
   contacts?: Map<string, BladeCue>;
   volley?: BladeCue;
+  airborne?: BladeCue;
+  aimedAt?: number;
   vortex?: Vortex;
   renewed?: number;
   aimAt?: number;
@@ -59,6 +74,11 @@ export function cancelBlade(ws: object, room?: HandlerContext['room'], now = Dat
     s.vortex = undefined;
   }
   if (s.stance && now < s.clock.lock) room?.broadcast(s.room, { ...s.stance, stamp: now, cancelled: true });
+  if (s.airborne) {
+    room?.broadcast(s.room, { ...s.airborne, stamp: now, cancelled: true });
+    s.airborne = undefined;
+  }
+  s.clock.flying = undefined;
   s.stance = undefined;
   s.clock.defense = undefined;
   s.clock.window = undefined;
@@ -144,6 +164,24 @@ export function bladeAction(
     }
     return;
   }
+  if (data.aimPillar) {
+    const cue = s.airborne,
+      art = cue?.art;
+    if (
+      cue &&
+      art?.kind === 'pillar' &&
+      data.uid === s.uid &&
+      data.aimPillar === cue.id &&
+      now - cue.stamp < art.o.aim &&
+      now - (s.aimedAt ?? 0) >= 60 &&
+      validTarget(cue.origin, data.target, art.o.range)
+    ) {
+      const { x, y, z } = data.target;
+      art.target = { x, y, z };
+      s.aimedAt = now;
+    }
+    return;
+  }
   if (data.renew) {
     const v = s.vortex;
     if (
@@ -191,7 +229,15 @@ export function bladeAction(
     if (data.release || scars.vortices.size >= 8 || (v && scars.vortices.has(v.id))) return;
   }
   const active = s.clock.window && now < s.clock.window.end;
-  const outcome = advanceBlade(s.clock, active && s.kit ? s.kit : kit, move, now, 22, data.elapsed);
+  const current = active && s.kit ? s.kit : kit;
+  if (isArt(move) && ![p.position.x, p.position.y, p.position.z].every(Number.isFinite)) return;
+  const art = isArt(move)
+    ? makeArt(move, current.arts, p.position, p.state.isGrounded !== false, data)
+    : undefined;
+  if (isArt(move) && (!art || (move !== 'flying' && (s.airborne || (s.vortex && now < s.vortex.launch)))))
+    return;
+  if (s.airborne && (move === 'vortex' || move === 'dash')) return;
+  const outcome = advanceBlade(s.clock, current, move, now, 22, data.elapsed);
   if (!outcome) return;
   s.uid = data.uid;
   if (!active) s.kit = kit;
@@ -205,7 +251,7 @@ export function bladeAction(
   }
   const { step, factor, grade } = outcome;
   const rule = strike(move, step);
-  const damage = Math.round(rule.damage * factor);
+  const damage = Math.min(500, Math.round((art ? peakDamage(art, step) : rule.damage) * factor));
   const id =
     rule.max === 0
       ? playerId + '@' + now
@@ -213,7 +259,10 @@ export function bladeAction(
           origin: p.position,
           damage,
           weaponId: SWORD_ID,
-          weaponLabel: 'Defensa astral',
+          weaponLabel: art
+            ? { flying: 'Grand Flying Slash', wave: 'Energy Sword Wave', pillar: 'Hellfire Pillar' }[art.kind]
+            : 'Defensa astral',
+          ...(art ? { blast: { enabled: true, impacts: art.kind === 'wave' ? 2 : 1, damage } } : {}),
           ...(move === 'barrage' ? { blast: { enabled: true, impacts: BARRAGE.count, damage } } : {}),
         })?.projectileId;
   if (!id) return;
@@ -228,12 +277,19 @@ export function bladeAction(
     dx: dx / len,
     dz: dz / len,
     factor,
+    art,
     push: s.kit?.push,
     grade,
     roll: move === 'dash' && data.roll === true,
   };
   s.stance = rule.max || move === 'vortex' ? undefined : cue;
 
+  if (art) {
+    if (art.kind !== 'flying') s.airborne = cue;
+    room.broadcast(roomId, cue);
+    startArt({ ws, room, roomId, playerId }, cue, art, s);
+    return;
+  }
   if (move === 'vortex') {
     const v = (s.vortex = createVortex(cue, s.kit!.vortexRadius, s.kit!.vortex, data.elevation));
     s.target = aimVortex(v, data.target)
@@ -272,7 +328,7 @@ function applyHit(
     peer.matchHidden ||
     target.state.motorbike ||
     (session && !session.isReady(id)) ||
-    !inReach(a, target.position, wave === undefined ? 0.35 : 0)
+    (!a.art && !inReach(a, target.position, wave === undefined ? 0.35 : 0))
   )
     return false;
   if (shielded(room, roomId, id, now)) return false;
@@ -282,7 +338,12 @@ function applyHit(
     defender?.room === roomId &&
     defender.round === session &&
     guarding(defender.clock, now);
-  const damage = bladeDamage(a, target.position, blocked);
+  const damage = a.art
+    ? Math.min(
+        500,
+        Math.round(artDamage(a.art, a.step, wave ?? 0) * (a.factor ?? 1) * (blocked ? GUARD_FACTOR : 1)),
+      )
+    : bladeDamage(a, target.position, blocked);
   if (
     !damage ||
     !room.combat.recordHit(roomId, id, {
@@ -304,6 +365,7 @@ function applyHit(
     damage,
     point: { ...target.position, y: target.position.y + 1.05 },
     blocked,
+    ...(a.art && !blocked ? { impulse: artImpulse(a, a.art, target.position, wave) } : {}),
     ...(a.move === 'barrage' && a.push && !blocked
       ? { impulse: { x: a.dx * a.push * 0.2, y: 0, z: a.dz * a.push * 0.2 } }
       : {}),
@@ -554,4 +616,115 @@ export function acceptFire({ ws, room, roomId, playerId }: HandlerContext, data:
     }
     return true;
   });
+}
+
+function artImpulse(c: BladeCue, a: Art, p: BladeCue['origin'], phase?: number) {
+  const push = a.kind === 'flying' && c.step !== 3 ? 0 : a.o.push;
+  let x = c.dx,
+    z = c.dz;
+  if (a.kind === 'wave' && !phase) {
+    const dist = Math.max(0.1, Math.hypot(p.x - a.target.x, p.z - a.target.z));
+    x = (p.x - a.target.x) / dist;
+    z = (p.z - a.target.z) / dist;
+  }
+  return { x: x * push, y: push * (a.kind === 'pillar' ? 0.8 : 0.25), z: z * push };
+}
+
+// Only the room evaluates contacts. Clients send a clamped aim point, never a list of victims.
+// Before takeoff ends the cast can be interrupted. After release it runs independently.
+function startArt({ ws, room, roomId, playerId }: HandlerContext, c: BladeCue, a: Art, state: State) {
+  const scars = room.rifts?.get(roomId);
+  const seen = new Map<string, number>();
+  const counts = [0, 0],
+    max = strike(c.move, c.step).max;
+  let previous = -1,
+    stage = 0,
+    launched = a.kind === 'flying';
+  function tick() {
+    const now = Date.now(),
+      age = now - c.stamp;
+    const match = room.sessions?.get(roomId);
+    if (
+      match !== state.round ||
+      (match && match.stage !== 'game') ||
+      room.rifts?.get(roomId) !== scars ||
+      age < 0 ||
+      age > artEnd(a) + 175
+    ) {
+      if (state.airborne === c) state.airborne = undefined;
+      return;
+    }
+    if (!launched && a.kind !== 'flying') {
+      if (state.airborne !== c) return;
+      const p = room.getPlayer(roomId, playerId);
+      if (
+        !p ||
+        room.getSocket(roomId, playerId) !== ws ||
+        ws.matchHidden ||
+        room.combat.isDead(roomId, playerId) ||
+        p.state.equippedWeapon !== SWORD_ID ||
+        p.state.motorbike
+      ) {
+        cancelBlade(ws, room, now);
+        return;
+      }
+      if (a.kind === 'wave') {
+        // Wait briefly for the final controller transform. Never hit a marker
+        // through a wall when the character was stopped during the jump.
+        const distance = Math.hypot(
+          p.position.x - a.target.x,
+          p.position.y - a.target.y,
+          p.position.z - a.target.z,
+        );
+        // A flying editor can arrive at the picked surface without reporting
+        // a grounded frame. Require a tight match to the surface in that case.
+        if (distance > (p.state.isGrounded === false ? 0.3 : 1.4)) {
+          if (age < a.o.jump + 320) {
+            setTimeout(tick, 32).unref();
+            return;
+          }
+          if (!validTarget(c.origin, p.position, a.o.range) || p.state.isGrounded === false) {
+            state.airborne = undefined;
+            room.broadcast(roomId, { ...c, cancelled: true, stamp: now });
+            return;
+          }
+          a.target = { ...p.position };
+        }
+        a.start = age;
+      } else {
+        const x = a.target.x - c.origin.x,
+          z = a.target.z - c.origin.z,
+          len = Math.hypot(x, z);
+        if (len > 0.1) {
+          c.dx = x / len;
+          c.dz = z / len;
+        }
+      }
+      state.airborne = undefined;
+      launched = true;
+      room.broadcast(roomId, { ...c, tracking: true });
+    }
+    if (age >= a.start) {
+      if (scars && a.kind === 'pillar' && a.o.destroy) {
+        const progress = artProgress(a, age);
+        while (stage < 3 && progress >= stage / 3) {
+          const update = scars.scar(pillarCut(c, a, stage++), now);
+          if (update) room.broadcast(roomId, update);
+        }
+      }
+      for (const p of room.getRoomPlayers(roomId)) {
+        if (p.id === playerId) continue;
+        const phase = contactPhase(c, a, p.position, previous, age);
+        if (phase === undefined || counts[phase]! >= max) continue;
+        const mask = seen.get(p.id) ?? 0;
+        if (mask & (1 << phase)) continue;
+        seen.set(p.id, mask | (1 << phase));
+        if (applyHit(room, roomId, c, p.id, now, phase)) counts[phase] = counts[phase]! + 1;
+      }
+      previous = age;
+    }
+    if (age < artEnd(a))
+      setTimeout(tick, Math.max(4, Math.min(age < a.start ? a.start - age : 36, artEnd(a) - age))).unref();
+  }
+  setTimeout(tick, a.kind === 'pillar' ? a.o.aim : a.start).unref();
 }

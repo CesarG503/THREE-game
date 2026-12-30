@@ -417,6 +417,30 @@ export class ActionMotion {
       p.carry = Math.max(p.carry, smooth(t, 0.06, 0.25) * (1 - smooth(t, 0.72, 1)));
       return;
     }
+    if (cue.art && cue.art.kind !== "flying") {
+      const wave = cue.art.kind === "wave";
+      const end = cue.art.kind === "wave" ? cue.art.o.jump : cue.art.o.aim;
+      const raise = smooth(ms, 0, 175) * (1 - smooth(ms, end - 145, end + 20));
+      const hit = smooth(ms, end - 135, end) * (1 - smooth(ms, end + 40, end + 295));
+      mix(j.armR, raise, -2.82, .42, -.52);
+      mix(j.armL, raise, -1.23, -.48, .91);
+      mix(j.armR, hit, -.98, -.55, .38);
+      mix(j.armL, hit, -.61, -.1, .49);
+      mix(j.torso, raise, -.16, .64, -.16);
+      mix(j.torso, hit, wave ? .8 : .32, -.52, .12);
+      mix(j.legR, raise, -1.04, .22, -.3);
+      mix(j.legL, raise, .23, -.18, .17);
+      b.kneeR = lerp(b.kneeR, 1.54, raise);
+      b.kneeL = lerp(b.kneeL, .93, raise);
+      if (wave) {
+        p.lift -= .16 * hit;
+        b.kneeL += .55 * hit;
+        b.kneeR += .55 * hit;
+      }
+      mix(p.grip, raise, .33, .11, .38);
+      mix(p.grip, hit, 1.32, -.39, -.25);
+      return;
+    }
     if(move==="vortex"){
       const weight=smooth(ms,0,310);
       mix(j.armR,weight,-2.7,.1,-.36);

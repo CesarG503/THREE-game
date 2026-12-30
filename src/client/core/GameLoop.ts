@@ -768,7 +768,8 @@ export function animate(this: any) {
 			const isMoving = this.inputManager ? (this.inputManager.keys.forward || this.inputManager.keys.backward || this.inputManager.keys.left || this.inputManager.keys.right) : false;
 			const isCrouching = this.inputManager ? ((this.inputManager.keys.crouch || this.character?.lowStance) && !isRunning) : false;
 			const isAttacking = this.inputManager ? this.inputManager.keys.attack : false;
-			const isGrounded = this.character ? this.character.grounded : true;
+			// Flight and noclip can bypass the last grounded Rapier sweep.
+			const isGrounded = this.character ? this.character.grounded && !this.character.isFlying && !this.character.noClip : true;
 
 			const sendAttacking = isAttacking || this._netAttackLatch;
 

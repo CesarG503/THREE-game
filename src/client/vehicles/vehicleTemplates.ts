@@ -1,3 +1,4 @@
+import { GEARED, usualGearbox } from "../../../server/shared/vehicleGearbox";
 import { CRAFT_TEMPLATES } from "./craftTemplates";
 import { HEAVY_TEMPLATES } from "./heavyTemplates";
 import { WONDER_TEMPLATES } from "./wonderTemplates";
@@ -6,7 +7,7 @@ import { withLife } from "./riderLife";
 import { DEFAULT_HANDLING, normalizeVehicle, VEHICLE_PROFILES, type VehicleDefinition, type VehiclePart, type VehicleWheel, type Vec3 } from "../../../server/shared/vehicleContract";
 
 /** What a vehicle starts from. Everything here is made of the same parts anybody can edit in the Studio. */
-export interface VehicleTemplate { id: string; name: string; hint: string; /** Lines of its icon, in a 96 by 48 box. */ drawing: string; definition: VehicleDefinition; logic: Record<string, number | boolean> }
+export interface VehicleTemplate { id: string; name: string; hint: string; /** Lines of its icon, in a 96 by 48 box. */ drawing: string; definition: VehicleDefinition; logic: Record<string, any> }
 
 const feel = { camera: 0.5, impacts: 0.5, dust: true, soundPitch: 1 };
 
@@ -132,7 +133,7 @@ export const VEHICLE_TEMPLATES: readonly VehicleTemplate[] = ([
 	...CRAFT_TEMPLATES,
 	...HEAVY_TEMPLATES,
 	...WONDER_TEMPLATES,
-] as VehicleTemplate[]).map((t) => STILL.has(t.id) ? t : { ...t, definition: withLife(t.definition) });
+] as VehicleTemplate[]).map((t) => ({ ...t, ...(GEARED.includes(t.definition.controller) ? { logic: { ...t.logic, gearbox: usualGearbox(t.definition.controller, t.definition.feel.sound) } } : {}), ...(STILL.has(t.id) ? {} : { definition: withLife(t.definition) }) }));
 /** A copy that can be edited without touching the template. */
 export function freshVehicle(id: string): VehicleTemplate { return structuredClone(VEHICLE_TEMPLATES.find((t) => t.id === id) ?? VEHICLE_TEMPLATES[0]); }
 export const templateIcon = ({ drawing }: VehicleTemplate) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 48" fill="none" stroke="#ff9f3f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${drawing}</svg>`)}`;

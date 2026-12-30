@@ -9,7 +9,7 @@ export interface PadState {
   lookX: number; lookY: number;
   a: boolean; b: boolean; x: boolean; horn: boolean;
   /** Buttons that went down since the last reading. */
-  pressed: { exit: boolean; lights: boolean; camera: boolean };
+  pressed: { exit: boolean; lights: boolean; camera: boolean; gearDown?: boolean; gearUp?: boolean };
 }
 /** Nothing inside the dead zone, then gentle near the centre. */
 export const stickCurve = (value: number) => { const past = (Math.abs(value) - 0.12) / 0.88; return past > 0 ? Math.sign(value) * Math.min(1, past) ** 1.6 : 0; };
@@ -117,7 +117,7 @@ export class InputManager {
     return {
       throttle: trigger(7) - trigger(6), steer: stickCurve(pad.axes[0] ?? 0), lookX: stickCurve(pad.axes[2] ?? 0), lookY: stickCurve(pad.axes[3] ?? 0),
       a: !!down[0], b: !!down[1], x: !!down[2], horn: !!down[10],
-      pressed: { exit: went(3), lights: went(12), camera: went(11) }
+      pressed: { exit: went(3), lights: went(12), camera: went(11), gearDown: went(4), gearUp: went(5) }
     };
   }
   /** What is still held when driving starts again is not a new press. */

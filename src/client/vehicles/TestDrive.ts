@@ -107,7 +107,7 @@ export class TestDrive {
 		this.document = document;
 		if (!this.vehicle) return;
 		const props = this.vehicle.userData.logicProperties, fuel = props.consumableUse, durability = props.durability;
-		for (const key of ["turbo", "impact"]) if (!(key in document.logic)) delete props[key];
+		for (const key of ["turbo", "impact", "gearbox"]) if (!(key in document.logic)) delete props[key];
 		Object.assign(props, this.properties(document)); props.consumableUse = Math.min(fuel, props.maxConsumableUse ?? fuel); props.durability = Math.min(durability, props.maxDurability ?? durability);
 		this.vehicle.setDefinition?.(document.definition);
 	}

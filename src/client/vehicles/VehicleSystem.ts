@@ -1,6 +1,6 @@
 import { VehicleFeedback } from './VehicleFeedback';
 import { vehicleHudSelection } from './vehicleHudSelection';
-import { keyName, OPERATION_KEYS, USE_NAMES, vehicleComfort, vehicleSignalKey } from './vehicleComfort';
+import { keyName, GEAR_KEYS, OPERATION_KEYS, USE_NAMES, vehicleComfort, vehicleSignalKey } from './vehicleComfort';
 import { validTrail } from './vehicleMotions';
 import { engineAllows, engineOn, holdsExit, leaveWheel, operationNotice, operationOf, parked, receiveOperation, shareOperation, tickOperation, toggleEngine, toggleParking, validOperation } from './vehicleOperation';
 import { isTextInput } from '../input/keyboardGuards';
@@ -27,6 +27,7 @@ import type { VehicleLamps } from './vehicleParts';
 import type { VehicleVisual } from './VehicleModel';
 import { linkSources, validLinkControls, type LinkControls, type LinkValues, type VehicleLinkState } from './vehicleLinks';
 import { hasHorn, virtualRevs } from './VehicleAudio';
+import { VehicleGears } from './VehicleGears';
 import { normalizeImpact } from '../../../server/shared/vehicleGameplay';
 import type { MotorbikeVisual } from './MotorbikeModel';
 import { advanceVehicleGravity, beginVehicleGravity, vehicleGravity, vehicleHeading, vehicleUp, receiveVehicleGravity, syncVehicleGravity } from './VehicleGravity';
@@ -112,6 +113,7 @@ export class VehicleSystem {
   private signalHeld = new Set<string>();
   /** The gamepad as read this frame, only while on board. */
   private pad: PadState | null = null;
+  readonly gears = new VehicleGears();
   private turboLatch = false;
   private turboWas = false;
   private vehicleEvents = new VehicleEvents(signal => { this.game.actorSystem?.shareVehicleSignal(signal); this.game.emitSignal?.(signal); }, vehicle => {
@@ -141,6 +143,7 @@ export class VehicleSystem {
     this.stunts = new VehicleStuntTracker(this.game);
     this.feedback = new VehicleFeedback(game, scene);
     this.body = new VehicleBody(scene, this.playerSeats);
+    this.feedback.gearsOf = (vehicle, dt, speed, throttle) => { const props = vehicle.userData.logicProperties; return this.gears.follow(vehicle, dt, speed, props?.maxSpeed ?? 22, props?.reverseSpeed ?? 6, throttle); };
     this.feedback.heard = vehicle => ({ on: engineOn(vehicle, vehicle === this.mounted && this.isDriver || !!vehicle.userData.vehicleDriver), horn: vehicle === this.mounted && this.isDriver ? this.horn : !!vehicle.userData.vehicleDriver && vehicle.userData.vehicleLinkRemote?.horn === true });
     this.bindSignalKeys();
     this.wheeled.surfaceGrip = this.feedback.surfaces.grip;
@@ -596,6 +599,7 @@ export class VehicleSystem {
     if (camera && (pad.lookX || pad.lookY)) { const reach = 2.6 * dt / (camera.rotationSpeed || 0.004); camera.handleTouchLook?.(pad.lookX * reach, pad.lookY * reach); }
     if (pad.pressed.camera && !(camera?.cycleCameraCallback?.() ?? this.feedback.cycleCamera())) camera?.toggleCameraMode?.();
     if (pad.pressed.lights && this.isDriver) this.body.toggle(this.mounted);
+    if (this.isDriver && (pad.pressed.gearUp || pad.pressed.gearDown)) this.gears.ask(this.mounted, pad.pressed.gearUp ? 1 : -1);
   }
   /** In the hands, as strong as the player lets the screen shake. */
   private rumble(strength: number) {
@@ -723,12 +727,15 @@ export class VehicleSystem {
       bike.userData.vehicleLinkControls = { throttle: powered ? driveThrottle : 0, brake: this.braking || craft?.kind === 'wing' && this.grounded && !this.paused && keys.crouch ? 1 : 0, handbrake: held || !this.paused && keys.crouch ? 1 : 0,
         ...(this.boost.of(bike) ? { turbo: this.boost.state(bike).push } : {}), ...(this.body.hasSignal(bike, 'head', 'tail', 'nav') ? { lights: lamps.on ? 1 : 0 } : {}), engine: lamps.engine ? 1 : 0 } satisfies LinkControls;
     }
+    // The gears belong to the engine: neither the boost nor a jetpack goes through them.
+    const gear = this.gears.step(bike, dt, { speed: this.speed, maxSpeed: props.maxSpeed, reverseSpeed: props.reverseSpeed, throttle: powered || !broken && running && !this.grounded && props.consumableUse > 0 ? driveThrottle : 0, grounded: this.grounded, on: !broken && running && props.consumableUse > 0 });
     const maxForwardSpeed = props.maxSpeed + (jetpackActive ? props.jetpackMaxSpeedBonus : 0) + (surge?.speed ?? 0);
-    const targetSpeed = powered ? (driveThrottle > 0 ? maxForwardSpeed : -props.reverseSpeed) : 0;
+    const geared = gear && !jetpackActive ? driveThrottle > 0 ? gear : { pull: 1, limit: Infinity, hold: gear.hold } : null;
+    const targetSpeed = powered ? (driveThrottle > 0 ? Math.min(maxForwardSpeed, (geared?.limit ?? Infinity) + (surge?.speed ?? 0)) : -props.reverseSpeed) : 0;
     const brakeRate = Math.max(3, props.braking * ease * (drift ? props.driftBrakeMultiplier : 1));
-    const acceleration = props.acceleration * ease + (jetpackActive ? props.jetpackAccelerationBonus : 0) + (surge?.power ?? 0);
+    const acceleration = props.acceleration * ease * (geared?.pull ?? 1) + (jetpackActive ? props.jetpackAccelerationBonus : 0) + (surge?.power ?? 0);
     const amount = Math.abs(driveThrottle);
-    const rate = brake ? brakeRate : driveThrottle !== 0 && Math.sign(this.speed) !== Math.sign(driveThrottle) && Math.abs(this.speed) > 0.1 ? brakeRate * amount : powered ? acceleration * amount : 3;
+    const rate = brake ? brakeRate : driveThrottle !== 0 && Math.sign(this.speed) !== Math.sign(driveThrottle) && Math.abs(this.speed) > 0.1 ? brakeRate * amount : powered ? acceleration * amount : 3 + (this.speed > 0 ? geared?.hold ?? 0 : 0);
     const effectiveRate = Math.abs(this.speed) > maxForwardSpeed ? Math.max(rate, 9) : rate;
     if (this.grounded && !wheeled) this.speed += Math.sign(targetSpeed - this.speed) * Math.min(Math.abs(targetSpeed - this.speed), effectiveRate * dt);
     if (jetpackActive) this.consumeVehicleJetpack(jetpack, dt);
@@ -762,7 +769,7 @@ export class VehicleSystem {
       roll: this.paused || broken || !keys.crouch ? 0 : -steeringTarget,
       stabilize: !this.paused && !broken && Boolean(keys.crouch),
       boost: jetpackActive ? props.jetpackAccelerationBonus : 0,
-      ...(wheeled ? { engine: !broken && running && props.consumableUse > 0, surge: surge ?? undefined, steering: steeringTarget, throttle: powered ? driveThrottle : 0, handbrake: held || !this.paused && Boolean(keys.crouch),
+      ...(wheeled ? { engine: !broken && running && props.consumableUse > 0, surge: surge ?? undefined, gear: geared ?? undefined, steering: steeringTarget, throttle: powered ? driveThrottle : 0, handbrake: held || !this.paused && Boolean(keys.crouch),
         brake: held || this.paused || broken || (!powered && throttle < 0 && this.speed > 0.5) ? 1 : 0 } : undefined),
       // In the air Space and Shift are up and down, or more and less engine; W and S lean it or push the hull.
       ...(craft ? { engine: !broken && running && props.consumableUse > 0, throttle: running ? flies && comfort.invertPitch ? -throttle : throttle : 0, // Rolling on the runway W gives engine too: it is what every hand tries first.
@@ -772,7 +779,7 @@ export class VehicleSystem {
     // Crash damage can trigger an explosion that kills and dismounts the rider.
     if (this.mounted !== bike || this.game.character.isDead) return false;
     this.speed = motion.speed;
-    if (bike.userData.vehicleLinkControls && vehicleDefinition(bike)?.links?.length) bike.userData.vehicleLinkControls.revs = virtualRevs(this.speed, maxForwardSpeed, powered ? driveThrottle : 0);
+    if (bike.userData.vehicleLinkControls && vehicleDefinition(bike)?.links?.length) bike.userData.vehicleLinkControls.revs = gear ? this.gears.state(bike).revs : virtualRevs(this.speed, maxForwardSpeed, powered ? driveThrottle : 0);
     this.body.steer(this.steering, this.speed);
     if (Math.abs(this.speed) > 2.5) for (const id of this.body.heldDoors(bike)) this.body.setDoor(bike, id, false);
     if (motion.grounded && !this.grounded && this.verticalSpeed < -3) this.rumble((-this.verticalSpeed - 3) / 11);
@@ -815,7 +822,7 @@ export class VehicleSystem {
     this.syncRider(dt);
     const currentSpeedKmh = Math.abs(this.speed) * 3.6;
     this.showSpeed(dt, currentSpeedKmh, props);
-    this.feedback.drive(dt, { speed: this.speed, verticalSpeed: this.verticalSpeed, maxSpeed: maxForwardSpeed, throttle: powered ? driveThrottle : 0, grounded: this.grounded, wheels: wheeled ? this.wheeled.wheels(bike) : null, skidding: this.isSkidding && !craft, turbo: surge ? this.boost.state(bike).push : 0, craft: craft ? this.wheeled.craft(bike) : null });
+    this.feedback.drive(dt, { speed: this.speed, verticalSpeed: this.verticalSpeed, maxSpeed: maxForwardSpeed, throttle: powered ? driveThrottle : 0, grounded: this.grounded, wheels: wheeled ? this.wheeled.wheels(bike) : null, skidding: this.isSkidding && !craft, turbo: surge ? this.boost.state(bike).push : 0, ...(gear ? { gears: this.gears.state(bike), box: this.gears.of(bike)! } : undefined), craft: craft ? this.wheeled.craft(bike) : null });
     const fuel = bike.userData.logicProperties.consumableUse;
     const jetpackFuel = jetpackActive ? ` · Jetpack ${Math.ceil(jetpack.consumableUse)} / ${jetpack.maxConsumableUse}` : '';
     const craftHelp = craft?.kind === 'hover' ? 'W/S avanzar · A/D girar · Espacio subir · Shift bajar' : craft?.kind === 'legs' ? 'W/S avanzar · A/D girar · Espacio saltar' : null;
@@ -1127,6 +1134,7 @@ export class VehicleSystem {
     const bike = this.mounted!, definition = vehicleDefinition(bike);
     if (!definition) return false;
     if (code === vehicleComfort().hornKey) return hasHorn(definition.feel);
+    if (code === GEAR_KEYS.up || code === GEAR_KEYS.down) return this.gears.ask(bike, code === GEAR_KEYS.up ? 1 : -1);
     if (code === OPERATION_KEYS.door) {
       const door = operationOf(bike)?.doors === 'manual' && Math.abs(this.speed) < 2.5 ? definition.doors?.find(d => d.seat === this.seat) : undefined;
       if (door) this.body.setDoor(bike, door.id, !this.body.heldDoors(bike).includes(door.id));
@@ -1771,6 +1779,7 @@ export class VehicleSystem {
         durabilityEnabled: props.durabilityEnabled, jetpack: this.vehicleJetpackActive,
         ...(hud ? { hud } : {}),
         ...(this.boost.of(this.mounted) ? { turbo: this.boost.of(this.mounted)!.mode === 'fuel' ? undefined : this.boost.state(this.mounted!).reserve, turboActive: this.boost.state(this.mounted!).active } : undefined),
+        ...this.gears.read(this.mounted),
         ...this.instruments(),
       } : null);
       // Keep transient interaction errors visible; only replace the old driving readout.

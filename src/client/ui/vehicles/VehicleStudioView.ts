@@ -1,7 +1,7 @@
 import { onSprings, VEHICLE_FAMILIES, vehicleBlockers, type Vec3, type VehicleController } from "../../../../server/shared/vehicleContract";
 import type { ModelAnalysis, RigNote, RigPart, RigReport, RigSource } from "../../vehicles/vehicleRigs";
 import { VEHICLE_TEMPLATES } from "../../vehicles/vehicleTemplates";
-import { keyName, vehicleComfort } from "../../vehicles/vehicleComfort";
+import { GEAR_KEYS, keyName, vehicleComfort } from "../../vehicles/vehicleComfort";
 import type { HandleSpec, RigTool } from "./VehicleHandles";
 import type { SceneViewName } from "../../editor/scene/SceneViewCamera";
 import { SceneGizmo } from "../../editor/scene/SceneGizmo";
@@ -81,6 +81,8 @@ export class VehicleStudioView {
 	 this.root.append(this.top, this.left, this.right, this.card, this.stage, this.quick, this.homePage, this.note, this.file); document.body.append(this.root);
 		const options = { signal: this.abort.signal };
 		this.root.addEventListener("keydown", (event) => { const target = event.target as HTMLElement; if (!target.matches("input, textarea") || !(this.finderKey || ((event.ctrlKey || event.metaKey) && event.code === "KeyK"))) return; if (this.handleKey(event)) { event.preventDefault(); event.stopPropagation(); } }, options);
+		// A box or a slider that was just touched keeps the focus, and there is no text in it to undo: the shortcut is for the vehicle.
+		this.root.addEventListener("keydown", (event) => { if ((event.ctrlKey || event.metaKey) && ["KeyZ", "KeyY"].includes(event.code) && !this.dialog && (event.target as HTMLElement).matches("input[type=checkbox], input[type=range]") && this.studio.handleKey(event)) { event.preventDefault(); event.stopPropagation(); } }, options);
 		this.file.addEventListener("change", () => { const file = this.file.files?.[0]; this.file.value = ""; if (file) void this.studio.openFile(file); }, options);
 		// Building the panel again under the finger would let go of the slider or close the colour picker.
 		this.root.addEventListener("pointerdown", (e) => { if ((e.target as HTMLElement).matches?.("input[type=range]")) this.held = true; if (this.menu && !(e.target as HTMLElement).closest(".vv-menu-host")) { this.menu = null; this.studio.refresh(); } }, options);
@@ -196,7 +198,7 @@ export class VehicleStudioView {
 	}
 	private peekCard(): Child[] {
 		const s = this.studio, { definition: d, logic } = s.peek!.document, stops = vehicleBlockers(d), row = (label: string, value: string) => el("div", { class: "vv-fact" }, el("span", {}, label), el("b", {}, value));
-		const extras = [logic.turbo && "Turbo", logic.durabilityEnabled && "Se daña", d.doors?.length && "Puertas", s.stage3dHasLamps && "Luces"].filter(Boolean).join(", ");
+		const extras = [logic.gearbox && "Marchas", logic.turbo && "Turbo", logic.durabilityEnabled && "Se daña", d.doors?.length && "Puertas", s.stage3dHasLamps && "Luces"].filter(Boolean).join(", ");
 		return [el("h2", {}, d.name), row("Familia", familyName({ ...d, seats: [] })), row("Largo", length(d.size[2])), row("Ancho y alto", `${length(d.size[0])} × ${length(d.size[1])}`), row("Lugares", String(d.seats.length || 2)), row("Velocidad máxima", `${Math.round(Number(logic.maxSpeed ?? 22) * 3.6)} km/h`), row("Cámaras propias", String(d.cameras.length)), extras && row("Además", extras),
 			stops.length ? el("div", { class: "vv-note warn" }, el("b", {}, "Le falta para conducirse"), el("ul", {}, ...stops.map((x) => el("li", {}, x)))) : el("p", { class: "vv-ready" }, icon("check", 16), "Listo para conducir"),
 			button("Probar", () => s.startDrive(), { icon: "play", class: "primary wide", key: "peek-drive", title: "P", disabled: stops.length > 0 }), button("Editar", () => s.peek?.open(), { icon: "sliders", class: "wide", key: "peek-open" }),
@@ -313,7 +315,7 @@ export class VehicleStudioView {
 		this.line = new VehicleDash();
 		if (onSprings(d.controller)) { const cells = d.wheels.map((w) => el("span", { class: "vv-shock", title: wheelName(w, d.wheels) }, el("i"))); this.shocks = { root: el("div", { class: "vv-shocks" }, el("span", {}, "Recorrido de la suspensión"), el("div", {}, ...cells)), bars: cells.map((c) => c.firstElementChild as HTMLElement) }; }
 		const keys = d.controller === "motorbike" ? ["W S acelerar y frenar", "A D doblar", "Shift derrapar", "Espacio saltar"] : d.controller === "wheeled" ? ["W S acelerar y frenar", "A D doblar", "Shift freno de mano"] : d.controller === "tracked" ? ["W S avanzar y retroceder", "A D girar, también en el lugar", "Shift frenar"] : medium === "water" ? ["W S avanzar y retroceder", "A D timón"] : d.controller === "hover" ? ["W S avanzar y retroceder", "A D girar", ...(d.craft?.kind === "hover" && d.craft.climb > 0 ? ["Espacio subir", "Shift bajar"] : [])] : d.controller === "creature" ? ["W S avanzar y retroceder", "A D girar", "Espacio saltar"] : d.controller === "helicopter" ? ["Espacio subir", "Shift bajar", "W S inclinarse", "A D girar"] : ["Espacio más motor", "Shift menos motor y frenar", "S levantar la nariz", "W bajarla", "A D inclinar las alas"];
-		this.help.replaceChildren(...[...keys, ...(logic.turbo ? [`${keyName(vehicleComfort().turboKey)} turbo`] : []), ...(this.studio.testDrive?.system.body.has(this.studio.testDrive.object) ? [`${keyName(vehicleComfort().lightsKey)} luces`] : []), "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
+		this.help.replaceChildren(...[...keys, ...(logic.gearbox?.mode === "manual" ? [`${keyName(GEAR_KEYS.down)} ${keyName(GEAR_KEYS.up)} cambiar de marcha`] : []), ...(logic.turbo ? [`${keyName(vehicleComfort().turboKey)} turbo`] : []), ...(this.studio.testDrive?.system.body.has(this.studio.testDrive.object) ? [`${keyName(vehicleComfort().lightsKey)} luces`] : []), "G cambiar de asiento", "Esc volver"].map((k) => el("span", {}, k))); this.helpOpen = true; this.help.classList.add("on");
 		clearTimeout(this.helpTimer); this.helpTimer = window.setTimeout(() => { this.helpOpen = false; this.help.classList.remove("on"); }, medium === "air" ? 20000 : 9000);
 		this.dash.replaceChildren(...(this.customDash ? [] : [el("div", { class: "vv-line" }, this.line.element)]), this.help);
 	}

@@ -146,7 +146,7 @@ test('game physics supplies real values only inside 40 metres and while occupied
     const camera = new THREE.PerspectiveCamera(); track.game.sceneManager.camera = camera;
     track.run(0.1); assert.equal(calls, 0, 'parked'); assert.equal(track.ride(car), true);
     track.run(1, { forward: true, left: true }); assert.ok(calls > 0); assert.ok(last.values.speed > 0); assert.ok(last.values.steering > 0); assert.equal(last.values.throttle, 1);
-    assert.equal(last.values.revs, virtualRevs(track.system.speed, car.userData.logicProperties.maxSpeed, 1));
+    assert.equal(last.values.revs, track.system.gears.state(car).revs);
     assert.equal(last.values.altitude, undefined); assert.equal(last.values.turbo, undefined); assert.equal(last.values.durability, undefined);
     assert.equal(track.system.getNetworkState().linkControls.throttle, 1);
     camera.position.set(1000, 0, 0); const count = calls; track.run(0.1, { forward: true }); assert.equal(calls, count);

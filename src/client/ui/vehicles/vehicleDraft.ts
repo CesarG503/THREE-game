@@ -1,6 +1,7 @@
 import { turnVehicle } from "../../vehicles/vehicleTurn";
 import * as THREE from "three";
 import { clearRole } from "./pieceRoles";
+import { GEARED, usualGearbox } from "../../../../server/shared/vehicleGearbox";
 import { applyDriving, type DrivingProfile } from "../../../../server/shared/vehicleDriving";
 import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, trackRollers, VEHICLE_FAMILIES, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import { changeGroup, chosenUnits, groupCopies, groupPieces, movePieces, ungroup } from "../../../../server/shared/vehicleGroups";
@@ -107,6 +108,8 @@ export class VehicleDraft {
 		}
 		if (!land) d.craft = { kind: CRAFT_KIND[controller], ...drive.craft } as VehicleCraft; else delete d.craft;
 		if (controller !== "tracked") delete d.tracks;
+		// Gears come with an engine that turns wheels; what had none on purpose stays without.
+		if (!GEARED.includes(controller)) delete logic.gearbox; else if (!GEARED.includes(this.definition.controller)) logic.gearbox = usualGearbox(controller, d.feel.sound);
 		return { definition: normalizeVehicle(d), logic };
 	}
 	/** In words, what changing would do. */

@@ -25,7 +25,7 @@ function drive(id, scene) {
   box(world, [600, 0.5, 600], [0, -0.5, 0]); scene?.(world);
   car.position.set(0, -vehicleFloor(definition) + 0.02, 0);
   const [x, y, z] = definition.size, body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...car.position.toArray()));
-  car.userData = { rigidBody: body, originalScale: { x, y, z }, logicProperties: { ...logic, vehicle: definition } };
+  car.userData = { rigidBody: body, originalScale: { x, y, z }, logicProperties: { ...logic, gearbox: undefined, vehicle: definition } };
   world.createCollider(vehicleCollider(car.userData.originalScale, car.userData.logicProperties), body); world.step();
   let speed = 0, vertical = 0, time = 0;
   const samples = [], path = [];
@@ -80,7 +80,8 @@ for (const id of ['buggy', 'auto']) test(`${id}: drives as it was recorded`, t =
 test('buggy: its configuration is the one that was chosen', () => {
   const saved = JSON.parse(readFileSync(FILE, 'utf8')).buggy, { definition, logic } = freshVehicle('buggy');
   for (const key of ['handling', 'wheels', 'chassis', 'cameras', 'feel']) assert.deepEqual(definition[key], saved[key], key);
-  assert.deepEqual(logic, saved.logic);
+  // Gears came later, on top of the driving that was chosen: without them it is still the same, as the moves above check.
+  const { gearbox, ...chosen } = logic; assert.deepEqual(chosen, saved.logic); assert.equal(gearbox.gears, 4);
 });
 // The motorcycle without a definition, as it is in every old map, driven by the whole system.
 test('original motorcycle: drives as it was recorded', async t => {

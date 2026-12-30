@@ -11,6 +11,8 @@ import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
 import { apiFetch, deleteDrivingProfile, getAssetFileBlob, listDrivingProfiles, renameDrivingProfile, saveDrivingProfile, uploadAsset, type OwnDriving } from "../../platform/api";
+import type { VehicleGearbox } from "../../../../server/shared/vehicleGearbox";
+import { VehicleAudio } from "../../vehicles/VehicleAudio";
 import { DRIVING_LIMITS, readDriving, sameDriving, takeDriving, type DrivingProfile } from "../../../../server/shared/vehicleDriving";
 import { getStoredAuth } from "../../platform/auth";
 import { TestDrive } from "../../vehicles/TestDrive";
@@ -669,6 +671,8 @@ export class VehicleStudio {
 	/** Moves or lights what is chosen while it is held; nothing of this is saved. */
 	tryLink(source: string, at: number | null) { if (at === null) this.stage?.visual?.setLinks(REST); else this.stage?.tryLinks(this.definition, { [source]: at }); this.wake(); }
 	previewLamp(signal: VehicleSignal, on: boolean) { this.lampPreview = on; this.tryLamp(signal, on); this.uiDirty = true; }
+	private engineTrial: VehicleAudio | null = null;
+	hearEngine(box: VehicleGearbox) { (this.engineTrial ??= new VehicleAudio()).listen(box, this.definition.feel.sound, this.definition.feel.soundPitch); }
 	tryLamp(signal: VehicleSignal, on: boolean) { this.stage?.visual?.setLamps({ on: on && (signal === "head" || signal === "tail" || signal === "nav"), high: on && signal === "high", braking: on && signal === "brake", reverse: on && signal === "reverse", turn: on && signal === "left" ? -1 : on && signal === "right" ? 1 : 0, cabin: on && signal === "cabin", turbo: on && signal === "turbo", engine: on && signal === "beacon", time: 0 }); this.wake(); }
 	/** One click to see it inside at night: the light goes over whoever drives, and what already shines there takes the same colour. */
 	lightCabin(mood?: CabinMood) {

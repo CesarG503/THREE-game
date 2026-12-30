@@ -25,6 +25,7 @@ export const destinations: Destination[] = [
  { id: "profile", title: "Perfil de manejo", words: "conducción manejar", area: "drive", target: "Perfil" },
  { id: "speed", title: "Velocidad", words: "velocidad máxima rápido", area: "drive", target: "Velocidad máxima" },
  { id: "turbo", title: "Turbo", words: "acelerar impulso", area: "drive", fold: "game-turbo" },
+ { id: "gears", title: "Marchas y RPM", words: "caja de cambios velocidades revoluciones tacómetro automático manual embrague", area: "drive", fold: "game-gears", when: d => !d.craft },
  { id: "damage", title: "Daño", words: "golpes resistencia choques vida", area: "drive", fold: "game-damage" },
  { id: "fuel", title: "Combustible y energía", words: "gasolina consumo combustible energía", area: "drive", fold: "game-use" },
  { id: "motions", title: "Movimientos", words: "animación mover movimiento", area: "rig", fold: "add-motion", when: editable },

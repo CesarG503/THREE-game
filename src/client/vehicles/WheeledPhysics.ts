@@ -13,7 +13,7 @@ import { vehicleGravity, vehicleUp } from './VehicleGravity';
  * controller, which lets the world integrate it) covers a fraction of the ground at 15 FPS. As with the motorcycle,
  * the body is kinematic and every force is integrated here, 120 times per second of real time.
  */
-export interface WheeledControls extends BikeControls { throttle?: number; brake?: number; handbrake?: boolean; /** Up or more power, for craft. */ lift?: number; /** Someone at the controls, with fuel. */ engine?: boolean; /** Boost: extra m/s² and m/s of top speed, already eased in. */ surge?: { power: number; speed: number } }
+export interface WheeledControls extends BikeControls { throttle?: number; brake?: number; handbrake?: boolean; /** Up or more power, for craft. */ lift?: number; /** Someone at the controls, with fuel. */ engine?: boolean; /** Boost: extra m/s² and m/s of top speed, already eased in. */ surge?: { power: number; speed: number }; /** How hard this gear pushes and where it runs out. */ gear?: { pull: number; limit: number; /** m/s² taken away by the engine with the gas let go. */ hold: number } }
 /** The hardest contact of a step. */
 export interface VehicleHit { /** m/s it changed the speed of this vehicle, straight against the other thing. */ into: number; other: RAPIER.Collider | THREE.Object3D; point: THREE.Vector3; normal: THREE.Vector3 }
 /** Another vehicle close enough to touch. */
@@ -365,8 +365,9 @@ export class WheeledPhysics {
     const brake = rig.skids ? 1 : Math.max(clamp(controls.brake ?? 0, 0, 1), opposed ? Math.abs(throttle) : 0, tracks && pulled ? 1 : 0);
     // A track turns by slowing one side: at full lock a quarter of its speed is gone.
     const top = tracks ? maxSpeed * (1 - 0.25 * Math.abs(state.steer)) : maxSpeed;
+    const gearPull = controls.gear?.pull ?? 1, reach = Math.min(top, controls.gear?.limit ?? Infinity);
     const push = opposed || brake > 0.9 || (pulled && !rig.wheels.some(w => w.drive && !w.handbrake)) ? 0
-      : throttle > 0 ? throttle * power * clamp((top - speed) / Math.max(1, top * 0.06), 0, 1) : state.reversing ? throttle * power * 0.7 * clamp((reverseSpeed + speed) / 1, 0, 1) : 0;
+      : throttle > 0 ? throttle * power * gearPull * clamp((reach - speed) / Math.max(1, reach * 0.06), 0, 1) : state.reversing ? throttle * power * 0.7 * clamp((reverseSpeed + speed) / 1, 0, 1) : 0;
 
     // Steering: less angle the faster it goes, and never more than the tyres can use, measured from where it is really going.
     const w = h.steerAngle + (h.steerAngleFast - h.steerAngle) * Math.sqrt(clamp(fast / maxSpeed, 0, 1));
@@ -500,6 +501,7 @@ export class WheeledPhysics {
       if (controls.stabilize) state.angular.addScaledVector(v1.crossVectors(bodyUp, up), 22 * dt).multiplyScalar(1 - 3 * dt);
     }
     // It pushes the body and not the tyres: a boost that only made the wheels spin would be no boost. It fades before its top speed.
+    if (controls.gear?.hold && !craft && state.grounded && speed > 0) state.velocity.addScaledVector(bodyForward, -Math.min(controls.gear.hold * dt, speed));
     if (surge && !craft) state.velocity.addScaledVector(bodyForward, surge.power * clamp((maxSpeed + surge.speed - speed) / 3, 0, 1) * dt);
     if (controls.boost) state.velocity.addScaledVector(bodyForward, controls.boost * dt);
     state.velocity.clampLength(0, 90); state.angular.clampLength(0, 12);

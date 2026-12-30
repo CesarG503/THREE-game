@@ -42,7 +42,7 @@ export interface VehicleImpact {
 	repair: number;
 }
 type Range = readonly [min: number, max: number, value: number];
-export const TURBO_RANGE = { power: [1, 40, 9], speed: [0, 40, 8], duration: [0.5, 30, 3], recharge: [0.5, 120, 9], delay: [0, 20, 1], burn: [0, 20, 3], minSpeed: [0, 40, 2] } as const satisfies Record<string, Range>;
+export const TURBO_RANGE = { power: [1, 40, 15], speed: [0, 40, 12], duration: [0.5, 30, 3], recharge: [0.5, 120, 9], delay: [0, 20, 1], burn: [0, 20, 3], minSpeed: [0, 40, 2] } as const satisfies Record<string, Range>;
 export const IMPACT_RANGE = { threshold: [1, 40, 7], damage: [0, 50, 3], limit: [1, 100, 45], cooldown: [0.1, 10, 0.7], riders: [0, 100, 0], repair: [0, 50, 0] } as const satisfies Record<string, Range>;
 export const TURBO_MODES: Record<TurboMode, { name: string; hint: string }> = {
 	recharge: { name: "Recargable", hint: "Se gasta al usarlo y se llena solo" }, limited: { name: "Limitado", hint: "Lo que trae y nada más" },

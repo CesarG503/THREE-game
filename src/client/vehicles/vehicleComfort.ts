@@ -3,6 +3,8 @@ export interface VehicleComfort { shake: number; fov: number; lines: boolean; so
 export const VEHICLE_KEYS: Record<"turboKey" | "lightsKey" | "hornKey", readonly string[]> = { turboKey: ["KeyB", "KeyV", "KeyN", "KeyX", "KeyC", "ControlLeft", "AltLeft"], lightsKey: ["KeyL", "KeyK", "KeyH"], hornKey: ["KeyJ", "KeyH", "KeyK", "KeyN"] };
 /** Only read by vehicles whose creator asked for them. */
 export const OPERATION_KEYS = { engine: "KeyI", parking: "KeyP", door: "KeyO" } as const;
+/** Only with a gearbox that its creator left to be changed by hand. */
+export const GEAR_KEYS = { up: "KeyE", down: "KeyQ" } as const;
 /** What a control of the cabin does when it is clicked. */
 export const USE_NAMES = { lights: "Luces", high: "Luces altas", hazard: "Balizas", engine: "Motor", horn: "Bocina", parking: "Freno de estacionamiento", door: "Puerta" } as const;
 export const keyName = (code: string) => code.replace(/^Key/, "").replace("ControlLeft", "Ctrl").replace("AltLeft", "Alt");

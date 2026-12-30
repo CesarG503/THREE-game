@@ -18,7 +18,7 @@ export function linkSources(definition: VehicleDefinition, logic: Record<string,
 	const sources: LinkSource[] = [
 		{ id: "steering", name: "Dirección", min: -1, max: 1 }, { id: "throttle", name: "Acelerador", min: -1, max: 1 },
 		{ id: "brake", name: "Freno", min: 0, max: 1 },
-		{ id: "speed", name: "Velocidad", min: 0, max: max(logic.maxSpeed, 22) }, { id: "revs", name: "Revoluciones (estimadas)", min: 0, max: 1, estimated: true },
+		{ id: "speed", name: "Velocidad", min: 0, max: max(logic.maxSpeed, 22) }, { id: "revs", ...(logic.gearbox && typeof logic.gearbox === "object" ? { name: "Revoluciones" } : { name: "Revoluciones (estimadas)", estimated: true }), min: 0, max: 1 },
 		{ id: "fuel", name: "Combustible", min: 0, max: max(logic.maxConsumableUse, 60) },
 		{ id: "heading", name: "Rumbo", min: -180, max: 180 }, { id: "engine", name: "Motor", min: 0, max: 1 },
 	];

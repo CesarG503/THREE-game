@@ -11,7 +11,7 @@ export const VEHICLE_HUD_ITEMS = [
 ] as const;
 export type VehicleHUDId = typeof VEHICLE_HUD_ITEMS[number]['id'];
 export interface VehicleHUDData {
-  hud?: DashData['hud']; turbo?: number; turboActive?: boolean;
+  hud?: DashData['hud']; turbo?: number; turboActive?: boolean; gear?: string; rpm?: number;
   speed: number; maxSpeed: number; fuel: number; maxFuel: number;
   durability: number; maxDurability: number; durabilityEnabled: boolean; jetpack: boolean;
   /** Only vehicles made in the Studio say it. */
@@ -146,7 +146,7 @@ export class VehicleHUDWidget {
       this.inner.querySelector('[data-needle]')!.setAttribute('transform', `rotate(${-135 + fraction * 270} 128 128)`);
       this.inner.querySelectorAll('[data-tick]').forEach((el, i) => { el.textContent = String(Math.round(i * limit / 12)); });
       text.textContent = String(Math.round(value));
-      this.inner.querySelector('[data-status]')!.textContent = broken ? 'AVERIADA' : data.jetpack ? 'JETPACK ACTIVO' : value < 1 ? 'EN REPOSO' : 'EN MARCHA';
+      this.inner.querySelector('[data-status]')!.textContent = broken ? 'AVERIADA' : data.jetpack ? 'JETPACK ACTIVO' : data.gear !== undefined ? `MARCHA ${data.gear} · ${Math.round((data.rpm ?? 0) / 100) * 100} RPM` : value < 1 ? 'EN REPOSO' : 'EN MARCHA';
 
       const arcLength = 541.925;
       const offset = (1 - fraction) * arcLength;

@@ -11,8 +11,8 @@ const left = { anchor: 'bottom-left' } as const;
 export const HUD_PRESET_NAMES: Record<Preset, string> = { clasico: 'Como siempre', compacto: 'Compacto', deportivo: 'Deportivo', pesado: 'Pesado', aeronave: 'Aeronave', barco: 'Barco', criatura: 'Criatura', fantastico: 'Fantástico', minimo: 'Mínimo', ninguno: 'Ninguno' };
 export const HUD_PRESET_PIECES: Record<Preset, VehicleHudPiece[]> = {
 	clasico: [], ninguno: [], minimo: [piece('numero', 'velocidad', 0, 0, 120, 62)],
-	compacto: [piece('numero', 'velocidad', 0, 0, 150, 76), piece('barra', 'combustible', 0, 13, 150, 34, '#43d9d0')],
-	deportivo: [piece('dial', 'velocidad', 0, 0, 210, 210, '#ff5a4d'), piece('barra', 'turbo', 20, 0, 170, 38, '#ffb347'), piece('barra', 'combustible', 20, 7, 170, 38, '#ffffff')],
+	compacto: [piece('numero', 'velocidad', 0, 0, 150, 76), piece('barra', 'combustible', 0, 13, 150, 34, '#43d9d0'), piece('numero', 'marcha', 14, 0, 62, 76, '#ffb347'), piece('barra', 'revoluciones', 14, 13, 150, 34, '#ffb347')],
+	deportivo: [piece('dial', 'velocidad', 0, 0, 210, 210, '#ff5a4d'), piece('barra', 'turbo', 0, 0, 170, 38, '#ffb347', left), piece('barra', 'combustible', 0, 7, 170, 38, '#ffffff', left), piece('dial', 'revoluciones', 20, 0, 170, 170, '#ffd166'), piece('numero', 'marcha', 24, 7, 76, 76)],
 	pesado: [piece('dial', 'velocidad', 0, 0, 180, 180, '#ffb347'), piece('barra', 'durabilidad', 0, 0, 220, 44, '#ffb347', left), piece('barra', 'combustible', 0, 8, 220, 44, '#ffe0a8', left)],
 	aeronave: [piece('dial', 'velocidad', 0, 0, 170, 170, '#8fd3ff', left), piece('dial', 'altitud', 0, 0, 170, 170, '#8fd3ff'), piece('numero', 'rumbo', 0, 0, 150, 70, '#ffffff', { anchor: 'top-left', x: 43 }), piece('barra', 'motor', 17, 0, 160, 38, '#8fd3ff')],
 	barco: [piece('dial', 'rumbo', 0, 0, 180, 180, '#7be0d6'), piece('numero', 'velocidad', 18, 0, 150, 76), piece('barra', 'combustible', 18, 13, 150, 34, '#7be0d6')],
@@ -20,7 +20,7 @@ export const HUD_PRESET_PIECES: Record<Preset, VehicleHudPiece[]> = {
 	fantastico: [piece('dial', 'velocidad', 0, 0, 200, 200, '#c79aff', { font: 'serif' }), piece('barra', 'combustible', 19, 0, 190, 40, '#ffd36e', { font: 'serif' })],
 };
 /** What a piece can tell, in the words of who designs it. Only what a vehicle really measures. */
-export const HUD_DATA_NAMES: Partial<Record<Data, string>> = { velocidad: 'Velocidad', combustible: 'Combustible', turbo: 'Turbo', durabilidad: 'Estado', altitud: 'Altura', rumbo: 'Rumbo', motor: 'Potencia', avisos: 'Avisos' };
+export const HUD_DATA_NAMES: Partial<Record<Data, string>> = { velocidad: 'Velocidad', combustible: 'Combustible', turbo: 'Turbo', durabilidad: 'Estado', altitud: 'Altura', rumbo: 'Rumbo', motor: 'Potencia', marcha: 'Marcha', revoluciones: 'RPM', avisos: 'Avisos' };
 const PARTS = new Set<Data>(['combustible', 'turbo', 'durabilidad', 'motor']), COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
 const FONTS = { sans: 'var(--viper-font-display, system-ui, sans-serif)', serif: 'Georgia, "Times New Roman", serif', mono: 'ui-monospace, Consolas, monospace' };
 /** The hotbar and the way out keep their place. */
@@ -50,7 +50,7 @@ const CSS_TEXT = `
 .vhud-dial { flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--h) * .03); border-radius: 50%; background: radial-gradient(circle, rgba(9,14,22,.82) 55%, rgba(9,14,22,.5)); } .vhud-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; } .vhud-dial b { font-size: calc(var(--h) * .27); } .vhud-rumbo b { font-size: calc(var(--h) * .17); }
 .vhud-texto { align-items: center; justify-content: center; text-align: center; padding: 0 calc(var(--u) * 10); color: var(--c); font-size: calc(var(--h) * .42); overflow: hidden; }
 .vhud-imagen img { width: 100%; height: 100%; object-fit: contain; }
-.vhud-low { --c: #ff6b4a !important; }
+.vhud-low { --c: #ff6b4a !important; } .vhud-now { --c: #7dff9a !important; }
 `;
 const node = (tag: string, name = '', text = '') => { const n = document.createElement(tag); n.className = name; n.textContent = text; return n; };
 const svg = (name: string, attrs: Record<string, string>) => { const n = document.createElementNS('http://www.w3.org/2000/svg', name); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
@@ -88,18 +88,19 @@ export class VehicleHudView {
 	update(d: DashData) {
 		if (this.classic) { this.classic.update(d); return; }
 		const m = this.metrics?.() ?? getViewportMetrics(this.element) as HudMetrics, creature = d.family === 'creature' || this.layout.preset === 'criatura';
-		const values: Partial<Record<Data, number | string>> = { velocidad: Math.abs(d.speed), rumbo: d.heading, altitud: d.altitude, combustible: d.maxFuel > 0 ? d.fuel / d.maxFuel : undefined, turbo: d.turbo, durabilidad: d.durabilityEnabled && d.durability !== undefined ? d.durability / Math.max(1, d.maxDurability ?? 1) : undefined, motor: d.power, avisos: d.status || undefined };
+		const values: Partial<Record<Data, number | string>> = { velocidad: Math.abs(d.speed), rumbo: d.heading, altitud: d.altitude, combustible: d.maxFuel > 0 ? d.fuel / d.maxFuel : undefined, turbo: d.turbo, durabilidad: d.durabilityEnabled && d.durability !== undefined ? d.durability / Math.max(1, d.maxDurability ?? 1) : undefined, motor: d.power, marcha: d.gear, revoluciones: d.revs, avisos: d.status || undefined };
 		for (const e of this.entries) {
 			const p = e.piece, at = placePiece(p, m), place = `${at.left}|${at.top}|${at.width}|${at.height}`;
 			if (place !== e.place) { e.place = place; const s = e.root.style; s.left = `${at.left}px`; s.top = `${at.top}px`; s.width = `${at.width}px`; s.height = `${at.height}px`; s.setProperty('--h', `${at.height}px`); s.setProperty('--u', `${m.scale}px`); }
 			const v = values[p.data], fixed = p.type === 'texto' && !!p.text, visible = p.type === 'imagen' ? !!p.assetId : fixed || v !== undefined && (typeof v !== 'number' || Number.isFinite(v)), n = typeof v === 'number' ? v : 0, part = PARTS.has(p.data);
-			const shown = !visible ? '' : fixed ? p.text! : typeof v === 'string' ? v : p.data === 'rumbo' ? `${COMPASS[Math.round(n / 45) % 8]} ${Math.round(n) % 360}°` : String(Math.round(part ? n * 100 : n)), unit = typeof v !== 'number' ? '' : part ? '%' : p.data === 'velocidad' ? 'km/h' : p.data === 'altitud' ? 'm' : '';
-			const fraction = clamp(p.data === 'velocidad' ? n / Math.max(1, d.maxSpeed ?? 200) : p.data === 'rumbo' ? 1 : p.data === 'altitud' ? n / 200 : n, 0, 1), state = `${visible}|${shown}|${unit}|${fraction.toFixed(3)}|${creature}`;
+			const shown = !visible ? '' : fixed ? p.text! : p.data === 'revoluciones' ? String(Math.round((d.rpm ?? 0) / 100) * 100) : typeof v === 'string' ? v : p.data === 'rumbo' ? `${COMPASS[Math.round(n / 45) % 8]} ${Math.round(n) % 360}°` : String(Math.round(part ? n * 100 : n)), unit = typeof v !== 'number' ? '' : part ? '%' : p.data === 'velocidad' ? 'km/h' : p.data === 'altitud' ? 'm' : '';
+			const fraction = clamp(p.data === 'velocidad' ? n / Math.max(1, d.maxSpeed ?? 200) : p.data === 'rumbo' ? 1 : p.data === 'altitud' ? n / 200 : n, 0, 1), state = `${visible}|${shown}|${unit}|${fraction.toFixed(3)}|${creature}|${p.data === 'marcha' || p.data === 'revoluciones' ? d.light : ''}`;
 			if (state === e.last) continue; e.last = state;
 			e.root.hidden = !visible; if (!visible) continue;
 			const write = (to: HTMLElement | undefined, text: string) => { if (to && to.textContent !== text) to.textContent = text; };
 			write(e.value, p.type === 'barra' ? `${shown}${unit ? ` ${unit}` : ''}` : p.type === 'texto' && !fixed && unit ? `${shown} ${unit}` : shown); write(e.unit, unit); write(e.label, pieceName(p, creature));
-			e.root.classList.toggle('vhud-low', (p.data === 'combustible' || p.data === 'durabilidad') && fraction <= 0.2);
+			e.root.classList.toggle('vhud-low', p.data === 'revoluciones' && fraction > (d.red ?? 0.9) || p.data === 'marcha' && d.light === 'late' || (p.data === 'combustible' || p.data === 'durabilidad') && fraction <= 0.2);
+			e.root.classList.toggle('vhud-now', (p.data === 'marcha' || p.data === 'revoluciones') && (d.light === 'now' || d.light === 'good'));
 			e.rose?.setAttribute('transform', `rotate(${-Math.round(n)} 50 50)`);
 			if (p.type === 'barra') e.root.style.setProperty('--v', fraction.toFixed(3));
 			e.arc?.setAttribute('stroke-dasharray', `${(ARC * fraction).toFixed(1)} 400`); if (e.arc) (e.arc as SVGElement).style.opacity = fraction < 0.004 ? '0' : '1';

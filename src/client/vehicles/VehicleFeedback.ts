@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { VehicleCamera, VehicleDefinition, VehicleFeel, VehicleSeatId } from "../../../server/shared/vehicleContract";
+import { ENGINES, type GearState, type VehicleGearbox } from "../../../server/shared/vehicleGearbox";
 import { normalizeCameraProfiles, type CameraProfile } from "../camera/cameraProfiles";
 import { VehicleAudio, type EngineSignal } from "./VehicleAudio";
 import { VehiclesInTheWay } from "./vehiclesInTheWay";
@@ -13,7 +14,7 @@ import { VEHICLE_SURFACES, VehicleSurfaces } from "./vehicleSurface";
 import type { VehicleHit, WheelState } from "./WheeledPhysics";
 
 const clamp = THREE.MathUtils.clamp, RAD = Math.PI / 180;
-export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean; /** How much the boost pushes, 0 to 1. */ turbo?: number; craft?: Readonly<CraftState> | null }
+export interface DriveFrame { speed: number; verticalSpeed: number; maxSpeed: number; throttle: number; grounded: boolean; wheels: readonly WheelState[] | null; skidding: boolean; /** How much the boost pushes, 0 to 1. */ turbo?: number; /** Its gearbox. Absent when it has none. */ gears?: Readonly<GearState>; box?: Readonly<VehicleGearbox>; craft?: Readonly<CraftState> | null }
 
 /** What tells the driver that it is fast, heavy or sliding. Reads the real state of the vehicle and never changes it. */
 export class VehicleFeedback {
@@ -29,6 +30,7 @@ export class VehicleFeedback {
 	private shake = 0;
 	private shakeAge = 0;
 	private turbo = 0;
+	private kick = 0; private nod = 0; private buzz = 0; private popped = 0;
 	private lookingOut: THREE.Object3D | null = null;
 	private lastSpeed = 0;
 	private lastFall = 0;
@@ -41,6 +43,8 @@ export class VehicleFeedback {
 	private turn = new THREE.Quaternion();
 	private euler = new THREE.Euler();
 
+	/** The gears of what somebody else drives. */
+	gearsOf: (vehicle: THREE.Object3D, dt: number, speed: number, throttle: number) => { gears: Readonly<GearState>; box: Readonly<VehicleGearbox> } | undefined = () => undefined;
 	/** Engine and horn of any vehicle, told by whoever knows. */
 	heard: (vehicle: THREE.Object3D) => { on: boolean; horn: boolean } = () => ({ on: true, horn: false });
 
@@ -94,7 +98,7 @@ export class VehicleFeedback {
 		if (!this.vehicle || dt <= 0) return;
 		const definition = vehicleDefinition(this.vehicle), feel = definition?.feel, wheels = frame.wheels;
 		const slip = wheels ? wheels.reduce((most, w) => (w.contact ? Math.max(most, w.slip) : most), 0) : frame.skidding ? 0.8 : 0;
-		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power, turbo: frame.turbo ?? 0, loose: !!wheels?.some((w) => w.contact && w.slip > 0.25 && this.surfaces.at(w.ground) !== "road") });
+		Object.assign(this.signal, { speed: frame.speed, maxSpeed: frame.maxSpeed, throttle: frame.throttle, slip, airborne: !frame.grounded, power: frame.craft?.power, gears: frame.gears, box: frame.box, turbo: frame.turbo ?? 0, loose: !!wheels?.some((w) => w.contact && w.slip > 0.25 && this.surfaces.at(w.ground) !== "road") });
 		this.turbo = frame.turbo ?? 0;
 		if (!feel) return;
 		if (this.turbo > 0.3 && feel.dust && definition) this.flames(dt, definition);
@@ -102,10 +106,19 @@ export class VehicleFeedback {
 		this.push += (pull - this.push) * (1 - Math.exp(-5 * dt));
 		if (Math.abs(frame.speed - this.lastSpeed) > 5) this.knock(Math.abs(frame.speed - this.lastSpeed) / 14, feel.impacts);
 		if (frame.grounded && !this.wasGrounded && this.lastFall < -3) { this.knock((-this.lastFall - 3) / 11, feel.impacts); if (feel.dust) this.burst(wheels); }
+		if (frame.gears && frame.box) this.engine(dt, frame.gears, frame.box, frame.throttle, definition!);
 		this.lastSpeed = frame.speed; this.wasGrounded = frame.grounded; this.lastFall = frame.grounded ? 0 : frame.verticalSpeed;
 		this.shakeAge += dt; this.shake *= Math.exp(-7 * dt);
 		if (feel.dust && wheels) this.trail(dt, wheels, frame);
 		if (feel.dust && frame.craft?.wet && definition) this.wake(dt, frame.speed, definition);
+	}
+	/** What an engine with gears does to whoever sits on it: the nod of each change, the buzz near the red and the flame of a bang. */
+	private engine(dt: number, gears: Readonly<GearState>, box: Readonly<VehicleGearbox>, throttle: number, definition: VehicleDefinition) {
+		const red = ENGINES[box.engine].red;
+		if (gears.cut > 0 && gears.since <= dt * 1.5) this.nod = gears.shove > 0 ? 1.6 : gears.blip > 0 ? 0.6 : 1;
+		this.nod *= Math.exp(-7 * dt);
+		const wanted = gears.limiter ? 1 : throttle > 0 ? clamp((gears.revs - red + 0.12) / 0.2, 0, 0.7) : 0; this.buzz += (wanted - this.buzz) * (1 - Math.exp(-12 * dt));
+		const bang = this.audio.pops(this.vehicle!); if (bang !== this.popped) { this.popped = bang; if (definition.feel.dust) for (let i = 0; i < 2; i++) this.flames(0.03, definition); }
 	}
 	/** A blow against something: heard and felt by who is on board, with a puff where it touched. */
 	hit(vehicle: THREE.Object3D, hit: VehicleHit) {
@@ -168,7 +181,10 @@ export class VehicleFeedback {
 		if (this.vehicle && this.seat === "driver") { this.surfaces.update(dt); add(this.vehicle, true, this.signal); }
 		for (const vehicle of others) {
 			const speed = vehicle.userData.vehicleMotion?.speed ?? 0;
-			add(vehicle, vehicle === this.vehicle, { speed, maxSpeed: vehicle.userData.logicProperties?.maxSpeed ?? 22, throttle: Math.min(1, Math.abs(speed) / 8), slip: 0, airborne: false, power: vehicle.userData.vehicleMotion?.power });
+			// Only its speed arrives: gaining it is gas, losing it is not.
+			const was = vehicle.userData.heardSpeed ?? speed, gain = (speed - was) / Math.max(dt, 1e-3); vehicle.userData.heardSpeed = speed;
+			const gas = vehicle.userData.heardGas = (vehicle.userData.heardGas ?? 0.5) + ((gain < -1.5 ? 0 : Math.min(1, Math.abs(speed) / 8)) - (vehicle.userData.heardGas ?? 0.5)) * (1 - Math.exp(-8 * dt)), throttle = Math.min(1, Math.abs(speed) / 8);
+			add(vehicle, vehicle === this.vehicle, { speed, maxSpeed: vehicle.userData.logicProperties?.maxSpeed ?? 22, throttle, ...(this.gearsOf(vehicle, dt, speed, gas) ?? {}), gas, slip: 0, airborne: false, power: vehicle.userData.vehicleMotion?.power });
 		}
 		this.audio.update(driven, camera, dt);
 	}
@@ -209,10 +225,14 @@ export class VehicleFeedback {
 			const fov = view.fov + 8 * feel.camera * comfort.fov * clamp(Math.abs(this.signal.speed) / 40, 0, 1);
 			if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
 		}
-		// A short pull of the lens on top of what speed already does; whoever turned speed zoom off never sees it.
-		if (this.turbo > 0.01) { const fov = camera.fov + 5 * this.turbo * comfort.fov * feel.camera; camera.fov += (fov - camera.fov) * (1 - Math.exp(-4 * dt)); camera.updateProjectionMatrix(); }
+		// The lens opens at once and stays a little open, on top of what speed already does; whoever turned speed zoom off never sees it. Only the lens: a new layer of effects would stop the picture to be prepared.
+		this.kick += ((this.turbo > 0.05 ? 1 : 0) - this.kick) * (1 - Math.exp(-2.2 * dt));
+		if (this.turbo > 0.01) { const fov = camera.fov + (8 + 9 * (1 - this.kick)) * this.turbo * comfort.fov * feel.camera; camera.fov += (fov - camera.fov) * (1 - Math.exp(-9 * dt)); camera.updateProjectionMatrix(); }
 		const lag = clamp(this.push * 0.014 * feel.camera * comfort.shake, -0.32, 0.32) * (mounted ? 0.12 : 1);
 		const jolt = this.shake * comfort.shake * Math.sin(this.shakeAge * 34) * (mounted ? 0.05 : 0.16);
+		// Tenths of a degree and millimetres: felt, never read as a shaking picture.
+		const sway = feel.camera * comfort.shake;
+		if (sway && (this.nod > 0.01 || this.buzz > 0.02)) camera.quaternion.multiply(this.turn.setFromEuler(this.euler.set((-this.nod * 0.011 + this.buzz * 0.0011 * Math.sin(this.shakeAge * 97)) * sway, 0, this.buzz * 0.0009 * Math.sin(this.shakeAge * 83) * sway, "YXZ")));
 		if (lag) camera.position.add(this.tmp.set(0, 0, lag).applyQuaternion(vehicle.quaternion));
 		if (Math.abs(jolt) > 0.0005) camera.position.addScaledVector(vehicleUp(vehicle), jolt);
 		camera.updateMatrixWorld();

@@ -1,6 +1,6 @@
 export const HUD_PRESETS = ["clasico", "compacto", "deportivo", "pesado", "aeronave", "barco", "criatura", "fantastico", "minimo", "ninguno"] as const;
 export const HUD_PIECES = ["dial", "barra", "numero", "texto", "imagen"] as const;
-export const HUD_DATA = ["velocidad", "rumbo", "altitud", "combustible", "turbo", "durabilidad", "motor", "luces", "freno", "avisos"] as const;
+export const HUD_DATA = ["velocidad", "rumbo", "altitud", "combustible", "turbo", "durabilidad", "motor", "luces", "freno", "avisos", "marcha", "revoluciones"] as const;
 export interface VehicleHudPiece {
 	type: typeof HUD_PIECES[number]; data: typeof HUD_DATA[number]; x: number; y: number; width: number; height: number;
 	anchor: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "center"; color: string; opacity: number; font: "sans" | "serif" | "mono"; order: number;

@@ -46,3 +46,14 @@ test('everything it started is stopped', () => {
   const audio = new VehicleAudio(), c = contexts.at(-1); play(audio, new THREE.Object3D(), 'helicopter', { power: 1 }); audio.dispose();
   assert.equal(c.made.filter(n => n.live && n.type !== undefined && n.kind === 'osc').length, 0); assert.equal(audio.active, 0);
 });
+test('each engine is drawn from its own firing: it closes on itself, never clips and sounds different from the rest', async () => {
+  const { drawEngine } = await server.ssrLoadModule('/src/client/vehicles/engineSound.ts'), { ENGINES } = await server.ssrLoadModule('/server/shared/vehicleGearbox.ts');
+  const print = (d) => { const bands = [60, 120, 250, 500, 1000, 2000].map(hz => { let re = 0, im = 0, sum = 0; for (let k = 0; k < 6; k++) { re = im = 0; const f = hz * (1 + k * 0.13); for (let i = 0; i < d.length; i += 2) { re += d[i] * Math.cos(2 * Math.PI * f * i / 24000); im += d[i] * Math.sin(2 * Math.PI * f * i / 24000); } sum += re * re + im * im; } return Math.sqrt(sum); }), all = Math.hypot(...bands); return bands.map(b => b / all); };
+  const seen = {};
+  for (const id of Object.keys(ENGINES)) for (const revs of [0.2, 0.48, 0.9]) {
+    const load = drawEngine(id, revs, true, 24000), coast = drawEngine(id, revs, false, 24000);
+    for (const d of [load, coast]) { let top = 0, step = 0; for (let i = 0; i < d.length; i++) { assert.ok(Number.isFinite(d[i])); top = Math.max(top, Math.abs(d[i])); if (i) step = Math.max(step, Math.abs(d[i] - d[i - 1])); } assert.ok(top > 0.1 && top < 0.63, `${id} ${revs} ${top}`); assert.ok(Math.abs(d[0] - d.at(-1)) <= step, `${id} ${revs} seam`); }
+    if (revs === 0.48) seen[id] = print(load);
+  }
+  const ids = Object.keys(seen); ids.forEach((a, i) => ids.slice(i + 1).forEach(b => assert.ok(Math.hypot(...seen[a].map((v, k) => v - seen[b][k])) > 0.12, `${a} and ${b} sound alike`)));
+});

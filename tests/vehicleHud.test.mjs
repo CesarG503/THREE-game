@@ -35,8 +35,8 @@ test('presets render once, missing data stays hidden and creatures say energy', 
     writes = 0; view.update(data); assert.equal(writes, 0);
     const missing = new VehicleHudView({ preset: 'deportivo', pieces: [] }); missing.update(data); assert.equal(missing.element.children[1].hidden, true);
     const dash = new VehicleDash(); dash.update(data);
-    assert.equal(dash.element.children[1].children[3].children[0].textContent, 'Energía');
-    assert.equal(dash.element.children[2].textContent, 'SIN ENERGÍA');
+    assert.equal(dash.element.children[2].children[3].children[0].textContent, 'Energía');
+    assert.equal(dash.element.children[3].textContent, 'SIN ENERGÍA');
   } finally { globalThis.document = oldDocument; globalThis.window = oldWindow; }
 });
 after(async () => { await server?.close(); });
@@ -84,7 +84,9 @@ test('a piece stays where it is dropped, and by the same corner on another scree
   for (const [name, pieces] of Object.entries(HUD_PRESET_PIECES)) for (const m of [wide, small, phone]) {
     const boxes = pieces.map(p => placePiece(p, m));
     for (const b of boxes) assert.ok(b.left >= 0 && b.top >= 55 && b.left + b.width <= m.width && b.top + b.height <= m.height - 99, `${name} ${m.width}`);
-    boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a.left + a.width <= b.left + 1 || b.left + b.width <= a.left + 1 || a.top + a.height <= b.top + 1 || b.top + b.height <= a.top + 1, `${name} ${m.width}: overlap ${JSON.stringify([a, b])}`)));
+    // The gear is read inside the dial of the revs, on purpose.
+    const inside = (a, b) => a.left <= b.left && a.top <= b.top && a.left + a.width >= b.left + b.width && a.top + a.height >= b.top + b.height;
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b, k) => assert.ok(pieces[i].data === 'revoluciones' && pieces[i + 1 + k].data === 'marcha' && inside(a, b) || a.left + a.width <= b.left + 1 || b.left + b.width <= a.left + 1 || a.top + a.height <= b.top + 1 || b.top + b.height <= a.top + 1, `${name} ${m.width}: overlap ${JSON.stringify([a, b])}`)));
   }
 });
 

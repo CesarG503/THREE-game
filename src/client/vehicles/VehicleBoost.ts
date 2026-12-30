@@ -18,11 +18,11 @@ export class VehicleBoost {
     if (!state) this.states.set(vehicle, state = { ...newTurboState(), push: 0 });
     return state;
   }
-  /** What it adds now, already eased: it comes in over a third of a second and leaves the same way. */
+  /** What it adds now, already eased: it hits at once and leaves over a third of a second. */
   step(vehicle: THREE.Object3D, dt: number, input: Parameters<typeof stepTurbo>[3]): { power: number; speed: number; burn: number } | null {
     const turbo = this.of(vehicle); if (!turbo) return null;
     const state = this.state(vehicle), wanted = stepTurbo(turbo, state, dt, input);
-    state.push += Math.max(-dt / 0.35, Math.min(dt / 0.3, wanted - state.push));
+    state.push += Math.max(-dt / 0.35, Math.min(dt / 0.12, wanted - state.push));
     // Without fuel, or broken, nothing pushes: only the speed it had is let go little by little.
     return state.push > 0 ? { power: input.able ? turbo.power * state.push : 0, speed: turbo.speed * state.push, burn: turbo.mode === 'fuel' && state.active ? turbo.burn : 0 } : null;
   }

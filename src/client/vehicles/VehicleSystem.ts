@@ -1238,7 +1238,7 @@ export class VehicleSystem {
       state.speed = motion.speed;
       state.verticalSpeed = motion.verticalSpeed;
       const turning = wheeled ? this.wheeled.craft(bike)?.power : undefined;
-      bike.userData.vehicleMotion = { speed: state.speed, verticalSpeed: state.verticalSpeed, lean: 0, ...(turning === undefined ? undefined : { power: turning }) };
+      bike.userData.vehicleMotion = { speed: state.speed, verticalSpeed: state.verticalSpeed, lean: 0, grounded: motion.grounded, ...(turning === undefined ? undefined : { power: turning }) };
       if (turning !== undefined) bike.spinRotors?.(turning, dt);
       if (wheeled) bike.poseWheels?.(this.wheeled.wheels(bike), 0);
       else bike.animateMotorbike?.(motion.travel * Math.sign(state.speed), 0, 0);
@@ -1668,7 +1668,9 @@ export class VehicleSystem {
         if (state.autoStabilize !== undefined) bike.userData.logicProperties.autoStabilize = state.autoStabilize;
         if (state.landingAssistEnabled !== undefined) bike.userData.logicProperties.landingAssistEnabled = state.landingAssistEnabled;
         if (state.landingAssistMode !== undefined) bike.userData.logicProperties.landingAssistMode = state.landingAssistMode;
-        bike.userData.vehicleMotion = { speed: state.speed, verticalSpeed: state.verticalSpeed ?? 0, lean: state.lean, ...(state.power === undefined ? undefined : { power: state.power }) };
+        bike.userData.vehicleMotion = { speed: state.speed, verticalSpeed: state.verticalSpeed ?? 0, lean: state.lean,
+          // Climbing also changes the height: only its driver knows whether it touches the ground.
+          ...(typeof state.surfaceSupported === 'boolean' ? { grounded: state.surfaceSupported } : undefined), ...(state.power === undefined ? undefined : { power: state.power }) };
         if (state.power !== undefined) bike.spinRotors?.(state.power, frameDt);
         bike.userData.logicProperties.consumableUse = Math.max(0, Math.min(state.fuel, bike.userData.logicProperties.maxConsumableUse));
         if (isRigid(bike)) this.poseRemoteWheels(bike, state, frameDt);

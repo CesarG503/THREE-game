@@ -123,3 +123,13 @@ test('GLB loading retains clips from the file', async () => {
   const root = new THREE.Group(), node = new THREE.Group(); node.name = 'root'; root.add(node); const clip = new THREE.AnimationClip('paso', 1, [new THREE.VectorKeyframeTrack('root.position', [0, 1], [0, 0, 0, 1, 2, 3])]);
   const bytes = await new GLTFExporter().parseAsync(root, { binary: true, animations: [clip] }), loaded = await model.readVehicleFile(bytes); assert.equal(loaded.animations.length, 1); assert.equal(loaded.animations[0].name, 'paso');
 });
+test('a creature that someone else rides up a slope walks, and only flies when its driver says it left the ground', async () => {
+  const { VehicleSystem } = await server.ssrLoadModule('/src/client/vehicles/VehicleSystem.ts'); const definition = templates.freshVehicle('buggy').definition, horse = new THREE.Group(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200); let seen;
+  horse.position.z = -10; horse.animate = (dt, state) => { seen = state; }; horse.userData = { uuid: 'horse', originalScale: { x: definition.size[0], y: definition.size[1], z: definition.size[2] }, logicProperties: { vehicle: definition, maxSpeed: 20, maxConsumableUse: 60, consumableUse: 60 } };
+  const receiver = Object.assign(Object.create(VehicleSystem.prototype), { game: { networkManager: { remotePlayers: new Map([['other', { state: { motorbike: null } }]]) }, sceneManager: { camera }, character: { getPosition: () => new THREE.Vector3() } }, mounted: null, seat: null,
+    body: { receive() {} }, durability: { receive() {} }, boost: { receive() {} }, coasting: new Map(), recoverySensors: new WeakMap(), remoteMotionSamples: new WeakMap(), networkGravityFrame: () => new THREE.Quaternion(), applyRemoteTransform() {}, poseRemoteWheels() {}, endBikeTracks() {}, wheeled: { craft: () => null } });
+  Object.defineProperty(receiver, 'bikes', { value: [horse] });
+  const packet = { uuid: 'horse', seat: 'driver', position: { x: 0, y: 0, z: 0 }, yaw: 0, fuel: 30, speed: 10, verticalSpeed: 2.6, steering: 0, lean: 0, riderLean: 0, seatHeight: 1, seatOffsetZ: 0 };
+  const as = (surfaceSupported) => { receiver.receiveSeat('other', { ...packet, surfaceSupported }); receiver.syncRemote(0.016); receiver.updateVisualMotions(0.016); return seen.grounded; };
+  assert.equal(as(true), true); assert.equal(as(false), false); assert.equal(as(undefined), false, 'a game that does not say it is still read by its height');
+});

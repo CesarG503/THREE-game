@@ -1,4 +1,6 @@
 import { portalGeometry } from "../editor/PortalSize"
+import { blockType } from "../blocks/Catalog";
+import { makeBlock } from "../blocks/BlockWorld";
 import { RANDOM_AREA, areaDefaults, radiusGuide } from "../placement/RandomArea";
 import { syncDoorBody } from "../utils/Doors";
 import { pickStandable } from "../actors/actorPath";
@@ -716,7 +718,9 @@ export class MapObjectItem extends Item {
     let object3D: any;
     const collidersDesc: any[] = [];
 
-    if(this.type===PAINT_AREA){
+    if(this.type===blockType){
+      object3D=makeBlock(scene,world,this,collidersDesc);
+    } else if(this.type===PAINT_AREA){
       this.logicProperties={...defaultArea,...this.logicProperties};
       object3D=areaMesh(this.scale);
     } else if (isShaderProp(this.type)) {
@@ -1886,6 +1890,6 @@ export class MapObjectItem extends Item {
       object3D.bounds.expandByScalar(0.5);
     }
 
-    console.log(`Spawned ${this.type} at`, position);
+    if (this.type !== blockType) console.log(`Spawned ${this.type} at`, position);
   }
 }

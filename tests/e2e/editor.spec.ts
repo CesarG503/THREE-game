@@ -8636,3 +8636,325 @@ test('sword skills keep impact settings across service themes and restore the ac
   await expect(stage).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('Java blocks snap like the small cube, batch exposed faces, connect and survive a map reload', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.evaluate(() => {
+    const m = (window as any).game.constructionMenu;
+    if (!m.isVisible) m.toggle();
+  });
+  await page.getByText('Librería de Objetos', { exact: true }).click();
+  const section = page.locator('.java-blocks');
+  await section.locator('summary').click();
+  const stone = section.locator('[data-block="minecraft:stone"]');
+  await expect(section.locator('[data-block] img[src]')).toHaveCount(41, { timeout: 20000 });
+  await stone.click();
+  await page.locator('.jb-inspector').getByLabel('Ajustar a cuadrícula').check();
+  await page.getByRole('button', { name: 'Equipar bloque' }).click();
+  await expect(page.locator('.jb-inspector output')).toContainText('Equipado');
+  await page.screenshot({ path: info.outputPath('catalogo.png') });
+  const placed = await page.evaluate(() => {
+    const g = (window as any).game,
+      m = g.constructionMenu,
+      p = g.placementManager,
+      s = g.sceneManager.scene;
+    const block = g.inventoryManager.getCurrentItem();
+    const cube = m.libraryItems.find((i: any) => i.name === 'Cubo Pequeño');
+    m.toggle();
+    const cam = p.camera;
+    p.isPointerOverCanvas = true;
+    p.pointerNDC.set(0, 0);
+    p.setAerialGrid(true);
+    p.aerialGridFixed = true;
+    p.aerialCollider.position.y = 10;
+    function at(item: any, x: number, y: number, z: number) {
+      cam.position.set(x, y, z);
+      cam.lookAt(12.5, 10.5, 12.5);
+      cam.updateMatrixWorld(true);
+      s.updateMatrixWorld(true);
+      return p.update(item, 0)?.toArray();
+    }
+    const a = at(cube, 12.5, 16, 12.5),
+      b = at(block, 12.5, 16, 12.5);
+    const use = () => block.use({ scene: s, world: g.world, placementManager: p, game: g });
+    if (!use()) throw Error('No base');
+    p.setAerialGrid(false);
+    const c = at(block, 18, 10.5, 12.5);
+    if (!use()) throw Error('No side');
+    const d = at(block, 12.5, 16, 12.5);
+    if (!use()) throw Error('No stack');
+    return { a, b, c, d };
+  });
+  expect(placed).toEqual({
+    a: [12.5, 10, 12.5],
+    b: [12.5, 10, 12.5],
+    c: [13.5, 10, 12.5],
+    d: [12.5, 11, 12.5],
+  });
+  const chunks = () =>
+    page.evaluate(() =>
+      (window as any).game.sceneManager.scene.children
+        .filter((o: any) => o.userData.blockChunk)
+        .map((o: any) => o.geometry.index.count),
+    );
+  await expect.poll(chunks).toEqual([14 * 6]);
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    const saved = g.saveMap();
+    const base = saved.objects.find((o: any) => o.type === 'java_block');
+    for (const [i, id] of [
+      'oak_fence',
+      'oak_fence',
+      'oak_stairs',
+      'red_bed',
+      'oak_door',
+      'poppy',
+      'water',
+      'rail',
+      'oak_slab',
+    ].entries()) {
+      const o = structuredClone(base);
+      delete o.uuid;
+      o.logicProperties.blockId = 'minecraft:' + id;
+      o.pos = { x: 14.5 + i, y: 10.5, z: 12.5 };
+      o.originalScale = { x: 1, y: id === 'oak_door' ? 2 : 1, z: id === 'red_bed' ? 2 : 1 };
+      saved.objects.push(o);
+    }
+    g.loadMap(saved);
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const g = (window as any).game;
+        return g.sceneManager.scene.children
+          .filter((o: any) => o.userData.mapObjectType === 'java_block' && o.shape)
+          .map((o: any) => o.userData.rigidBody.numColliders());
+      }),
+    )
+    .toMatchObject([1, 1, 1, 5, 3, 2, 7, expect.any(Number), 0, 0, 0, 1]);
+  expect((await chunks()).length).toBeLessThan(7);
+  expect(errors).toEqual([]);
+});
+
+test('Java resource ZIP replaces a live atlas, loads custom multipart models and restores the bundled fallback', async ({
+  page,
+}, info) => {
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const png = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#e51100';
+    ctx.fillRect(0, 0, 32, 32);
+    ctx.fillStyle = '#1166ff';
+    ctx.fillRect(0, 32, 32, 32);
+    const menu = (window as any).game.constructionMenu;
+    if (!menu.isVisible) menu.toggle();
+    return c.toDataURL().split(',')[1]!;
+  });
+  const root = 'Mi pack/assets/';
+  zip.file(root + 'minecraft/textures/block/stone.png', png, { base64: true });
+  zip.file(
+    root + 'minecraft/textures/block/stone.png.mcmeta',
+    JSON.stringify({ animation: { frames: [0, { index: 1, time: 2 }], frametime: 2 } }),
+  );
+  zip.file(
+    root + 'demo/blockstates/prueba.json',
+    JSON.stringify({
+      multipart: [
+        { apply: { model: 'demo:block/superior' } },
+        {
+          when: { OR: [{ axis: 'y' }, { axis: 'z' }] },
+          apply: { model: 'demo:block/superior', y: 90, uvlock: true },
+        },
+      ],
+    }),
+  );
+  zip.file(
+    root + 'demo/models/block/superior.json',
+    JSON.stringify({
+      parent: 'demo:block/base',
+      textures: { alias: '#piedra', piedra: { sprite: 'minecraft:block/stone', force_translucent: true } },
+    }),
+  );
+  zip.file(
+    root + 'demo/models/block/base.json',
+    JSON.stringify({
+      elements: [
+        {
+          from: [0, 0, 0],
+          to: [8, 16, 8],
+          faces: { up: { texture: '#alias', uv: [0, 0, 8, 16], rotation: 90, tintindex: 0 } },
+        },
+      ],
+    }),
+  );
+  await page.getByText('Librería de Objetos', { exact: true }).click();
+  const section = page.locator('.java-blocks');
+  await section.locator('summary').click();
+  await section.locator('[data-block="minecraft:stone"]').dblclick();
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.inventoryManager
+      .getCurrentItem()
+      .spawnObject(g.sceneManager.scene, g.world, { x: 3.5, y: 0, z: 3.5 }, 0);
+  });
+  await section
+    .locator('input[accept=".zip"]')
+    .setInputFiles({
+      name: 'prueba.zip',
+      mimeType: 'application/zip',
+      buffer: await zip.generateAsync({ type: 'nodebuffer' }),
+    });
+  await expect(section.locator('output')).toContainText('Pack aplicado.');
+  await section.locator('[data-block="demo:prueba"]').click();
+  await expect(page.locator('.jb-inspector').getByLabel('Tinte de bioma')).toBeVisible();
+  const data = await page.evaluate(async () => {
+    const path = '/src/client/blocks/BlockWorld.ts';
+    const { blocks } = await import(path);
+    const g = (window as any).game;
+    const world = blocks(g.sceneManager.scene);
+    const shape = await world.models.get('demo:prueba');
+    const stone = await world.models.get('minecraft:stone');
+    const { x, y, w, page } = shape.faces[0].tile;
+    const sample = (time: number) => {
+      world.models.atlas.update(time);
+      return Array.from(page.ctx.getImageData(x, y, 1, 1).data);
+    };
+    const current = g.sceneManager.scene.children.find((o: any) => o.userData.mapObjectType === 'java_block');
+    return {
+      faces: shape.faces.length,
+      blend: shape.faces[0].blend,
+      w,
+      red: sample(0),
+      blue: sample(100),
+      shared: stone === current.shape,
+      fallback: (await world.models.get('minecraft:oak_planks')).faces[0].tile.w,
+    };
+  });
+  expect(data).toEqual({
+    faces: 2,
+    blend: true,
+    w: 32,
+    red: [229, 17, 0, 255],
+    blue: [17, 102, 255, 255],
+    shared: true,
+    fallback: 64,
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => !!(window as any).game?.constructionMenu);
+  await page.evaluate(() => {
+    const m = (window as any).game.constructionMenu;
+    if (!m.isVisible) m.toggle();
+  });
+  await section.locator('summary').click();
+  await expect(section.locator('[data-block="demo:prueba"]')).toBeVisible();
+  await section.getByRole('button', { name: 'Restaurar' }).click();
+  await expect(section.locator('output')).toContainText('original restaurado');
+  await expect(section.locator('[data-block="demo:prueba"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Java palette uses real sprites, culls across chunk boundaries and releases empty chunks', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const result = await page.evaluate(async () => {
+    const base = '/src/client/blocks/',
+      items = '/src/client/items/MapObjectItem.ts';
+    const { blocks, disposeBlocks } = await import(base + 'BlockWorld.ts');
+    const { palette, dimensions } = await import(base + 'Catalog.ts');
+    const { MapObjectItem } = await import(items);
+    const g = (window as any).game;
+    const scene = new g.sceneManager.scene.constructor();
+    const runtime = blocks(scene);
+    await runtime.ready;
+    const missing = [];
+    for (const [id] of palette) {
+      const shape = await runtime.models.get('minecraft:' + id);
+      if (shape.faces.some((f: any) => f.tile.missing)) missing.push(id);
+    }
+    const stone = new MapObjectItem('stone', 'Piedra', 'java_block', '', 0xffffff, dimensions('stone'));
+    stone.logicProperties = { blockId: 'minecraft:stone' };
+    for (let x = -16; x < 16; x++)
+      for (let z = 0; z < 16; z++) stone.spawnObject(scene, null, { x: x + 0.5, y: 0, z: z + 0.5 }, 0);
+    const counts = () =>
+      scene.children.filter((c: any) => c.userData.blockChunk).map((c: any) => c.geometry.index.count / 6);
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) {
+        runtime.update();
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    };
+    await settle();
+    const full = counts();
+    for (const node of scene.children.slice())
+      if (node.userData.isMapObject && node.position.x < 0) scene.remove(node);
+    await settle();
+    const half = counts();
+    for (const node of scene.children.slice()) if (node.userData.isMapObject) scene.remove(node);
+    await settle();
+    const empty = counts();
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const place = (id: string, x: number, y: number, z: number, turn = 0) => {
+      const it = new MapObjectItem(id, id, 'java_block', '', 0xffffff, dimensions(id));
+      it.logicProperties = { blockId: 'minecraft:' + id };
+      it.spawnObject(scene, null, { x: x + 0.5, y, z: z + 0.5 }, turn);
+    };
+    for (let x = 0; x < 9; x++)
+      for (let z = 0; z < 7; z++) {
+        const pond = x < 3 && z >= 4;
+        place(pond ? 'water' : z === 3 ? 'cobblestone' : 'grass_block', x, 0, z);
+        if ((x === 0 || x === 8 || z === 0) && z < 4) place('oak_fence', x, 1, z);
+      }
+    for (let y = 1; y <= 3; y++) place('oak_log', 1, y, 1);
+    for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) place('oak_leaves', x, 4, z);
+    place('oak_leaves', 1, 5, 1);
+    for (let i = 0; i < 3; i++) {
+      place('stone_bricks', 4, 1 + i, 1);
+      place('stone_bricks', 6, 1 + i, 1);
+      place('oak_slab', 4 + i, 4, 1);
+    }
+    place('oak_planks', 5, 3, 1);
+    place('oak_door', 5, 1, 1, 3);
+    place('oak_stairs', 5, 1, 2, 3);
+    place('red_bed', 7, 1, 3);
+    place('torch', 4, 1, 2);
+    place('torch', 6, 1, 2);
+    place('poppy', 3, 1, 4);
+    place('short_grass', 4, 1, 5);
+    place('fern', 2, 1, 2);
+    place('dandelion', 6, 1, 5);
+    place('bookshelf', 7, 1, 4);
+    await settle();
+    const camera = new THREE.OrthographicCamera(-6.8, 6.8, 5.1, -5.1, 0.1, 100);
+    camera.position.set(11, 10, 16);
+    camera.lookAt(4.5, 2.4, 3.5);
+    const sun = new THREE.DirectionalLight(0xffeed1, 2.15);
+    sun.position.set(-4, 8, 3);
+    scene.add(sun, new THREE.HemisphereLight(0xffffff, 0xc0cfed, 1.9));
+    scene.background = new THREE.Color('#afd6f8');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(960, 720);
+    renderer.render(scene, camera);
+    const png = renderer.domElement.toDataURL().split(',')[1]!;
+    renderer.dispose();
+    disposeBlocks(scene);
+    return { missing, full, half, empty, png };
+  });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(info.outputPath('bloques.png'), Buffer.from(result.png, 'base64'));
+  expect(result.missing).toEqual([]);
+  expect(result.full).toEqual([560, 560]);
+  expect(result.half).toEqual([576]);
+  expect(result.empty).toEqual([]);
+  expect(errors).toEqual([]);
+});

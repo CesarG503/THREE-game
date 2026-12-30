@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { SERVICE_THEME } from './src/client/serviceTheme.ts';
 import { resolve } from 'node:path';
+import { readdirSync, existsSync } from 'node:fs';
 
 const clientRoot = fileURLToPath(new URL('./src/client', import.meta.url));
 const uiEngineRoot = fileURLToPath(new URL('./packages/ui-engine/src', import.meta.url));
@@ -10,10 +11,18 @@ const uiThemeMinimalRoot = fileURLToPath(new URL('./packages/ui-theme-minimal/sr
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const blockPack = resolve(clientRoot, '../../public/assets/texture_pack/Simplista 64x R36/assets');
   const apiTarget = env.API_PROXY_TARGET || `http://127.0.0.1:${env.PORT || '8085'}`;
   return {
   root: '.',
   publicDir: 'public',
+  // Index public resources without bundling their images or probing missing URLs.
+  define: {
+    'import.meta.env.BLOCK_PACK_FILES': JSON.stringify(existsSync(blockPack)
+      ? readdirSync(blockPack, { recursive: true, encoding: 'utf8' })
+        .filter(p => /\.(json|png|mcmeta)$/.test(p) && !/_[ns]\.png|\/optifine\//.test(p))
+      : []),
+  },
   appType: 'spa',
   plugins: [{
     name: 'viper-vite-services',

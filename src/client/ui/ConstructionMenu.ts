@@ -13,6 +13,7 @@ import { environmentGroup, setupEnvironmentMenu, syncEnvironmentRanges } from ".
 import { injectConstructionLibraryStyles } from "./constructionLibraryStyles";
 import {SwordItem} from "../items/SwordItem";
 import {swordPanel} from "./SwordPanel";
+import { blockPanel } from "../blocks/BlockPanel";
 import {RiftItem} from "../items/RiftItem";
 import {riftPanel} from "./RiftPanel";
 import {celestialSettings,lunarPosition,moonPhase} from '../platform/CelestialSettings';
@@ -709,6 +710,7 @@ export class ConstructionMenu {
         this.libraryLeftCol.appendChild(sectionVehicles);
         this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type), "sparkles"));
         this.libraryLeftCol.appendChild(sectionConstruction);
+        this.libraryLeftCol.appendChild(blockPanel(this));
         this.libraryLeftCol.appendChild(sectionWeapons);
         this.libraryLeftCol.appendChild(swordPanel(this,this.libraryItems.find(i=>i instanceof SwordItem) as SwordItem));
         this.libraryLeftCol.appendChild(riftPanel(this,this.libraryItems.find(i=>i instanceof RiftItem)));
@@ -898,6 +900,8 @@ export class ConstructionMenu {
         checkSnap.addEventListener("change", (e) => {
             if (this.game.placementManager) {
                 this.game.placementManager.snapToGrid = e.target.checked;
+                const mirror = this.panelPlaceholder?.querySelector('.jb-inspector input[type=checkbox]');
+                if (mirror) mirror.checked = checkSnap.checked;
             }
         });
 

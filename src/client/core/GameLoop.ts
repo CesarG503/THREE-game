@@ -1,4 +1,5 @@
 import { DayCycle } from "../platform/dayCycle";
+import { updateBlocks } from "../blocks/BlockWorld";
 import { byKind } from "../map/byKind";
 import { LiquidFX } from "../weapons/LiquidFX";
 import { BallisticRibbon } from "../weapons/BallisticRibbon";
@@ -863,6 +864,7 @@ export function animate(this: any) {
 	this.blade?.update();
 	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
+	updateBlocks(this.sceneManager.scene);
 	ribbons.finishFrame(this);
 
 	if (this.floatingTextManager) {

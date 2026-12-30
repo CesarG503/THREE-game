@@ -1,4 +1,6 @@
 import { equipInitialInventory } from "./items/InitialInventory"
+import { disposeBlocks } from "./blocks/BlockWorld";
+import { blockType } from "./blocks/Catalog";
 import { RoomMaps } from "./platform/roomMaps";
 import { PlaySession } from "./network/PlaySession";
 import { editableHit } from "./placement/RandomArea";
@@ -913,6 +915,7 @@ export class Game {
 							source.textureAssetId,
 							source.textureSettings
 						);
+						if (source.type === blockType) newItem.iconPath = source.iconPath;
 						if (source.logicProperties) {
 							newItem.logicProperties = { ...source.logicProperties };
 						}
@@ -1351,6 +1354,7 @@ export class Game {
 		if (this.sceneManager?.scene) {
 			this.paintSystem?.dispose();
 			LiquidFX.dispose(this.sceneManager.scene);
+			disposeBlocks(this.sceneManager.scene);
 			BallisticRibbon.dispose(this.sceneManager.scene);
 		}
 		this.fxBlasterSystem?.Destroy?.();

@@ -1,4 +1,6 @@
 import { RANDOM_AREA } from "../placement/RandomArea";
+import { blockType } from "../blocks/Catalog";
+import { BlockGhost } from "../blocks/BlockGhost";
 import { CHECKPOINT, CHECKPOINT_WALL } from "../checkpoints/CheckpointCircuit";
 import { getGravityQuaternion } from '../utils/GravityOrientation';
 import { createMotorbikeModel } from "../vehicles/MotorbikeModel";
@@ -43,6 +45,7 @@ export class PlacementManager {
     aerialCollider: THREE.Mesh | null;
     aerialVisual: THREE.Group | null;
     ghostBoxMesh: THREE.Mesh | null;
+    private blockGhost = new BlockGhost();
     ghostSphereMesh: THREE.Mesh | null;
     ghostCylinderMesh: THREE.Mesh | null;
     ghostRampMesh: THREE.Mesh | null;
@@ -869,7 +872,7 @@ export class PlacementManager {
             const segments = getTubeSegments(item.scale);
             const totalLen = segments.reduce((sum, s) => sum + (s.length || 2.0), 0);
             size.set(r * 2, totalLen, r * 2);
-        } else if (item.constructor.name === "MapObjectItem") {
+        } else if (item.type === blockType || item.constructor.name === "MapObjectItem") {
             size.set(item.scale.x || 1, item.scale.y || 1, item.scale.z || 1);
         } else if (item.id.includes("pad")) {
             size.set(3, 0.2, 3);
@@ -1114,6 +1117,7 @@ export class PlacementManager {
      * @returns {THREE.Vector3|null} - Punto de impacto válido o null
      */
     update(item, rotationIndex, playerPosition, playerGravity = new THREE.Quaternion()) {
+        this.blockGhost.hide();
         if (this.ghostMotorbike) this.ghostMotorbike.visible = false;
         const changed = this.currentItem !== item;
         this.currentItem = item;
@@ -1173,7 +1177,7 @@ export class PlacementManager {
         // Filter out ghost and characters
         const hit = intersects.find(h => {
             if (h.distance >= 60) return false;
-            if (h.object.type !== "Mesh") return false;
+            if (h.object.type !== "Mesh" && h.object.userData.mapObjectType !== blockType) return false;
 
             // Ignore Player (Recursive check)
             let obj = h.object;
@@ -1684,7 +1688,7 @@ export class PlacementManager {
             this.placementGhost.position.copy(targetPos);
 
             // Adjust visual geometry matches RealSize
-            if (item.constructor.name === "MapObjectItem") {
+            if (item.type === blockType || item.constructor.name === "MapObjectItem") {
                 this.ghostBaseMat.visible = true;
                 this.ghostRampMesh.visible = false;
                 this.ghostBoxMesh.visible = false;
@@ -1937,7 +1941,7 @@ export class PlacementManager {
             // Apply rotation to ghost group
             if (this.lastValidQuaternion) {
                 this.placementGhost.quaternion.copy(this.lastValidQuaternion);
-            } else if (item.constructor.name === "MapObjectItem") {
+            } else if (item.type === blockType || item.constructor.name === "MapObjectItem") {
                 this.placementGhost.rotation.y = 0;
                 if (rotationIndex === 1) this.placementGhost.rotation.y = -Math.PI / 2;
                 if (rotationIndex === 2) this.placementGhost.rotation.y = -Math.PI;
@@ -1965,6 +1969,7 @@ export class PlacementManager {
                 isValid = false;
             }
 
+            this.blockGhost.show(this.scene, this.placementGhost, this.ghostBoxMesh, item, isValid);
             // Return Base Position (Bottom Center) for Spawner
             const basePos = targetPos.clone();
             const isSurfaceAligned = surfaceAlignedTypes.includes(item.type);
@@ -1979,7 +1984,7 @@ export class PlacementManager {
 
             // Visual Feedback
             if (isValid) {
-                if (item.constructor.name === "MapObjectItem") {
+                if (item.type === blockType || item.constructor.name === "MapObjectItem") {
                     this.ghostBaseMat.color.setHex(0x00ff00);
                     this.ghostArrowMat.color.setHex(0xffffff);
                 } else {
@@ -1992,11 +1997,8 @@ export class PlacementManager {
             } else {
                 this.ghostBaseMat.color.setHex(0xff0000);
                 this.ghostArrowMat.color.setHex(0xff0000);
-                // Do NOT clear lastValidPosition here.
-                // We return null to indicate INVALID, but we keep the pos stored just in case user forces it?
-                // Actually, if we return null, the caller might use null.
-                // But `getCurrentTarget` uses `this.lastValidPosition`.
-                // So as long as we set `this.lastValidPosition`, `getCurrentTarget` will return it.
+                // A block must never overwrite an occupied cell. Other tools can force placement.
+                if (item.type === blockType) this.lastValidPosition = null;
                 return null;
             }
 
@@ -2011,6 +2013,7 @@ export class PlacementManager {
      * Updates ghost for Logic Map Editor (References a live scene object instead of inventory item)
      */
     updateLogicGhost(targetObject, playerPosition, rotationIndex) {
+        this.blockGhost.hide();
         if (this.ghostMotorbike) this.ghostMotorbike.visible = false;
         if (!targetObject) {
             this.placementGhost.visible = false;
@@ -2073,7 +2076,7 @@ export class PlacementManager {
 
         const hit = intersects.find(h => {
             if (h.distance >= 100) return false;
-            if (h.object.type !== "Mesh") return false;
+            if (h.object.type !== "Mesh" && h.object.userData.mapObjectType !== blockType) return false;
             if (h.object.userData.isPlayer) return false;
             if (this.shouldIgnorePlacementRaycast(h.object)) return false;
             let parent = h.object;
@@ -2153,6 +2156,7 @@ export class PlacementManager {
     }
 
     getCurrentTarget() {
+        if (this.currentItem?.type === blockType) return this.placementGhost.visible ? this.lastValidPosition : null;
         return this.lastValidPosition || this.currentHit;
     }
 

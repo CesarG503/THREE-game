@@ -83,6 +83,34 @@ export const CONSTRUCTION_LIBRARY_CSS = `
 }
 
 /* ---- Right Customizer Panel ---- */
+.java-blocks .jb-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.java-blocks .jb-tools strong { flex: 1 1 140px; overflow-wrap: anywhere; }
+.java-blocks .jb-tools :is(small,output,.vp-input) { width: 100%; }
+.java-blocks .jb-tools small, .jb-inspector small { color: var(--vp-muted); line-height: 1.45; }
+.java-blocks .jb-tools output:empty, .java-blocks [hidden] { display: none; }
+.java-blocks .vp-lib-grid { grid-template-columns: repeat(auto-fill, minmax(100px,1fr)); }
+.java-blocks img, .jb-inspector img { image-rendering: pixelated; }
+.java-blocks [data-more] { margin-top: 12px; }
+.vp-lib-empty:has(.jb-inspector) { min-width: 0; align-items: start; }
+.jb-inspector, .jb-states { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.jb-inspector { color: var(--vp-text); font-size: var(--vp-text-sm); }
+.jb-inspector img {
+  width: 108px; height: 108px; margin: auto; cursor: grab; padding: 6px;
+  border: 1px solid var(--vp-border); background: var(--vp-panel-3);
+  border-radius: var(--vp-radius-md);
+}
+.jb-inspector strong { font-family: var(--vp-font-display); font-size: 18px; }
+.jb-inspector code { font-size: var(--vp-text-xs); overflow-wrap: anywhere; color: var(--vp-accent); }
+.jb-states label { display: flex; text-align: left; justify-content: space-between; align-items: center; gap: 6px; }
+.jb-states .vp-select { width: 56%; min-width: 0; }
+.jb-inspector output, .java-blocks output { color: var(--vp-accent); font-size: var(--vp-text-xs); }
+
 .vp-lib-panel {
   flex: 1;
   background: var(--vp-panel-2, #333c6e);

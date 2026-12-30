@@ -1,0 +1,9 @@
+{
+  "pack": {
+    "pack_format": 15,
+    "min_format": [15, 0],
+    "max_format": [97, 1],
+    "supported_formats": [15, 64],
+    "description": "§6§lSHIVAMZTER.COM \n§7LabPBR - 64x - R36"
+  }
+}

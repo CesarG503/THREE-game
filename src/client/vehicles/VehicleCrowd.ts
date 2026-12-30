@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { lightStage, type Insides, type Program } from "./vehicleShaders";
 
 type Kind = { geometry: THREE.BufferGeometry; material: THREE.Material; cast: boolean; receive: boolean };
-type Crowd = Kind & { mesh: THREE.InstancedMesh | null; members: THREE.Mesh[]; idle: number };
+type Crowd = Kind & { mesh: THREE.InstancedMesh | null; members: THREE.Mesh[]; idle: number; ready: boolean };
 /** Two are not worth the trouble; and a kind nobody shows for a while gives its memory back. */
-const LEAST = 3, FORGET = 600;
+const LEAST = 3, FORGET = 600, PATIENCE = 6000;
 
 /**
  * Pieces that several vehicles share, the same shape and material, drawn together for the length of one frame.
@@ -15,6 +16,12 @@ export class VehicleCrowd {
 	private shown: THREE.Mesh[] = [];
 	private drawn: THREE.InstancedMesh[] = [];
 	private sphere = new THREE.Sphere();
+	/** Vehicles that are not shown yet: their pieces must not come out through here. */
+	held: ReadonlySet<THREE.Object3D> | null = null;
+	/** Pieces drawn together need a shader of their own. With this, they go one by one until `drew` has it made; without it, at once. */
+	waits = false;
+	private making: { crowd: Crowd; programs: Program[]; since: number } | null = null;
+	private wanted: Crowd[] = [];
 	constructor(private scene: THREE.Scene) {}
 
 	/** `frustum`: what the camera sees. A vehicle outside of it is left alone: at most it casts a shadow, and the renderer skips the rest. */
@@ -22,15 +29,17 @@ export class VehicleCrowd {
 		if (!VehicleCrowd.enabled) return;
 		const vehicles: THREE.Object3D[] = [];
 		for (const object of this.scene.children) {
-			if (!object.visible || object.userData.mapObjectType !== "motorbike" || !object.userData.isEditableMapObject) continue;
+			if (!object.visible || object.userData.mapObjectType !== "motorbike" || !object.userData.isEditableMapObject || this.held?.has(object)) continue;
 			const size = object.userData.originalScale; this.sphere.set(object.position, size ? Math.hypot(size.x, size.y, size.z) * 0.75 : 4);
 			if (frustum.intersectsSphere(this.sphere)) vehicles.push(object);
 		}
 		if (vehicles.length >= LEAST) for (const object of vehicles) { object.updateWorldMatrix(false, true); this.collect(object); }
+		this.wanted.length = 0;
 		for (const list of this.kinds.values()) for (const crowd of list) {
 			const { members } = crowd;
 			if (members.length < LEAST) { if (++crowd.idle > FORGET) this.forget(crowd); members.length = 0; continue; }
 			crowd.idle = 0;
+			if (this.waits && !crowd.ready) { this.wanted.push(crowd); members.length = 0; continue; }
 			let { mesh } = crowd;
 			if (!mesh || mesh.instanceMatrix.count < members.length) mesh = this.create(crowd, members.length);
 			members.forEach((member, i) => { mesh!.setMatrixAt(i, member.matrixWorld); member.visible = false; this.shown.push(member); });
@@ -41,6 +50,24 @@ export class VehicleCrowd {
 		for (const mesh of this.shown) mesh.visible = true;
 		for (const mesh of this.drawn) mesh.visible = false;
 		this.shown.length = this.drawn.length = 0;
+	}
+
+	/** Right after the map is drawn: asks for the shader of the next kind, in the background and one at a time. */
+	drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera, now = performance.now()): void {
+		if (this.making) {
+			const { crowd, programs, since } = this.making; if (!programs.every((program) => program.isReady()) && now - since < PATIENCE) return;
+			for (const program of programs) if (program.isReady()) program.getUniforms(); crowd.ready = true; this.making = null; return;
+		}
+		if (!this.wanted.length) return;
+		const { properties } = renderer as unknown as Insides, stage = lightStage(this.scene);
+		for (const crowd of this.wanted) {
+			const one = new THREE.Object3D(), mesh = new THREE.InstancedMesh(crowd.geometry, crowd.material, 1), made = renderer.info?.programs?.length, programs: Program[] = []; mesh.castShadow = crowd.cast; mesh.receiveShadow = crowd.receive; one.traverse = (visit) => { visit(mesh); };
+			for (const material of (renderer as unknown as Insides).compile(one, camera, stage)) { const { currentProgram } = properties.get(material); if (currentProgram) programs.push(currentProgram); }
+			mesh.dispose();
+			// Kinds that share a shader already made are ready at once.
+			if (made !== undefined && renderer.info.programs!.length === made && programs.every((program) => program.isReady())) { crowd.ready = true; continue; }
+			this.making = { crowd, programs, since: now }; return;
+		}
 	}
 
 	private collect(object: THREE.Object3D): void {
@@ -55,7 +82,7 @@ export class VehicleCrowd {
 	private crowd(mesh: THREE.Mesh): Crowd {
 		const material = mesh.material as THREE.Material; let list = this.kinds.get(mesh.geometry); if (!list) this.kinds.set(mesh.geometry, list = []);
 		let crowd = list.find((c) => c.material === material && c.cast === mesh.castShadow && c.receive === mesh.receiveShadow);
-		if (!crowd) list.push(crowd = { geometry: mesh.geometry, material, cast: mesh.castShadow, receive: mesh.receiveShadow, mesh: null, members: [], idle: 0 });
+		if (!crowd) list.push(crowd = { geometry: mesh.geometry, material, cast: mesh.castShadow, receive: mesh.receiveShadow, mesh: null, members: [], idle: 0, ready: false });
 		return crowd;
 	}
 	private create(crowd: Crowd, count: number): THREE.InstancedMesh {
@@ -70,5 +97,5 @@ export class VehicleCrowd {
 		this.drop(crowd); const list = this.kinds.get(crowd.geometry); if (!list) return;
 		list.splice(list.indexOf(crowd), 1); if (!list.length) this.kinds.delete(crowd.geometry);
 	}
-	dispose(): void { this.finish(); for (const list of [...this.kinds.values()]) for (const crowd of [...list]) this.forget(crowd); }
+	dispose(): void { this.finish(); this.making = null; this.wanted.length = 0; for (const list of [...this.kinds.values()]) for (const crowd of [...list]) this.forget(crowd); }
 }

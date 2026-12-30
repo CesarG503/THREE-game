@@ -96,7 +96,7 @@ export class SceneManager {
   constructor(containerId: any) {
     this.container = document.getElementById(containerId);
     this.scene = new THREE.Scene();
-    this.mapZones = new MapVisualZones(this.scene);
+    this.mapZones = new MapVisualZones(this.scene); this.mapZones.crowd.held = this.heldBack;
     this.scene.onAfterRender = (renderer, _scene, camera) => { if (camera !== this.camera) return; this.mapZones.drew(renderer as THREE.WebGLRenderer, camera); for (const drawn of this.afterDraw) drawn(renderer as THREE.WebGLRenderer, camera); };
     this.scene.background = new THREE.Color(0x87ceeb);
     this.scene.fog = new THREE.Fog(0x87ceeb, 10, 50);

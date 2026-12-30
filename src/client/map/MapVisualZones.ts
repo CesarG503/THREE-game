@@ -52,7 +52,7 @@ export class MapVisualZones {
   private lamps: LampPool;
   private lampObjects: THREE.Object3D[] = [];
 
-  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); this.crowd = new VehicleCrowd(scene); this.lamps = new LampPool(scene); managers.set(scene, this); }
+  constructor(private scene: THREE.Scene) { this.still = new StillBatches(scene); this.crowd = new VehicleCrowd(scene); this.crowd.waits = true; this.lamps = new LampPool(scene); managers.set(scene, this); }
 
   bind(target: THREE.Object3D, key: string, activate?: Activate) {
     let entries = this.resources.get(target);
@@ -235,7 +235,7 @@ export class MapVisualZones {
   }
 
   /** The renderer has just drawn the map with this camera. */
-  drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera) { this.lamps.drew(renderer, camera, performance.now()); }
+  drew(renderer: THREE.WebGLRenderer, camera: THREE.Camera) { this.lamps.drew(renderer, camera, performance.now()); this.crowd.drew(renderer, camera); }
 
   /** A whole map has just been put in the scene. */
   mapLoaded() { this.lamps.mapLoaded(); }

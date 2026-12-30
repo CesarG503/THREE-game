@@ -39,3 +39,10 @@ test('few, hidden, out of sight or with a paint of their own are drawn as always
   crowd.prepare(frustum); assert.equal(own.visible, true); let away = 0; cars[1].traverseVisible((n) => { if (n.isMesh) away++; }); assert.ok(away > 5, 'the one behind the camera keeps its own pieces for its shadow'); assert.equal(cars[0].visible, false);
   crowd.finish(); crowd.dispose();
 });
+test('one that is not shown yet does not come out in pieces, and the rest go one by one until their shader is made', () => {
+  const { scene, cars, frustum, crowd } = lot(6), pieces = meshes(scene); crowd.held = new Set([cars[0]]); crowd.prepare(frustum);
+  let hidden = 0; cars[0].traverse((n) => { if (n.isMesh && !n.visible) hidden++; }); assert.equal(hidden, 0, 'all of it stays with the vehicle, which is left out whole'); let others = 0; cars[1].traverse((n) => { if (n.isMesh && !n.visible) others++; }); assert.ok(others > 5); crowd.finish(); crowd.dispose();
+  crowd.held = null; crowd.waits = true; let ready = false; const info = { programs: [] }, made = new Map(), renderer = { info, properties: { get: (m) => ({ currentProgram: made.get(m) }) }, compile(one) { const s = new Set(); one.traverse((o) => { assert.ok(o.isInstancedMesh); if (!made.has(o.material)) { const p = { isReady: () => ready, getUniforms() {} }; info.programs.push(p); made.set(o.material, p); } s.add(o.material); }); return s; } }, camera = new THREE.PerspectiveCamera(), before = drawn(scene);
+  for (let i = 0; i < 5; i++) { crowd.prepare(frustum); assert.equal(meshes(scene), pieces); crowd.drew(renderer, camera, i * 16); crowd.finish(); } assert.equal(info.programs.length, 1, 'one at a time');
+  ready = true; for (let i = 5; i < 60; i++) { crowd.prepare(frustum); crowd.drew(renderer, camera, i * 16); crowd.finish(); } crowd.prepare(frustum); assert.ok(meshes(scene) < pieces / 2.5); assert.deepEqual(drawn(scene), before); crowd.finish(); crowd.dispose();
+});

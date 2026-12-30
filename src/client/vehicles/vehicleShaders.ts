@@ -1,8 +1,17 @@
 import * as THREE from "three";
 import { trailMaterial } from "./VehicleSpeedTrails";
 
-type Program = { isReady(): boolean; getUniforms(): unknown };
-type Insides = { properties: { get(o: object): { currentProgram?: Program; __webglTexture?: unknown; __version?: number } }; compile(a: THREE.Object3D, b: THREE.Camera, c: THREE.Scene): Set<THREE.Material> };
+export type Program = { isReady(): boolean; getUniforms(): unknown };
+export type Insides = { properties: { get(o: object): { currentProgram?: Program; __webglTexture?: unknown; __version?: number } }; compile(a: THREE.Object3D, b: THREE.Camera, c: THREE.Scene): Set<THREE.Material> };
+
+/** A scene of its own with the lights of the map: shaders made with it suit the map, whose materials keep their state. */
+export function lightStage(scene: THREE.Scene): THREE.Scene {
+	const lights: THREE.Object3D[] = [], stage = new THREE.Scene();
+	scene.traverseVisible((object) => { if ((object as THREE.Light).isLight) lights.push(object); });
+	stage.fog = scene.fog; stage.environment = scene.environment; stage.background = scene.background;
+	stage.traverseVisible = (visit) => { for (const light of lights) visit(light); };
+	return stage;
+}
 
 /** Further than this a vehicle is left for later: it is hardly seen. */
 const NEAR = 160;
@@ -73,20 +82,12 @@ export class VehicleShaders {
 			if (this.making.length) { this.making.pop()!.getUniforms(); continue; }
 			const own = this.queue.length ? null : this.closest(camera.position), next = (own?.meshes ?? this.queue).pop();
 			if (!next) { if (own) continue; return; }
-			this.since = performance.now(); this.owner = own; stage ??= this.stage();
+			this.since = performance.now(); this.owner = own; stage ??= lightStage(this.scene);
 			const one = new THREE.Object3D(), made = renderer.info?.programs?.length; one.traverse = (visit) => { visit(next); };
 			for (const material of (renderer as unknown as Insides).compile(one, camera, stage)) { const { currentProgram } = properties.get(material); if (currentProgram) this.making.push(currentProgram); }
 			// A new shader is the driver's work for the pictures to come; one that was there goes on.
 			if (made === undefined || renderer.info.programs!.length > made) return;
 		} while (performance.now() < until);
-	}
-	/** A scene of its own with the lights of the map: the materials of the map keep their state. */
-	private stage(): THREE.Scene {
-		const lights: THREE.Object3D[] = [], stage = new THREE.Scene();
-		this.scene.traverseVisible((object) => { if ((object as THREE.Light).isLight) lights.push(object); });
-		stage.fog = this.scene.fog; stage.environment = this.scene.environment; stage.background = this.scene.background;
-		stage.traverseVisible = (visit) => { for (const light of lights) visit(light); };
-		return stage;
 	}
 	/** False while its model is still loading: until then there is only a wireframe box. */
 	private add(root: THREE.Object3D, work: Work): boolean {

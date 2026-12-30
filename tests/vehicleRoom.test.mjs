@@ -26,3 +26,9 @@ test('feet rest on the floor of a low car instead of going through it, and one w
  for (const d of [low, high]) settleRoom(d, vessel(), new Set(), true);
  const { footL, footR } = low.seats[0].body; for (const foot of [footL, footR]) assert(foot[1] > -.75 && foot[1] < -.45, String(foot)); assert.equal(high.seats[0].body?.footL, undefined);
 });
+test('whoever drives an open car sits behind its windshield, beside the passenger, and not in the bed', () => {
+ const size = [2, 1.5, 4.4], low = new THREE.Group(), put = (m, x, y, z) => { m.position.set(x, y, z); low.add(m); return m; };
+ put(box(2,.05,4.4),0,-.75,0); for (const x of [-1,1]) put(box(.05,.9,4.4),x,-.3,0); for (const z of [-2.2,2.2]) put(box(2,.9,.05),0,-.3,z);
+ const bed = suggestRoom(roomGrid(low, size), size, 'wheeled').seats[0].position; const glass = put(box(1.8,.7,.05),0,.45,-.7); glass.material.transparent = true;
+ const seat = suggestRoom(roomGrid(low, size), size, 'wheeled').seats[0].position; assert.ok(seat[2] > -0.1 && seat[2] < 0.9, `${bed} -> ${seat}`); assert.ok(seat[0] < -0.2, String(seat));
+});

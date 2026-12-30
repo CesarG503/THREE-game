@@ -150,6 +150,8 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 	// Between two wings there is a roof and a floor too, and it is no cabin.
 	const wings = controller === "plane" && size[0] > size[2] * 0.6;
 	let cabin: Spot | undefined, tub: Spot | undefined;
+	/** A windshield within reach: whoever drives sits right behind it, not in the bed. */
+	const shielded = (p: Vec3, s: number) => { for (let up = 0.6; up <= 0.95; up += 0.1) for (let z = 0; z <= 1.5; z += cell) { const i = index([p[0], p[1] + up * s, p[2] - z]); if (i >= 0 && cells[i] & 2) return z >= 0.65 * s; } return false; };
 	const better = (a: Spot | undefined, b: Spot) => (!a || b.score > a.score ? b : a);
 	for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) for (let y = 0; y < ny; y++) {
 		const i = x + nx * (y + ny * z), down = d[2][i]; if (cells[i] & 1 || down === NONE || sides(i) < 3) continue;
@@ -159,7 +161,7 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 		const score = scale * 4 - Math.min(1, Math.abs(gap - 0.25 * scale)) * 1.5 - legs(p, scale) * 2 - Math.abs(p[0]) / size[0] * 1.5;
 		if (roofed) { if (!covered(p, up, scale) || (wings && Math.abs(p[0]) > size[0] * 0.12)) continue; if (cabin && score + 2 <= cabin.score) continue; const open = openness([p[0], p[1] + 0.95 * scale, p[2]]); if (open >= 3) cabin = better(cabin, { at: p, scale, open, score: score + open * 0.12 - p[2] / size[2] * 1.5 }); }
 		// The walls of a tub reach the waist. The gap behind a bumper is not one, nor what hangs over an end.
-		else { const waist = index([p[0], p[1] + 0.2 * scale, p[2]]), walls = waist < 0 ? 0 : sides(waist); if (scale >= LEAST && walls >= 2 && Math.abs(p[0]) <= size[0] * 0.2 && p[1] < size[1] * 0.2 && Math.abs(p[2]) <= size[2] * 0.46 && (controller !== "wheeled" || p[2] >= size[2] * -0.36)) tub = better(tub, { at: p, scale, open: walls, score: score + walls * 0.4 + sides(i) * 0.3 - (controller === "wheeled" ? p[2] / size[2] * 0.5 : 0) }); }
+		else { const waist = index([p[0], p[1] + 0.2 * scale, p[2]]), walls = waist < 0 ? 0 : sides(waist); if (scale >= LEAST && walls >= 2 && Math.abs(p[0]) <= size[0] * 0.2 && p[1] < size[1] * 0.2 && Math.abs(p[2]) <= size[2] * 0.46 && (controller !== "wheeled" || p[2] >= size[2] * -0.36)) tub = better(tub, { at: p, scale, open: walls, score: score + walls * 0.4 + sides(i) * 0.3 - (controller === "wheeled" ? p[2] / size[2] * 0.5 : 0) + (controller === "wheeled" && shielded(p, scale) ? 1.2 : 0) }); }
 	}
 	// Painted windows, or a body filled up to them: only the head has to find its place under the roof.
 	if (!cabin) for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
@@ -178,7 +180,12 @@ export function suggestRoom(grid: RoomGrid, size: Vec3, controller: VehicleContr
 	// What is sealed, or too solid to hold anyone, is driven from inside and unseen.
 	const unseen = (sure: boolean): RoomResult => ({ kind: "cerrado", seats: [place([0, 0, 0], 1, "sit", true)], confidence: sure ? 0.7 : 0.5, reason: "No tiene un lugar a la vista: la persona viaja adentro y no se dibuja." });
 	if (solid && ["tracked", "plane", "helicopter", "hover"].includes(controller)) return unseen(controller !== "hover");
-	if (tub) return { kind: "tina", seats: [place([Math.abs(tub.at[0]) < cell ? 0 : tub.at[0], tub.at[1], tub.at[2]], tub.scale)], confidence: controller === "hover" || tub.open < 3 ? 0.5 : 0.75, reason: "Adentro, entre los costados." };
+	if (tub) {
+		// Behind a windshield two sit abreast, as in a cabin.
+		const { at: [x, y, z], scale } = tub, side = 0.34 * scale, fits = (dx: number) => { const p: Vec3 = [dx, y, z], i = index(p); return i >= 0 && sides(i) >= 2 && head(p, scale) <= 0.03 && torso(p, scale) <= 0.1; };
+		const abreast = controller === "wheeled" && shielded(tub.at, scale) && fits(-side) && fits(side);
+		return { kind: "tina", seats: [place([abreast ? -side : Math.abs(x) < cell ? 0 : x, y, z], scale)], confidence: controller === "hover" || tub.open < 3 ? 0.5 : 0.75, reason: "Adentro, entre los costados." };
+	}
 	if (solid) return unseen(size[1] < size[0] * 1.5 && (controller === "boat" || size[0] >= 1.2));
 	return { kind: "dudoso", seats: [], confidence: 0, reason: "No encontré un lugar claro." };
 

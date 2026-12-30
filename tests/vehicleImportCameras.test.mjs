@@ -5,7 +5,7 @@ import * as THREE from 'three';
 globalThis.self ??= globalThis;
 const server = await createServer({ configFile: false, cacheDir: 'node_modules/.cache/vite-import-cameras', server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error' });
 after(() => server.close());
-const { settleCameras, covered } = await server.ssrLoadModule('/src/client/vehicles/importCameras.ts');
+const { settleCameras, covered, hollow } = await server.ssrLoadModule('/src/client/vehicles/importCameras.ts');
 
 const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-3, `${a} is not ${b}`));
 const cam = (id, name, position, seat) => ({ id, name, kind: 'mount', position, pitch: -4, yaw: 0, fov: 80, ...(seat ? { seat } : {}) });
@@ -39,4 +39,13 @@ test('the following camera is not touched', () => { const d = rig(); settleCamer
 test('a hood view inside an engine bay or behind the wall of a tub is raised over it', () => {
   const model = box([1.6, 0.9, 0.05], [0, 0.2, -1.7]), d = rig(); model.updateWorldMatrix(true, true); assert.ok(!covered(model, reference.cameras[2])); settleCameras(d, reference, model, 'tina', 2);
   const hood = d.cameras.find((c) => c.id === 'capo'); assert.ok(hood.position[1] > 0.6, hood.position.join()); assert.ok(!covered(model, hood, 1.5));
+});
+test('a shell drawn only from outside offers no view through itself, and its materials stay as they were', () => {
+  const model = box([1.6, 1.6, 3.6], [0, 0, 0]), camera = { position: [0, 0.2, -0.6], pitch: -3, yaw: 0 }, all = []; model.updateWorldMatrix(true, true);
+  model.traverse((n) => { if (n.isMesh) { all.push(n.material); n.material.side = THREE.FrontSide; } });
+  assert.equal(hollow(model, camera, 3), 1); assert.deepEqual(all.map((m) => m.side), [THREE.FrontSide]);
+  assert.equal(hollow(model, { ...camera, position: [0, 1.2, -0.6] }, 3), 0); assert.equal(hollow(new THREE.Group(), camera, 3), 0);
+  const d = rig(), notes = settleCameras(d, reference, model, 'cabina', 2); assert.ok(eyes(d)); assert.deepEqual(notes, []);
+  d.cameras = structuredClone(reference.cameras); d.seats[0].position = [0, -0.6, 0.2]; assert.match(settleCameras(d, reference, model, 'cabina', 2)[0], /no está dibujado/); assert.equal(eyes(d), undefined);
+  all.forEach((m) => { m.side = THREE.DoubleSide; }); assert.equal(hollow(model, camera, 3), 0);
 });

@@ -40,6 +40,17 @@ test('dragging the end of a leg takes it there, bending the knee, and the poses 
   const alone = P.reach(bones.slice(1), tip, goal); assert.deepEqual(Object.keys(alone), ['b']);
   near(P.nearestTurn(q([170, 0, 0]), [190, 0, 0]), [170, 0, 0], 0.01); near(P.nearestTurn(q([-170, 0, 0]), [175, 0, 0]), [190, 0, 0], 0.01);
 });
+test('a piece drawn on both sides is split, and with one side at a time only the touched one turns', () => {
+  const make = () => { const d = of('buggy'), p = d.look.parts.find((x) => x.mirror && !x.follows && Math.abs(x.position[0]) > 0.2); return [d, p.id, p.position]; };
+  const [a, id, at] = make(), one = P.placePoint(a, piece(a, id), at, false); assert.ok(one.joint); assert.equal(a.joints.length, 1); assert.equal(a.look.parts.filter((p) => p.follows === one.joint).length, 1); assert.ok(a.look.parts.some((p) => !p.follows && !p.mirror && Math.abs(p.position[0] + at[0]) < 1e-6 && p.position[2] === at[2]), 'the other half is still there');
+  const [b, id2, at2] = make(); P.placePoint(b, piece(b, id2), at2, true); assert.equal(b.joints.length, 2);
+});
+test('a joint called like the inside of an object keeps its poses', () => {
+  const d = of('caballo'), raw = JSON.parse(JSON.stringify(d).replaceAll('"cuello"', '"__proto__"')), clean = contract.normalizeVehicle(raw); assert.ok(clean.joints.every((j) => j.id !== '__proto__')); for (const m of clean.motions) if (m.play.kind === 'poses') for (const k of m.play.keys) assert.equal(Object.getPrototypeOf(k.joints), Object.prototype); assert.deepEqual(contract.normalizeVehicle(JSON.parse(JSON.stringify(clean))), clean);
+});
+test('a motion that plays once stays at its end, also where a pose is added', () => {
+  const play = { kind: 'poses', duration: 1, style: 'smooth', keys: [{ t: 0, joints: {} }, { t: 0.5, joints: { a: { r: [40, 0, 0] } } }] }; near(P.poseAtTime(play, 0.75, true).a.r, [40, 0, 0]); assert.ok(P.poseAtTime(play, 0.75).a.r[0] < 39);
+});
 test('the line of time: a pose where it is touched looks as it looked, and none jumps over another', () => {
   const play = { kind: 'poses', duration: 1, style: 'smooth', keys: [{ t: 0, joints: { a: { r: [0, 0, 0] } } }, { t: 0.5, joints: { a: { r: [40, 0, 0] } } }] }, seen = P.poseAtTime(play, 0.25), at = P.poseHere(play, 0.25); assert.equal(at, 1); assert.deepEqual(play.keys[1].joints, seen); near(seen.a.r, [20, 0, 0], 0.2); assert.equal(P.poseHere(play, 0.251), 1, 'touching beside one takes it');
   P.timePose(play, 1, 0.9); assert.ok(play.keys[1].t < play.keys[2].t); P.timePose(play, 1, -3); assert.ok(play.keys[1].t > 0); const times = play.keys.map((k) => k.t); X.addPose(play, 2); assert.deepEqual(play.keys.slice(0, 3).map((k) => k.t), times, 'times chosen by hand stay');

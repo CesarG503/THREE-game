@@ -206,6 +206,8 @@ export class VehicleStage {
 	private jointNode(id: string) { let found: THREE.Object3D | null = null; this.visual?.traverse((o) => { if (o.userData.rig?.[0] === "joint" && o.userData.rig[1] === id) found = o; }); return found as THREE.Object3D | null; }
 	/** Where a joint is now, as posed. */
 	jointAt(id: string): { position: Vec3; quaternion: THREE.Quaternion } | null { const node = this.jointNode(id); if (!node) return null; node.updateWorldMatrix(true, false); return { position: node.getWorldPosition(new THREE.Vector3()).toArray() as Vec3, quaternion: node.getWorldQuaternion(new THREE.Quaternion()) }; }
+	/** A bone turns where its skeleton says, not where somebody would like. */
+	isBone(id: string) { return !!(this.jointNode(id) as THREE.Bone | null)?.isBone; }
 	private rests = new Map<string, THREE.Matrix4>();
 	/** How every joint stands at rest, to know later where a point of it went. */
 	measureJoints(definition: VehicleDefinition) { this.rests.clear(); if (!definition.joints?.length || !this.visual) return; this.motion(null); for (const { id } of definition.joints) { const node = this.jointNode(id); if (node) { node.updateWorldMatrix(true, false); this.rests.set(id, node.matrixWorld.clone().invert()); } } }

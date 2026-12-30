@@ -11,7 +11,7 @@ const DRIVE: Record<string, Range> = { maxSpeed: [1, 150], acceleration: [0.5, 8
 // The mass, its centre and how deep a hull sits belong to the body, not to the way of driving.
 const HANDLING = ["bump", "droop", "springHz", "compression", "rebound", "antiRoll", "grip", "slideGrip", "driftGrip", "steerAngle", "steerAngleFast", "steerResponse", "stability", "airControl", "engineBrake"] as const;
 const CRAFT: Record<string, readonly string[]> = { rotor: ["climb", "tilt", "turn", "response"], hull: ["turn", "keel", "trim"], wing: ["stall", "pitch", "roll", "yaw"], hover: ["height", "climb", "tilt", "turn", "response"], legs: ["turn", "response", "step", "jump"] };
-const COAST: Range = [0, 50];
+const COAST: Range = [0, 30];
 
 const within = (raw: unknown, ranges: Record<string, Range>): Record<string, number> => {
 	const out: Record<string, number> = {}; if (!raw || typeof raw !== "object") return out;

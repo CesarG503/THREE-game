@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { VEHICLE_LIMITS, type MotionPose, type VehicleDefinition, type VehicleJoint, type VehicleMotion, type VehiclePart, type Vec3 } from "../../../../server/shared/vehicleContract";
 import { pathOf } from "../../../../server/shared/vehicleGroups";
 import { styleEase } from "../../character/emotes/EmoteStyles";
-import { articulate, jointAcross } from "./vehicleExpression";
+import { articulate, dropJoint, jointAcross } from "./vehicleExpression";
 import { partPiece, type Piece } from "./pieceRoles";
 import { roundVec } from "./vehicleDraft";
 
@@ -55,8 +55,10 @@ export function placePoint(d: VehicleDefinition, piece: Named, at: Vec3, both: b
 			// A joint is written after the one it hangs from.
 			d.joints!.splice(d.joints!.indexOf(joint) + 1, 0, { id, ...(beyond[0].name ? { name: beyond[0].name } : {}), pivot: roundVec(point), parent: joint.id }); return { joint: id };
 		}
-		const limb = pathOf(look, p).slice(-1)[0], own = (limb ? look.parts.filter((x) => !x.follows && pathOf(look, x).slice(-1)[0] === limb) : [p]).filter((x) => x.mirror === p.mirror), named = limb ? look.groups?.find((g) => g.id === limb)?.name : p.name;
+		const limb = pathOf(look, p).slice(-1)[0], own = (limb ? look.parts.filter((x) => !x.follows && pathOf(look, x).slice(-1)[0] === limb) : [p]).filter((x) => x.mirror === p.mirror), had = look.parts.length, named = limb ? look.groups?.find((g) => g.id === limb)?.name : p.name;
 		const id = articulate(d, own.map((x) => ({ ...partPiece(x), name: named })), p.mirror && point[0] * p.position[0] < 0 ? [-point[0], point[1], point[2]] : point);
+		// Drawn once for both sides it becomes two pieces: with one side at a time, the other stays as it was.
+		const across = id && !both && own.every((x) => !x.mirror) && look.parts.length > had ? jointAcross(d, id) : undefined; if (across) { const i = d.joints!.indexOf(across); if (i === d.joints!.length - 1) dropJoint(d, across.id); }
 		return id ? { joint: id } : { why: `Un vehículo admite hasta ${VEHICLE_LIMITS.joints} puntos de giro.` };
 	};
 	const done = one(part, at); if (done.joint && !done.why && both && twin && twin.follows !== part.follows && (held ? !!twin.follows : !twin.follows)) one(twin, mirrored); return done;
@@ -96,8 +98,9 @@ export function reach(bones: readonly ReachBone[], tip: THREE.Vector3, target: T
 
 // ---- the line of time ----
 /** What is seen at a moment between two poses, the same way the game blends them. */
-export function poseAtTime(play: Poses, t: number): Record<string, MotionPose> {
+export function poseAtTime(play: Poses, t: number, once = false): Record<string, MotionPose> {
 	const { keys, duration } = play; let a = keys[0], b = keys[0], time = t, end: number;
+	if (once && (time <= keys[0].t || time >= keys[keys.length - 1].t)) return structuredClone(keys[time <= keys[0].t ? 0 : keys.length - 1].joints);
 	if (time < keys[0].t) { a = keys[keys.length - 1]; time += duration; end = keys[0].t + duration; } else { const i = keys.reduce((last, k, n) => k.t <= time ? n : last, 0); a = keys[i]; b = keys[i + 1] ?? keys[0]; end = keys[i + 1]?.t ?? keys[0].t + duration; }
 	const u = end > a.t ? styleEase(play.style, (time - a.t) / (end - a.t)) : 0, out: Record<string, MotionPose> = {};
 	for (const id of new Set([...Object.keys(a.joints), ...Object.keys(b.joints)])) {
@@ -107,9 +110,9 @@ export function poseAtTime(play: Poses, t: number): Record<string, MotionPose> {
 	return out;
 }
 /** A new pose where the line was touched, already as it looked there. Returns its place, or -1 when no more fit. */
-export function poseHere(play: Poses, t: number): number {
+export function poseHere(play: Poses, t: number, once = false): number {
 	if (play.keys.length >= VEHICLE_LIMITS.keys) return -1; const time = Number(THREE.MathUtils.clamp(t, 0, play.duration - 0.01).toFixed(3)), near = play.keys.findIndex((k) => Math.abs(k.t - time) < 0.02); if (near >= 0) return near;
-	const key = { t: time, joints: poseAtTime(play, time) }; play.keys.push(key); play.keys.sort((a, b) => a.t - b.t); return play.keys.indexOf(key);
+	const key = { t: time, joints: poseAtTime(play, time, once) }; play.keys.push(key); play.keys.sort((a, b) => a.t - b.t); return play.keys.indexOf(key);
 }
 /** Earlier or later, never past the poses beside it. */
 export function timePose(play: Poses, at: number, t: number): void { const low = at ? play.keys[at - 1].t + 0.02 : 0, high = (play.keys[at + 1]?.t ?? play.duration) - 0.02; if (high > low) play.keys[at].t = Number(THREE.MathUtils.clamp(t, low, high).toFixed(3)); }

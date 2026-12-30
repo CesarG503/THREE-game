@@ -382,7 +382,10 @@ export class VehicleStudio {
 	}
 	private poses(change: (play: Extract<VehicleMotion["play"], { kind: "poses" }>) => void, key = "") { const id = this.motion?.id; this.draft.edit((x) => { const m = x.definition.motions?.find((y) => y.id === id); if (m?.play.kind === "poses") change(m.play); }, key); }
 	/** The line of time was touched between two poses. */
-	poseHere(t: number) { let at = -1; this.poses((p) => { at = poseHere(p, t); }); if (at < 0) this.ui?.toast(`Un movimiento admite hasta ${VEHICLE_LIMITS.keys} poses.`); else this.pickPose(at); }
+	poseHere(t: number) { let at = -1; const once = !!this.motion?.once; this.poses((p) => { at = poseHere(p, t, once); }); if (at < 0) this.ui?.toast(`Un movimiento admite hasta ${VEHICLE_LIMITS.keys} poses.`); else this.pickPose(at); }
+	/** Going from button to button with Tab, until the pointer is used again. */
+	tabbing = false;
+	isBone(joint: string) { return !!this.stage?.isBone(joint); }
 	private copied: Record<string, MotionPose> | null = null;
 	/** The same keys as in the emote studio. */
 	private motionKey(code: string, command: boolean): boolean {
@@ -393,7 +396,8 @@ export class VehicleStudio {
 			if (code === "KeyD") { let at = this.poseAt; this.poses((p) => { at = addPose(p, this.poseAt); }); this.pickPose(at); return true; }
 			return false;
 		}
-		if (code === "Space") { this.playMotion(!this.motionOn); return true; }
+		// Somebody going through the buttons with the keyboard keeps Space for them.
+		if (code === "Space") { if (this.tabbing && document.activeElement?.tagName === "BUTTON") return false; this.playMotion(!this.motionOn); return true; }
 		if (code === "ArrowLeft" || code === "ArrowRight") { this.pickPose((this.poseAt + (code === "ArrowRight" ? 1 : n - 1)) % n); return true; }
 		if ((code === "Delete" || code === "Backspace") && n > 1) { let at = this.poseAt; this.poses((p) => { at = dropPose(p, this.poseAt); }); this.pickPose(at); return true; }
 		return false;
@@ -401,7 +405,7 @@ export class VehicleStudio {
 	/** The points of what is chosen: those of one joint, or the end of every piece that can be posed. */
 	private rigSpecs(): HandleSpec[] {
 		const d = this.definition, s = this.selection, spec = (id: string, kind: "pivot" | "tip", label: string, at: Vec3, color: string): HandleSpec => ({ id, kind, label, at, move: { type: "free" }, color, value: "" });
-		if (s?.kind === "joint" && d.joints?.some((j) => j.id === s.ids[0])) { const id = s.ids[0], j = d.joints.find((x) => x.id === id)!; return [spec("pivot", "pivot", "Gira acá", j.pivot, "#ff8fd0"), spec("tip", "tip", "Toca o agarra acá", this.jointTip(id), "#5fd4ff")]; }
+		if (s?.kind === "joint" && d.joints?.some((j) => j.id === s.ids[0])) { const id = s.ids[0], j = d.joints.find((x) => x.id === id)!; const bone = this.stage?.isBone(id); return [...(bone ? [] : [spec("pivot", "pivot", "Gira acá", j.pivot, "#ff8fd0")]), spec("tip", "tip", "Toca o agarra acá", this.jointTip(id), "#5fd4ff")]; }
 		if (s?.kind === "motion" && this.motion?.play.kind === "poses" && !this.motionOn) return (d.joints ?? []).map((j) => ({ ...spec(`tip:${j.id}`, "tip", jointName(d, j.id), this.stage!.carried(j.id, this.jointTip(j.id)), j.id === this.posedJoint ? "#ffffff" : "#5fd4ff"), quiet: true }));
 		return [];
 	}
@@ -469,7 +473,7 @@ export class VehicleStudio {
 	setSnap(on: boolean) { this.snap = on; this.guidesDirty = this.uiDirty = true; }
 	setSymmetry(on: boolean) { this.symmetry = on; this.uiDirty = true; }
 	/** What was said about a change stops being true once the change is undone. */
-	travel(back: boolean) { this.ui?.quiet(); if (back) this.draft.undo(); else this.draft.redo(); }
+	travel(back: boolean) { this.stage?.grips.cancel(); this.taken = null; this.ui?.quiet(); if (back) this.draft.undo(); else this.draft.redo(); }
 	showHome(on: boolean) { if (on) this.previewLamp("head", false); this.closePeek(); this.setDemo(false); this.ui?.quiet(); this.home = on; this.uiDirty = true; if (on) void this.refreshLibrary(); }
 	lookFrom(view: SceneViewName) { this.lookThrough(null); this.view3d?.lookFrom(view); }
 	lookThrough(id: string | null) {
@@ -543,7 +547,7 @@ export class VehicleStudio {
 		if (s.kind === "door") { const door = d.doors?.find((x) => x.id === s.ids[0]); return door ? { position: door.hinge } : null; }
 		if (s.kind === "light") { const l = d.lights?.find((x) => x.id === s.ids[0]); return l ? { position: l.position, quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(l.pitch * Math.PI / 180, l.yaw * Math.PI / 180, 0, "YXZ")) } : null; }
 		if (s.kind === "link") { const l = d.links?.find((x) => x.id === s.ids[0]); return l ? { position: l.pivot } : null; }
-		if (s.kind === "joint") { const j = d.joints?.find((x) => x.id === s.ids[0]); return j ? { position: j.pivot } : null; }
+		if (s.kind === "joint") { const j = d.joints?.find((x) => x.id === s.ids[0]); return j && !this.stage?.isBone(j.id) ? { position: j.pivot } : null; }
 		if (s.kind === "motion") return this.posedJoint && !this.motionOn ? this.stage?.jointAt(this.posedJoint) ?? null : null;
 		if (s.kind === "propeller") return d.craft?.kind === "hull" ? { position: d.craft.propeller } : null;
 		if (s.kind === "chassis") return { position: d.chassis.center };
@@ -1016,7 +1020,7 @@ export class VehicleStudio {
 	}
 	handleKey(event: KeyboardEvent): boolean {
 		if (!this.active) return false;
-		const { code } = event, command = event.ctrlKey || event.metaKey;
+		const { code } = event, command = event.ctrlKey || event.metaKey; if (code === "Tab") this.tabbing = true;
 		const designer = hudDesignerKey(event); if (designer) return designer.used;
 		if (this.ui!.handleKey(event)) return true;
 		if (command && code === "KeyZ") { this.travel(!event.shiftKey); return true; }

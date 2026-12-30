@@ -77,6 +77,7 @@ export class VehicleStudioView {
 	mount() {
 		ensureVehicleStudioStyles();
 		this.stage.append(this.grips, this.gizmo.root, this.tip, this.bar, this.dash, this.busy);
+	 this.root.addEventListener("pointerdown", () => { this.studio.tabbing = false; }, true);
 	 this.root.append(this.top, this.left, this.right, this.card, this.stage, this.quick, this.homePage, this.note, this.file); document.body.append(this.root);
 		const options = { signal: this.abort.signal };
 		this.root.addEventListener("keydown", (event) => { const target = event.target as HTMLElement; if (!target.matches("input, textarea") || !(this.finderKey || ((event.ctrlKey || event.metaKey) && event.code === "KeyK"))) return; if (this.handleKey(event)) { event.preventDefault(); event.stopPropagation(); } }, options);

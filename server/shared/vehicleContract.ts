@@ -495,7 +495,7 @@ const text = (value: unknown, max: number, fallback = "") => typeof value === "s
 const color = (value: unknown, fallback: string) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
 const list = (value: unknown, max: number): any[] => Array.isArray(value) ? value.slice(0, max).filter((v) => v && typeof v === "object") : [];
 /** Ids stay as they were; only a missing or repeated one is replaced. */
-const ids = (prefix: string, reserved: readonly string[] = []) => { const used = new Set<string>(reserved); return (value: unknown) => { let id = text(value, 40) || prefix, n = 2; while (used.has(id)) id = `${prefix}-${n++}`; used.add(id); return id; }; };
+const ids = (prefix: string, reserved: readonly string[] = []) => { const used = new Set<string>(["__proto__", ...reserved]); return (value: unknown) => { let id = text(value, 40) || prefix, n = 2; while (used.has(id)) id = `${prefix}-${n++}`; used.add(id); return id; }; };
 
 /** Files of the game itself. Anything else has to be an uploaded asset: never an address from outside. */
 export const isGameModel = (path: unknown): path is string => typeof path === "string" && /^\/assets\/[\w\- ./]+\.glb$/i.test(path) && !path.includes("..");

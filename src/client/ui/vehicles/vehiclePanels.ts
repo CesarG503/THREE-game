@@ -208,6 +208,15 @@ export class VehiclePanels {
 	}
 
 	// ---- driving ----
+	/** What this account kept, for any vehicle that moves the same way. */
+	private ownDriving(quick: boolean): Child {
+		const s = this.studio, mine = s.ownDriving, chosen = mine.find((x) => x.on);
+		if (quick && !mine.length) return null;
+		return this.section(quick ? "" : "Tus perfiles", !!mine.length && el("div", { class: "vv-profiles" }, ...mine.map((x) => el("button", { key: `own-${x.id}`, class: x.on ? "on" : "", attrs: { "aria-pressed": String(x.on) }, on: { click: () => s.useDriving(x.id) } }, x.name))),
+			!quick && chosen && el("div", { class: "vv-fixes" }, button("Cambiar nombre", () => void s.renameDriving(chosen.id), { key: "own-rename" }), button("Borrar", () => void s.dropDriving(chosen.id), { key: "own-drop", icon: "trash" })),
+			!quick && !chosen && button("Guardar estos ajustes", () => void s.keepDriving(), { icon: "plus", class: "wide", key: "own-keep" }),
+			!quick && (s.keptError ? button(`${s.keptError} Reintentar`, () => s.retryDriving(), { class: "wide", key: "own-retry" }) : !mine.length && this.hint("Guardá cómo se maneja este y usalo en tus otros vehículos. Solo los ves vos.")));
+	}
 	/** `quick` is the panel over the test track: the profile and what is felt at once. */
 	drive(quick: boolean): Child[] {
 		const s = this.studio, d = s.definition, h = d.handling, craft = d.craft as any, logic = s.draft.logic, tune = s.draft.tune.bind(s.draft), profiles = familyProfiles(d.controller), profile = profiles.find((p) => p.id === d.profile);
@@ -233,7 +242,7 @@ export class VehiclePanels {
 		const rest = d.controller === "wheeled" ? ADVANCED : d.controller === "plane" || d.tracks ? ADVANCED.filter((x) => x.group === "Suspensión") : [];
 		const profileButton = (p: typeof profiles[number]) => el("button", { key: `p-${p.id}`, class: d.profile === p.id ? "on" : "", title: p.hint, attrs: { "aria-pressed": String(d.profile === p.id) }, on: { click: () => s.draft.setProfile(p.id) } }, p.name);
 		const named = profiles.filter((p) => /^(bike|car|hover)-/.test(p.id)), earlier = profiles.filter((p) => !named.includes(p));
-		return [this.section(quick ? "" : "Perfil", el("div", { class: "vv-profiles" }, ...(profiles.length > 6 ? named : profiles).map(profileButton), (d.profile === "custom" || s.draft.hasCustomDrive) && el("button", { key: "p-custom", class: d.profile === "custom" ? "on" : "", attrs: { "aria-pressed": String(d.profile === "custom") }, on: { click: () => s.draft.setProfile("custom") } }, "Personalizado")), profiles.length > 6 && fold("earlier-profiles", "Otros perfiles", null, el("div", { class: "vv-profiles" }, ...earlier.map(profileButton))), this.hint(profile?.hint ?? "Tus propios valores. Se conservan si probás otro perfil.")),
+		return [this.section(quick ? "" : "Perfil", el("div", { class: "vv-profiles" }, ...(profiles.length > 6 ? named : profiles).map(profileButton), (d.profile === "custom" || s.draft.hasCustomDrive) && el("button", { key: "p-custom", class: d.profile === "custom" ? "on" : "", attrs: { "aria-pressed": String(d.profile === "custom") }, on: { click: () => s.draft.setProfile("custom") } }, "Personalizado")), profiles.length > 6 && fold("earlier-profiles", "Otros perfiles", null, el("div", { class: "vv-profiles" }, ...earlier.map(profileButton))), this.hint(profile?.hint ?? "Tus propios valores. Se conservan si probás otro perfil.")), this.ownDriving(quick),
 			this.section(quick ? "" : "Lo esencial", ...main),
 			...(quick ? [] : this.gameplay()),
 			!quick && fold("advanced", "Ajustes avanzados", null, ...more, d.controller !== "motorbike" && handle("Masa", "mass", handlingRange("mass"), 10, (v) => `${num(v, 0)} kg`), d.controller !== "motorbike" && this.toggle("La masa cambia el manejo", !!h.weight, (on) => tune((x) => { if (on) x.definition.handling.weight = true; else delete x.definition.handling.weight; }, ""), "Más pesado acelera, frena y dobla menos"), d.controller !== "motorbike" && this.hint("La masa cuenta en los choques. Cuánto acelera y cuánto se hunde se ajusta aparte."), drive("Combustible", "maxConsumableUse", 60, [5, 600], 5, (v) => `${v} s`),

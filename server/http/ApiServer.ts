@@ -4,6 +4,7 @@ import Busboy from "busboy"
 import { AuthError, getUserBySessionToken, loginUser, registerUser, requireUserBySessionToken, type AuthInput } from "../services/AuthService.js"
 import { createAsset, getAsset, getAssetObject, listAssets, type UploadedAssetFile } from "../services/AssetService.js"
 import { MAX_MAP_BYTES, createMap, deleteMap, getMap, listMaps, updateMap, type MapWriteInput } from "../services/MapService.js"
+import { deleteDrivingProfile, listDrivingProfiles, renameDrivingProfile, saveDrivingProfile } from "../services/DrivingProfileService.js"
 import { deleteEmoteFromLibrary, listEmoteLibrary, saveEmoteToLibrary, type EmoteLibraryWriteInput } from "../services/EmoteLibraryService.js"
 import { createPrefab, deletePrefab, getPrefab, listPrefabs, updatePrefab, type PrefabWriteInput } from "../services/PrefabService.js"
 import {
@@ -218,6 +219,30 @@ export async function handleHttpRequest(
     return withApiError(res, async () => {
       const user = await getRequiredRequestUser(req)
       sendJson(res, 200, await deleteEmoteFromLibrary(id, user.id))
+    })
+  }
+
+  if (url.pathname === "/api/driving-profiles") {
+    if (req.method === "GET") return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, { profiles: await listDrivingProfiles(user.id) })
+    })
+    if (req.method === "POST") return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await saveDrivingProfile(body as { name?: unknown; profile?: unknown } | null, user.id))
+    })
+  }
+
+  const drivingProfileMatch = /^\/api\/driving-profiles\/([^/]+)$/.exec(url.pathname)
+  if (drivingProfileMatch && (req.method === "DELETE" || req.method === "PATCH")) {
+    const id = decodeURIComponent(drivingProfileMatch[1] ?? "")
+    if (req.method === "DELETE") return withApiError(res, async () => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await deleteDrivingProfile(id, user.id))
+    })
+    return withJsonBody(req, res, async (body) => {
+      const user = await getRequiredRequestUser(req)
+      sendJson(res, 200, await renameDrivingProfile(id, body as { name?: unknown } | null, user.id))
     })
   }
 

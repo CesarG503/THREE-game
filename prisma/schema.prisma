@@ -51,6 +51,7 @@ model User {
   prefabs      Prefab[]
   screenPresets ScreenPreset[]
   emotes       EmoteLibraryItem[]
+  driving      DrivingProfileItem[]
   isModerator  Boolean       @default(false)
   platformSettings  UserPlatformSettings?
   sentRequests      FriendRequest[] @relation("FriendRequestSender")
@@ -266,6 +267,19 @@ model EmoteLibraryItem {
 
   @@unique([ownerId, name])
   @@index([ownerId])
+}
+
+model DrivingProfileItem {
+  id         String   @id @default(cuid())
+  ownerId    String
+  controller String
+  name       String
+  data       Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  owner      User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, controller, name])
 }
 
 enum FriendRequestStatus {

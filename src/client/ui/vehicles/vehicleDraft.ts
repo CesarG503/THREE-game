@@ -1,6 +1,7 @@
 import { turnVehicle } from "../../vehicles/vehicleTurn";
 import * as THREE from "three";
 import { clearRole } from "./pieceRoles";
+import { applyDriving, type DrivingProfile } from "../../../../server/shared/vehicleDriving";
 import { CRAFT_KIND, DEFAULT_HANDLING, familyProfiles, fourWheels, isSupportedVehicle, normalizeVehicle, trackRollers, VEHICLE_FAMILIES, VEHICLE_LIMITS, type VehicleCraft, type VehicleRotor, type PartShape, type Vec3, type VehicleDefinition, type VehicleLook, type VehiclePart, type VehicleProfileId, type VehicleWheel } from "../../../../server/shared/vehicleContract";
 import { changeGroup, chosenUnits, groupCopies, groupPieces, movePieces, ungroup } from "../../../../server/shared/vehicleGroups";
 import type { DriveDocument } from "../../vehicles/TestDrive";
@@ -78,6 +79,8 @@ export class VehicleDraft {
 		if (!profile) { const custom = this.customDrive; this.edit((d) => { d.definition.profile = "custom"; if (custom) { d.definition.handling = structuredClone(custom.handling); if (custom.craft && custom.craft.kind === d.definition.craft?.kind) d.definition.craft = structuredClone(custom.craft); d.logic = structuredClone(custom.logic); } }); return; }
 		this.edit((d) => { d.definition.profile = profile.id; Object.assign(d.logic, profile.drive); Object.assign(d.definition.handling, profile.handling); if (d.definition.craft) { if ((d.definition.craft.kind === "hover" || d.definition.craft.kind === "legs") && !(profile.craft && "coast" in profile.craft)) delete d.definition.craft.coast; Object.assign(d.definition.craft, profile.craft); } if (d.definition.tracks) Object.assign(d.definition.tracks, profile.tracks); });
 	}
+	/** A way of driving kept by its creator. The one it had stays one step back. */
+	useDriving(profile: DrivingProfile): boolean { if (profile.controller !== this.definition.controller) return false; this.edit((d) => { applyDriving(d.definition, d.logic, profile); }); return true; }
 	/** Touching a value leaves the preset: from then on the driving is the creator's own. */
 	tune(change: Parameters<VehicleDraft["edit"]>[0], key: string) { this.edit((d) => { change(d); d.definition.profile = "custom"; }, key); }
 

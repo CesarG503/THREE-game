@@ -171,6 +171,29 @@ export function deleteMap(identifier: string) {
 	});
 }
 
+/** A way of driving kept by the account, for any of its vehicles (read `profile` with readDriving before using it). */
+export interface OwnDriving {
+	id: string;
+	name: string;
+	profile: unknown;
+}
+
+export async function listDrivingProfiles() {
+	return (await apiFetch<{ profiles: OwnDriving[] }>("/driving-profiles")).profiles;
+}
+
+export function saveDrivingProfile(name: string, profile: unknown) {
+	return apiFetch<OwnDriving>("/driving-profiles", { method: "POST", body: JSON.stringify({ name, profile }) });
+}
+
+export function renameDrivingProfile(id: string, name: string) {
+	return apiFetch<OwnDriving>(`/driving-profiles/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) });
+}
+
+export function deleteDrivingProfile(id: string) {
+	return apiFetch<{ ok: boolean }>(`/driving-profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 /** A clip stored in the account's personal emote library (normalize `clip` before using it). */
 export interface LibraryEmote {
 	id: string;

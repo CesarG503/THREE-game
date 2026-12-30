@@ -144,6 +144,14 @@ export class VehicleStudioView {
 	choose(title: string, text: string, options: { id: string; label: string; primary?: boolean }[]): Promise<string> {
 		return this.show<string>(title, (done) => [el("p", {}, text), el("div", { class: "vv-answers" }, ...options.map((o) => button(o.label, () => done(o.id), { class: o.primary ? "primary" : "" })))], "");
 	}
+	/** A name, or empty when it was called off. */
+	askName(title: string, text: string, value: string, max: number, yes = "Guardar"): Promise<string> {
+		return this.show<string>(title, (done) => {
+			const input = el("input", { key: "ask-name", class: "va-input", attrs: { type: "text", maxlength: String(max), "aria-label": "Nombre" } }), send = () => { const name = input.value.trim(); if (name) done(name); else input.focus(); }; input.value = value;
+			input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key !== "Enter" && e.key !== "Escape") return; e.preventDefault(); if (e.key === "Enter") send(); else done(""); }); setTimeout(() => { input.focus(); input.select(); }, 0);
+			return [el("p", {}, text), input, el("div", { class: "vv-answers" }, button("Cancelar", () => done("")), button(yes, send, { class: "primary" }))];
+		}, "");
+	}
 	async ask(title: string, text: string, yes: string, no: string) { return await this.choose(title, text, [{ id: "", label: no }, { id: "yes", label: yes, primary: true }]) === "yes"; }
 	/** Several ways of doing something, each with what it would change. */
 	plan(title: string, text: string, options: PlanOption[], extra = "", [no, yes] = ["Dejarlo como está", "Aplicar"]): Promise<{ id: string; extra: boolean } | null> {

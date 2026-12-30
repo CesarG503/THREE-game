@@ -10,7 +10,8 @@ import { SceneViewCamera, type SceneViewName, type SceneViewPose } from "../../e
 import { PrefabService } from "../../editor/prefabs/PrefabService";
 import { PrefabSerializer } from "../../editor/prefabs/PrefabSerializer";
 import type { PlatformPrefabDto } from "../../editor/prefabs/PrefabTypes";
-import { apiFetch, getAssetFileBlob, uploadAsset } from "../../platform/api";
+import { apiFetch, deleteDrivingProfile, getAssetFileBlob, listDrivingProfiles, renameDrivingProfile, saveDrivingProfile, uploadAsset, type OwnDriving } from "../../platform/api";
+import { DRIVING_LIMITS, readDriving, sameDriving, takeDriving, type DrivingProfile } from "../../../../server/shared/vehicleDriving";
 import { getStoredAuth } from "../../platform/auth";
 import { TestDrive } from "../../vehicles/TestDrive";
 import { analyzeModel, inBasket, UNKNOWN_FRONT, rebody, reportSeatClearance, rigFrom, rigTransferOptions, transferRig, type ModelAnalysis, type RigNote, type RigReport, type RigSource } from "../../vehicles/vehicleRigs";
@@ -340,6 +341,25 @@ export class VehicleStudio {
 		if (look.kind === "parts") return look.parts.filter((p) => ids.includes(p.id)).map((p) => ({ ...partPiece(p), name: p.name }));
 		return ids.flatMap((id) => { const n = this.modelTree.find((x) => x.ref === id); return n ? [{ id, min: n.box.min, max: n.box.max, name: look.kind === "glb" ? look.names?.[id] ?? n.name : n.name }] : []; });
 	}
+	/** The ways of driving this account keeps, once they arrive. */
+	private kept: { id: string; name: string; profile: DrivingProfile }[] | null = null; private keptAsked = false; keptError = "";
+	/** Those that suit how this vehicle moves. */
+	get ownDriving() {
+		if (!this.keptAsked) { this.keptAsked = true; void listDrivingProfiles().then((all) => { this.kept = all.flatMap((x) => this.readKept(x)); this.keptError = ""; }, () => { this.keptError = "No pude traer tus perfiles."; }).finally(() => { this.uiDirty = true; this.wake(); }); }
+		const now = takeDriving(this.definition, this.draft.logic); return (this.kept ?? []).filter((x) => x.profile.controller === this.definition.controller).map((x) => ({ ...x, on: this.definition.profile === "custom" && sameDriving(now, x.profile) }));
+	}
+	retryDriving() { this.keptAsked = false; this.keptError = ""; this.uiDirty = true; }
+	private readKept(x: OwnDriving) { const profile = readDriving(x.profile); return profile ? [{ id: x.id, name: x.name, profile }] : []; }
+	private async changeKept(work: () => Promise<string>) { try { this.ui?.toast(await work()); } catch (error) { this.ui?.toast(error instanceof Error && error.message ? error.message : "No se pudo. Probá de nuevo."); } this.uiDirty = true; this.wake(); }
+	useDriving(id: string) { const own = this.kept?.find((x) => x.id === id); if (own) this.draft.useDriving(own.profile); }
+	async keepDriving() {
+		const profile = takeDriving(this.definition, this.draft.logic); if (!profile || !this.ui) return;
+		const name = await this.ui.askName("Guardar como perfil", "Se guarda en tu cuenta y sirve para tus otros vehículos que se mueven igual. El peso y el tamaño siguen siendo de cada uno.", "", DRIVING_LIMITS.name); if (!name) return;
+		const same = this.kept?.find((x) => x.name === name && x.profile.controller === profile.controller); if (same && !await this.ui.ask(`Ya tenés un perfil «${name}»`, "Los vehículos que ya lo usan no cambian.", "Reemplazarlo", "Cancelar")) return;
+		await this.changeKept(async () => { const [saved] = this.readKept(await saveDrivingProfile(name, profile)); if (saved) { this.kept = [...(this.kept ?? []).filter((x) => x.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)); this.draft.edit((d) => { d.definition.profile = "custom"; }); } return `Perfil «${name}» guardado.`; });
+	}
+	async renameDriving(id: string) { const own = this.kept?.find((x) => x.id === id), name = own && await this.ui?.askName("Cambiar el nombre", "", own.name, DRIVING_LIMITS.name, "Cambiar"); if (own && name && name !== own.name) await this.changeKept(async () => { own.name = (await renameDrivingProfile(id, name)).name; return "Listo."; }); }
+	async dropDriving(id: string) { const own = this.kept?.find((x) => x.id === id); if (own && await this.ui?.ask(`¿Borrar el perfil «${own.name}»?`, "Los vehículos que ya lo usan siguen igual. No se puede deshacer.", "Borrar", "Cancelar")) await this.changeKept(async () => { await deleteDrivingProfile(id); this.kept = this.kept!.filter((x) => x.id !== id); return "Perfil borrado."; }); }
 	/** Choosing on the vehicle where a piece turns, or which pieces go with a joint. */
 	pointing: "point" | "pieces" | null = null;
 	point(on: "point" | "pieces" | null) { this.pointing = on; if (on === "point") { this.selection = null; } this.canvas.style.cursor = on ? "crosshair" : ""; this.guidesDirty = this.uiDirty = true; }

@@ -67,7 +67,7 @@ test("the shaders of the first ride: one at a time, a driver that never answers 
 	shaders.dispose(); shaders.dispose(); assert.equal(gone, 1);
 });
 
-const parked = (id, change = () => {}) => { const o = new THREE.Group(), { definition } = freshVehicle(id); change(definition); o.userData = { originalScale: new THREE.Vector3(...definition.size), logicProperties: { vehicle: definition } }; return o; };
+const parked = (id, change = () => {}) => { const o = new THREE.Group(), { definition } = freshVehicle(id); change(definition); o.userData = { originalScale: { x: definition.size[0], y: definition.size[1], z: definition.size[2] }, logicProperties: { vehicle: definition } }; return o; };
 test("the door opens only for who gets on or off, and closes by itself", () => {
 	const car = parked("auto"), scene = new THREE.Scene(), door = car.userData.logicProperties.vehicle.doors[0]; scene.add(car); let seats = ["", "", "", ""], open = 0;
 	car.setLamps = () => {}; let other = 0; car.openDoor = (id, amount) => { if (id === door.id) open = amount; else { assert.equal(id, "puerta-del-der"); other = amount; } return true; };

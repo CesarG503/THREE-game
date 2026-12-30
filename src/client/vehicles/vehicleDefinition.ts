@@ -64,7 +64,7 @@ export const freeSeat = (vehicle: THREE.Object3D) => vehicleSeats(vehicle).find(
 export function seatFrom(vehicle: THREE.Object3D, from: THREE.Vector3): VehicleSeatId | null {
   const definition = vehicleDefinition(vehicle), size = vehicle.userData.originalScale;
   if (!definition?.seats.some(s => s.entry)) return freeSeat(vehicle);
-  const away = (id: VehicleSeatId) => { const place = definition.seats.find(s => s.id === id), at = place?.entry ?? place?.position; return at ? Math.hypot(...at.map((v, i) => v * size.getComponent(i) / definition.size[i] - from.getComponent(i))) : Infinity; };
+  const away = (id: VehicleSeatId) => { const place = definition.seats.find(s => s.id === id), at = place?.entry ?? place?.position; return at ? Math.hypot(...at.map((v, i) => v * [size.x, size.y, size.z][i] / definition.size[i] - from.getComponent(i))) : Infinity; };
   return vehicleSeats(vehicle).filter(seat => !vehicle.userData[seatField(seat)]).sort((a, b) => away(a) - away(b))[0] ?? null;
 }
 

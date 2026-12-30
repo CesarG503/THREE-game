@@ -394,21 +394,43 @@ export class VehicleSystem {
     const chosen = own && definition ? [new THREE.Vector3(own[0] * dims.x / definition.size[0], own[1] * dims.y / definition.size[1], own[2] * dims.z / definition.size[2])] : [];
     // Nobody swims: from a boat one steps onto a dock or the shore, unless it is out of fuel or broken.
     const props = bike.userData.logicProperties, afloat = definition?.controller === 'boat' && props.consumableUse > 0 && !isMotorbikeBroken(props);
-    for (const offset of [...chosen, new THREE.Vector3(dims.x / 2 + 0.85, 0, 0), new THREE.Vector3(-dims.x / 2 - 0.85, 0, 0), new THREE.Vector3(0, 0, dims.z / 2 + 0.85), new THREE.Vector3(0, 0, -dims.z / 2 - 0.85)]) {
-      const position = offset.applyQuaternion(bike.quaternion).add(bike.position);
-      const up = vehicleUp(bike);
-      const origin = position.clone().addScaledVector(up, 2);
-      const floor = this.game.world.castRay(new RAPIER.Ray(origin, up.clone().negate()), 5, true,
+    const up = vehicleUp(bike), frame = vehicleGravity(bike).frame, down = up.clone().negate();
+    const axes = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)].map(axis => axis.applyQuaternion(bike.quaternion));
+    const right = axes[0].clone().projectOnPlane(up);
+    if (right.lengthSq() < 1e-6) right.crossVectors(up, axes[2]);
+    right.normalize();
+    const back = new THREE.Vector3().crossVectors(right, up).normalize();
+    const extent = (direction: THREE.Vector3) => axes.reduce((sum, axis, i) => sum + Math.abs(axis.dot(direction)) * [dims.x, dims.y, dims.z][i] / 2, 0);
+    const x = extent(right) + 0.85, z = extent(back) + 0.85, height = extent(up);
+    const offsets = (extra: number) => [right.clone().multiplyScalar(x + extra), right.clone().multiplyScalar(-x - extra), back.clone().multiplyScalar(z + extra), back.clone().multiplyScalar(-z - extra), ...[1, -1].flatMap(sx => [1, -1].map(sz => right.clone().multiplyScalar(sx * (x + extra)).addScaledVector(back, sz * (z + extra))))];
+    const candidates = [...chosen.map(offset => offset.applyQuaternion(bike.quaternion)), ...offsets(0), ...offsets(0.8)];
+    const reference = bike.position.clone().addScaledVector(up, -height);
+    let fallback: THREE.Vector3 | null = null, smallestDrop = Infinity;
+    for (let i = 0; i < candidates.length; i++) {
+      const origin = bike.position.clone().add(candidates[i]).addScaledVector(up, 2);
+      const floor = this.game.world.castRayAndGetNormal(new RAPIER.Ray(origin, down), height + 5, true,
         RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, character.collider, bike.userData.rigidBody);
-      if (!floor) continue;
-      const wet = afloat ? this.water.heightAt(origin.x, origin.y - floor.timeOfImpact, origin.z) : null;
-      if (wet !== null && wet > origin.y - floor.timeOfImpact + 0.6) continue;
-      position.copy(origin).addScaledVector(up, -floor.timeOfImpact + Math.max(0, character.capsuleHalfHeight + character.capsuleRadius - character.capsuleCenterOffset) + 0.05);
+      if (!floor || floor.normal.x * up.x + floor.normal.y * up.y + floor.normal.z * up.z < 0.7) continue;
+      const ground = origin.clone().addScaledVector(up, -floor.timeOfImpact);
+      const drop = reference.clone().sub(ground).dot(up);
+      if (drop >= 3 || drop < -0.6) continue;
+      const wet = afloat ? this.water.heightAt(ground.x, ground.y, ground.z) : null;
+      if (wet !== null && wet > ground.y + 0.6) continue;
+      const position = ground.clone().addScaledVector(up, Math.max(0, character.capsuleHalfHeight + character.capsuleRadius - character.capsuleCenterOffset) + 0.05);
       const center = position.clone().addScaledVector(up, character.capsuleCenterOffset);
-      const blocked = this.game.world.intersectionWithShape(center, vehicleGravity(bike).frame, character.collider.shape,
+      const blocked = this.game.world.intersectionWithShape(center, frame, character.collider.shape,
         RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, character.collider);
-      if (!blocked) return position;
+      if (blocked) continue;
+      // Sweep from the vehicle at floor level so a thin wall cannot be crossed.
+      const start = center.clone().add(bike.position).sub(ground).addScaledVector(up, -bike.position.clone().sub(ground).dot(up));
+      const travel = center.clone().sub(start);
+      const obstruction = this.game.world.castShape(start, frame, travel, character.collider.shape, 0, 1, false,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, character.collider, bike.userData.rigidBody);
+      if (obstruction) continue;
+      if (i < chosen.length || drop <= 0.35) return position;
+      if (drop < smallestDrop) { fallback = position; smallestDrop = drop; }
     }
+    if (fallback) return fallback;
     return null;
   }
 
@@ -417,7 +439,7 @@ export class VehicleSystem {
     const bike = this.mounted;
     const character = this.game.character;
     if (!force && !character.isDead && holdsExit(bike, this.speed)) { this.game.showToast?.('Detené el vehículo para bajar.'); return false; }
-    const exit = force && !crashed ? null : this.findExit();
+    const exit = removing || (force && !crashed && (character.isDead || !bike.parent || !bike.userData.rigidBody?.isValid())) ? null : this.findExit();
     if (!force && !exit) {
       const { medium } = vehicleFamily(bike);
       this.show(medium === 'water' ? 'Acercate a un muelle o a la orilla para bajar.' : medium === 'air' && !this.grounded ? 'Aterrizá para poder bajar.' : `No hay espacio libre para bajar. Mueve ${vehicleNoun(bike)} e intenta de nuevo.`);
@@ -1583,10 +1605,7 @@ export class VehicleSystem {
       if (bike === this.mounted && seats.get(this.playerId) !== this.seat) {
         const assigned = seats.get(this.playerId);
         if (!assigned) {
-          // Beside the vehicle and not inside it: whoever drives it would throw them around.
-          const exit = this.findExit(), body = this.game.character.rigidBody;
           this.dismount(true);
-          if (exit && body?.isValid()) { body.setTranslation(exit, true); body.setNextKinematicTranslation(exit); }
           this.show('Alguien se subió antes que vos.');
         } else {
           this.pose.reset(this.game.character);

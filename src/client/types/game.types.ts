@@ -22,6 +22,7 @@ export interface DayNightProfile {
 export interface EnvironmentConfig {
 	rim?: import("../fx/RimSettings").RimSettings;
 	cameraLayers?: import("../fx/CameraShaderSettings").CameraLayer[];
+	blockLabPbr?: import("../blocks/LabSettings").LabSettings;
 	shapeType?: "rect" | "circle" | "custom";
 	mapSizeX?: number;
 	mapSizeZ?: number;

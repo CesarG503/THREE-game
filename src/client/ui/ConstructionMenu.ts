@@ -37,6 +37,7 @@ import { shaderProps, isShaderProp, shaderControls } from "../fx/ShaderProps";
 import { DEFAULT_GRASS_SETTINGS, GRASS_CONTROLS } from "../fx/GrassPatch";
 import { RimPanel } from "./RimPanel";
 import { DayCycleEditor } from "./DayCycleEditor";
+import { BlockShaderPanel } from "./BlockShaderPanel";
 import { cycleRate } from "../platform/dayCycle";
 import { FuelZoneLogic } from './logic_items/FuelZoneLogic';
 import { normalizeFuelZone } from '../fuel/FuelZoneSettings';
@@ -2129,6 +2130,8 @@ export class ConstructionMenu {
 
         rowLighting.insertBefore(simContainer, rowLightMode);
         rowLighting.insertBefore(this.cameraShaderPanel.element, rowLightMode);
+        this.blockShaderPanel = new BlockShaderPanel(blockLabPbr => this.game.updateEnvironmentConfig({ blockLabPbr }));
+        rowLighting.insertBefore(this.blockShaderPanel.element, rowLightMode);
         rowLighting.insertBefore(rowSky, rowLightMode);
 
         // Custom Light intensities and colors rows
@@ -2268,7 +2271,8 @@ export class ConstructionMenu {
         this.rowSkyShader.appendChild(this.shaderAtmosphereGroup);
         rowLighting.appendChild(this.rowSkyShader);
 
-        this.dayPropertySections = Array.from(rowLighting.children).filter(section => section !== simContainer);
+        this.dayPropertySections = Array.from(rowLighting.children).filter(section =>
+            section !== simContainer && section !== this.blockShaderPanel.element);
         container.appendChild(rowLighting);
 
         // Generated 3D landscape around the map (preview → Aplicar)
@@ -2943,6 +2947,7 @@ export class ConstructionMenu {
         this.landscapePanel?.refresh();
         const config = this.game.environmentConfig;
         this.dayEditor?.refresh();
+        this.blockShaderPanel?.refresh(config.blockLabPbr);
         this.rimPanel?.refresh();
         this.terrainPanel?.refresh();
         const timelineContext = this.getTimelineStateContext();

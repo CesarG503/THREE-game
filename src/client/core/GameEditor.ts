@@ -169,6 +169,7 @@ export function loadMap(this: any, jsonData: any, onProgress?: MapLoadProgressCa
 	}
 
 	const dayDefaults = {
+		blockLabPbr: undefined,
         celestial:undefined,
 		dayNightProfiles: undefined, dayNightTimeline: undefined, activeTimelineProfileId: undefined,
 		selectedEnvironmentStateId: undefined, dayCycleMode: "single", timeOfDay: undefined,

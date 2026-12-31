@@ -99,3 +99,17 @@
   .camera-shaders .art-control:not(.art-color) span { flex-basis: 100%; }
   .camera-shaders .art-control select { max-width: 100%; }
 }
+
+.camera-shaders.block-lab { container-type: inline-size; }
+.camera-shaders.block-lab small {
+  display: block;
+  color: var(--vp-muted);
+  font-size: var(--vp-text-xs);
+}
+.camera-shaders.block-lab .shader-actions label { cursor: pointer; }
+.camera-shaders.block-lab .art-grid { margin: 0 0 10px; gap: 12px 20px; }
+.camera-shaders.block-lab .art-control span { flex: 1 1 150px; }
+.camera-shaders.block-lab .art-control input { width: 0; }
+@container (max-width: 315px) {
+  .camera-shaders.block-lab .art-control span { flex-basis: 100%; }
+}

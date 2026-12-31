@@ -10,6 +10,17 @@ Un mapa conserva `blockId`, `blockState` y `blockTint` en `logicProperties` de c
 
 El lector busca `assets/<namespace>/blockstates/<id>.json`, `models/block/*.json` y `textures/block/*.png`, con animación opcional en `*.png.mcmeta`. El tamaño de entrada máximo es 256 MB. Se aplican límites adicionales de 30 000 recursos, 512 MB descomprimidos y 32 MB por recurso. La importación lee datos e imágenes y no ejecuta código del pack.
 
+## Relieve y reflejos de Simplista
+
+En **E → Config Entorno → Shaders de bloques · LabPBR**, marca **Activar LabPBR**. El ajuste se guarda con el mapa y está apagado por defecto. **Simplista** aplica los valores recomendados. **Ligero** conserva las normales y el brillo y omite los cálculos de profundidad y sombras pequeñas. Ambos botones activan el efecto. Los ajustes de cámara se pueden combinar con este material.
+
+Para probarlo, coloca arenisca cincelada, hierro y oro juntos. Activa la luz solar directa y oriéntala en diagonal hacia la pared, con una elevación de unos 40°. Prueba una intensidad solar de 3 y ambiente de 1,05. Un cielo con cubemap permite reflejar el entorno en los metales. Con un cielo procedural se aproxima el reflejo del cielo y el suelo según las luces. No se reflejan los objetos cercanos en tiempo real.
+
+- El lector de [LabPBR](https://shaderlabs.org/wiki/LabPBR_Material_Standard) busca, por ejemplo, `chiseled_sandstone_n.png` y `chiseled_sandstone_s.png` junto al archivo de color. Admite el pack incluido, carpetas y ZIP. Los mapas auxiliares siguen los fotogramas de la textura base o se pueden dejar estáticos. Se admiten hasta 4 194 304 píxeles por mapa auxiliar.
+- **Intensidad del relieve**, **Oclusión en hendiduras** y **Profundidad y sombras** utilizan las normales, la oclusión y la altura de `_n`. La profundidad se atenúa a distancia. El efecto es visual y conserva la geometría, la cuadrícula y las colisiones.
+- **Reflejos**, **Humedad** y **Emisión** aprovechan la suavidad, reflectancia, tipo de metal, porosidad y emisión de `_s`. La emisión hace visible el material en la oscuridad. Para iluminar otras superficies añade una luz a la escena.
+- Los mapas auxiliares se cargan para bloques y construcciones en uso. Si sustituyes la imagen de color, incluye sus propios mapas auxiliares para obtener estos detalles. Los canales ausentes usan valores neutros. No hace falta instalar shaders de Minecraft.
+
 ## Construcciones de la comunidad
 
 En **Prefabs → Minecraft** están **Burro** (Sponge v2), **Puente de los faroles** (Sponge v3) y **Fuente del patio** (Structure Block). Pulsa **Importar .schem · .nbt** para elegir otro archivo de Java Edition. La importación abre una vista previa y añade el prefab a tu biblioteca local. Con **R** giras 90°, con **G** activas o desactivas el imán y con **Re Pág** o **Av Pág** ajustas la altura. Confirma con **Enter** o **Colocar**. **Esc** cancela la colocación y conserva el archivo en la biblioteca.
@@ -28,7 +39,7 @@ El botón **⋯ → Sincronizar** permite guardar una copia privada en el servid
 - Los controles cambian según la pieza. Puedes abrir puertas y cofres, ajustar bisagras, cambiar la forma de escaleras, montar accesorios en paredes o techos, elegir la cantidad de velas, plantas en macetas, niveles de líquido o estados de mecanismos. Ajusta las propiedades antes de equipar. **Atravesable** permite pasar por una pieza sólida. Algunas decoraciones permiten el paso siempre.
 - La biblioteca reserva 1 × 1 × 1 celda por pieza, salvo camas, puertas, soportes de armadura y plantas altas, que ocupan dos celdas. Las colisiones individuales usan las cajas de las partes del modelo. Las formas rotadas usan cajas envolventes locales.
 - Se leen modelos de elementos y caras, herencia, referencias de texturas, UV, giros, tintes, variantes ponderadas y condiciones multipart. Las formas sin modelo propio recurren a plantillas locales. Algunos objetos especiales, como cuadros, cabezas y cofres, tienen una representación aproximada con texturas de bloque. Una textura sin resolver aparece a cuadros magenta. Para bloques personalizados instala el pack de la construcción.
-- Las propiedades representan estados de construcción. El editor no simula circuitos, crecimiento, recipientes, descanso, fluidos ni código de mods. El soporte de packs no incluye extensiones OptiFine ni mapas PBR.
+- Las propiedades representan estados de construcción. El editor no simula circuitos, crecimiento, recipientes, descanso, fluidos ni código de mods. El soporte de packs no incluye extensiones OptiFine.
 - La escena agrupa las caras por regiones de 16 × 16 × 16. Cada página del atlas y tipo de transparencia comparte geometría por región. Las páginas animadas se actualizan por separado. Se descartan las caras internas entre vecinos. Los bloques sueltos mantienen sus transformaciones individuales para selección y guardado.
 
 ## Ampliación

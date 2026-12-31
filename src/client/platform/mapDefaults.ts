@@ -54,6 +54,7 @@ export interface SavedMapData {
 		customGridCeilingGroups?: Record<string, string>;
 		customGridCeilingShapes?: Record<string, string>;
 		cameraLayers?: import("../fx/CameraShaderSettings").CameraLayer[];
+		blockLabPbr?: import("../blocks/LabSettings").LabSettings;
 		dayCycleMode?: import("../types/game.types").DayCycleMode;
 		dayNightTimeline?: import("./timelineDefaults").TimelineKeyframe[];
 		dayNightProfiles?: import("../types/game.types").DayNightProfile[];

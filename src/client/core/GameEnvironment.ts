@@ -1,4 +1,6 @@
 import { normalizeRim } from "../fx/RimSettings";
+import { normalizeLab } from "../blocks/LabSettings";
+import { configureBlockLighting } from "../blocks/BlockWorld";
 import { mapSurface } from "../map/MapZoneTexture";
 import { partitionRoad } from "../roads/RoadSpatial";
 import * as THREE from "three";
@@ -74,6 +76,12 @@ export function updateEnvironmentConfig(this: any, config: any, fromMap = false)
 		this.environmentConfig.enableDayNightCycle = this.environmentConfig.isCycleSimulating = false;
 	}
 	this.environmentConfig = Object.assign(this.environmentConfig || {}, config);
+	if (Object.hasOwn(config, "blockLabPbr")) {
+		const settings = normalizeLab(config.blockLabPbr);
+		this.environmentConfig.blockLabPbr = settings;
+		configureBlockLighting(this.sceneManager?.scene, settings);
+		if (changed.length === 1) return;
+	}
 	if (Object.hasOwn(config, "cameraLayers")) this.environmentConfig.cameraLayers = normalizeCameraLayers(config.cameraLayers);
 	if (!this.environmentConfig.cameraLayers) this.environmentConfig.cameraLayers = [];
 	const env = this.environmentConfig;

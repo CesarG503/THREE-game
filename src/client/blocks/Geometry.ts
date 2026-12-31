@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Quad, Shape } from './Models';
+import type { Tile } from './Atlas';
 
 export class Batch {
   get length() {
@@ -9,12 +10,15 @@ export class Batch {
   private normals: number[] = [];
   private colors: number[] = [];
   private uvs: number[] = [];
+  private rects: number[] = [];
+  private tiles = new Set<Tile>();
   private index: number[] = [];
   add(face: Quad, transform: THREE.Matrix4, tint: THREE.Color) {
     const points = face.points.map((p) => p.clone().applyMatrix4(transform));
     const normal = THREE.Triangle.getNormal(points[0]!, points[1]!, points[2]!, new THREE.Vector3());
     const offset = this.positions.length / 3;
     const { x, y, w, h, page } = face.tile;
+    this.tiles.add(face.tile);
     for (let i = 0; i < 4; i++) {
       const p = points[i]!,
         uv = face.uv[i]!;
@@ -26,6 +30,7 @@ export class Batch {
       const u = THREE.MathUtils.clamp((uv[0]! / 16) * w, 0.5, w - 0.5);
       const v = THREE.MathUtils.clamp((uv[1]! / 16) * h, 0.5, h - 0.5);
       this.uvs.push((x + u) / page.size, 1 - (y + v) / page.size);
+      this.rects.push(x, page.size - y - h, w, h);
     }
     this.index.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
   }
@@ -34,10 +39,17 @@ export class Batch {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
+    geometry.setAttribute('labRect', new THREE.Uint16BufferAttribute(this.rects, 4));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     geometry.setIndex(this.index);
     geometry.computeBoundingSphere();
     return geometry;
+  }
+  mesh(material: THREE.Material) {
+    const mesh = new THREE.Mesh(this.build(), material);
+    const tile = this.tiles.values().next().value;
+    tile?.page.lab.bind(mesh, this.tiles);
+    return mesh;
   }
 }
 

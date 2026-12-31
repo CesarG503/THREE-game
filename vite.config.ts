@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => {
   define: {
     'import.meta.env.BLOCK_PACK_FILES': JSON.stringify(existsSync(blockPack)
       ? readdirSync(blockPack, { recursive: true, encoding: 'utf8' })
-        .filter(p => /\.(json|png|mcmeta)$/.test(p) && !/_[ns]\.png|\/optifine\//.test(p))
+        .filter(p => /\.(json|png|mcmeta)$/.test(p) && !/\/optifine\//.test(p))
       : []),
   },
   appType: 'spa',

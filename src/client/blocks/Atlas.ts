@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Resources } from './Resources';
+import { LabPage } from './LabPage';
+import { normalizeLab, type LabSettings } from './LabSettings';
 
 // With MSAA, the pixel center can be outside a face even when a sample is inside.
 // Interpolate UVs at a covered sample so alphaTest cannot read the next tile or empty atlas.
@@ -34,12 +36,15 @@ export class Page {
   ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
   texture: THREE.CanvasTexture;
   materials: THREE.MeshLambertMaterial[];
+  lab: LabPage;
   x = 0;
   y = 0;
   row = 0;
   constructor(
     public size: number,
     public animated: boolean,
+    resources: Resources,
+    config: LabSettings,
   ) {
     this.canvas.width = this.canvas.height = size;
     this.ctx.imageSmoothingEnabled = false;
@@ -59,6 +64,7 @@ export class Page {
         }),
     );
     for (const material of this.materials) material.onBeforeCompile = atlasShader;
+    this.lab = new LabPage(resources, size, this.materials, config);
   }
   fits(w: number, h: number) {
     return w <= this.size && (this.x + w <= this.size ? this.y : this.y + this.row) + h <= this.size;
@@ -83,6 +89,7 @@ export class Page {
     return tile;
   }
   dispose() {
+    this.lab.dispose();
     this.texture.dispose();
     this.materials.forEach((m) => m.dispose());
     this.canvas.width = 0;
@@ -95,7 +102,12 @@ export class Atlas {
   private animations = new Set<{ draw: (tick: number) => void; bitmap: ImageBitmap }>();
   private last = -1;
   private disposed = false;
+  private config = normalizeLab();
   constructor(private resources: Resources) {}
+  configure(config: LabSettings) {
+    this.config = config;
+    this.pages.forEach((page) => page.lab.configure(config));
+  }
   tile(id: string) {
     id = id.replace(/^minecraft:/, '');
     if (!this.tiles.has(id)) this.tiles.set(id, this.load(id));
@@ -129,6 +141,8 @@ export class Atlas {
       page = new Page(
         Math.max(animated ? 256 : 1024, THREE.MathUtils.ceilPowerOfTwo(Math.max(w, h))),
         animated,
+        this.resources,
+        this.config,
       );
       this.pages.push(page);
     }
@@ -145,6 +159,14 @@ export class Atlas {
       texture.needsUpdate = true;
       return tile;
     }
+    const source = {
+      path: image!.path,
+      bundled: image!.bundled,
+      cols,
+      rows: Math.max(1, Math.floor(bitmap.height / h)),
+      frame: 0,
+    };
+    page.lab.register(tile, source);
     const length = frames.reduce((sum, f) => sum + f.time, 0);
     let previous = -1;
     const blit = (i: number) =>
@@ -155,6 +177,7 @@ export class Atlas {
       while (i < frames.length - 1 && time >= frames[i]!.time) time -= frames[i++]!.time;
       if (previous === i && !meta?.interpolate) return;
       previous = i;
+      source.frame = frames[i]!.index;
       ctx.clearRect(x, y, w, h);
       blit(frames[i]!.index);
       if (meta?.interpolate && time > 0) {
@@ -182,6 +205,7 @@ export class Atlas {
     if (this.last === tick) return;
     this.last = tick;
     for (const { draw } of this.animations) draw(tick);
+    if (this.config.enabled) for (const page of this.pages) page.lab.update();
   }
   dispose() {
     this.disposed = true;

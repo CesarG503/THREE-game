@@ -75,7 +75,7 @@ export class Resources {
           const bitmap = await createImageBitmap(file);
           const metadata =
             fallback || this.files.has(path + '.mcmeta') ? await this.json(path + '.mcmeta') : null;
-          return { bitmap, animation: metadata?.animation };
+          return { bitmap, animation: metadata?.animation, path, bundled: fallback };
         } catch {
           /* unsupported image */
         }
@@ -96,7 +96,7 @@ export async function readPack(files: File[]) {
       .match(
         /(?:^|\/)assets\/([a-z0-9_.-]+\/(?:textures|models|blockstates)\/[a-z0-9_./-]+\.(?:png|json|png\.mcmeta))$/,
       );
-    if (!match || path.includes('..') || /_[ns]\.png/.test(path)) return;
+    if (!match || path.includes('..')) return;
     if (
       !Number.isSafeInteger(size) ||
       size < 0 ||

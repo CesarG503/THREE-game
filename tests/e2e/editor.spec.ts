@@ -8786,6 +8786,12 @@ test('Java resource ZIP replaces a live atlas, loads custom multipart models and
   });
   const root = 'Mi pack/assets/';
   zip.file(root + 'minecraft/textures/block/stone.png', png, { base64: true });
+  const { encode } = await import('fast-png');
+  const pair = (a: number[], b: number[]) =>
+    encode({ width: 1, height: 2, channels: 4, data: Uint8Array.from([...a, ...b]) });
+  zip.file(root + 'minecraft/textures/block/stone_n.png', pair([80, 140, 160, 240], [150, 120, 235, 255]));
+  zip.file(root + 'minecraft/textures/block/stone_s.png', pair([210, 231, 12, 0], [160, 10, 12, 254]));
+  zip.file(root + 'minecraft/textures/block/dirt.png', png, { base64: true });
   zip.file(
     root + 'minecraft/textures/block/stone.png.mcmeta',
     JSON.stringify({ animation: { frames: [0, { index: 1, time: 2 }], frametime: 2 } }),
@@ -8837,6 +8843,12 @@ test('Java resource ZIP replaces a live atlas, loads custom multipart models and
     buffer: await zip.generateAsync({ type: 'nodebuffer' }),
   });
   await expect(section.locator('output')).toContainText('Pack aplicado.');
+  await page.evaluate(() => (window as any).game.updateEnvironmentConfig({ blockLabPbr: { enabled: true } }));
+  await page.waitForFunction(() => {
+    const g = (window as any).game;
+    const world = g.sceneManager.scene[Symbol.for('viper.blockWorld')];
+    return world.models.atlas.pages.some((p: any) => p.animated && p.lab.maps && !p.lab.running);
+  });
   await section.locator('[data-block="demo:prueba"]').click();
   await expect(page.locator('.jb-inspector').getByLabel('Tinte de bioma')).toBeVisible();
   const data = await page.evaluate(async () => {
@@ -8849,8 +8861,11 @@ test('Java resource ZIP replaces a live atlas, loads custom multipart models and
     const { x, y, w, page } = shape.faces[0].tile;
     const sample = (time: number) => {
       world.models.atlas.update(time);
-      return Array.from(page.ctx.getImageData(x, y, 1, 1).data);
+      const offset = 4 * (x + y * page.size);
+      const channel = (key: string) => Array.from(page.lab.maps[key].image.data.slice(offset, offset + 4));
+      return [Array.from(page.ctx.getImageData(x, y, 1, 1).data), channel('n'), channel('s')];
     };
+    const dirt = (await world.models.get('minecraft:dirt')).faces[0].tile;
     const current = g.sceneManager.scene.children.find((o: any) => o.userData.mapObjectType === 'java_block');
     return {
       faces: shape.faces.length,
@@ -8858,6 +8873,7 @@ test('Java resource ZIP replaces a live atlas, loads custom multipart models and
       w,
       red: sample(0),
       blue: sample(100),
+      mismatched: dirt.page.lab.info.has(dirt),
       shared: stone === current.shape,
       fallback: (await world.models.get('minecraft:oak_planks')).faces[0].tile.w,
     };
@@ -8866,8 +8882,17 @@ test('Java resource ZIP replaces a live atlas, loads custom multipart models and
     faces: 2,
     blend: true,
     w: 32,
-    red: [229, 17, 0, 255],
-    blue: [17, 102, 255, 255],
+    red: [
+      [229, 17, 0, 255],
+      [80, 140, 160, 240],
+      [210, 231, 12, 0],
+    ],
+    blue: [
+      [17, 102, 255, 255],
+      [150, 120, 235, 255],
+      [160, 10, 12, 254],
+    ],
+    mismatched: false,
     shared: true,
     fallback: 64,
   });
@@ -9086,10 +9111,12 @@ test('Java community prefabs import, preview, rotate, place the Burro and reload
         b,
         new THREE.Box3().setFromCenterAndSize(center, new THREE.Vector3(0.95, 0.95, 0.95)),
       );
+    g.updateEnvironmentConfig({ blockLabPbr: { enabled: true, normal: 1.75 } });
     const data = JSON.parse(JSON.stringify(g.saveMap()));
     const entries = data.objects.filter((o: any) => o.type === 'java_structure');
     const result = {
       entries: entries.length,
+      pbr: b.children.some((c: any) => c.material?.isMeshStandardMaterial),
       count: entries[0].logicProperties.structure.count,
       colliders: b.userData.rigidBody.numColliders(),
       offsets: [Math.abs(b.position.x % 1), Math.abs(b.position.z % 1)],
@@ -9112,9 +9139,20 @@ test('Java community prefabs import, preview, rotate, place the Burro and reload
   expect(summary.snap).toBeLessThan(1e-6);
   expect(summary.count).toBe(67996);
   expect(summary.entries).toBe(1);
+  expect(summary.pbr).toBe(true);
   expect(summary.colliders).toBeGreaterThan(1);
   expect(summary.offsets).toEqual([0.5, 0]);
   await ready();
+  expect(
+    await page.evaluate(() => {
+      const g = (window as any).game;
+      const prefab = g.sceneManager.scene.children.find((c: any) => c.userData.structureReady);
+      return [
+        g.environmentConfig.blockLabPbr.normal,
+        prefab.children.some((c: any) => c.material?.isMeshStandardMaterial),
+      ];
+    }),
+  ).toEqual([1.75, true]);
   expect(errors).toEqual([]);
 });
 
@@ -9308,4 +9346,168 @@ test('Java automatic stair corners follow the cursor, reset on ground and surviv
       ),
     )
     .toEqual([2, 2, 3, 2]);
+});
+
+test('Java LabPBR shades a placed wall, adjusts live and restores the original atlas', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (/Shader Error|VALIDATE_STATUS|GL_INVALID|ERROR: 0:|INVALID_OPERATION/i.test(m.text()))
+      errors.push(m.text());
+  });
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (/_[ns]\.png$/.test(r.url())) requests.push(r.url());
+  });
+  await page.evaluate(async () => {
+    const g = (window as any).game;
+    const scene = g.sceneManager.scene;
+    const { blocks } = await import('/src/client/blocks/BlockWorld.ts' as string);
+    const { MapObjectItem } = await import('/src/client/items/MapObjectItem.ts' as string);
+    const { dimensions } = await import('/src/client/blocks/Catalog.ts' as string);
+    const runtime = blocks(scene);
+    await runtime.ready;
+    const ids = ['chiseled_sandstone', 'gold_block', 'iron_block'];
+    const models = await Promise.all(ids.map((id) => runtime.models.get('minecraft:' + id)));
+    const tiles = models.map((model) => model.faces.find((f: any) => f.cull?.z === 1).tile);
+    for (let y = 0; y < 2; y++)
+      for (let x = 0; x < 3; x++) {
+        const id = ids[x === 2 ? 1 + y : 0]!;
+        const it = new MapObjectItem(id, id, 'java_block', '', 0xffffff, dimensions(id));
+        it.logicProperties = { blockId: 'minecraft:' + id };
+        it.spawnObject(scene, g.world, { x: 4.5 + x, y: 4 + y, z: 4.5 }, 0);
+      }
+    g.labTest = { tiles };
+  });
+  await page.waitForFunction(() =>
+    (window as any).game.sceneManager.scene.children.some((o: any) => o.userData.blockChunk),
+  );
+  const flat = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const parts = g.sceneManager.scene.children.filter((o: any) => o.userData.blockChunk);
+    const bounds = new THREE.Box3();
+    for (const mesh of parts) bounds.expandByObject(mesh);
+    const target = bounds.getCenter(new THREE.Vector3());
+    const scene = new THREE.Scene();
+    const sun = new THREE.DirectionalLight(0xfff3dc, 3);
+    sun.position.set(-5, 5, 3);
+    scene.add(sun, new THREE.AmbientLight(0xfffaff, 1.05));
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(720, 460);
+    scene.background = new THREE.Color(0x202531);
+    const camera = new THREE.PerspectiveCamera(27, 720 / 460, 0.1, 100);
+    camera.position.copy(target).add(new THREE.Vector3(0.48, 0.24, 4.35));
+    camera.lookAt(target);
+    const canvas = document.createElement('canvas');
+    canvas.width = 1448;
+    canvas.height = 510;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#151923';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    g.labTest.draw = (label?: string, x = 0) => {
+      const meshes = parts.map((part: any) => new THREE.Mesh(part.geometry, part.material));
+      scene.add(...meshes);
+      renderer.render(scene, camera);
+      scene.remove(...meshes);
+      if (label) {
+        ctx.drawImage(renderer.domElement, x, 50);
+        ctx.font = '600 21px sans-serif';
+        ctx.fillStyle = '#fafafa';
+        ctx.fillText(label, x + 16, 33);
+      }
+      return renderer.domElement.toDataURL();
+    };
+    Object.assign(g.labTest, {
+      canvas,
+      renderer,
+      scene,
+      parts,
+      original: parts[0].material,
+      geometry: parts[0].geometry,
+    });
+    return g.labTest.draw('LabPBR apagado');
+  });
+  expect(requests).toEqual([]);
+  await page.keyboard.press('e');
+  const menu = page.locator('#construction-menu');
+  await menu.getByText('Config Entorno', { exact: true }).click();
+  const panel = menu.getByRole('region', { name: /Shaders de bloques/ });
+  const enabled = panel.getByRole('checkbox', { name: 'Activar LabPBR' });
+  await expect(enabled).not.toBeChecked();
+  await enabled.check();
+  await page.waitForFunction(() =>
+    (window as any).game.labTest.tiles.every((t: any) => t.page.lab.maps && !t.page.lab.running),
+  );
+  const shaded = await page.evaluate(() => {
+    const g = (window as any).game;
+    const t = g.labTest;
+    const image = t.draw('LabPBR encendido · Simplista', 728);
+    const values = t.tiles.map((tile: any) => {
+      const lab = tile.page.lab;
+      const start = (tile.y * tile.page.size + tile.x) * 4;
+      return lab.maps.s.image.data[start + 1];
+    });
+    return {
+      image,
+      values,
+      comparison: t.canvas.toDataURL().split(',')[1],
+      saved: g.saveMap().environmentConfig.blockLabPbr,
+    };
+  });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(info.outputPath('labpbr.png'), Buffer.from(shaded.comparison, 'base64'));
+  await panel.screenshot({ path: info.outputPath('panel.png') });
+  expect(errors).toEqual([]);
+  expect(shaded.values).toEqual([10, 231, 230]);
+  expect(shaded.saved).toMatchObject({ enabled: true, depth: 1.5 });
+  expect(shaded.image !== flat).toBe(true);
+  await panel.getByRole('slider', { name: 'Reflejos' }).fill('0.4');
+  const changed = await page.evaluate(() => {
+    const g = (window as any).game;
+    return { image: g.labTest.draw(), reflection: g.saveMap().environmentConfig.blockLabPbr.reflection };
+  });
+  expect(changed.reflection).toBe(0.4);
+  expect(changed.image !== shaded.image).toBe(true);
+  await panel.getByRole('button', { name: 'Ligero' }).click();
+  await expect(panel.getByRole('slider', { name: 'Profundidad y sombras' })).toHaveValue('0');
+  const light = await page.evaluate(() => (window as any).game.labTest.draw());
+  expect(light !== shaded.image).toBe(true);
+  await panel.getByRole('slider', { name: 'Intensidad del relieve' }).fill('0');
+  const smooth = await page.evaluate(() => (window as any).game.labTest.draw());
+  expect(smooth !== light).toBe(true);
+  await panel.getByRole('button', { name: 'Simplista' }).click();
+  expect((await page.evaluate(() => (window as any).game.labTest.draw())) === shaded.image).toBe(true);
+  const reflected = await page.evaluate(async () => {
+    const t = (window as any).game.labTest;
+    const THREE = await import('/node_modules/three/build/three.module.js' as string);
+    const face = document.createElement('canvas');
+    face.width = face.height = 32;
+    const ctx = face.getContext('2d')!;
+    ctx.fillStyle = '#4397ef';
+    ctx.fillRect(0, 0, 32, 32);
+    const cube = new THREE.CubeTexture(Array(6).fill(face));
+    cube.needsUpdate = true;
+    t.scene.environment = cube;
+    const image = t.draw();
+    t.scene.environment = null;
+    cube.dispose();
+    return image;
+  });
+  expect(reflected !== shaded.image).toBe(true);
+  await enabled.uncheck();
+  const restored = await page.evaluate(() => {
+    const t = (window as any).game.labTest;
+    const image = t.draw();
+    t.renderer.dispose();
+    return {
+      image,
+      same: t.parts[0].material === t.original && t.parts[0].geometry === t.geometry,
+      released: !t.tiles[0].page.lab.maps,
+    };
+  });
+  expect(restored.same && restored.released && restored.image === flat).toBe(true);
+  expect(errors).toEqual([]);
 });

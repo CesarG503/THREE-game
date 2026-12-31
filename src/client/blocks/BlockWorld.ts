@@ -13,6 +13,7 @@ import {
   type State,
 } from './Catalog';
 import { Batch } from './Geometry';
+import { normalizeLab, type LabSettings } from './LabSettings';
 
 const V = THREE.Vector3;
 // Keep a single atlas on a live scene across editor hot reloads. Do not serialize it as userData.
@@ -107,6 +108,7 @@ type Region = { blocks: Set<Block>; pending: Set<Block>; meshes: THREE.Mesh[] };
 export class BlockWorld {
   structures = 0;
   models = new Models(new Resources());
+  private lab = normalizeLab();
   private regions = new Map<string, Region>();
   private cells = new Map<string, Block>();
   private dirty = new Set<string>();
@@ -128,6 +130,10 @@ export class BlockWorld {
         /* Storage may be disabled. Keep the built-in pack. */
       });
   }
+  configureLab(settings: LabSettings) {
+    this.lab = settings;
+    this.models.atlas.configure(settings);
+  }
   async install(files: File[]) {
     const pack = files.length ? await readPack(files) : new Resources();
     if (this.closed) return;
@@ -139,6 +145,7 @@ export class BlockWorld {
     this.regions.forEach((region) => this.clear(region));
     this.models.atlas.dispose();
     this.models = new Models(pack);
+    this.models.atlas.configure(this.lab);
     for (const block of this.records) {
       block.generation++;
       block.shape = undefined;
@@ -264,7 +271,7 @@ export class BlockWorld {
       }
     }
     for (const [material, batch] of batches) {
-      const mesh = new THREE.Mesh(batch.build(), material);
+      const mesh = batch.mesh(material);
       mesh.name = 'Bloques · ' + key;
       mesh.userData.blockChunk = key;
       mesh.userData.ignoreRaycast = true;
@@ -306,6 +313,9 @@ export class BlockWorld {
 }
 export function blocks(scene: BlockScene) {
   return (scene[runtimeKey] ??= new BlockWorld(scene));
+}
+export function configureBlockLighting(scene: BlockScene | undefined, settings: LabSettings) {
+  if (scene && (settings.enabled || scene[runtimeKey])) blocks(scene).configureLab(settings);
 }
 export function updateBlocks(scene: BlockScene) {
   scene[runtimeKey]?.update();

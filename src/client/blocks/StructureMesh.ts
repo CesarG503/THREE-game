@@ -163,8 +163,8 @@ export function structureMesh(scene: THREE.Scene, data: Structure, world?: RAPIE
       for (const [mat, pair] of batches)
         for (const [type, batch] of pair.entries()) {
           if (!batch.length) continue;
-          const geo = batch.build();
-          const mesh = new THREE.Mesh(geo, mat);
+          const mesh = batch.mesh(mat);
+          const geo = mesh.geometry;
           mesh.castShadow = !mat.transparent;
           mesh.receiveShadow = true;
           mesh.userData.sharedBlockMaterial = true;

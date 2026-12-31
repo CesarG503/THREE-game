@@ -791,7 +791,7 @@ export class CharacterController {
         .projectOnPlane(up);
 
       if (desiredTranslation.lengthSq() > 0.0001) {
-        desiredTranslation.normalize().multiplyScalar(currentSpeed * dt * (this.game?.rifts?.walkScale ?? 1));
+        desiredTranslation.normalize().multiplyScalar(currentSpeed * dt * (this.game?.rifts?.walkScale ?? 1) * (this.game?.javaGear?.speed ?? 1));
       }
 
       if (shouldAimAlign) {
@@ -951,7 +951,7 @@ export class CharacterController {
       }
     } else if (isGrounded && input.keys.jump) {
       this.polygonModelSkin.motion?.takeOff(hasInput);
-      this.verticalVelocity = this.jumpForce;
+      this.verticalVelocity = this.jumpForce * (this.game?.javaGear?.jump ?? 1);
     } else if (!isGrounded && !this.isFlying) {
       if (hasJetpack && input.keys.jump && hasFuel && withinAirLimit) {
         isUsingJetpack = true;
@@ -1010,7 +1010,7 @@ export class CharacterController {
         }
       } else {
         if (jumpJustPressed && this.jumpCount < this.maxMultiJumps) {
-          this.verticalVelocity = this.jumpForce;
+          this.verticalVelocity = this.jumpForce * (this.game?.javaGear?.jump ?? 1);
           this.jumpCount++;
           console.log(`Multi-Jump: ${this.jumpCount}/${this.maxMultiJumps}`);
           this.polygonModelSkin.motion?.takeOff(hasInput);
@@ -1029,6 +1029,7 @@ export class CharacterController {
 
         if (this.verticalVelocity > -20) {
           this.verticalVelocity -= this.gravityAcceleration * dt;
+          if (this.game?.javaGear?.slowFall) this.verticalVelocity = Math.max(-3, this.verticalVelocity);
         }
       }
     }
@@ -1527,6 +1528,8 @@ export class CharacterController {
 
     if (appliedDamage <= 0) return;
 
+    appliedDamage = this.game?.javaGear?.reduce(appliedDamage, source?.weaponId) ?? appliedDamage;
+    if (appliedDamage <= 0) return;
     const remaining = this.currentHealth - appliedDamage;
     // Ignore subtraction residue from repeated fractional damage. DeathManager
     // owns the lethal transition and emits zero only once, after accepting it.

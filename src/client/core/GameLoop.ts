@@ -801,6 +801,7 @@ export function animate(this: any) {
 				verticalVelocity: this.character.verticalVelocity || 0,
 				action: this.character.currentAction ? this.character.currentAction.getClip().name : "Idle",
 				equippedWeapon: equippedWeapon,
+				javaGear: this.javaGear?.networkState() ?? null,
 				riftAim: equippedWeapon === "magic_rift" || equippedWeapon === "magic_astral_blade" ? this.rifts?.networkAim() : undefined,
 				equippedHand: equippedHand,
 				jumpAnimationType: this.character.polygonModelSkin ? this.character.polygonModelSkin.jumpAnimationType : "none",
@@ -865,6 +866,7 @@ export function animate(this: any) {
 	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
 	updateBlocks(this.sceneManager.scene);
+	this.javaGear?.update(dt);
 	ribbons.finishFrame(this);
 
 	if (this.floatingTextManager) {

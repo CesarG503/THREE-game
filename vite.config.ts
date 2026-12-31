@@ -11,16 +11,17 @@ const uiThemeMinimalRoot = fileURLToPath(new URL('./packages/ui-theme-minimal/sr
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const blockPack = resolve(clientRoot, '../../public/assets/texture_pack/Simplista 64x R36/assets');
+  const resourcePack = resolve(clientRoot, '../../public/assets/texture_pack/Simplista 64x R36/assets');
   const apiTarget = env.API_PROXY_TARGET || `http://127.0.0.1:${env.PORT || '8085'}`;
   return {
   root: '.',
   publicDir: 'public',
   // Index public resources without bundling their images or probing missing URLs.
   define: {
-    'import.meta.env.BLOCK_PACK_FILES': JSON.stringify(existsSync(blockPack)
-      ? readdirSync(blockPack, { recursive: true, encoding: 'utf8' })
-        .filter(p => /\.(json|png|mcmeta)$/.test(p) && !/\/optifine\//.test(p))
+    'import.meta.env.BLOCK_PACK_FILES': JSON.stringify(existsSync(resourcePack)
+      ? readdirSync(resourcePack, { recursive: true, encoding: 'utf8' })
+        .map(p => p.replaceAll('\\', '/'))
+        .filter(p => /\/(textures|blockstates|models\/block)\/.*\.(json|png|mcmeta)$/.test(p) && !/\/optifine\//.test(p))
       : []),
   },
   appType: 'spa',
@@ -38,7 +39,8 @@ export default defineConfig(({ mode }) => {
           optimizeDeps: { noDiscovery: true }
         };
       }
-      return { optimizeDeps: { include: ['three/addons/controls/OrbitControls.js'] } };
+      // LabPBR loads the decoder lazily, sometimes after Vite has already finalized its dependency cache.
+      return { optimizeDeps: { include: ['three/addons/controls/OrbitControls.js', 'fast-png'] } };
     }
   }],
   resolve: {

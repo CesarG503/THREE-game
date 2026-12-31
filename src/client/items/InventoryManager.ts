@@ -50,6 +50,9 @@ export class InventoryManager {
     slot.setAttribute("role","button");
     slot.tabIndex = 0;
     slot.onclick = () => this.selectSlot(index);
+    slot.oncontextmenu = event => {
+      if (this.game?.javaGear?.equip(index)) event.preventDefault();
+    };
     slot.onkeydown = event => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
@@ -126,6 +129,7 @@ export class InventoryManager {
       }
 
       this.slots[index] = item;
+      if (item?.type === "java_item") this.game?.javaGear?.icon(item);
       this.updateUI();
 
       if (index === this.currentSlotIndex && this.onItemChange) {
@@ -145,6 +149,7 @@ export class InventoryManager {
     for (let i = 0; i < this.slots.length; i++) {
       if (this.slots[i] === null) {
         this.slots[i] = item;
+        if (item.type === "java_item") this.game?.javaGear?.icon(item);
         this.updateUI();
 
         if (i === this.currentSlotIndex && this.onItemChange) {
@@ -164,6 +169,7 @@ export class InventoryManager {
       const item = this.slots[index];
       this.slots[index] = null;
       this.updateUI();
+      if (item?.type === "java_item" && index === this.currentSlotIndex) this.onItemChange?.(null);
       return item;
     }
     return null;

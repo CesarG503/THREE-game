@@ -98,7 +98,7 @@ export function blockPanel(menu: any) {
     return it;
   }
   function equip(entry: Entry) {
-    const slot = inventory.slots.findIndex((s: any) => s?.id === entry.id);
+    const slot = inventory.slots.findIndex((s: any) => s?.type === blockType && s.id === entry.id);
     const i = slot < 0 ? inventory.slots.indexOf(null) : slot;
     const result =
       i < 0 ? 'Arrastra el bloque a una casilla para reemplazarla.' : 'Equipado en la casilla ' + (i + 1);

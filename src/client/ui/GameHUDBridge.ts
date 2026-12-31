@@ -540,6 +540,9 @@ export class GameHUDBridge {
             label: item.name,
             iconUrl: item.iconPath,
             count: typeof item.count === "number" ? item.count : undefined,
+            durability: item.type === "java_item" && item.remaining > 0
+              ? { left: item.remaining, total: item.entry.uses }
+              : undefined,
           }
         : null,
     );
@@ -727,6 +730,8 @@ export class GameHUDBridge {
     if (instanceId === "inventory") {
       if (event === "selectSlot" && typeof payload === "number") {
         this.game?.inventoryManager?.selectSlot?.(payload);
+      } else if (event === "useSlot" && typeof payload === "number") {
+        this.game?.javaGear?.equip(payload);
       } else if (event === "dropSlot" && payload && typeof payload === "object") {
         const { from, to } = payload as { from: number; to: number };
         const inv = this.game?.inventoryManager;
@@ -735,6 +740,7 @@ export class GameHUDBridge {
           inv.slots[from] = inv.slots[to];
           inv.slots[to] = tmp;
           inv.updateUI?.();
+          if (inv.currentSlotIndex === from || inv.currentSlotIndex === to) inv.onItemChange?.(inv.getCurrentItem());
         }
       } else if (event === "dropExternal" && payload && typeof payload === "object") {
         const { to } = payload as { to: number };

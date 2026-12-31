@@ -2,6 +2,24 @@
 
 Abre **E → Librería de Objetos → Bloques · Minecraft Java Edition**. Selecciona una miniatura, ajusta las propiedades disponibles y pulsa **Equipar bloque**. También puedes hacer doble clic o arrastrar la pieza a una casilla. El ajuste a cuadrícula se comparte con la configuración del editor. **R** gira la pieza un cuarto de vuelta.
 
+## Ítems y equipo
+
+En **E → Librería de Objetos → Ítems · Minecraft Java Edition**, filtra por categoría o busca por nombre o identificador. Pulsa **Equipar ítem**, haz doble clic o arrastra la miniatura a una casilla. En primera persona la mano sigue a la cámara. En tercera persona el objeto se coloca en el brazo del personaje.
+
+| Acción | Control |
+| --- | --- |
+| Picar o atacar | Clic izquierdo con la herramienta. Mantén pulsado para repetir los golpes de minería. La barra indica los usos restantes. |
+| Descortezar, labrar, crear un camino o usar un cubo | Clic derecho sobre un bloque con el hacha, la azada, la pala o el cubo. |
+| Plantar | Clic derecho sobre la cara superior de tierra de cultivo con semillas, patata o zanahoria. |
+| Comer o beber | Clic derecho. Cambiar de casilla durante la animación cancela el consumo. Los alimentos recuperan salud. |
+| Vestir o intercambiar | Clic derecho en una casilla con armadura o con la pieza en la mano. Pulsa una pieza en **Equipo** para devolverla a una casilla libre. |
+| Usar el arco o el catalejo | Mantén pulsado y suelta. El arco necesita flechas en partida. |
+| Lanzar un objeto | Clic derecho con un proyectil, el tridente o una poción arrojadiza. |
+
+Simplista incluye los sprites de Rappenem. Los PNG en `assets/minecraft/textures/item/` se extruyen bajo demanda, con una geometría compartida por variante. Los fotogramas del arco y las capas auxiliares se usan al dibujar el objeto. La armadura se adapta a los avatares de bloques y admite hojas de equipo cuadradas y capas clásicas 64 × 32. Cada punto de defensa reduce el daño en un 4 %, hasta el 80 %.
+
+La minería afecta a bloques Java individuales. Una estructura importada como prefab sigue siendo una unidad. Los materiales sin acción específica se pueden sostener, mostrar y soltar. El panel identifica las pociones que solo tienen animación. Las reglas de uso están en `src/client/items/java/`.
+
 ## Packs
 
 Importa un ZIP o la carpeta raíz que contiene `assets/`. Se admiten carpetas contenedoras dentro del ZIP. El pack es una preferencia local guardada en IndexedDB. **Restaurar** vuelve a los archivos del proyecto en `public/assets/texture_pack/Simplista 64x R36/`. Vite indexa esa carpeta al arrancar o compilar, así que reinicia el servidor si añades archivos allí.

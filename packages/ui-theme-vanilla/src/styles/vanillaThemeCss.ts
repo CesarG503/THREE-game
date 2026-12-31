@@ -262,6 +262,15 @@ export const VANILLA_THEME_CSS = `
   max-width: 100%;
   pointer-events: none;
 }
+:where([data-ui-theme="vanilla"], [data-ui-themes~="vanilla"]) .vp-hotbar-durability {
+  position: absolute;
+  width: 68%;
+  height: 7px;
+  left: 16%;
+  bottom: 2px;
+  z-index: 2;
+  pointer-events: none;
+}
 :where([data-ui-theme="vanilla"], [data-ui-themes~="vanilla"]) .vp-hotbar-slot-count {
   position: absolute;
   right: 3px;

@@ -353,6 +353,14 @@ export function setupGameInput(this: Game) {
 		if (this.inputManager && !this.inputManager.enabled) return;
 		if (e.target !== this.sceneManager.renderer.domElement) return;
 
+		if (this.inventoryManager?.getCurrentItem()?.type === "java_item" && !this.constructionMenu?.logicSystem?.isEditingMap && !this.constructionMenu?.isPickingTarget) {
+			if (this.gameMode === "editor" ? !this.interaction?.canBuild : this.interaction?.blocksGameplayActions) return;
+			this.interaction?.markHandled(e);
+			this.placementManager?.setPointerFromEvent(e);
+			this.javaGear.down(e);
+			return;
+		}
+
 		// Weapon input is independent of placement, picking and waypoint tools.
 		// InputManager handles held fire and aim. Only the trigger fires here.
 		if (this.interaction?.weaponEquipped) {

@@ -1,6 +1,12 @@
 // All pack paths are local logical identifiers. Never fetch a URL supplied by a model.
 const bundled = new Set<string>(import.meta.env.BLOCK_PACK_FILES || []);
 const base = '/assets/texture_pack/Simplista%2064x%20R36/assets/';
+export const itemPrefix = 'minecraft/textures/item/';
+export const itemPath = (key: string) => base + itemPrefix + key + '.png';
+export const bundledItems = [...bundled]
+  .filter((path) => path.startsWith(itemPrefix) && path.endsWith('.png'))
+  .map((path) => path.slice(itemPrefix.length, -4))
+  .sort();
 export const defaultName = 'Simplista 64× · R36';
 const limit = 256 * 1024 * 1024;
 type Read = () => Promise<Blob>;

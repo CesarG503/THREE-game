@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import type { ItemLike } from "../types";
+import { JavaItem } from "./java/JavaItem";
+import { blocks } from "../blocks/BlockWorld";
 
 export class DroppedItem {
   scene: THREE.Scene;
@@ -29,9 +31,9 @@ export class DroppedItem {
     this.visualContainer = new THREE.Group();
     this.mesh.add(this.visualContainer);
 
-    const itemMesh = item.getDisplayMesh();
+    const itemMesh = item instanceof JavaItem ? item.getDisplayMesh(blocks(scene).sprites) : item.getDisplayMesh();
     if (itemMesh) {
-      const clone = itemMesh.clone();
+      const clone = item instanceof JavaItem ? itemMesh : itemMesh.clone();
       clone.castShadow = true;
 
       this.visualContainer.add(clone);

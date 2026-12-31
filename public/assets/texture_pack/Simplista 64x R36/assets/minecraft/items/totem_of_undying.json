@@ -1,0 +1,71 @@
+{
+  "model": {
+    "type": "minecraft:condition",
+    "property": "minecraft:has_component",
+    "component": "minecraft:custom_name",
+    "on_true": {
+      "type": "minecraft:select",
+      "property": "minecraft:component",
+      "component": "minecraft:custom_name",
+      "cases": [
+        {
+          "when": { "text": "oshdubh" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/oshdubh"
+          }
+        },
+        {
+          "when": { "text": "joujy" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/joujy"
+			 }
+        },
+        {
+          "when": { "text": "lokaso" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/lokaso"
+          }
+        },
+		{
+          "when": { "text": "qwert_ksd" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/qwert_ksd"
+          }
+        },
+        {
+          "when": { "text": "l3murr" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/l3murr"
+          }
+        },
+        {
+          "when": { "text": "colusite" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/colusite"
+          }
+        },
+        {
+          "when": { "text": "totallynotme" },
+          "model": {
+            "type": "minecraft:model",
+            "model": "minecraft:item/totem_of_undying/totallynotme"
+          }
+        }
+      ],
+      "fallback": {
+        "type": "minecraft:model",
+        "model": "minecraft:item/totem_of_undying"
+      }
+    },
+    "on_false": {
+      "type": "minecraft:model",
+      "model": "minecraft:item/totem_of_undying"
+    }
+  }
+}

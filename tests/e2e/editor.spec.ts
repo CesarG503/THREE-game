@@ -9511,3 +9511,353 @@ test('Java LabPBR shades a placed wall, adjusts live and restores the original a
   expect(restored.same && restored.released && restored.image === flat).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('Java items from Rappenem equip, extrude, mine, eat, and wear armor from the hotbar and hand', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (/Shader Error|VALIDATE_STATUS|GL_INVALID|ERROR: 0:/i.test(m.text())) errors.push(m.text());
+  });
+  await page.keyboard.press('e');
+  await page.getByText('Librería de Objetos', { exact: true }).click();
+  const root = page.locator('.java-items');
+  await root.locator('summary').click();
+  const select = async (id: string) => {
+    await root.getByLabel('Buscar ítems').fill(id);
+    await root.locator('[data-item="' + id + '"]').click();
+    await page.getByRole('button', { name: 'Equipar ítem', exact: true }).click();
+  };
+  await expect(root.locator('[data-item="diamond_pickaxe"]')).toBeVisible();
+  await root.locator('[data-item="diamond_pickaxe"]').click();
+  await page.screenshot({ path: info.outputPath('items.png') });
+  await select('diamond_helmet');
+  await page
+    .locator('.vp-hotbar-slot')
+    .filter({ has: page.locator('img[alt="Casco de diamante"]') })
+    .first()
+    .click({ button: 'right' });
+  await expect(root.getByRole('button', { name: 'Quitar Casco de diamante' })).toBeVisible();
+  await select('diamond_chestplate');
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.constructionMenu.toggle();
+    g.cameraController.setCameraMode('first-person', false);
+  });
+  await page.mouse.click(640, 400, { button: 'right' });
+  await page.waitForFunction(() => (window as any).game.javaGear.wear.defense === 11);
+  const equip = async (key: string) =>
+    page.evaluate(async (key) => {
+      const { createItemFromNetworkData } = await import(
+        '/src/client/items/ItemNetworkSerializer.ts' as string
+      );
+      const g = (window as any).game;
+      g.inventoryManager.setItem(
+        g.inventoryManager.currentSlotIndex,
+        createItemFromNetworkData({ type: 'java_item', key }),
+      );
+    }, key);
+  for (const id of ['diamond_leggings', 'diamond_boots']) {
+    await equip(id);
+    await page.waitForFunction(() => (window as any).game.interaction.canBuild, undefined, { timeout: 2500 });
+    await page.mouse.click(640, 400, { button: 'right' });
+    expect(
+      await page.evaluate(() => {
+        const g = (window as any).game;
+        return g.inventoryManager.getCurrentItem()?.key ?? null;
+      }),
+    ).toBeNull();
+  }
+  await page.waitForFunction(() => (window as any).game.javaGear.wear.meshes.length === 9);
+  await equip('diamond_pickaxe');
+  await page.waitForFunction(() => {
+    const g = (window as any).game;
+    const hand = g.sceneManager.camera.getObjectByName('Mano · Java');
+    return (
+      hand?.visible &&
+      hand.getObjectByName('Ítem · diamond_pickaxe')?.geometry.index.count > 12 &&
+      g.javaGear.hands.lift === 0
+    );
+  });
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.sceneManager.renderer.setPixelRatio(1);
+  });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: info.outputPath('hand.png') });
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game,
+      cam = g.sceneManager.camera;
+    const { MapObjectItem } = await import('/src/client/items/MapObjectItem.ts' as string);
+    const stone = new MapObjectItem('stone', 'Piedra', 'java_block', '', 0xffffff, { x: 1, y: 1, z: 1 });
+    stone.logicProperties = { blockId: 'minecraft:stone' };
+    const p = cam.getWorldDirection(cam.position.clone()).multiplyScalar(2.3).add(cam.position);
+    stone.spawnObject(g.sceneManager.scene, g.world, { x: p.x, y: p.y - 0.5, z: p.z }, 0);
+    const c = g.character;
+    c.noClip = false;
+    c.currentHealth = 50;
+    c.endRespawnProtection?.();
+    c.takeDamage(10);
+    return [g.javaGear.wear.defense, c.currentHealth];
+  });
+  expect(result).toEqual([20, 48]);
+  await page.waitForFunction(() =>
+    (window as any).game.sceneManager.scene.children.some((o: any) => o.userData.blockChunk),
+  );
+  await page.mouse.click(640, 400);
+  await page.waitForFunction(
+    () =>
+      !(window as any).game.sceneManager.scene.children.some(
+        (o: any) => o.userData.mapObjectType === 'java_block',
+      ),
+  );
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.editorHistory.undo();
+    g.cameraController.setCameraMode('third-person', false);
+  });
+  await page.waitForFunction(() =>
+    (window as any).game.sceneManager.scene.children.some(
+      (o: any) => o.userData.mapObjectType === 'java_block',
+    ),
+  );
+  await page.waitForTimeout(350);
+  const portrait = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const T = await import('/node_modules/three/build/three.module.js' as string);
+    const avatar = g.character.getActiveModelGroup().clone();
+    avatar.visible = true;
+    avatar.position.set(0, 0, 0);
+    avatar.rotation.set(0, 0, 0);
+    const scene = new T.Scene();
+    scene.background = new T.Color(0x232b42);
+    const key = new T.DirectionalLight(0xfff8ec, 2.1);
+    key.position.set(-4, 5, 4);
+    scene.add(avatar, key, new T.AmbientLight(0xffffff, 1.5));
+    const renderer = new T.WebGLRenderer({ antialias: true });
+    renderer.setSize(1024, 600);
+    const camera = new T.OrthographicCamera(-1.85, 1.85, 1.084, -1.084, 0.01, 40);
+    camera.position.set(0, 1.42, 6);
+    camera.lookAt(0, 0.91, 0);
+    avatar.position.x = -0.87;
+    avatar.rotation.y = 0.36;
+    const back = avatar.clone();
+    back.rotation.y = Math.PI - 0.55;
+    back.position.x = 0.72;
+    scene.add(back);
+    renderer.render(scene, camera);
+    const png = renderer.domElement.toDataURL().split(',')[1];
+    renderer.dispose();
+    return png;
+  });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(info.outputPath('armor.png'), Buffer.from(portrait, 'base64'));
+  await equip('apple');
+  await page.mouse.click(640, 400, { button: 'right' });
+  await page.waitForFunction(() => (window as any).game.javaGear.action?.motion === 'eat');
+  await page.waitForFunction(() => !(window as any).game.inventoryManager.getCurrentItem());
+  expect(await page.evaluate(() => (window as any).game.character.currentHealth)).toBe(56);
+  expect(errors).toEqual([]);
+});
+test('Java items catalog maps every playable image and restores inventory and equipment', async ({
+  page,
+}) => {
+  const out = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const { itemCatalog } = await import('/src/client/items/java/Catalog.ts' as string);
+    const { serializeItemForNetwork, createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const make = (key: string) => createItemFromNetworkData({ type: 'java_item', key });
+    const { itemTemplate, startingItem } = await import('/src/client/items/InitialInventory.ts' as string);
+    const entries = itemCatalog(g.javaGear.world.models.resources);
+    const bad = [];
+    for (let i = 0; i < entries.length; i += 16)
+      await Promise.all(
+        entries.slice(i, i + 16).map(async (e: any) => {
+          const tool = make(e.id);
+          const instance = createItemFromNetworkData(serializeItemForNetwork(tool));
+          const art = await g.javaGear.world.sprites.get(e.id);
+          if (
+            !art ||
+            art.geometry.index.count <= 12 ||
+            instance.uid !== tool.uid ||
+            !startingItem(tool) ||
+            createItemFromNetworkData(itemTemplate(tool)).entry?.id !== e.id
+          )
+            bad.push(e.id);
+        }),
+      );
+    const inv = g.inventoryManager,
+      index = inv.currentSlotIndex;
+    const first = make('iron_boots'),
+      second = make('diamond_boots');
+    inv.setItem(index, first);
+    g.javaGear.equip(index);
+    inv.setItem(index, second);
+    g.javaGear.equip(index);
+    const swapped = inv.getCurrentItem() === first && g.javaGear.wear.worn.get('boots') === second;
+    const count = entries.length;
+    return {
+      bad,
+      count,
+      swapped,
+      removed: g.javaGear.unequip('boots'),
+      armor: entries.filter((e: any) => e.slot).length,
+    };
+  });
+  console.log('Java catalog', out);
+  expect(out.count).toBeGreaterThan(320);
+  expect(out).toMatchObject({ bad: [], swapped: true, removed: true, armor: 28 });
+});
+test('Java items use tools on existing blocks, interrupt eating and charge the bow', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game,
+      inv = g.inventoryManager,
+      gear = g.javaGear;
+    const { createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const { MapObjectItem } = await import('/src/client/items/MapObjectItem.ts' as string);
+    const make = (key: string) => createItemFromNetworkData({ type: 'java_item', key });
+    function use(key: string) {
+      const item = make(key);
+      inv.setItem(inv.currentSlotIndex, item);
+      g.useCurrentItem(true);
+      return item;
+    }
+    g.cameraController.setCameraMode('first-person', false);
+    const cam = g.sceneManager.camera;
+    cam.position.set(8, 6, 8);
+    cam.lookAt(8, 0, 8);
+    const dirt = new MapObjectItem('dirt', 'Tierra', 'java_block', '', 0xffffff, { x: 1, y: 1, z: 1 });
+    dirt.logicProperties = { blockId: 'minecraft:dirt' };
+    dirt.spawnObject(g.sceneManager.scene, g.world, { x: 8, y: 1, z: 8 }, 0);
+    const ids = () =>
+      g.sceneManager.scene.children
+        .filter((o: any) => o.userData.mapObjectType === 'java_block')
+        .map((o: any) => o.userData.logicProperties.blockId);
+    g.sceneManager.scene.updateMatrixWorld(true);
+    const hoe = use('iron_hoe');
+    const cultivated = ids();
+    gear.update(0.4);
+    g.sceneManager.scene.updateMatrixWorld(true);
+    use('wheat_seeds');
+    const planted = ids();
+    g.editorHistory.undo();
+    const undo = ids();
+    g.editorHistory.undo();
+    const original = ids();
+    const apple = use('apple');
+    const health = (g.character.currentHealth = 45);
+    const index = inv.currentSlotIndex;
+    inv.selectSlot((index + 1) % inv.slots.length);
+    gear.update(1.5);
+    const cancelled = g.character.currentHealth === health && inv.slots[index] === apple;
+    inv.setItem(index, make('arrow'));
+    inv.setItem(inv.currentSlotIndex, make('bow'));
+    return { cultivated, planted, undo, original, cancelled, uses: hoe.remaining };
+  });
+  expect(result).toEqual({
+    cultivated: ['minecraft:farmland'],
+    planted: ['minecraft:farmland', 'minecraft:wheat'],
+    undo: ['minecraft:farmland'],
+    original: ['minecraft:dirt'],
+    cancelled: true,
+    uses: 249,
+  });
+  await page.mouse.move(640, 400);
+  await page.mouse.down({ button: 'left' });
+  await page.waitForFunction(
+    () => (window as any).game.sceneManager.camera.getObjectByName('Ítem · bow_pulling_2')?.visible,
+    undefined,
+    { timeout: 5000 },
+  );
+  await page.mouse.up({ button: 'left' });
+  const shot = await page.evaluate(() => {
+    const g = (window as any).game;
+    return {
+      uses: g.inventoryManager.getCurrentItem().remaining,
+      fired: g.projectiles.some((p: any) => p.weaponId === 'minecraft:bow'),
+      arrow: g.inventoryManager.slots.some((item: any) => item?.key === 'arrow'),
+    };
+  });
+  expect(shot).toEqual({ uses: 383, fired: true, arrow: false });
+  expect(errors).toEqual([]);
+});
+test('Java items share visible equipment, load pack overrides and release the spyglass', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const { RemotePlayer } = await import('/src/client/network/RemotePlayer.ts' as string);
+    const { createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const remote = new RemotePlayer(g.sceneManager.scene, g.world, 'equipment', 'Prueba');
+    const gear = g.javaGear,
+      inv = g.inventoryManager,
+      cam = g.sceneManager.camera;
+    const set = (key: string) =>
+      inv.setItem(inv.currentSlotIndex, createItemFromNetworkData({ type: 'java_item', key }));
+    set('iron_helmet');
+    gear.equip(inv.currentSlotIndex);
+    set('spyglass');
+    const initial = cam.zoom;
+    g.useCurrentItem(true);
+    gear.update(0.1);
+    const zoom = cam.zoom / initial;
+    set('iron_sword');
+    gear.update(0.1);
+    const restored = cam.zoom === initial;
+    remote.state.javaGear = gear.networkState();
+    remote.update(0.01);
+    await Promise.all([gear.world.sprites.get('iron_sword'), gear.world.sprites.armorMap('iron', false)]);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const model = remote.polygonModelSkin.model;
+    const visible =
+      !!model.getObjectByName('Ítem · iron_sword') && !!model.getObjectByName('Armadura · helmet');
+    remote.state.javaGear = null;
+    remote.update(0.01);
+    const removed =
+      !model.getObjectByName('Ítem · iron_sword') && !model.getObjectByName('Armadura · helmet');
+    remote.dispose();
+    const file = new File(
+      [await gear.world.models.resources.read('minecraft/textures/item/diamond.png')],
+      'iron_sword.png',
+    );
+    Object.defineProperty(file, 'webkitRelativePath', {
+      value: 'Test/assets/minecraft/textures/item/iron_sword.png',
+    });
+    const before = await gear.world.sprites.get('iron_sword');
+    const diamond = await gear.world.sprites.get('diamond');
+    await gear.world.install([file]);
+    const after = await gear.world.sprites.get('iron_sword');
+    const override =
+      before.geometry.index.count !== after.geometry.index.count &&
+      after.geometry.index.count === diamond.geometry.index.count;
+    const dropped = g.itemDropManager.dropItem(
+      inv.removeCurrentItem(),
+      g.character.getPosition(),
+      cam.getWorldDirection(cam.position.clone()),
+    );
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return {
+      zoom,
+      restored,
+      visible,
+      removed,
+      override,
+      drop: !!dropped.mesh.getObjectByName('Ítem · iron_sword'),
+    };
+  });
+  expect(result).toEqual({
+    zoom: 3,
+    restored: true,
+    visible: true,
+    removed: true,
+    override: true,
+    drop: true,
+  });
+});

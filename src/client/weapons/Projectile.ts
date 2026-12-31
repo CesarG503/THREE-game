@@ -49,6 +49,7 @@ export class Projectile {
   shotStyle = shotStyle();
   blast = shotBlast();
   impactCount = 0;
+  onContact?: (point: THREE.Vector3) => void;
   private impactedThisStep = false;
   private readonly incoming = new THREE.Vector3();
   catchUp = 0;
@@ -304,6 +305,7 @@ export class Projectile {
     this.impactedThisStep = true;
     this.impactCount++;
     const point = new THREE.Vector3().copy(hitPos);
+    this.onContact?.(point);
     this.playImpact(point);
     if (game && this.blast.enabled) applyBlast(game, this, point, this.impactCount, contact);
     return true;

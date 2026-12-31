@@ -1,5 +1,7 @@
 import { equipInitialInventory } from "./items/InitialInventory"
 import { disposeBlocks } from "./blocks/BlockWorld";
+import { JavaGear } from "./items/java/JavaGear";
+import { JavaItem } from "./items/java/JavaItem";
 import { blockType } from "./blocks/Catalog";
 import { RoomMaps } from "./platform/roomMaps";
 import { PlaySession } from "./network/PlaySession";
@@ -153,6 +155,7 @@ export class Game {
 	constructionMenu: any;
 	objectInspector: any;
 	inventoryManager: any;
+	javaGear: JavaGear;
 	itemDropManager: any;
 	pendingItemPickups: Map<string, any>;
 	fuegoCount: number;
@@ -726,6 +729,7 @@ export class Game {
 		this.setupMultiplayerUI();
 		this.prepareInventoryContainer();
 		this.inventoryManager = new InventoryManager("inventory-container", this);
+		this.javaGear = new JavaGear(this);
 
 		const profile = this.playerConfigManager.getCurrentProfile();
 		if (profile) {
@@ -879,7 +883,7 @@ export class Game {
 
 					let newItem: any;
 
-					if (source instanceof RiftItem || source instanceof SwordItem) {
+					if (source instanceof RiftItem || source instanceof SwordItem || source instanceof JavaItem) {
 						newItem = source.clone();
 					} else if (source instanceof GunItem || source.type === "weapon") {
 						if (source.clone) {
@@ -1009,6 +1013,7 @@ export class Game {
 			if (this.observerCamera?.active) return;
 			if (e.target !== this.sceneManager.renderer.domElement) return;
 			if (this.interaction?.weaponEquipped || this.interaction?.blocksScene || this.interaction?.isHandled(e)) return;
+			if (this.inventoryManager?.getCurrentItem()?.type === "java_item" && !this.constructionMenu?.logicSystem?.isEditingMap && !this.constructionMenu?.isPickingTarget) return;
 
 			if (this.gameMode === "editor") {
 				if (this.constructionMenu && this.constructionMenu.logicSystem && this.constructionMenu.logicSystem.isEditingMap) {
@@ -1330,6 +1335,7 @@ export class Game {
 		this.objectEdits = null;
 		this.editorView = null;
 		this.inputEvents.abort();
+		this.javaGear?.dispose();
 		this.inputManager?.dispose();
 		this.cameraController?.dispose();
 		this.objectInspector?.transformGizmo?.dispose();

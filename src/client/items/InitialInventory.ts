@@ -10,7 +10,7 @@ import type { ItemLike } from "../types"
 export type Loadout = { slots: (Record<string, any> | null)[]; restock: boolean }
 
 export function startingItem(item?:Partial<ItemLike> | null) {
-  return !!item && ["weapon","magic","consumable","impulse","lateral","jump"].includes(item.type ?? "")
+  return !!item && ["weapon","magic","consumable","impulse","lateral","jump","java_item"].includes(item.type ?? "")
 }
 
 export function itemTemplate(item: ItemLike) {
@@ -33,6 +33,7 @@ export function equipInitialInventory(game: any, respawn = false) {
   const role = game.playerConfigManager?.getProfile?.(game.character?.activeRoleId)
   const kit: Loadout | undefined = role?.initialInventory
   if (!inv || !Array.isArray(kit?.slots) || (respawn && kit.restock === false)) return
+  game.javaGear?.reset()
   const items = inv.slots.map((_: unknown, i: number) => {
     const data = kit.slots[i]
     if (!data || typeof data !== "object") return null
@@ -42,6 +43,7 @@ export function equipInitialInventory(game: any, respawn = false) {
     return createItemFromNetworkData(copy)
   })
   inv.slots.splice(0, inv.slots.length, ...items)
+  for (const item of items) if (item?.type === "java_item") game.javaGear?.icon(item)
   inv.currentSlotIndex = Math.max(0, items.findIndex(Boolean))
   inv.updateUI()
   inv.onItemChange?.(items[inv.currentSlotIndex] ?? null)

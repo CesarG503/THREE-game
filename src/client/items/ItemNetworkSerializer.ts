@@ -5,6 +5,8 @@ import {RIFT_ID} from "../../../server/shared/rift";
 import { bounceLimit, shotLiquid } from "../../../server/shared/shotLiquid";
 import * as THREE from "three";
 import { Item } from "./Item";
+import { JavaItem } from "./java/JavaItem";
+import { validKey } from "./java/Catalog";
 import { FarmingZoneItem } from "./FarmingZoneItem";
 import { FuegoItem } from "./FuegoItem";
 import { muzzleOffset } from "../weapons/Muzzle";
@@ -100,6 +102,8 @@ function restoreProperties(target: any, source: any) {
 
 export function serializeItemForNetwork(item: ItemLike): Record<string, any> {
   ensureItemUid(item);
+  if (item instanceof JavaItem) return {itemClass:"JavaItem",type:item.type,id:item.id,uid:item.uid,key:item.key,name:item.name,
+    iconPath:item.iconPath.startsWith("/assets/") ? item.iconPath : "",count:item.count,remaining:item.remaining};
   const data = toPlainValue(item);
   data.itemClass = item.constructor?.name || "Item";
   data.uid = item.uid;
@@ -108,6 +112,7 @@ export function serializeItemForNetwork(item: ItemLike): Record<string, any> {
 
 export function createItemFromNetworkData(data: any): ItemLike {
   const itemData = data || {};
+  if (itemData.type === "java_item" && validKey(itemData.key)) return JavaItem.restore(itemData);
   if(itemData.id===RIFT_ID||itemData.id===SWORD_ID){
     const spell=itemData.id===SWORD_ID?new SwordItem(itemData.blade):new RiftItem(itemData.rift);
     if(typeof itemData.uid==="string" && itemData.uid)spell.uid=itemData.uid;

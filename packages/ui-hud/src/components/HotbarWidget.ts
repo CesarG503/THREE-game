@@ -20,6 +20,7 @@ export interface HotbarSlot {
   label?: string;
   iconUrl?: string;
   count?: number;
+  durability?: { left:number; total:number };
 }
 
 export interface HotbarState {
@@ -296,9 +297,26 @@ export const hotbarDefinition = defineVisualComponent<HotbarState, HotbarProps>(
         slot.appendChild(qty);
       }
 
+      if (item?.durability) {
+        const {left,total}=item.durability;
+        slot.title = `${item.label} · ${left} de ${total} usos`;
+        const bar = document.createElement("meter");
+        bar.className="vp-hotbar-durability";
+        bar.max=total;
+        bar.low=total*.2;
+        bar.high=total*.5;
+        bar.optimum=total;
+        bar.value=left;
+        bar.setAttribute("aria-label",slot.title);
+        slot.appendChild(bar);
+      }
       if (mode === "live") {
         slot.draggable = true;
         slot.onclick = () => emit?.("selectSlot", i);
+        slot.oncontextmenu = (event) => {
+          event.preventDefault();
+          emit?.("useSlot", i);
+        };
         slot.ondragstart = (event) => {
           drag.from = i;
           if (item?.uid) event.dataTransfer?.setData("application/x-viper-inventory-item", item.uid);

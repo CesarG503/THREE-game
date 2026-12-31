@@ -14,6 +14,7 @@ import { injectConstructionLibraryStyles } from "./constructionLibraryStyles";
 import {SwordItem} from "../items/SwordItem";
 import {swordPanel} from "./SwordPanel";
 import { blockPanel } from "../blocks/BlockPanel";
+import { itemPanel } from "../items/java/ItemPanel";
 import {RiftItem} from "../items/RiftItem";
 import {riftPanel} from "./RiftPanel";
 import {celestialSettings,lunarPosition,moonPhase} from '../platform/CelestialSettings';
@@ -712,6 +713,7 @@ export class ConstructionMenu {
         this.libraryLeftCol.appendChild(createCollapsibleSection("Luces y shaders", item => isShaderProp(item.type), "sparkles"));
         this.libraryLeftCol.appendChild(sectionConstruction);
         this.libraryLeftCol.appendChild(blockPanel(this));
+        this.libraryLeftCol.appendChild(itemPanel(this));
         this.libraryLeftCol.appendChild(sectionWeapons);
         this.libraryLeftCol.appendChild(swordPanel(this,this.libraryItems.find(i=>i instanceof SwordItem) as SwordItem));
         this.libraryLeftCol.appendChild(riftPanel(this,this.libraryItems.find(i=>i instanceof RiftItem)));

@@ -1,4 +1,5 @@
 import {SwordItem} from "../items/SwordItem";
+import {RemoteGear} from "../items/java/RemoteGear";
 import {SWORD_ID} from "../../../server/shared/sword";
 import {RiftItem} from "../items/RiftItem";
 import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
@@ -19,6 +20,7 @@ import { getGravityQuaternion, normalizeGravityOrientation, type GravityOrientat
 import { EmoteReceiver } from "../character/emotes/emoteNet";
 
 export class RemotePlayer {
+    private javaGear?: RemoteGear;
     readonly recovery = new RemoteRecovery();
     private riderPose = new RiderPose();
     private wasRiding = false;
@@ -447,6 +449,12 @@ export class RemotePlayer {
             this.glbModel.update(dt, hasInput);
             this.polygonModel.update(dt, hasInput);
         }
+        if (this.state.javaGear && !skipDetailedAnimation) {
+            (this.javaGear ??= new RemoteGear(this)).update(dt, this.state.javaGear);
+        } else if (!this.state.javaGear && this.javaGear) {
+            this.javaGear.dispose();
+            this.javaGear = undefined;
+        }
         if (this.currentWeaponInstance && typeof this.currentWeaponInstance.updateAnim === "function") {
             this.currentWeaponInstance.updateAnim(dt, 0);
         }
@@ -536,6 +544,7 @@ export class RemotePlayer {
     recoveryBike?: THREE.Object3D;
 
     dispose() {
+        this.javaGear?.dispose();
         this.recovery.clear();
         this.riderPose.reset(this);
         const removeMesh = (modelObj: any) => {

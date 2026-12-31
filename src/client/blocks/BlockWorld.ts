@@ -14,6 +14,7 @@ import {
 } from './Catalog';
 import { Batch } from './Geometry';
 import { normalizeLab, type LabSettings } from './LabSettings';
+import { SpriteLibrary } from '../items/java/Sprite';
 
 const V = THREE.Vector3;
 // Keep a single atlas on a live scene across editor hot reloads. Do not serialize it as userData.
@@ -108,6 +109,7 @@ type Region = { blocks: Set<Block>; pending: Set<Block>; meshes: THREE.Mesh[] };
 export class BlockWorld {
   structures = 0;
   models = new Models(new Resources());
+  sprites = new SpriteLibrary(this.models.resources);
   private lab = normalizeLab();
   private regions = new Map<string, Region>();
   private cells = new Map<string, Block>();
@@ -145,6 +147,8 @@ export class BlockWorld {
     this.regions.forEach((region) => this.clear(region));
     this.models.atlas.dispose();
     this.models = new Models(pack);
+    this.sprites.dispose();
+    this.sprites = new SpriteLibrary(pack);
     this.models.atlas.configure(this.lab);
     for (const block of this.records) {
       block.generation++;
@@ -308,6 +312,7 @@ export class BlockWorld {
     this.closed = true;
     this.regions.forEach((region) => this.clear(region));
     this.models.atlas.dispose();
+    this.sprites.dispose();
     delete this.scene[runtimeKey];
   }
 }

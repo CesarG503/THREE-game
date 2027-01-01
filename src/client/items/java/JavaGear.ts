@@ -5,9 +5,18 @@ import { JavaItem } from './JavaItem';
 import { armorSlots, type Slot, totems, visualEffects } from './Catalog';
 import { Hands, type Motion } from './Hands';
 import { Wear } from './Wear';
-import { aim, Mining, specialUse } from './Tools';
+import { aim, Mining, specialUse, toolTarget } from './Tools';
+import { impactPhase, strokeDuration } from './ActionPose';
 
-type Action = { item: JavaItem; motion: Motion; time: number; duration: number; finish?: () => void };
+type Action = {
+  item: JavaItem;
+  motion: Motion;
+  time: number;
+  duration: number;
+  finish?: () => void;
+  impact?: () => void;
+  point?: THREE.Vector3;
+};
 export class JavaGear extends EventTarget {
   readonly world: BlockWorld;
   readonly wear: Wear;
@@ -65,6 +74,7 @@ export class JavaGear extends EventTarget {
       hand,
       armor: armor.size ? armorSlots.map((slot) => armor.get(slot)?.key ?? '') : undefined,
       motion: a?.motion,
+      point: a?.point?.toArray(),
       progress: a ? Math.min(1, Math.round((100 * a.time) / a.duration) / 100) : undefined,
     };
   }
@@ -144,6 +154,9 @@ export class JavaGear extends EventTarget {
       }
       this.inv.updateUI();
     } else this.inv.setItem(index, next);
+  }
+  swordUsed(item: unknown) {
+    if (item instanceof JavaItem && item.blade && item === this.inv.getCurrentItem()) this.wearOut(item);
   }
   private wearOut(item: JavaItem) {
     if (item.remaining > 0 && --item.remaining === 0) this.consume(item);
@@ -291,6 +304,10 @@ export class JavaGear extends EventTarget {
   down(event: MouseEvent) {
     const item = this.inv.getCurrentItem();
     if (!(item instanceof JavaItem) || !this.allowed() || ![0, 2].includes(event.button)) return;
+    if (item.blade) {
+      this.game.useCurrentItem(event.button === 2);
+      return;
+    }
     const tap =
       event.button === 2 &&
       this.game.gameMode === 'editor' &&
@@ -328,6 +345,10 @@ export class JavaGear extends EventTarget {
       this.mining.clear();
     }
     const entry = item.entry;
+    if (item.blade) {
+      this.game.blade?.pressKey(right ? 'Mouse2' : 'Mouse0');
+      return;
+    }
     if (right && entry.slot) {
       this.equip(this.inv.currentSlotIndex);
       return;
@@ -337,6 +358,20 @@ export class JavaGear extends EventTarget {
       this.action = { item, motion, time: 0, duration, finish };
     };
     if (right) {
+      if (['axe', 'hoe', 'shovel', 'brush'].includes(entry.kind) || item.key === 'flint_and_steel') {
+        const action: Action = (this.action = {
+          item,
+          motion: 'strike',
+          duration: strokeDuration(entry.kind),
+          time: 0,
+          point: toolTarget(this.game)?.point,
+        });
+        action.impact = () => {
+          action.point = toolTarget(this.game)?.point;
+          if (specialUse(this.game, entry) === 'wear') this.wearOut(item);
+        };
+        return;
+      }
       const result = specialUse(this.game, entry);
       if (result) {
         start('strike', 0.35);
@@ -379,11 +414,21 @@ export class JavaGear extends EventTarget {
       return;
     }
     if (!right && (entry.action === 'mine' || (entry.weapon && entry.damage > 1))) {
-      start(entry.kind === 'spear' ? 'thrust' : 'strike', entry.kind === 'axe' ? 0.46 : 0.31);
-      const dug = !['sword', 'spear', 'mace', 'trident'].includes(entry.kind) && this.mining.hit(entry);
-      if (!dug) this.launch(item, true);
-      this.wearOut(item);
-      this.idle = 0;
+      const melee = ['spear', 'mace', 'trident'].includes(entry.kind);
+      const action: Action = (this.action = {
+        item,
+        motion: entry.kind === 'spear' ? 'thrust' : 'strike',
+        duration: strokeDuration(entry.kind),
+        time: 0,
+        point: toolTarget(this.game)?.point,
+      });
+      action.impact = () => {
+        const hit = toolTarget(this.game);
+        action.point = hit?.point;
+        if (melee || !this.mining.hit(entry, hit)) this.launch(item, true);
+        if (hit || melee) this.wearOut(item);
+        this.idle = 0;
+      };
       return;
     }
     start('lift', 0.55);
@@ -410,6 +455,11 @@ export class JavaGear extends EventTarget {
     if (this.action) {
       const a = this.action;
       a.time += dt;
+      if (a.impact && a.time >= a.duration * impactPhase) {
+        const apply = a.impact;
+        a.impact = undefined;
+        apply();
+      }
       if (a.time >= a.duration && !(this.pressed && ['draw', 'look'].includes(a.motion))) {
         if (a.motion === 'draw') this.finishDraw(a);
         else {
@@ -435,7 +485,14 @@ export class JavaGear extends EventTarget {
     }
     this.wear.update(g.cameraController.isFirstPerson);
     const a = this.action;
-    this.hands.update(dt, item, this.world.sprites, a?.motion, a ? Math.min(1, a.time / a.duration) : 0);
+    this.hands.update(
+      dt,
+      item,
+      this.world.sprites,
+      a?.motion,
+      a ? Math.min(1, a.time / a.duration) : 0,
+      a?.point,
+    );
   }
   dispose() {
     this.vision.removeFromParent();

@@ -9679,8 +9679,21 @@ test('Java items catalog maps every playable image and restores inventory and eq
           const tool = make(e.id);
           const instance = createItemFromNetworkData(serializeItemForNetwork(tool));
           const art = await g.javaGear.world.sprites.get(e.id);
+          const canvas = art?.material.map.image;
+          const edge = canvas && Math.max(canvas.width, canvas.height);
+          const grip = art?.grip.pivot;
+          const alpha = canvas
+            ?.getContext('2d')
+            .getImageData(
+              Math.floor(grip.x * edge + canvas.width / 2),
+              Math.floor(canvas.height / 2 - grip.y * edge),
+              1,
+              1,
+            ).data[3];
           if (
             !art ||
+            alpha < 32 ||
+            (e.kind === 'sword' && !instance.blade?.slots.some((s: any) => s.skill === 'guard')) ||
             art.geometry.index.count <= 12 ||
             instance.uid !== tool.uid ||
             !startingItem(tool) ||
@@ -9742,6 +9755,7 @@ test('Java items use tools on existing blocks, interrupt eating and charge the b
         .map((o: any) => o.userData.logicProperties.blockId);
     g.sceneManager.scene.updateMatrixWorld(true);
     const hoe = use('iron_hoe');
+    gear.update(0.26);
     const cultivated = ids();
     gear.update(0.4);
     g.sceneManager.scene.updateMatrixWorld(true);
@@ -9811,14 +9825,17 @@ test('Java items share visible equipment, load pack overrides and release the sp
     set('iron_sword');
     gear.update(0.1);
     const restored = cam.zoom === initial;
-    remote.state.javaGear = gear.networkState();
+    remote.setState({ equippedWeapon: 'magic_astral_blade', javaGear: gear.networkState() });
     remote.update(0.01);
     await Promise.all([gear.world.sprites.get('iron_sword'), gear.world.sprites.armorMap('iron', false)]);
     await new Promise((resolve) => requestAnimationFrame(resolve));
     const model = remote.polygonModelSkin.model;
     const visible =
-      !!model.getObjectByName('Ítem · iron_sword') && !!model.getObjectByName('Armadura · helmet');
-    remote.state.javaGear = null;
+      !!remote.polygonModelSkin.motion.frame?.sword &&
+      !model.getObjectByName('astralGlow') &&
+      !!model.getObjectByName('Ítem · iron_sword') &&
+      !!model.getObjectByName('Armadura · helmet');
+    remote.setState({ equippedWeapon: null, javaGear: null });
     remote.update(0.01);
     const removed =
       !model.getObjectByName('Ítem · iron_sword') && !model.getObjectByName('Armadura · helmet');
@@ -9860,4 +9877,294 @@ test('Java items share visible equipment, load pack overrides and release the sp
     override: true,
     drop: true,
   });
+});
+test('Java items use the astral sword combat clock and pin the textured hilt to the hand', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.evaluate(async () => {
+    const g = (window as any).game;
+    const { createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const item = createItemFromNetworkData({ type: 'java_item', key: 'diamond_sword' });
+    g.inventoryManager.setItem(6, item);
+    g.inventoryManager.selectSlot(6);
+    g.cameraController.setCameraMode('third-person', false);
+    await g.blade.effects.preload();
+  });
+  await page.waitForFunction(
+    () => {
+      const g = (window as any).game,
+        skin = g.character.polygonModelSkin;
+      return skin.motion.frame?.sword && skin.leftArmGroup.getObjectByName('Ítem · diamond_sword');
+    },
+    undefined,
+    { timeout: 5500 },
+  );
+  const portrait = () =>
+    page.evaluate(async () => {
+      const g = (window as any).game;
+      const T = await import('/node_modules/three/build/three.module.js' as string);
+      const model = g.character.getActiveModelGroup().clone();
+      model.visible = true;
+      model.position.set(-0.34, 0, 0);
+      model.rotation.set(0, 0.98, 0);
+      const scene = new T.Scene();
+      scene.background = new T.Color(0x26344c);
+      const key = new T.DirectionalLight(0xfff8ec, 2.1);
+      key.position.set(-4, 5, 4);
+      const camera = new T.OrthographicCamera(-1.28, 1.28, 1.1, -1.1, 0.01, 40);
+      camera.position.set(0, 1.25, 6);
+      camera.lookAt(0, 0.9, 0);
+      scene.add(key, new T.AmbientLight(0xffffff, 1.5), model);
+      const r = new T.WebGLRenderer({ antialias: true });
+      r.setSize(640, 550);
+      r.render(scene, camera);
+      const data = r.domElement.toDataURL().split(',')[1];
+      r.dispose();
+      return data;
+    });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(info.outputPath('sword.png'), Buffer.from(await portrait(), 'base64'));
+  await page.mouse.click(640, 400);
+  const cut = await page.evaluate(() => {
+    const g = (window as any).game;
+    return [
+      g.character.polygonModelSkin.motion.attack?.cue.move,
+      g.inventoryManager.getCurrentItem().remaining,
+      g.projectiles.length,
+    ];
+  });
+  expect(cut).toEqual(['cut', 1560, 0]);
+  await page.waitForTimeout(650);
+  await page.mouse.click(640, 400, { button: 'right' });
+  await page.waitForFunction(() => (window as any).game.blade.guarding, undefined, { timeout: 2000 });
+  await page.waitForTimeout(230);
+  const guard = await page.evaluate(async () => {
+    const g = (window as any).game,
+      skin = g.character.polygonModelSkin;
+    const model = await g.javaGear.world.sprites.get('diamond_sword');
+    const grip = skin.javaSwordGrip,
+      mesh = grip.getObjectByName('Ítem · diamond_sword');
+    const offset = mesh
+      .localToWorld(model.grip.pivot.clone())
+      .distanceTo(grip.getWorldPosition(model.grip.pivot.clone()));
+    return [skin.motion.attack?.cue.move, offset < 1e-5, !!skin.model.getObjectByName('astralGlow')];
+  });
+  expect(guard).toEqual(['guard', true, false]);
+  await writeFile(info.outputPath('block.png'), Buffer.from(await portrait(), 'base64'));
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.sceneManager.renderer.setPixelRatio(1);
+    g.cameraController.setCameraMode('first-person', false);
+  });
+  await page.waitForFunction(
+    () => (window as any).game.sceneManager.camera.getObjectByName('Mano · Java')?.visible,
+  );
+  await page.screenshot({ path: info.outputPath('guard.png') });
+  await page.mouse.click(640, 400);
+  await page.waitForFunction(
+    () => (window as any).game.character.polygonModelSkin.motion.attack?.cue.move === 'barrage',
+    undefined,
+    { timeout: 2000 },
+  );
+  await page.evaluate(() => {
+    const g = (window as any).game;
+    g.inventoryManager.selectSlot(0);
+  });
+  await page.waitForFunction(() => {
+    const g = (window as any).game;
+    return !g.blade.guarding && !g.javaGear.hands.view.visible && !g.character.polygonModelSkin.javaSwordGrip;
+  });
+  expect(errors).toEqual([]);
+});
+test('Java items keep a continuous grip through impact, recovery and eating in both cameras', async ({
+  page,
+}, info) => {
+  const out = await page.evaluate(async () => {
+    const g = (window as any).game,
+      h = g.javaGear.hands,
+      art = g.javaGear.world.sprites;
+    const { createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const T = await import('/node_modules/three/build/three.module.js' as string);
+    const c = g.character,
+      skin = c.polygonModelSkin;
+    const scene = new T.Scene();
+    scene.background = new T.Color(0x26344c);
+    const key = new T.DirectionalLight(0xfff8ec, 2.1);
+    key.position.set(-4, 5, 4);
+    scene.add(key, new T.AmbientLight(0xffffff, 1.5));
+    const renderer = new T.WebGLRenderer({ antialias: true });
+    const camera = new T.OrthographicCamera(-0.87, 0.87, 1.06, -1.06, 0.01, 40);
+    camera.position.set(0, 1.25, 6);
+    camera.lookAt(0, 0.9, 0);
+    const cols = ['diamond_pickaxe', 'iron_axe', 'golden_shovel', 'diamond_hoe', 'apple'];
+    const items = cols.map((key) => createItemFromNetworkData({ type: 'java_item', key }));
+    const models = await Promise.all(cols.map((id) => art.get(id)));
+    const board = document.createElement('canvas');
+    board.width = 1500;
+    board.height = 1170;
+    const ctx = board.getContext('2d')!;
+    const poses = [];
+    let maxError = 0,
+      mouth = 0;
+    const cam = g.sceneManager.camera;
+    for (const first of [false, true]) {
+      g.cameraController.setCameraMode(first ? 'first-person' : 'third-person', false);
+      skin.setFirstPerson(first);
+      const width = first ? 300 : 300,
+        height = first ? 218 : 367;
+      renderer.setSize(width, height);
+      if (first) {
+        cam.aspect = width / height;
+        cam.updateProjectionMatrix();
+      }
+      for (const [i, item] of items.entries()) {
+        const a = item.key === 'apple' ? 'eat' : 'strike';
+        const point = skin.upperBodyGroup.localToWorld(new T.Vector3(-0.35, 0.6, 1.35));
+        h.update(0.3, item, art);
+        await art.get(item.key);
+        for (const t of [0, 0.27, 0.52, 0.59, 0.73, 1]) {
+          h.update(0.01, item, art, a, t, point);
+          const root = first ? h.view.palm : h.held;
+          const mesh = root.getObjectByName('Ítem · ' + item.key);
+          const grip = mesh.localToWorld(models[i].grip.pivot.clone());
+          const palm = root.getWorldPosition(grip.clone());
+          maxError = Math.max(maxError, palm.distanceTo(grip));
+          if (first) {
+            const sleeve = h.view.sleeve;
+            const joint = sleeve.localToWorld(new T.Vector3(0, -6 + 0.024 / sleeve.scale.y, 0));
+            maxError = Math.max(maxError, joint.distanceTo(palm));
+          }
+          if (t === 0.52 && !first) {
+            poses.push(
+              skin.leftArmGroup.rotation
+                .toArray()
+                .slice(0, 3)
+                .map((n: number) => n.toFixed(2))
+                .join(','),
+            );
+            if (a === 'eat')
+              mouth = palm.distanceTo(skin.headGroup.localToWorld(new T.Vector3(0, 0.085, 0.225)));
+          }
+          if (t !== 0 && t !== 0.52) continue;
+          if (first) {
+            const viewCamera = new T.PerspectiveCamera(cam.fov, cam.aspect, cam.near, cam.far);
+            scene.add(viewCamera);
+            viewCamera.add(h.view);
+            renderer.render(scene, viewCamera);
+            cam.add(h.view);
+            scene.remove(viewCamera);
+          } else {
+            const object = c.getActiveModelGroup().clone();
+            object.visible = true;
+            object.position.set(0, 0, 0);
+            object.rotation.set(0, 0.88, 0);
+            scene.add(object);
+            renderer.render(scene, camera);
+            object.removeFromParent();
+          }
+          ctx.drawImage(renderer.domElement, i * width, (first ? 734 : 0) + (t === 0 ? 0 : height));
+        }
+      }
+    }
+    renderer.dispose();
+    return { poses, mouth, maxError, png: board.toDataURL().split(',')[1] };
+  });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(info.outputPath('poses.png'), Buffer.from(out.png, 'base64'));
+  expect(out.maxError).toBeLessThan(0.0001);
+  expect(out.mouth).toBeLessThan(0.22);
+  expect(new Set(out.poses).size).toBe(5);
+});
+test('Java items apply mining once on contact and cancel an interrupted swing', async ({ page }) => {
+  const out = await page.evaluate(async () => {
+    const g = (window as any).game,
+      inv = g.inventoryManager,
+      gear = g.javaGear;
+    const { createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const { MapObjectItem } = await import('/src/client/items/MapObjectItem.ts' as string);
+    const cam = g.sceneManager.camera;
+    g.cameraController.setCameraMode('first-person', false);
+    cam.position.set(10, 6, 10);
+    cam.lookAt(10, 0, 10);
+    const block = new MapObjectItem('stone', 'Piedra', 'java_block', '', 0xffffff, { x: 1, y: 1, z: 1 });
+    block.logicProperties = { blockId: 'minecraft:stone' };
+    block.spawnObject(g.sceneManager.scene, g.world, { x: 10, y: 2, z: 10 }, 0);
+    g.sceneManager.scene.updateMatrixWorld(true);
+    const pick = createItemFromNetworkData({ type: 'java_item', key: 'wooden_pickaxe' });
+    inv.setItem(6, pick);
+    inv.selectSlot(6);
+    g.useCurrentItem(false);
+    gear.update(0.15);
+    const before = pick.remaining;
+    inv.selectSlot(0);
+    gear.update(0.38);
+    const cancelled = pick.remaining;
+    inv.selectSlot(6);
+    g.useCurrentItem(false);
+    gear.update(0.21);
+    const contact = !!gear.action.point;
+    gear.update(0.13);
+    gear.update(0.12);
+    const swung = pick.remaining;
+    cam.lookAt(10, 9, 10);
+    g.useCurrentItem(false);
+    gear.update(0.26);
+    return { before, cancelled, contact, swung, miss: !gear.action.point, after: pick.remaining };
+  });
+  expect(out).toEqual({ before: 59, cancelled: 59, contact: true, swung: 58, miss: true, after: 58 });
+});
+test('Java items replicate a sword, guard and return to the original astral mesh between peers', async ({
+  page,
+  context,
+}) => {
+  const { connect, errors, close } = await dayTestSocket(page);
+  const other = await context.newPage();
+  try {
+    await connect(page);
+    await openEditor(other);
+    await connect(other);
+    await page.waitForFunction(() => (window as any).game.networkManager.remotePlayers.size === 1);
+    const owner = await page.evaluate(async () => {
+      const { createItemFromNetworkData } = await import(
+        '/src/client/items/ItemNetworkSerializer.ts' as string
+      );
+      const g = (window as any).game;
+      g.inventoryManager.setItem(6, createItemFromNetworkData({ type: 'java_item', key: 'iron_sword' }));
+      g.inventoryManager.selectSlot(6);
+      await g.blade.effects.preload();
+      return g.networkManager.playerId;
+    });
+    const probe = () =>
+      other.evaluate((id) => {
+        const p = (window as any).game.networkManager.remotePlayers.get(id);
+        const skin = p?.polygonModelSkin;
+        return {
+          sprite: !!skin?.model.getObjectByName('Ítem · iron_sword'),
+          astral: !!skin?.model.getObjectByName('astralGlow'),
+          guard: skin?.motion.attack?.cue.move === 'guard',
+        };
+      }, owner);
+    await expect.poll(probe).toEqual({ sprite: true, astral: false, guard: false });
+    await page.evaluate(() => (window as any).game.useCurrentItem(true));
+    await expect.poll(probe).toEqual({ sprite: true, astral: false, guard: true });
+    await page.evaluate(() => {
+      const g = (window as any).game;
+      g.inventoryManager.setItem(
+        6,
+        g.constructionMenu.libraryItems.find((i: any) => i.id === 'magic_astral_blade').clone(),
+      );
+    });
+    await expect.poll(probe).toMatchObject({ sprite: false, astral: true });
+    expect(errors).toEqual([]);
+  } finally {
+    close();
+  }
 });

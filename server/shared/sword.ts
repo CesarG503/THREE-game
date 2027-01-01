@@ -4,6 +4,13 @@ import { chargeDuration, vortexOptions, type DescentSettings, type VortexOptions
 import type { Vector3 } from '../types.js';
 
 export const SWORD_ID = 'magic_astral_blade';
+// Inventory IDs keep the material, while combat messages use one blade protocol.
+export function javaSwordKey(key: unknown) {
+  return typeof key === 'string' && /^(wooden|stone|copper|iron|golden|diamond|netherite)_sword$/.test(key);
+}
+export function isSwordItem(item?: {id?:string;type?:string;key?:string}|null) {
+  return item?.id === SWORD_ID || (item?.type === 'java_item' && javaSwordKey(item.key));
+}
 export const SKILLS = [
   'cut',
   'guard',

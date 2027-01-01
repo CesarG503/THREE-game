@@ -1,4 +1,4 @@
-import { SWORD_ID, GUARD_FACTOR } from "../../../server/shared/sword";
+import { SWORD_ID, GUARD_FACTOR, isSwordItem } from "../../../server/shared/sword";
 import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { GLBModel, selectPlayerModel } from "./models/glb/GLBModel";
@@ -242,7 +242,7 @@ export class CharacterController {
   }
 
   isHoldingAimWeapon() {
-    return !!(this.equippedItem && ["weapon","magic"].includes(this.equippedItem.type));
+    return isSwordItem(this.equippedItem) || !!(this.equippedItem && ["weapon","magic"].includes(this.equippedItem.type));
   }
 
   getAimPitch() {

@@ -1,7 +1,7 @@
 import { offersInteraction } from "../input/interactionPrompt";
 import { isTextInput } from "../input/InteractionCoordinator";
 import * as THREE from "three";
-import {SWORD_ID} from "../../../server/shared/sword";
+import {isSwordItem} from "../../../server/shared/sword";
 import { GunItem } from "../items/GunItem";
 import { serializeItemForNetwork } from "../items/ItemNetworkSerializer";
 import type { Game } from "../Game";
@@ -13,7 +13,7 @@ export function setupGameInput(this: Game) {
     const skillInput = (e: KeyboardEvent | MouseEvent | WheelEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || isTextInput(document.activeElement as HTMLElement|null)
         || this.cameraController?.isUIOpen || this.cameraController?.isPaused || this.interaction?.blocksScene
-        || this.inventoryManager?.getCurrentItem()?.id !== SWORD_ID) return;
+        || !isSwordItem(this.inventoryManager?.getCurrentItem())) return;
       if(e instanceof MouseEvent && !(e instanceof WheelEvent) && (e.button===0||e.button===2))return;
       const key=e instanceof KeyboardEvent?e.code:e instanceof WheelEvent?(e.deltaY>0?'WheelDown':'WheelUp'):'Mouse'+e.button;
       if(!this.blade?.hasKey(key))return;

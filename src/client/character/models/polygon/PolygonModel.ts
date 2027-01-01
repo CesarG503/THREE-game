@@ -199,6 +199,17 @@ export class PolygonModel implements ICharacterModel {
 
   avatarMotion?: AvatarMotion;
 
+  private ensureFolds() {
+    return this.folds ??= [
+      this.joint(this.polyLeftArm!), this.joint(this.polyRightArm!),
+      this.joint(this.polyLeftLeg!, this.polyLeftLeg!.children[1]),
+      this.joint(this.polyRightLeg!, this.polyRightLeg!.children[1]),
+    ];
+  }
+  poseHand(bend:number) {
+    this.ensureFolds()[0]!(-bend);
+  }
+
   update(dt: number, isMoving: boolean) {
     const motion = this.avatarMotion?.frame;
     if (!this.model || !this.isVisible) return;
@@ -222,16 +233,12 @@ export class PolygonModel implements ICharacterModel {
 
     if (motion) {
       this.emoteRig?.apply(motion, 1);
-      this.folds ??= [
-        this.joint(this.polyLeftArm!), this.joint(this.polyRightArm!),
-        this.joint(this.polyLeftLeg!, this.polyLeftLeg!.children[1]),
-        this.joint(this.polyRightLeg!, this.polyRightLeg!.children[1]),
-      ];
+      const folds=this.ensureFolds();
       const bends = motion.bends;
-      this.folds[0]!(-bends.elbowR);
-      this.folds[1]!(-bends.elbowL);
-      this.folds[2]!(bends.kneeR);
-      this.folds[3]!(bends.kneeL);
+      folds[0]!(-bends.elbowR);
+      folds[1]!(-bends.elbowL);
+      folds[2]!(bends.kneeR);
+      folds[3]!(bends.kneeL);
     } else if (this.folds) {
       for (const fold of this.folds) fold(undefined);
     }

@@ -103,7 +103,8 @@ function restoreProperties(target: any, source: any) {
 export function serializeItemForNetwork(item: ItemLike): Record<string, any> {
   ensureItemUid(item);
   if (item instanceof JavaItem) return {itemClass:"JavaItem",type:item.type,id:item.id,uid:item.uid,key:item.key,name:item.name,
-    iconPath:item.iconPath.startsWith("/assets/") ? item.iconPath : "",count:item.count,remaining:item.remaining};
+    iconPath:item.iconPath.startsWith("/assets/") ? item.iconPath : "",count:item.count,remaining:item.remaining,
+    ...(item.blade ? {blade:item.blade} : {})};
   const data = toPlainValue(item);
   data.itemClass = item.constructor?.name || "Item";
   data.uid = item.uid;

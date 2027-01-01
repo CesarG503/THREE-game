@@ -9,6 +9,7 @@ En **E → Librería de Objetos → Ítems · Minecraft Java Edition**, filtra p
 | Acción | Control |
 | --- | --- |
 | Picar o atacar | Clic izquierdo con la herramienta. Mantén pulsado para repetir los golpes de minería. La barra indica los usos restantes. |
+| Espadas de madera, piedra, cobre, hierro, oro, diamante y netherita | Usan Defensa astral. Clic izquierdo para los cortes, derecho para la guardia e izquierdo durante la guardia para contraatacar. Mayús izquierda activa la esquiva y Z la lluvia de espadas. |
 | Descortezar, labrar, crear un camino o usar un cubo | Clic derecho sobre un bloque con el hacha, la azada, la pala o el cubo. |
 | Plantar | Clic derecho sobre la cara superior de tierra de cultivo con semillas, patata o zanahoria. |
 | Comer o beber | Clic derecho. Cambiar de casilla durante la animación cancela el consumo. Los alimentos recuperan salud. |
@@ -19,6 +20,8 @@ En **E → Librería de Objetos → Ítems · Minecraft Java Edition**, filtra p
 Simplista incluye los sprites de Rappenem. Los PNG en `assets/minecraft/textures/item/` se extruyen bajo demanda, con una geometría compartida por variante. Los fotogramas del arco y las capas auxiliares se usan al dibujar el objeto. La armadura se adapta a los avatares de bloques y admite hojas de equipo cuadradas y capas clásicas 64 × 32. Cada punto de defensa reduce el daño en un 4 %, hasta el 80 %.
 
 La minería afecta a bloques Java individuales. Una estructura importada como prefab sigue siendo una unidad. Los materiales sin acción específica se pueden sostener, mostrar y soltar. El panel identifica las pociones que solo tienen animación. Las reglas de uso están en `src/client/items/java/`.
+
+Los agarres se ajustan en `Grip.ts`. Cada guía indica la palma y la punta en una cuadrícula de referencia de 16 × 16. Al cargar una textura el agarre busca el píxel visible más cercano. El brazo usa cinemática inversa para alcanzar el objetivo o la boca. La fase de impacto en `ActionPose.ts` sincroniza el gesto, el desgaste y la modificación del bloque. Cambiar de casilla antes del contacto cancela el golpe.
 
 ## Packs
 

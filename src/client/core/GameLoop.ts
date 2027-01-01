@@ -1,4 +1,5 @@
 import { DayCycle } from "../platform/dayCycle";
+import { isSwordItem, SWORD_ID } from "../../../server/shared/sword";
 import { updateBlocks } from "../blocks/BlockWorld";
 import { byKind } from "../map/byKind";
 import { LiquidFX } from "../weapons/LiquidFX";
@@ -781,7 +782,7 @@ export function animate(this: any) {
 			const sendAttacking = isAttacking || this._netAttackLatch;
 
 			const currentItem = this.inventoryManager ? this.inventoryManager.getCurrentItem() : null;
-			const equippedWeapon = (currentItem && (currentItem.type === "weapon" || currentItem.type === "magic" || currentItem.id === "jetpack" || currentItem.id.startsWith("jetpack"))) ? currentItem.id : null;
+			const equippedWeapon = isSwordItem(currentItem) ? SWORD_ID : (currentItem && (currentItem.type === "weapon" || currentItem.type === "magic" || currentItem.id === "jetpack" || currentItem.id.startsWith("jetpack"))) ? currentItem.id : null;
 			const equippedHand = (currentItem && currentItem.equippedHand) ? currentItem.equippedHand : "right";
 
 			const playerState = {
@@ -862,11 +863,11 @@ export function animate(this: any) {
 		}
 	}
 	this.rifts?.update();
+	this.javaGear?.update(dt);
 	this.blade?.update();
 	this.paintSystem?.update(dt);
 	LiquidFX.update(this.sceneManager.scene,dt);
 	updateBlocks(this.sceneManager.scene);
-	this.javaGear?.update(dt);
 	ribbons.finishFrame(this);
 
 	if (this.floatingTextManager) {

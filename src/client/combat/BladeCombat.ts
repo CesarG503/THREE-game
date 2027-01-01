@@ -2,6 +2,7 @@ import * as T from 'three';
 import R from '@dimforge/rapier3d-compat';
 import {
   SWORD_ID,
+  isSwordItem,
   skillKit,
   bladeClock,
   advanceBlade,
@@ -38,7 +39,7 @@ export class BladeCombat {
   private hud?: BladeHUD;
   private effects: BladeEffects;
   private clock = bladeClock();
-  private item?: SwordItem;
+  private item?: Pick<SwordItem,'uid'|'blade'>;
   private bufferedAge?: number;
   readonly arts: BladeArts;
   readonly vortex: VortexSystem;
@@ -84,9 +85,9 @@ export class BladeCombat {
   private get own() {
     return this.g.networkManager?.playerId ?? 'self';
   }
-  private get equipped(): SwordItem | undefined {
+  private get equipped(): Pick<SwordItem,'uid'|'blade'> | undefined {
     const i = this.g.inventoryManager?.getCurrentItem();
-    return i?.id === SWORD_ID ? i : undefined;
+    return isSwordItem(i) && i.blade ? i : undefined;
   }
   private now() {
     return this.g.networkManager?.serverNow?.() ?? Date.now();
@@ -359,6 +360,7 @@ export class BladeCombat {
       }
     }
     this.animate(cue);
+    if (move === 'cut' || move === 'barrage' || move === 'heavy') g.javaGear?.swordUsed(this.item);
   }
   private send() {
     const n = this.g.networkManager,
@@ -697,8 +699,10 @@ export class BladeCombat {
     const skin = actor?.polygonModelSkin,
       root = model(actor);
     if (!root) return;
-    let grip = skin?.heldItemMesh;
-    if (actor.currentType !== 'skin') {
+    const java=skin?.heldItem?.javaBlade || skin?.heldItem?.type==='java_item' && isSwordItem(skin.heldItem);
+    if (skin?.motion) skin.motion.attack = motion;
+    let grip = java ? skin.javaSwordGrip : skin?.heldItemMesh;
+    if (!java && actor.currentType !== 'skin') {
       let f = this.fallback.get(actor);
       if (!f || f.model !== root) {
         f?.grip.removeFromParent();
@@ -729,7 +733,6 @@ export class BladeCombat {
     if (glow) glow.material.uniforms.t.value = t;
     // The locomotion driver already posed the body, including the tuck and
     // the rotation. Only the grip remains, in the animated hand's space.
-    if (skin?.motion) skin.motion.attack = motion;
     const frame = skin?.motion?.frame;
     if (frame?.sword && (actor.currentType !== 'glb' || actor.glbModel?.swordHand)) {
       const { x, y, z } = frame.grip;
@@ -1001,6 +1004,7 @@ export class BladeCombat {
     for (const [actor, item] of this.fallback) {
       if (
         actor.currentType === 'skin' ||
+        actor.polygonModelSkin?.javaSwordGrip ||
         (actor === g.character ? !equipped : actor.state?.equippedWeapon !== SWORD_ID) ||
         !item.model.parent
       ) {

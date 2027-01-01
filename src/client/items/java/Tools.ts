@@ -15,7 +15,7 @@ export function aim(game: any) {
   ray.setFromCamera(pointer ?? new THREE.Vector2(), camera);
   return ray;
 }
-function hitBlock(game: any) {
+export function toolTarget(game: any) {
   const ray = aim(game),
     editor = game.gameMode === 'editor';
   ray.far = editor ? 40 : game.sceneManager.camera.position.distanceTo(game.character.getPosition()) + 5;
@@ -26,9 +26,13 @@ function hitBlock(game: any) {
   const hit = ray
     .intersectObjects(candidates, true)
     .find((h) => h.object.visible && !h.object.userData.ignoreRaycast);
-  if (!hit || hit.object.userData.mapObjectType !== blockType || !hit.object.userData.uuid) return;
+  if (!hit) return;
   if (!editor && hit.point.distanceTo(game.character.getPosition()) > 5.5) return;
   return hit;
+}
+function hitBlock(game: any) {
+  const hit = toolTarget(game);
+  if (hit?.object.userData.mapObjectType === blockType && hit.object.userData.uuid) return hit;
 }
 function remove(game: any, object: THREE.Object3D) {
   if (game.gameMode === 'editor' && game.editorHistory) removeRecoverable(game, [object]);
@@ -193,13 +197,19 @@ export class Mining {
     this.progress = 0;
     this.indicator.removeFromParent();
   }
-  hit(entry: Entry) {
-    const hit = hitBlock(this.game);
+  hit(entry: Entry, hit: THREE.Intersection | undefined) {
     if (!hit) {
       this.clear();
       return false;
     }
     const object = hit.object;
+    const normal =
+      hit.face?.normal.clone().transformDirection(object.matrixWorld) ?? new THREE.Vector3(0, 1, 0);
+    this.game.character.particleSystem?.spawnImpactEffect?.(hit.point, normal, 0.3);
+    if (object.userData.mapObjectType !== blockType || !object.userData.uuid) {
+      this.clear();
+      return false;
+    }
     const id = shortId(object.userData.logicProperties.blockId);
     if (['water', 'lava', 'bedrock', 'barrier'].includes(id)) return false;
     if (this.target !== object) {
@@ -218,11 +228,6 @@ export class Mining {
     const effort = id.includes('obsidian') ? 20 : preferred === 'pickaxe' ? 7 : preferred === 'axe' ? 5 : 3;
     const amount = entry.id === preferred ? 6 : entry.kind === preferred ? entry.speed : 1;
     this.progress += amount / effort;
-    this.game.character.particleSystem?.spawnImpactEffect?.(
-      hit.point,
-      hit.face?.normal ?? new THREE.Vector3(0, 1, 0),
-      0.3,
-    );
     if (this.progress >= 0.999) {
       this.clear();
       remove(this.game, object);

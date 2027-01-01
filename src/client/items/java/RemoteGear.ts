@@ -1,4 +1,5 @@
 import { blocks } from '../../blocks/BlockWorld';
+import { Vector3 } from 'three';
 import { itemPrefix } from '../../blocks/Resources';
 import { armorSlots, validKey } from './Catalog';
 import { Hands, type Motion } from './Hands';
@@ -22,7 +23,10 @@ export class RemoteGear {
     if (!validKey(id) || !this.art.resources.has(itemPrefix + id + '.png')) return;
     return previous?.key === id ? previous : new JavaItem(id);
   }
-  update(dt: number, state: { hand?: string; armor?: string[]; motion?: Motion; progress?: number }) {
+  update(
+    dt: number,
+    state: { hand?: string; armor?: string[]; motion?: Motion; progress?: number; point?: number[] },
+  ) {
     let changed = this.art !== this.world.sprites;
     this.art = this.world.sprites;
     for (const slot of armorSlots) {
@@ -39,7 +43,11 @@ export class RemoteGear {
     this.wear.update(false);
     this.item = state.hand ? this.read(state.hand, this.item) : undefined;
     const t = Math.min(1, Math.max(0, Number(state.progress) || 0));
-    this.hands.update(dt, this.item, this.art, state.motion, t);
+    const point =
+      Array.isArray(state.point) && state.point.length === 3 && state.point.every(Number.isFinite)
+        ? new Vector3().fromArray(state.point)
+        : undefined;
+    this.hands.update(dt, this.item, this.art, state.motion, t, point);
   }
   dispose() {
     this.hands.dispose();

@@ -1,4 +1,4 @@
-import { SWORD_ID } from "../shared/sword.js"
+import { SWORD_ID, isSwordItem } from "../shared/sword.js"
 import { echoDeath } from "./ClockEcho.js"
 import { descentFloor, descentLocked, acceptFire, shielded, bladeAction, bladeKitFor, moveBlade, cancelBlade } from "./BladeCombat.js"
 import { RIFT_ID, type RiftSettings } from "../shared/rift.js"
@@ -371,7 +371,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
     }
 
     if (msg.actionType === "dropItem" && data?.dropId && data?.itemData && data?.position && data?.direction) {
-      const swordRoom = data.itemData.id === SWORD_ID ? room.sessions.get(roomId) : undefined
+      const swordRoom = isSwordItem(data.itemData) ? room.sessions.get(roomId) : undefined
       if (swordRoom) {
         const kit=bladeKitFor(swordRoom,playerId,data.itemData.uid,data.slot)
         if(!kit)return
@@ -432,7 +432,7 @@ export function registerHandlers(router: MessageRouter, loadMapObjects: (roomId:
       if (!removed) {
         return
       }
-      const swordRoom = groundItem.itemData.id === SWORD_ID ? room.sessions.get(roomId) : undefined
+      const swordRoom = isSwordItem(groundItem.itemData) ? room.sessions.get(roomId) : undefined
       if (swordRoom && groundItem.itemUid) moveBlade(swordRoom, groundItem.itemUid, playerId,groundItem.itemData.blade)
       if (groundItem.itemData.id === RIFT_ID && groundItem.itemUid && room.sessions.has(roomId)) {
         room.rifts.get(roomId)?.pickup(groundItem.itemUid, playerId, groundItem.itemData.rift as RiftSettings)

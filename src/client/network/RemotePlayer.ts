@@ -1,6 +1,6 @@
 import {SwordItem} from "../items/SwordItem";
 import {RemoteGear} from "../items/java/RemoteGear";
-import {SWORD_ID} from "../../../server/shared/sword";
+import {SWORD_ID, javaSwordKey} from "../../../server/shared/sword";
 import {RiftItem} from "../items/RiftItem";
 import { RemoteRecovery } from "../checkpoints/RecoveryVisual";
 import { RiderPose } from "../vehicles/RiderPose";
@@ -267,8 +267,9 @@ export class RemotePlayer {
             this.polygonModelSkin.setLimbBending(state.limbBending);
         }
 
-        if (state.equippedWeapon !== this.equippedWeaponName || state.equippedHand !== this.equippedHandName) {
-            const weaponChanged = state.equippedWeapon !== this.equippedWeaponName;
+        const javaBlade = state.equippedWeapon===SWORD_ID && javaSwordKey(state.javaGear?.hand);
+        const weaponChanged = state.equippedWeapon !== this.equippedWeaponName || javaBlade !== !!this.currentWeaponInstance?.javaBlade;
+        if (weaponChanged || state.equippedHand !== this.equippedHandName) {
             this.equippedWeaponName = state.equippedWeapon;
             this.equippedHandName = state.equippedHand;
 
@@ -290,7 +291,9 @@ export class RemotePlayer {
                     this.polygonModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);
                 } else if(state.equippedWeapon==="magic_rift" || state.equippedWeapon===SWORD_ID){
-                    this.currentWeaponInstance=this.weaponsCache[state.equippedWeapon]??=(state.equippedWeapon===SWORD_ID?new SwordItem():new RiftItem());
+                    // RemoteGear supplies the actual sprite. The pose only needs the combat identity.
+                    this.currentWeaponInstance=javaBlade ? {id:SWORD_ID, type:'magic',javaBlade:true} :
+                        (this.weaponsCache[state.equippedWeapon]??=(state.equippedWeapon===SWORD_ID?new SwordItem():new RiftItem()));
                     this.glbModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModel.setHeldItem(this.currentWeaponInstance);
                     this.polygonModelSkin.setHeldItem(this.currentWeaponInstance);

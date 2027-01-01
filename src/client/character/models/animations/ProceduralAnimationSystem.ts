@@ -1,5 +1,5 @@
 import { Euler } from "three";
-import { SWORD_ID } from "../../../../../server/shared/sword";
+import { isSwordItem } from "../../../../../server/shared/sword";
 import { writePose, limbTip, PIXEL } from "../../emotes/EmotePose";
 import type { PolygonModelSkin } from "../polygon/PolygonModelSkin";
 import {
@@ -37,7 +37,7 @@ export class AvatarMotion {
     return (
       this.needsPose ||
       skin.animationStyle === PROCEDURAL ||
-      (this.autoSword && skin.heldItem?.id === SWORD_ID)
+      (this.autoSword && isSwordItem(skin.heldItem))
     );
   }
   update(
@@ -51,7 +51,7 @@ export class AvatarMotion {
     flying: boolean,
     running: boolean,
   ) {
-    const sword = skin.heldItem?.id === SWORD_ID;
+    const sword = isSwordItem(skin.heldItem);
     if (this.cinematicWalk) {
       const { progress, distance } = this.cinematicWalk;
       this.frame = (this.solver ??= new ActionMotion()).walk(progress, distance, sword);

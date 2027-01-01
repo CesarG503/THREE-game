@@ -15,7 +15,7 @@ export type BladeOptions = SkillKit & {
   ink?: string;
   beats: { style: ImpactStyle; frames: number }[];
 };
-function settings(o?: Partial<BladeOptions>): BladeOptions {
+export function bladeSettings(o?: Partial<BladeOptions>): BladeOptions {
   const color = (c?: string) => (c && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined);
   const num = (v: number | undefined, min: number, max: number, base: number) =>
     Number.isFinite(v) ? T.MathUtils.clamp(v!, min, max) : base;
@@ -117,7 +117,7 @@ export class SwordItem extends Item {
   constructor(options?: Partial<BladeOptions>) {
     super(SWORD_ID, 'Defensa astral', '/assets/astral-sword.svg');
     this.maxStack = 1;
-    this.blade = settings(options);
+    this.blade = bladeSettings(options);
   }
   clone() {
     return new SwordItem(this.blade);

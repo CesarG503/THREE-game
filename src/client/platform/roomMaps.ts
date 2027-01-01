@@ -1,4 +1,4 @@
-import { SWORD_ID,skillKit } from "../../../server/shared/sword"
+import { isSwordItem,skillKit } from "../../../server/shared/sword"
 import { riftSettings, RIFT_ID } from "../../../server/shared/rift"
 import { portalSides } from "./portalSides"
 import { receiveGarage } from "../editor/spawnGarage"
@@ -64,9 +64,9 @@ export function roomRules(map:any,version=""):RoomRules {
   const required=matchmaking==="portals" && portals.length?Math.max(...portals.map(p=>p.players)):minimum
   const roles = Array.isArray(map.playerConfig?.profiles) ? map.playerConfig.profiles : []
   const swordRoles=roles.filter((p:any)=>Array.isArray(p?.initialInventory?.slots) &&
-    p.initialInventory.slots.some((i:any)=>i?.id===SWORD_ID)).map((p:any)=>p.id)
+    p.initialInventory.slots.some(isSwordItem)).map((p:any)=>p.id)
   const swordKits=roles.flatMap((p:any)=>
-    (Array.isArray(p?.initialInventory?.slots) ? p.initialInventory.slots : []).flatMap((item:any,slot:number)=>item?.id===SWORD_ID ?
+    (Array.isArray(p?.initialInventory?.slots) ? p.initialInventory.slots : []).flatMap((item:any,slot:number)=>isSwordItem(item) ?
       [{role:p.id,slot,kit:skillKit(item.blade)}]:[]))
   const riftKits=roles.flatMap((p:any)=>
     (Array.isArray(p?.initialInventory?.slots) ? p.initialInventory.slots : []).flatMap((item:any,slot:number)=>item?.id===RIFT_ID ?

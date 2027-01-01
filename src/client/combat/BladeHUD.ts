@@ -123,7 +123,7 @@ export class BladeHUD {
   ) {
     this.root.dataset.playerHud = 'blade';
     this.root.style.cssText =
-      'position:fixed;left:50%;bottom:clamp(105px,14vh,164px);transform:translateX(-50%);display:flex;gap:20px clamp(5px,1vw,14px);flex-wrap:wrap;justify-content:center;width:max-content;max-width:90vw;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
+      'position:fixed;left:50%;bottom:clamp(175px,22vh,215px);transform:translateX(-50%);display:flex;gap:20px clamp(5px,1vw,14px);flex-wrap:wrap;justify-content:center;width:max-content;max-width:90vw;z-index:88;pointer-events:none;background:linear-gradient(90deg,transparent,#130e26de 23%,#100d23de 77%,transparent);padding:5px 22px 12px;border-radius:60px;font:700 11px system-ui;color:#fff4cb';
     this.label.style.cssText =
       'position:absolute;bottom:108%;left:-28px;right:-28px;letter-spacing:1px;text-shadow:0 1px 4px #000,0 1px 8px #000;text-align:center;';
     this.root.append(this.label);

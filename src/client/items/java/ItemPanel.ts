@@ -25,6 +25,8 @@ function hint(entry: Entry) {
   if (entry.action === 'fish') return 'Apunta al agua y haz clic para lanzar la caña.';
   if (entry.action === 'zoom') return 'Mantén pulsado para acercar la vista.';
   if (entry.action === 'place') return 'Clic derecho sobre un bloque para colocar la pieza.';
+  if (entry.kind === 'sword')
+    return 'Defensa astral · Clic izquierdo para encadenar cortes y derecho para cubrirte. Ataca durante la guardia para contraatacar. Mayús izquierda para esquivar y Z para lluvia de espadas.';
   if (entry.weapon) return 'Clic izquierdo para atacar.';
   if (entry.action === 'mine') {
     const extra: Record<string, string> = {
@@ -155,7 +157,8 @@ export function itemPanel(menu: any) {
     const stats = [entry.category];
     if (entry.defense) stats.push('+' + entry.defense + ' defensa');
     if (entry.uses) stats.push(entry.uses + ' usos');
-    if (entry.tool || (entry.weapon && entry.damage > 1)) stats.push(entry.damage + ' daño');
+    if (entry.kind === 'sword') stats.push('Defensa astral');
+    else if (entry.tool || (entry.weapon && entry.damage > 1)) stats.push(entry.damage + ' daño');
     if (entry.food) stats.push('+' + entry.food * 2 + ' salud');
     panel.querySelector('small')!.textContent = stats.join(' · ');
     panel.querySelector('p')!.textContent = hint(entry);

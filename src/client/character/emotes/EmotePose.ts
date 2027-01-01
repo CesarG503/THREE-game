@@ -255,13 +255,14 @@ export function limbTip(isArm: boolean, amount: number, out = new THREE.Vector3(
  * Two-segment IK for a limb: returns the group rotation and fold that put the tip on `targetParent`
  * (a point in the limb group's parent space).
  */
-export function solveLimb(group: THREE.Object3D, isArm: boolean, targetParent: THREE.Vector3): { rotation: THREE.Euler; amount: number } {
-	const { a, b } = isArm ? LIMB.arm : LIMB.leg;
+export function solveLimb(group: THREE.Object3D, isArm: boolean, targetParent: THREE.Vector3, lengths = isArm ? LIMB.arm : LIMB.leg): { rotation: THREE.Euler; amount: number } {
+	const { a, b } = lengths;
 	const toTarget = targetParent.clone().sub(group.position);
 	const dist = THREE.MathUtils.clamp(toTarget.length(), Math.abs(a - b) + 0.01, a + b);
 	const cosPhi = THREE.MathUtils.clamp((dist * dist - a * a - b * b) / (2 * a * b), -1, 1);
 	const amount = Math.min(2.5, Math.acos(cosPhi));
-	const tip = limbTip(isArm, amount).normalize();
+	const phi = isArm ? -amount : amount;
+	const tip = new THREE.Vector3(0, -a-b*Math.cos(phi), -b*Math.sin(phi)).normalize();
 	const dir = toTarget.lengthSq() > 1e-8 ? toTarget.normalize() : new THREE.Vector3(0, -1, 0);
 	const q = new THREE.Quaternion().setFromUnitVectors(tip, dir);
 	return { rotation: new THREE.Euler().setFromQuaternion(q, "XYZ"), amount };

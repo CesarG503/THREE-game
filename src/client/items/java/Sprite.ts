@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { anchor, gripFor, inFront } from './Grip';
 import { Resources, itemPath, itemPrefix } from '../../blocks/Resources';
 
 // Front and back use the alpha-tested sprite. Only exposed texel edges need side walls.
@@ -91,6 +92,7 @@ function texture(canvas: HTMLCanvasElement) {
   return map;
 }
 type Model = {
+  grip: ReturnType<typeof gripFor>;
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
   front: THREE.MeshBasicMaterial;
@@ -146,7 +148,8 @@ export class SpriteLibrary {
     const canvas = await paint(this.resources, 'item/' + id, 128);
     if (!canvas || this.closed) return;
     const { width, height } = canvas;
-    const geometry = extrude(canvas.getContext('2d')!.getImageData(0, 0, width, height).data, width, height);
+    const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+    const geometry = extrude(pixels, width, height);
     const map = texture(canvas);
     const material = new THREE.MeshStandardMaterial({
       map,
@@ -160,19 +163,19 @@ export class SpriteLibrary {
       vertexColors: true,
       alphaTest: 0.125,
       fog: false,
-      depthTest: false,
-      depthWrite: false,
       toneMapped: false,
       transparent: true,
     });
-    return { geometry, material, front };
+    inFront(front);
+    return { geometry, material, front, grip: gripFor(id, pixels, width, height) };
   }
-  async show(group: THREE.Group, id: string, front = false) {
+  async show(group: THREE.Group, id: string, front = false, inHand = false) {
     group.userData.sprite = id;
     const part = await this.get(id);
     if (!part || this.closed || group.userData.sprite !== id) return;
     group.clear();
     const mesh = new THREE.Mesh(part.geometry, front ? part.front : part.material);
+    if (inHand) anchor(mesh, part.grip);
     mesh.name = 'Ítem · ' + id;
     mesh.userData.ignoreRaycast = mesh.userData.ignorePlacementRaycast = true;
     mesh.raycast = () => {};

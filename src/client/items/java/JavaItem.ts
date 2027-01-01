@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Item } from '../Item';
+import { bladeSettings, type BladeOptions } from '../SwordItem';
+import { javaSwordKey } from '../../../../server/shared/sword';
 import { itemPath } from '../../blocks/Resources';
 import { describe, validKey, type Entry } from './Catalog';
 import type { ItemContext } from '../../types';
@@ -8,12 +10,14 @@ import type { SpriteLibrary } from './Sprite';
 export class JavaItem extends Item {
   readonly type = 'java_item';
   readonly entry: Entry;
+  readonly blade?: BladeOptions;
   remaining: number;
   constructor(public readonly key: string) {
     if (!validKey(key)) throw Error('Identificador de ítem inválido');
     const entry = describe(key);
     super('minecraft:' + key, entry.name, itemPath(key));
     this.entry = entry;
+    if (javaSwordKey(key)) this.blade = bladeSettings();
     this.remaining = entry.uses;
     this.maxStack = entry.uses || entry.slot ? 1 : 64;
   }

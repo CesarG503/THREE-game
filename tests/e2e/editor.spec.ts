@@ -10168,3 +10168,230 @@ test('Java items replicate a sword, guard and return to the original astral mesh
     close();
   }
 });
+
+test('Java bow switches between side-only classic frames and a two-handed draw in both views', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game,
+      gear = g.javaGear,
+      h = gear.hands,
+      art = gear.world.sprites,
+      skin = g.character.polygonModelSkin;
+    const { createItemFromNetworkData } = await import(
+      '/src/client/items/ItemNetworkSerializer.ts' as string
+    );
+    const T = await import('/node_modules/three/build/three.module.js' as string);
+    const item = (key: string) => createItemFromNetworkData({ type: 'java_item', key });
+    const bow = item('bow');
+    await Promise.all([
+      art.get('bow', true),
+      ...['bow', 'arrow', 'bow_pulling_0', 'bow_pulling_1', 'bow_pulling_2', 'iron_axe'].map((id) =>
+        art.get(id),
+      ),
+    ]);
+    const pose = async (first: boolean, t: number, dt = 0.3) => {
+      g.cameraController.setCameraMode(first ? 'first-person' : 'third-person', false);
+      skin.setFirstPerson(first);
+      h.update(dt, bow, art, t < 0 ? undefined : 'draw', Math.max(0, t));
+      await art.get('bow');
+      await Promise.resolve();
+      h.update(0, bow, art, t < 0 ? undefined : 'draw', Math.max(0, t));
+    };
+    skin.setAnimationStyle('classic');
+    const frames = [];
+    for (const t of [-1, 0.1, 0.5, 1]) {
+      await pose(true, t);
+      frames.push(h.view.palm.children[0].name);
+    }
+    const classic = !h.view.sleeve.visible && !h.view.support.visible && h.view.palm.position.x > 0.09;
+    await pose(false, 1);
+    const third = h.held.parent === skin.leftArmGroup && !!h.held.getObjectByName('Ítem · bow_pulling_2');
+    skin.setAnimationStyle('procedural');
+    await pose(true, 0.05);
+    const before = h.bow.nock.y;
+    await pose(true, 1);
+    const drawn = h.bow.nock.y;
+    const two = h.view.sleeve.visible && h.view.support.visible && h.bow.group.visible && h.bow.arrow.visible;
+    const error = (s: any, target: any) =>
+      s.localToWorld(new T.Vector3(0, -6 + 0.024 / s.scale.y, 0)).distanceTo(target);
+    const handError = Math.max(
+      error(h.view.support, h.bow.group.getWorldPosition(new T.Vector3())),
+      error(h.view.sleeve, h.bow.group.localToWorld(h.bow.fingers.clone())),
+    );
+    await pose(false, 1);
+    const attached = h.held.parent === skin.rightArmGroup && h.bow.group.parent === h.display;
+    const pull = skin.leftArmGroup.quaternion.clone();
+    const ready = h.bow.group.localToWorld(h.bow.fingers.clone());
+    const release = async () => {
+      await pose(false, -1, 0.04);
+      return !h.bow.arrow.visible && h.bow.nock.y > drawn + 0.2;
+    };
+    const fired = await release();
+    await pose(false, -1, 0.45);
+    const returned =
+      pull.angleTo(skin.leftArmGroup.quaternion) > 0.1 &&
+      ready.distanceTo(h.bow.group.localToWorld(h.bow.fingers.clone())) > 0.15;
+    h.update(0.3, item('iron_axe'), art);
+    const axis = new T.Vector3(1, 0, 0).applyQuaternion(h.display.quaternion);
+    const edge = new T.Vector3(0, 1, 0).applyQuaternion(h.display.quaternion);
+    return {
+      frames,
+      classic,
+      third,
+      two,
+      handError,
+      attached,
+      fired,
+      returned,
+      draw: before - drawn,
+      tool: axis.z > 0.99 && edge.y < -0.99 && !h.bow && !skin.model.getObjectByName('Arco · Procedural'),
+    };
+  });
+  expect(result).toMatchObject({
+    frames: ['Ítem · bow', 'Ítem · bow_pulling_0', 'Ítem · bow_pulling_1', 'Ítem · bow_pulling_2'],
+    classic: true,
+    third: true,
+    two: true,
+    attached: true,
+    fired: true,
+    returned: true,
+    tool: true,
+  });
+  expect(result.handError).toBeLessThan(0.0001);
+  expect(result.draw).toBeGreaterThan(0.3);
+  expect(errors).toEqual([]);
+});
+
+test('Java hand blocks share the real stair mesh and rebound only after a valid grid placement', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const data = await page.evaluate(async () => {
+    const g = (window as any).game,
+      gear = g.javaGear,
+      inv = g.inventoryManager,
+      scene = g.sceneManager.scene,
+      h = gear.hands;
+    const { MapObjectItem } = await import('/src/client/items/MapObjectItem.ts' as string);
+    const { RemotePlayer } = await import('/src/client/network/RemotePlayer.ts' as string);
+    const id = 'minecraft:oak_stairs',
+      name = 'Bloque en mano · ' + id;
+    const stair = new MapObjectItem(id, 'Escalera', 'java_block', '', 0xffffff);
+    stair.logicProperties = { blockId: id, blockState: { facing: 'east', half: 'top', shape: 'outer_left' } };
+    const shape = await gear.world.models.get(id, stair.logicProperties.blockState);
+    const size = gear.world.records.size;
+    const set = (item: any) => {
+      inv.setItem(inv.currentSlotIndex, item);
+      gear.update(0.3);
+    };
+    g.cameraController.setCameraMode('first-person', false);
+    set(stair);
+    await gear.world.models.get(id, stair.logicProperties.blockState);
+    const mesh = h.view.palm.getObjectByName(name);
+    const map = shape.faces[0].tile.page.texture;
+    const matches =
+      mesh.material.map === map &&
+      mesh.geometry.index.count === shape.faces.length * 6 &&
+      shape.faces.length > 6;
+    const remote = new RemotePlayer(scene, g.world, 'block-hand', 'Prueba');
+    remote.setState({ javaGear: gear.networkState() });
+    remote.update(0.02);
+    await gear.world.models.get(id, stair.logicProperties.blockState);
+    const copy = remote.polygonModelSkin.model.getObjectByName(name);
+    const network = copy?.material.map === map && copy.geometry.index.count === mesh.geometry.index.count;
+    remote.dispose();
+    const p = g.placementManager;
+    p.isPointerOverCanvas = true;
+    p.pointerNDC.set(0, 0);
+    p.setAerialGrid(true);
+    p.aerialGridFixed = true;
+    p.aerialCollider.position.y = 10;
+    const aim = () => {
+      p.camera.position.set(12.5, 16, 12.5);
+      p.camera.lookAt(12.5, 10.5, 12.5);
+      scene.updateMatrixWorld(true);
+      p.camera.updateMatrixWorld(true);
+      return p.update(stair, 0)?.toArray();
+    };
+    const snapped = aim();
+    const before = gear.world.records.size - size;
+    const place = () => stair.use({ scene, world: g.world, game: g, placementManager: p });
+    p.placementGhost.visible = false;
+    const invalid = !place() && !gear.networkState().motion;
+    aim();
+    const start = h.view.palm.position.clone();
+    if (!place()) throw Error('Falta la colocación');
+    const object = Array.from(gear.world.records).at(-1) as any;
+    const at = object.position.clone();
+    const body = object.userData.rigidBody.translation();
+    const world = gear.world;
+    world.update();
+    await world.models.get(id, object.userData.logicProperties.blockState);
+    // The chunk becomes drawable after its model-loading finalizer runs.
+    const region = world.regions.get(object.region);
+    for (let i = 0; i < 50 && region.pending.has(object); i++) await Promise.resolve();
+    world.update();
+    world.animatePlacement(object.landingStart + 60);
+    const piece = Array.from(world.landing.keys())[0] as any;
+    const bounce =
+      piece.scale.y > 1.02 &&
+      Math.abs(10 * piece.scale.y + piece.position.y - 10) < 0.0001 &&
+      at.equals(object.position);
+    world.animatePlacement(object.landingStart + 290);
+    world.update();
+    const merged = world.landing.size === 0 && !piece.parent;
+    gear.update(0.083);
+    const delta = h.view.palm.position.z - start.z;
+    const rebound = gear.networkState().motion;
+    gear.update(0.15);
+    const overshoot = h.view.palm.position.z - start.z;
+    g.cameraController.setCameraMode('third-person', false);
+    gear.update(0.1);
+    const visible = h.held.getObjectByName(name);
+    const shared =
+      visible.geometry === mesh.geometry &&
+      visible.material.map === map &&
+      visible.material !== shape.faces[0].tile.page.materials[0] &&
+      visible.userData.ignorePlacementRaycast &&
+      mesh.userData.ignorePlacementRaycast;
+    const stable = at.equals(object.position) && at.distanceTo(body) < 0.001 && !gear.networkState().motion;
+    set(null);
+    return {
+      matches,
+      network,
+      snapped,
+      before,
+      invalid,
+      delta,
+      overshoot,
+      rebound,
+      bounce,
+      merged,
+      stable,
+      shared,
+      removed: !h.held.parent && !h.view.visible && !h.block,
+      placed: gear.world.records.size - size,
+    };
+  });
+  expect(data).toMatchObject({
+    matches: true,
+    network: true,
+    snapped: [12.5, 10, 12.5],
+    before: 0,
+    invalid: true,
+    rebound: 'place',
+    bounce: true,
+    merged: true,
+    stable: true,
+    shared: true,
+    removed: true,
+    placed: 1,
+  });
+  expect(data.delta).toBeLessThan(-0.09);
+  expect(data.overshoot).toBeGreaterThan(0.02);
+  expect(errors).toEqual([]);
+});

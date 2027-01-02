@@ -14,7 +14,7 @@ export class GLBModel implements ICharacterModel {
   private request = 0;
   get model() { return this.mario?.root ?? this.original; }
   get isMario() { return !!this.mario; }
-  private get emoteRig() { return this.mario?.rig ?? this.originalRig; }
+  get emoteRig() { return this.mario?.rig ?? this.originalRig; }
   mixer: THREE.AnimationMixer | null;
   animations: Record<string, THREE.AnimationAction>;
   currentAction: THREE.AnimationAction | null;

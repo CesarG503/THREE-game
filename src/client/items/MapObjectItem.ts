@@ -675,7 +675,11 @@ export class MapObjectItem extends Item {
       if (position) {
         const state = this.type === blockType && context.placementManager.currentItem === this
           ? context.placementManager.blockPlacementState : undefined;
-        this.spawnObject(context.scene, context.world, position, rotationIndex, state);
+        const placed = this.spawnObject(context.scene, context.world, position, rotationIndex, state);
+        if (this.type === blockType && placed) {
+          placed.landingStart = 0;
+          context.game?.javaGear?.placedBlock(this);
+        }
         return true;
       }
     }
@@ -703,7 +707,7 @@ export class MapObjectItem extends Item {
       rigidBodyDesc.setRotation(quaternion);
     }
 
-    this.createObjectInWorld(scene, world, position, rotation, false, blockState);
+    return this.createObjectInWorld(scene, world, position, rotation, false, blockState);
   }
 
   spawnObjectFromData(scene: any, world: any, pos: any, rot: any) {
@@ -1898,5 +1902,6 @@ export class MapObjectItem extends Item {
     }
 
     if (this.type !== blockType) console.log(`Spawned ${this.type} at`, position);
+    return object3D;
   }
 }

@@ -16,7 +16,7 @@ const handles: Record<string, Guide> = {
   brush: [3.5, 12.5, 12, 4],
   shears: [5, 11, 12, 4],
   spyglass: [4.5, 11.5, 12, 4],
-  bow: [4.5, 6.5, 10, 1],
+  bow: [5.5, 5.5, 10, 1],
   stick: [3.5, 12.5, 12, 4],
   blaze_rod: [3.5, 12.5, 12, 4],
   breeze_rod: [3.5, 12.5, 12, 4],

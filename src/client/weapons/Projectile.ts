@@ -74,6 +74,7 @@ export class Projectile {
   /** Set on remote projectiles: who fired it and the server-issued id used for kill attribution. */
   shooterPlayerId: string | null = null;
   networkProjectileId: string | null = null;
+  alignToFlight = false;
   weaponId: string | null = null;
   weaponLabel: string | null = null;
 
@@ -272,7 +273,7 @@ export class Projectile {
 
       if (this.mesh) {
         this.mesh.position.copy(currentPos);
-        if (this.customTracerAttached) {
+        if (this.customTracerAttached || this.alignToFlight) {
           this.velocity.copy(this.rigidBody.linvel());
           if (this.velocity.lengthSq() > 0) this.mesh.quaternion.setFromUnitVectors(forward, this.velocity.normalize());
         }

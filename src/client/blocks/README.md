@@ -2,6 +2,8 @@
 
 Abre **E → Librería de Objetos → Bloques · Minecraft Java Edition**. Selecciona una miniatura, ajusta las propiedades disponibles y pulsa **Equipar bloque**. También puedes hacer doble clic o arrastrar la pieza a una casilla. El ajuste a cuadrícula se comparte con la configuración del editor. **R** gira la pieza un cuarto de vuelta.
 
+La mano muestra una miniatura 3D del bloque equipado en ambas cámaras. Usa las texturas, el tinte y las propiedades de la variante elegida. Al colocarla, la mano avanza y rebota. La pieza da un pequeño rebote vertical si tiene espacio encima. Su base, su posición y sus colisiones quedan fijas desde el primer instante. Si el editor rechaza la posición, la mano permanece quieta.
+
 ## Ítems y equipo
 
 En **E → Librería de Objetos → Ítems · Minecraft Java Edition**, filtra por categoría o busca por nombre o identificador. Pulsa **Equipar ítem**, haz doble clic o arrastra la miniatura a una casilla. En primera persona la mano sigue a la cámara. En tercera persona el objeto se coloca en el brazo del personaje.
@@ -16,6 +18,8 @@ En **E → Librería de Objetos → Ítems · Minecraft Java Edition**, filtra p
 | Vestir o intercambiar | Clic derecho en una casilla con armadura o con la pieza en la mano. Pulsa una pieza en **Equipo** para devolverla a una casilla libre. |
 | Usar el arco o el catalejo | Mantén pulsado y suelta. El arco necesita flechas en partida. |
 | Lanzar un objeto | Clic derecho con un proyectil, el tridente o una poción arrojadiza. |
+
+El arco sigue el estilo de animación del personaje. En **Clásica** aparece a la derecha en primera persona, sin brazos, y usa los tres fotogramas de tensión del paquete. En **Procedural** una mano sostiene la empuñadura y la otra tira de la cuerda. Al soltarla, la cuerda vibra y los brazos vuelven a su postura inicial. Los avatares GLB necesitan dos cadenas de hombro, codo y muñeca reconocibles para mover las dos manos.
 
 Simplista incluye los sprites de Rappenem. Los PNG en `assets/minecraft/textures/item/` se extruyen bajo demanda, con una geometría compartida por variante. Los fotogramas del arco y las capas auxiliares se usan al dibujar el objeto. La armadura se adapta a los avatares de bloques y admite hojas de equipo cuadradas y capas clásicas 64 × 32. Cada punto de defensa reduce el daño en un 4 %, hasta el 80 %.
 

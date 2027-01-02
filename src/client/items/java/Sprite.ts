@@ -136,19 +136,33 @@ export class SpriteLibrary {
       );
     return this.armor.get(key)!;
   }
-  async get(id: string) {
-    if (!this.meshes.has(id))
+  async get(id: string, bowLimbs = false) {
+    const key = bowLimbs ? 'bow:limbs' : id;
+    if (!this.meshes.has(key))
       this.meshes.set(
-        id,
-        this.make(id).catch(() => undefined),
+        key,
+        this.make(id, bowLimbs).catch(() => undefined),
       );
-    return this.meshes.get(id);
+    return this.meshes.get(key);
   }
-  private async make(id: string) {
+  private async make(id: string, bowLimbs: boolean) {
     const canvas = await paint(this.resources, 'item/' + id, 128);
     if (!canvas || this.closed) return;
     const { width, height } = canvas;
-    const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+    const ctx = canvas.getContext('2d')!;
+    const image = ctx.getImageData(0, 0, width, height);
+    const pixels = image.data;
+    if (bowLimbs) {
+      // Cut just the diagonal string between the two tips in the private
+      // procedural copy. The icon and all classic draw frames stay intact.
+      for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++) {
+          const u = ((x + 0.5) * 16) / width,
+            v = ((y + 0.5) * 16) / height;
+          if (Math.min(u, v) > 5 && u + v > 16.5) pixels[(y * width + x) * 4 + 3] = 0;
+        }
+      ctx.putImageData(image, 0, 0);
+    }
     const geometry = extrude(pixels, width, height);
     const map = texture(canvas);
     const material = new THREE.MeshStandardMaterial({

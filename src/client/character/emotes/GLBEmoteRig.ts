@@ -63,6 +63,38 @@ export class GLBEmoteRig {
 		return this.arms.R?.end;
 	}
 
+	get leftHand() {
+		return this.arms.L?.end;
+	}
+
+	handFrame(out: THREE.Quaternion) {
+		return this.root.getWorldQuaternion(out).multiply(this.toRoot);
+	}
+
+	/** Two-bone IK in world coordinates, using the actual rig's upper and lower arm lengths. */
+	reachHand(side: Side, target: THREE.Vector3, fromShoulder = false) {
+		const arm = this.arms[side];
+		if (!arm) return;
+		const frame = this.handFrame(this.qWorld);
+		const shoulder = arm.upper.getWorldPosition(this.vA);
+		const elbow = arm.lower.getWorldPosition(this.vB);
+		const a = shoulder.distanceTo(elbow), b = elbow.distanceTo(arm.end.getWorldPosition(this.vC));
+		if (Math.min(a, b) < 1e-5) return;
+		const axis = this.vC.copy(target);
+		if (fromShoulder) axis.applyQuaternion(frame).multiplyScalar((a+b) / .5);
+		else axis.sub(shoulder);
+		const distance = THREE.MathUtils.clamp(axis.length(), Math.abs(a-b)+1e-6, a+b);
+		if (axis.lengthSq() < 1e-10) return;
+		axis.normalize();
+		const along = (a*a - b*b + distance*distance) / (2*distance);
+		const upper = elbow.set(side === "R" ? -1 : 1, -.85, -.25).applyQuaternion(frame);
+		upper.addScaledVector(axis, -upper.dot(axis)).normalize()
+			.multiplyScalar(Math.sqrt(Math.max(0, a*a - along*along))).addScaledVector(axis, along);
+		const lower = axis.multiplyScalar(distance).sub(upper).normalize();
+		this.aim(arm.upper, arm.lower, upper.normalize(), 1);
+		this.aim(arm.lower, arm.end, lower, 1);
+	}
+
 	/** Call before the mixer runs: puts back the bones this rig moved last frame. */
 	restore() {
 		for (const entry of this.saved) {

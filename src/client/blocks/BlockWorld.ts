@@ -31,7 +31,7 @@ export function tintFor(name: string) {
   return shortId(name) === 'water' ? '#4198ec' : '#79c05a';
 }
 
-// An editable transform with bounds, not a drawable mesh. The only draw calls are chunk batches.
+// The editable transform and its collision bounds stay fixed during visual placement.
 class Block extends THREE.Object3D {
   geometry: THREE.BufferGeometry;
   shape?: Shape;
@@ -40,6 +40,7 @@ class Block extends THREE.Object3D {
   enabled = false;
   region = '';
   generation = 0;
+  landingStart?: number;
   world: RAPIER.World;
   constructor(size: { x: number; y: number; z: number }, world: RAPIER.World) {
     super();
@@ -114,6 +115,7 @@ export class BlockWorld {
   private regions = new Map<string, Region>();
   private cells = new Map<string, Block>();
   private dirty = new Set<string>();
+  private landing = new Map<THREE.Mesh, Block>();
   private records = new Set<Block>();
   private refresh = new Set<Block>();
   private revision = 0;
@@ -242,10 +244,30 @@ export class BlockWorld {
   }
   private clear(region: Region) {
     for (const mesh of region.meshes) {
+      this.landing.delete(mesh);
       mesh.removeFromParent();
       mesh.geometry.dispose();
     }
     region.meshes.length = 0;
+  }
+  // Only freshly placed cells draw separately for a fraction of a second.
+  // Their transforms, Rapier bodies, snapping and saved coordinates never move.
+  private animatePlacement(now: number) {
+    for (const [mesh, b] of this.landing) {
+      const t = b.landingStart === undefined ? 1 : (now - b.landingStart) / 265;
+      if (t >= 1 || !b.parent || !b.enabled) {
+        mesh.scale.y = 1;
+        mesh.position.y = 0;
+        this.landing.delete(mesh);
+        b.landingStart = undefined;
+        this.dirty.add(b.region);
+        continue;
+      }
+      const rise = 0.12 * Math.sin(Math.PI * 2 * t) ** 2 * (1 - t) ** 2;
+      const base = b.center.y + b.geometry.boundingBox!.min.y;
+      mesh.scale.y = 1 + rise;
+      mesh.position.y = -base * rise;
+    }
   }
   private rebuild(key: string) {
     const region = this.regions.get(key);
@@ -256,12 +278,31 @@ export class BlockWorld {
       return;
     }
     const batches = new Map<THREE.Material, Batch>();
+    const draw = (parts: Map<THREE.Material, Batch>, block?: Block) => {
+      for (const [material, batch] of parts) {
+        const mesh = batch.mesh(material);
+        mesh.name = 'Bloques · ' + key;
+        mesh.userData.blockChunk = key;
+        mesh.userData.ignoreRaycast = true;
+        mesh.raycast = () => {};
+        mesh.castShadow = !material.transparent;
+        mesh.receiveShadow = true;
+        region.meshes.push(mesh);
+        if (block) this.landing.set(mesh, block);
+        this.scene.add(mesh);
+      }
+    };
     for (const b of region.blocks) {
       if (!b.enabled || !b.shape) continue;
       const tint = new THREE.Color(b.userData.logicProperties.blockTint || tintFor(b.blockId));
       const unit = b.scale.x === 1 && b.scale.y === 1 && b.scale.z === 1;
+      if (b.landingStart !== undefined && (!unit || this.neighbour(b, new V(0, 1, 0))))
+        b.landingStart = undefined;
+      const landing = b.landingStart !== undefined;
+      const parts = landing ? new Map<THREE.Material, Batch>() : batches;
       for (const face of b.shape.faces) {
-        if (face.cull && unit) {
+        // Expose the side walls during the overshoot so no crack opens above a neighbour.
+        if (face.cull && unit && (!landing || face.cull.y !== 0)) {
           const other = this.neighbour(b, face.cull.clone().applyQuaternion(b.quaternion));
           if (other?.shape && other.scale.equals(b.scale)) {
             const same = other.blockId === b.blockId;
@@ -270,21 +311,15 @@ export class BlockWorld {
           }
         }
         const material = face.tile.page.materials[face.blend ? 1 : 0]!;
-        if (!batches.has(material)) batches.set(material, new Batch());
-        batches.get(material)!.add(face, b.pose, tint);
+        if (!parts.has(material)) parts.set(material, new Batch());
+        parts.get(material)!.add(face, b.pose, tint);
+      }
+      if (landing) {
+        b.landingStart ||= performance.now();
+        draw(parts, b);
       }
     }
-    for (const [material, batch] of batches) {
-      const mesh = batch.mesh(material);
-      mesh.name = 'Bloques · ' + key;
-      mesh.userData.blockChunk = key;
-      mesh.userData.ignoreRaycast = true;
-      mesh.raycast = () => {};
-      mesh.castShadow = !material.transparent;
-      mesh.receiveShadow = true;
-      region.meshes.push(mesh);
-      this.scene.add(mesh);
-    }
+    draw(batches);
   }
   update() {
     // Three's transforms are edited in place by the inspector, undo, and logic tools.
@@ -298,6 +333,7 @@ export class BlockWorld {
       if (!--quota) break;
     }
     const start = performance.now();
+    this.animatePlacement(start);
     let remaining = 2;
     for (const key of this.dirty) {
       // Coalesce loading a large map into a single build per region.
@@ -306,7 +342,8 @@ export class BlockWorld {
       this.rebuild(key);
       if (!--remaining || performance.now() - start > 3) break;
     }
-    if (this.records.size || this.structures) this.models.atlas.update(start);
+    // Animated atlas tiles can also be visible in a hand on an empty map.
+    this.models.atlas.update(start);
   }
   dispose() {
     this.closed = true;

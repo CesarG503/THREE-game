@@ -245,6 +245,11 @@ export class CharacterController {
     return isSwordItem(this.equippedItem) || !!(this.equippedItem && ["weapon","magic"].includes(this.equippedItem.type));
   }
 
+  private alignsWithCamera() {
+    return (this.equippedItem?.type === "java_item" && this.equippedItem.key === "bow") ||
+      this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose;
+  }
+
   getAimPitch() {
     const up = this.getGravityUpVector();
     if (!this.cameraController) return 0;
@@ -271,7 +276,7 @@ export class CharacterController {
     const targetBodyRot = this.getAimYaw() + Math.PI;
     // An equipped weapon shares the camera's continuous yaw. Delaying the
     // torso until the neck hits its limit makes it jump during fast turns.
-    if (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose) {
+    if (this.alignsWithCamera()) {
       this.currentRotation = targetBodyRot;
       this.headYaw = 0;
       this.polygonModelSkin.setHeadRotation(this.headPitch, 0);
@@ -637,7 +642,7 @@ export class CharacterController {
 
     // The editor flight and noclip paths return before ground movement.
     // Set the pose before animating the hand, including on the first scope frame.
-    const armed = this.cameraController && (this.isHoldingAimWeapon() || this.polygonModelSkin.animationStyle === "procedural" || this.polygonModelSkin.motion?.needsPose);
+    const armed = this.cameraController && this.alignsWithCamera();
     if (armed) this.updateAimAlignment(dt, true);
 
     if (this.noClip) {

@@ -2,6 +2,7 @@ import { blocks } from '../../blocks/BlockWorld';
 import { Vector3 } from 'three';
 import { itemPrefix } from '../../blocks/Resources';
 import { armorSlots, validKey } from './Catalog';
+import { readBlock, type HandBlock } from './HandBlock';
 import { Hands, type Motion } from './Hands';
 import { JavaItem } from './JavaItem';
 import { Wear } from './Wear';
@@ -25,7 +26,14 @@ export class RemoteGear {
   }
   update(
     dt: number,
-    state: { hand?: string; armor?: string[]; motion?: Motion; progress?: number; point?: number[] },
+    state: {
+      hand?: string;
+      block?: HandBlock;
+      armor?: string[];
+      motion?: Motion;
+      progress?: number;
+      point?: number[];
+    },
   ) {
     let changed = this.art !== this.world.sprites;
     this.art = this.world.sprites;
@@ -47,7 +55,16 @@ export class RemoteGear {
       Array.isArray(state.point) && state.point.length === 3 && state.point.every(Number.isFinite)
         ? new Vector3().fromArray(state.point)
         : undefined;
-    this.hands.update(dt, this.item, this.art, state.motion, t, point);
+    this.hands.update(
+      dt,
+      this.item,
+      this.art,
+      state.motion,
+      t,
+      point,
+      this.item ? undefined : readBlock(state.block),
+      this.world.models,
+    );
   }
   dispose() {
     this.hands.dispose();

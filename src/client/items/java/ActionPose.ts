@@ -2,7 +2,7 @@ import { MathUtils } from 'three';
 import { DEFENSE_MS, RUN_MS, strike } from '../../../../server/shared/sword';
 import type { SwordMotion } from '../../character/models/animations/ActionMotion';
 
-export type Motion = 'eat' | 'strike' | 'draw' | 'cast' | 'look' | 'thrust' | 'lift';
+export type Motion = 'eat' | 'strike' | 'draw' | 'cast' | 'look' | 'thrust' | 'lift' | 'place';
 export const impactPhase = 0.52;
 export function strokeDuration(kind: string) {
   switch (kind) {
@@ -60,6 +60,7 @@ export function actionPose(action: Motion | undefined, t: number, contact: boole
   const lift = action === 'lift' || action === 'cast' ? Math.sin(t * Math.PI) : 0;
   const thrust = action === 'thrust' ? pulse(t, 0, 0.48, 1) : 0;
   const draw = action === 'draw' ? smooth(t, 0, 0.9) : 0;
-  return { wind, drive, follow, kick, bite, chew, lift, thrust, draw, side, guard, dash };
+  const place = action === 'place' ? pulse(t, 0, 0.26, 0.61) - 0.29 * pulse(t, 0.52, 0.72, 1) : 0;
+  return { wind, drive, follow, kick, bite, chew, lift, thrust, draw, side, guard, dash, place };
 }
 export type Pose = ReturnType<typeof actionPose>;

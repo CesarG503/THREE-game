@@ -7,7 +7,9 @@ import { Hands, type Motion } from './Hands';
 import { Wear } from './Wear';
 import { aim, Mining, specialUse, toolTarget } from './Tools';
 import { impactPhase, strokeDuration } from './ActionPose';
+import { selectedBlock } from './HandBlock';
 
+const placementDuration = 0.32;
 type Action = {
   item: JavaItem;
   motion: Motion;
@@ -28,6 +30,7 @@ export class JavaGear extends EventTarget {
   private effects = new Map<string, number>();
   private tick = 0;
   private idle = 0;
+  private placement?: { item: object; age: number };
   private activeRole?: string;
   private vision = new THREE.AmbientLight(0xc7e6ff, 1.6);
   private get inv() {
@@ -64,18 +67,28 @@ export class JavaGear extends EventTarget {
     this.wear.refresh(this.world.sprites);
     this.dispatchEvent(new Event('armor'));
   }
+  placedBlock(item: object) {
+    if (item === this.inv.getCurrentItem()) this.placement = { item, age: 0 };
+  }
   networkState() {
     const item = this.inv.getCurrentItem();
     const hand = item instanceof JavaItem ? item.key : undefined;
     const armor = this.wear.worn;
-    if (!hand && !armor.size) return null;
-    const a = this.action;
+    const block = selectedBlock(item);
+    if (!hand && !block && !armor.size) return null;
+    const a = this.action?.item === item ? this.action : undefined;
+    const place = block && this.placement?.item === item ? this.placement : undefined;
     return {
       hand,
+      block,
       armor: armor.size ? armorSlots.map((slot) => armor.get(slot)?.key ?? '') : undefined,
-      motion: a?.motion,
+      motion: place ? 'place' : a?.motion,
       point: a?.point?.toArray(),
-      progress: a ? Math.min(1, Math.round((100 * a.time) / a.duration) / 100) : undefined,
+      progress: place
+        ? place.age / placementDuration
+        : a
+          ? Math.min(1, Math.round((100 * a.time) / a.duration) / 100)
+          : undefined,
     };
   }
   equip(index: number) {
@@ -245,7 +258,11 @@ export class JavaGear extends EventTarget {
       mesh.geometry = new THREE.BufferGeometry();
       const sprite = new THREE.Group();
       sprite.scale.setScalar(item.key === 'bow' ? 0.5 : 0.32);
-      sprite.quaternion.copy(g.sceneManager.camera.quaternion);
+      if (item.key === 'bow') {
+        p.alignToFlight = true;
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
+        sprite.rotation.set(0, -Math.PI / 2, -Math.PI / 4, 'YXZ');
+      } else sprite.quaternion.copy(g.sceneManager.camera.quaternion);
       mesh.add(sprite);
       void this.world.sprites.show(sprite, item.key === 'bow' ? 'arrow' : item.key);
       if (entry.effect || item.key === 'ender_pearl' || item.key === 'wind_charge') {
@@ -442,6 +459,9 @@ export class JavaGear extends EventTarget {
       this.activeRole = c.activeRoleId;
     }
     const held = this.inv.getCurrentItem();
+    const block = selectedBlock(held);
+    if (this.placement && (this.placement.item !== held || (this.placement.age += dt) >= placementDuration))
+      this.placement = undefined;
     const item = held instanceof JavaItem ? held : undefined;
     if (
       (this.action || this.pressed) &&
@@ -489,9 +509,11 @@ export class JavaGear extends EventTarget {
       dt,
       item,
       this.world.sprites,
-      a?.motion,
-      a ? Math.min(1, a.time / a.duration) : 0,
+      this.placement ? 'place' : a?.motion,
+      this.placement ? this.placement.age / placementDuration : a ? Math.min(1, a.time / a.duration) : 0,
       a?.point,
+      block,
+      this.world.models,
     );
   }
   dispose() {

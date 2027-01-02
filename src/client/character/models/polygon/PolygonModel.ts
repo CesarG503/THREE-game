@@ -9,6 +9,7 @@ export class PolygonModel implements ICharacterModel {
   isLocal: boolean;
   model: THREE.Group | null;
   isVisible: boolean;
+  polyHead?: THREE.Mesh;
   polyRightArm: THREE.Group | null;
   polyLeftArm: THREE.Group | null;
   polyRightLeg: THREE.Group | null;
@@ -52,6 +53,7 @@ export class PolygonModel implements ICharacterModel {
     this.model.add(polyBody);
 
     const polyHead = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), skinMat);
+    this.polyHead = polyHead;
     polyHead.position.set(0, 0.35 + 0.2, 0);
     polyBody.add(polyHead);
 
@@ -206,8 +208,8 @@ export class PolygonModel implements ICharacterModel {
       this.joint(this.polyRightLeg!, this.polyRightLeg!.children[1]),
     ];
   }
-  poseHand(bend:number) {
-    this.ensureFolds()[0]!(-bend);
+  poseHand(bend:number, support=false) {
+    this.ensureFolds()[support ? 1 : 0]!(-bend);
   }
 
   update(dt: number, isMoving: boolean) {
